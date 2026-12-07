@@ -158,5 +158,7 @@ The campaign routes are generated from [exile-leveling](https://github.com/Heart
 MIT licensed; see `NOTICE.md`. Item and currency images are downloaded from Grinding Gear Games'
 CDN and poe.ninja at run time and are not part of this repository.
 
+Sextant is released under the MIT licence; see `LICENSE`.
+
 This is an independent project. It is not affiliated with Grinding Gear Games or with any other
 overlay.
