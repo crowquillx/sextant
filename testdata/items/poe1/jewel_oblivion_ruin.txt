@@ -1,0 +1,17 @@
+Item Class: Jewels
+Rarity: Rare
+Oblivion Ruin
+Small Cluster Jewel
+--------
+Item Level: 45
+--------
+Adds 2 Passive Skills (enchant)
+Added Small Passive Skills grant: 15% increased Evasion Rating (enchant)
+--------
+Added Small Passive Skills also grant: +3 to Maximum Life
+Added Small Passive Skills also grant: +3 to Strength
+1 Added Passive Skill is Readiness
+--------
+Place into an allocated Small, Medium or Large Jewel Socket on the Passive Skill Tree. Added passives do not interact with jewel radiuses. Right click to remove from the Socket.
+--------
+Note: ~b/o 1 chance

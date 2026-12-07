@@ -1,0 +1,12 @@
+Item Class: Relics
+Rarity: Magic
+Steadfast Urn Relic of Achievement
+--------
+Item Level: 80
+--------
+Gain 20 Resolve when you kill a Boss
++5 to Maximum Resolve
+--------
+Place this item on the Relic Altar at the start of each Sanctum run
+--------
+Unmodifiable

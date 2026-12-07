@@ -1,0 +1,18 @@
+Item Class: Mana Flasks
+Rarity: Magic
+Sanctified Mana Flask of Staunching
+--------
+Quality: +7% (augmented)
+Recovers 1177 (augmented) Mana over 6.50 Seconds
+Consumes 7 of 35 Charges on use
+Currently has 0 Charges
+--------
+Requirements:
+Level: 50
+--------
+Item Level: 72
+--------
+Grants Immunity to Bleeding for 4 seconds if used while Bleeding
+Grants Immunity to Corrupted Blood for 4 seconds if used while affected by Corrupted Blood
+--------
+Right click to drink. Can only hold charges while in belt. Refills as you kill monsters.

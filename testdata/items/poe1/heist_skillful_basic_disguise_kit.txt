@@ -1,0 +1,18 @@
+Item Class: Heist Tools
+Rarity: Magic
+Skillful Basic Disguise Kit
+--------
+This item can be equipped by:
+Niles, the Interrogator
+Gianna, the Master of Disguise
+--------
+Requirements:
+Level 2 in Deception
+--------
+Item Level: 69
+--------
+6% increased Deception speed (implicit)
+--------
+12% increased Job speed
+--------
+Can only be equipped to Heist members.

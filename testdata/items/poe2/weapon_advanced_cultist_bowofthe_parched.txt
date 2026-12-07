@@ -1,0 +1,17 @@
+Item Class: Unknown
+Rarity: Magic
+Advanced Cultist Bow of the Parched
+--------
+Bow
+Chaos Damage: 41-69
+Critical Strike Chance: 5.00%
+Attacks per Second: 1.20
+Weapon Range: 11
+--------
+Requirements:
+Level: 59
+Dex: 135
+--------
+Item Level: 60
+--------
+Leeches 5.82% of Physical Damage as Mana

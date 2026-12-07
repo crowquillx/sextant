@@ -1,0 +1,19 @@
+Item Class: Idols
+Rarity: Unique
+Loved by the Sun
+Minor Idol
+--------
+Limited to: 1
+--------
+Item Level: 70
+--------
+2% increased Maps found in Area (implicit)
+--------
+Your Maps have no chance to contain Abysses
+Scarabs found in your Maps cannot be Abyss Scarabs
+Your Maps have +5% chance to contain other Extra Content that can
+be turned off through Atlas Passives
+--------
+Place this item into the Idol inventory at a Map Device to affect Maps you open. Idols are not consumed when opening Maps.
+--------
+Unmodifiable

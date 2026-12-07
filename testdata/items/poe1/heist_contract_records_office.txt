@@ -1,0 +1,15 @@
+Item Class: Contracts
+Rarity: Normal
+Contract: Records Office
+--------
+Client: Marcine Clavus
+Heist Target: Enigmatic Assembly C5 (Moderate Value)
+Area Level: 83
+Requires Counter-Thaumaturgy (Level 5 (unmet))
+--------
+Item Level: 84
+--------
+"I have spent my family's entire fortune in the pursuit of this device.
+Assembling it and turning it on is all I have left."
+--------
+Give this Contract to Adiyah in the Rogue Harbour to embark on the Heist.

@@ -1,0 +1,13 @@
+Item Class: Jewels
+Rarity: Rare
+Blight Cut
+Cobalt Jewel
+--------
+Item Level: 68
+--------
++8 to Strength and Intelligence
+14% increased Spell Damage while Dual Wielding
+19% increased Burning Damage
+15% increased Damage with Wands
+--------
+Place into an allocated Jewel Socket on the Passive Skill Tree.Right click to remove from the Socket.

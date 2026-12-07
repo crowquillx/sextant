@@ -1,0 +1,18 @@
+[
+  {
+    "layer": "overlay",
+    "namespace": "sextant-price-check",
+    "output": "DP-2",
+    "mapped": true,
+    "pid": 5150,
+    "keyboard_interactivity": "on_demand",
+    "focused": false,
+    "exclusive_zone": 0,
+    "anchor": ["top", "left"],
+    "margin": { "top": 120, "right": 0, "bottom": 0, "left": 2200 },
+    "x": 4120,
+    "y": 120,
+    "w": 340,
+    "h": 520
+  }
+]

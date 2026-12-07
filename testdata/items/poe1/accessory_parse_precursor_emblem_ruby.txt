@@ -1,0 +1,22 @@
+Item Class: Rings
+Rarity: Unique
+Precursor's Emblem
+Ruby Ring
+--------
+Requirements:
+Level: 49
+--------
+Item Level: 85
+--------
++23% to Fire Resistance (implicit)
+--------
++20 to Strength
+5% increased maximum Energy Shield
+5% increased maximum Life
+Regenerate 0.3% of Life per second per Endurance Charge
+You cannot be Stunned while at maximum Endurance Charges
+1% increased Movement Speed per Endurance Charge
+--------
+History teaches humility.
+--------
+Note: ~b/o 2 chaos

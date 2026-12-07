@@ -1,0 +1,15 @@
+Item Class: Body Armours
+Rarity: Unique
+Foulborn Skin of the Loyal
+Simple Robe
+--------
+Sockets: R-B-R-R-R-B 
+--------
+Item Level: 74
+--------
+Sockets cannot be modified
+100% increased Global Defences
++20% to Quality of Socketed Gems (mutated)
+--------
+We happily give our limbs.
+A net woven to keep safe the bones of the Lords.

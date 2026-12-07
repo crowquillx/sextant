@@ -1,0 +1,32 @@
+Item Class: Maps
+Rarity: Rare
+Cruel Stone
+Nightmare Map
+--------
+Item Quantity: +110% (augmented)
+Item Rarity: +111% (augmented)
+Monster Pack Size: +57% (augmented)
+More Maps: +35% (augmented)
+More Currency: +47% (augmented)
+--------
+Item Level: 83
+--------
+Monster Level: 83
+--------
+Players are Cursed with Vulnerability
+126% more Monster Life
+33% increased Monster Damage
+Monsters cannot be Stunned
+Monsters have +1 to Maximum Frenzy Charges
+Monsters gain a Frenzy Charge on Hit
+Monsters cannot be Taunted
+Monsters' Action Speed cannot be modified to below Base Value
+Monsters' Movement Speed cannot be modified to below Base Value
+Players cannot Regenerate Life, Mana or Energy Shield
+The Maven interferes with Players
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.
+--------
+Corrupted
+--------
+Modifiable only with Chaos Orbs, Vaal Orbs, Delirium Orbs and Chisels

@@ -1,0 +1,13 @@
+Item Class: Stackable Currency
+Rarity: Unique
+Saqawal, First of the Sky
+--------
+Genus: Rhexes
+Group: Avians
+Family: The Sands
+--------
+Item Level: 70
+--------
+Cannot be fully Slowed
+--------
+Right-click to add this to your bestiary.

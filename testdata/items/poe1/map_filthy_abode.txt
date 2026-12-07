@@ -1,0 +1,30 @@
+Item Class: Maps
+Rarity: Rare
+Filthy Abode
+Valdo Map
+--------
+Map Area: Arsenal
+Reward: Foil The Dancing Dervish
+Item Rarity: +50% (augmented)
+Monster Pack Size: +26% (augmented)
+--------
+Chance for dropped Maps to convert to:
+Scarab: 18% (augmented)
+--------
+Item Level: 100
+--------
+Monster Level: 84
+--------
+Slaying Enemies in a kill streak grants Rampage bonuses
+All Strongboxes in Area must be opened to claim Reward
+Area contains 12 additional packs of Untainted Wild Animals
+Players gain Rare Monster Modifiers for 20 seconds on Kill
+Rare Monsters each have 3 additional Modifiers
+Area contains 10 additional guarded Exquisite Vaal Vessels
+Area contains enemies of all influence types
+--------
+Travel to this Map by using it in a personal Map Device. Maps can only be used once. Defeat 90% of all monsters in this Map, including all Rare and Unique enemies to obtain the Reward. The area created is not affected by your Atlas Passive Tree, and cannot be augmented via the Map Device.
+--------
+Unmodifiable
+--------
+Foil (Celestial Amethyst)

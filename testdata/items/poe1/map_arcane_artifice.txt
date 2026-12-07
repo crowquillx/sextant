@@ -1,0 +1,28 @@
+Item Class: Maps
+Rarity: Rare
+Arcane Artifice
+Shaper Guardian Map
+--------
+Item Quantity: +104% (augmented)
+Item Rarity: +61% (augmented)
+Monster Pack Size: +40% (augmented)
+--------
+Item Level: 83
+--------
+Monster Level: 83
+--------
+Area is influenced by The Shaper (implicit)
+--------
+Players are Cursed with Enfeeble
+Players are Cursed with Elemental Weakness
+Monsters deal 102% extra Physical Damage as Fire
+Monsters deal 106% extra Physical Damage as Cold
+All Monster Damage from Hits always Ignites
+Monsters Maim on Hit with Attacks
+Monsters gain 32% of their Physical Damage as Extra Chaos Damage
+Monsters Hinder on Hit with Spells
+Monsters Inflict Withered for 2 seconds on Hit
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.
+--------
+Corrupted

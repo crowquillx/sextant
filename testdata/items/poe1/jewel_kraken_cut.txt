@@ -1,0 +1,19 @@
+Item Class: Jewels
+Rarity: Rare
+Kraken Cut
+Cobalt Jewel
+--------
+Item Level: 80
+--------
+{ Prefix Modifier "Vivid" (Tier: 1) — Life }
+7(5-7)% increased maximum Life
+{ Prefix Modifier "Cerebral" (Tier: 1) — Mana }
+3(2-3)% increased Mana Reservation Efficiency of Skills
+{ Suffix Modifier "of Burning" (Tier: 1) — Elemental, Fire, Ailment }
+6(6-8)% increased Ignite Duration on Enemies
+5(3-5)% chance to Ignite
+(Ignite deals Fire Damage over time, based on the base Fire Damage of the Skill, for 4 seconds)
+{ Suffix Modifier "of Menace" (Tier: 1) — Critical }
+10(8-12)% increased Global Critical Strike Chance
+--------
+Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.

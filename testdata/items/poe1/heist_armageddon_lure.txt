@@ -1,0 +1,17 @@
+Item Class: Trinkets
+Rarity: Rare
+Armageddon Lure
+Thief's Trinket
+--------
+Requirements:
+Level: 48
+--------
+Item Level: 67
+--------
+2% chance to receive additional Breach items when opening a Reward Chest in a Heist
+1% chance to receive additional Delirium items when opening a Reward Chest in a Heist
+4% increased Quantity of Items dropped in Heists
+--------
+You must find the sculpture The Catch in a Smuggler's Den or Underbelly Blueprint to be able to equip this
+--------
+Corrupted

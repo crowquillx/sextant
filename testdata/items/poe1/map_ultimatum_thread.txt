@@ -1,0 +1,9 @@
+Item Class: Map Fragments
+Rarity: Normal
+Ultimatum Thread
+--------
+Stack Size: 34/100
+--------
+Threads an Ultimatum Encounter into an Area
+--------
+Can be used in a personal Map Device to add content to a Map.

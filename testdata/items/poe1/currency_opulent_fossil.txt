@@ -1,0 +1,10 @@
+Item Class: Stackable Currency
+Rarity: Currency
+Opulent Fossil
+--------
+Stack Size: 1/20
+--------
+More Drop modifiers
+No Tagless modifiers
+--------
+Place in a Resonator to influence item crafting.

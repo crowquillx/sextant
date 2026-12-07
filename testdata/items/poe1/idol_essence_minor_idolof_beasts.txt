@@ -1,0 +1,14 @@
+Item Class: Idols
+Rarity: Magic
+Essence Minor Idol of Beasts
+--------
+Item Level: 68
+--------
+2% increased Maps found in Area (implicit)
+--------
+Your Maps have 46% chance to contain an additional Imprisoned Monster
+Red Beasts in your Maps have 56% increased chance to be from The Sands
+--------
+Place this item into the Idol inventory at a Map Device to affect Maps you open. Idols are not consumed when opening Maps.
+--------
+Unmodifiable

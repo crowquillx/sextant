@@ -1,0 +1,24 @@
+Item Class: Body Armours
+Rarity: Unique
+Foulborn Ghostwrithe
+Silken Vest
+--------
+Quality: +20% (augmented)
+Energy Shield: 160 (augmented)
+--------
+Requirements:
+Level: 11
+Int: 37
+--------
+Sockets: B-B-B-B-B-B 
+--------
+Item Level: 83
+--------
++101 to maximum Energy Shield
++79 to maximum Life
+50% of Chaos Damage taken Recouped as Life (mutated)
+Your Maximum Energy Shield is Equal to 40% of Your Maximum Life (mutated)
+--------
+Faith springs abundant at the edge of death.
+--------
+Note: ~b/o 400 chaos

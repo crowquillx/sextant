@@ -1,0 +1,27 @@
+Item Class: Skill Gems
+Rarity: Gem
+Void Sphere
+--------
+Spell, AoE, Duration, Physical, Chaos, Orb
+Level: 1
+Cost: 30 Mana
+Cooldown Time: 10.00 sec
+Cast Time: 0.60 sec
+Critical Strike Chance: 5.00%
+Effectiveness of Added Damage: 75%
+--------
+Requirements:
+Level: 34
+Int: 79
+--------
+Creates a Void Sphere which Hinders enemies in an area around it, with the debuff being stronger on enemies closer to the sphere. It also regularly releases pulses of area damage. The Void Sphere will consume the corpses of any enemies which die in its area. Can only have one Void Sphere at a time.
+--------
+Deals 27 to 40 Physical Damage
+Base duration is 5.00 seconds
+Pulses every 0.40 seconds
+40% of Physical Damage Converted to Chaos Damage
+Enemies in range are Hindered, with up to 30% reduced Movement Speed, based on distance from the Void Sphere
+--------
+Experience: 1/252,595
+--------
+Place into an item socket of the right colour to gain this skill. Right click to remove from a socket.

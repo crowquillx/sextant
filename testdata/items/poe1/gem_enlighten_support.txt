@@ -1,0 +1,20 @@
+Item Class: Support Gems
+Rarity: Gem
+Enlighten Support
+--------
+Exceptional, Support
+Level: 4 (Max)
+Cost & Reservation Multiplier: 88%
+Quality: +20% (augmented)
+--------
+Requirements:
+Level: 60
+Int: 96
+--------
+Supports any skill gem. Once this gem reaches level 2 or above, will apply a cost & reservation multiplier to supported gems. Cannot support skills that don't come from gems.
+--------
+This Gem gains 100% increased Experience
+--------
+This is a Support Gem. It does not grant a bonus to your character, but to skills in sockets connected to it. Place into an item socket connected to a socket containing the Skill Gem you wish to augment. Right click to remove from a socket.
+--------
+Corrupted

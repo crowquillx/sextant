@@ -1,0 +1,19 @@
+Item Class: Stackable Currency
+Rarity: Rare
+Duskkiller
+Farric Chieftain
+--------
+Genus: Ape Chieftains
+Group: Primates
+Family: The Wilds
+--------
+Item Level: 81
+--------
+Fertile Presence
+Farric Presence
+Allies Deal Substantial Extra Physical Damage
+Armoured
+Leeches Life
+Summons Apes from Trees
+--------
+Right-click to add this to your bestiary.

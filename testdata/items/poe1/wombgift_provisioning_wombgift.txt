@@ -1,0 +1,10 @@
+Item Class: Wombgifts
+Rarity: Currency
+Provisioning Wombgift
+--------
+Item Level: 83
+Requires 1239 Hiveblood
+--------
+Can grow into an Armour or Jewellery item on the Genesis Tree
+--------
+Place this item into an allocated equipment item womb on the Genesis Tree. Right click to retrieve from the Genesis Tree.

@@ -1,0 +1,11 @@
+[
+  {
+    "application": "dev.sextant.Sextant",
+    "live": true,
+    "shortcuts": [
+      { "id": "price-check", "description": "Price check the hovered item", "trigger": "Alt+D", "candidate": "Alt+D", "source": "config", "conflict": "none", "session": 3, "pending": false },
+      { "id": "wiki", "description": "Open the wiki", "trigger": null, "candidate": null, "source": "none", "conflict": "unassigned", "session": 3, "pending": false },
+      { "id": "old-action", "description": "", "trigger": null, "candidate": "Ctrl+F9", "source": "stored", "conflict": "none", "session": null, "pending": false }
+    ]
+  }
+]

@@ -1,0 +1,35 @@
+Item Class: One Hand Axes
+Rarity: Unique
+Relentless Fury
+Decorative Axe
+--------
+One Handed Axe
+Physical Damage: 62-113 (augmented)
+Critical Strike Chance: 5.00%
+Attacks per Second: 1.20
+Weapon Range: 1.1 metres
+--------
+Requirements:
+Level: 29
+Str: 80
+Dex: 23
+--------
+Sockets: R G R 
+--------
+Item Level: 83
+--------
+Adds 4 to 6 Physical Damage (implicit)
+Melee Hits have 12% chance to Fortify (implicit)
+--------
+71% increased Physical Damage
+Adds 5 to 10 Physical Damage
+2% of Physical Attack Damage Leeched as Life
+Culling Strike
+You gain Onslaught for 3 seconds on Culling Strike
+100% chance to Avoid being Chilled during Onslaught
+--------
+Relentless fury
+Sunder my every foe
+Fuel my boiling blood
+--------
+Corrupted

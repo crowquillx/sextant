@@ -1,0 +1,23 @@
+[package]
+name = "sextant-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sextant-core = { path = "../sextant-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "socks-proxy"] }
+base64 = "0.22"
+thiserror = "2"
+zeroize = "1"
+blake3 = "1"
+
+# Desktop keyring (freedesktop Secret Service) for the session cookie. Pure Rust:
+# zbus 5 on async-io (both already in the lock file through Rune), RustCrypto session encryption.
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+secret-service = { version = "5.2", features = ["rt-async-io-crypto-rust"] }
+
+[dev-dependencies]
+tempfile = "3"

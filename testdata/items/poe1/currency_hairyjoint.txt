@@ -1,0 +1,23 @@
+Item Class: Stackable Currency
+Rarity: Rare
+Hairyjoint
+Vivid Vulture
+--------
+Genus: Vultures
+Group: Avians
+Family: The Sands
+--------
+Item Level: 83
+--------
+Saqawine Presence
+Crimson Flock
+Raven Caller
+Heals Allies and Suppresses Foe Recovery
+Temporarily Revives
+Hasted
+Cannot be Stunned
+10% chance not to be consumed when sacrificed at the Blood Altar
+--------
+Right-click to add this to your bestiary.
+--------
+Note: ~b/o 450 chaos

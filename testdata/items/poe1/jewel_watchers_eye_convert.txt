@@ -1,0 +1,20 @@
+Item Class: Jewels
+Rarity: Unique
+Watcher's Eye
+Prismatic Jewel
+--------
+Limited to: 1
+--------
+Item Level: 85
+--------
+6% increased maximum Energy Shield
+6% increased maximum Life
+6% increased maximum Mana
+32% of Physical Damage Converted to Cold Damage while affected by Hatred
++6% chance to Evade Attack Hits while affected by Grace
+--------
+One by one, they stood their ground against a creature 
+they had no hope of understanding, let alone defeating,
+and one by one, they became a part of it.
+--------
+Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.

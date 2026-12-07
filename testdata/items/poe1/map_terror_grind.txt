@@ -1,0 +1,24 @@
+Item Class: Maps
+Rarity: Rare
+Terror Grind
+Nightmare Map
+--------
+Item Quantity: +78% (augmented)
+Item Rarity: +45% (augmented)
+Monster Pack Size: +41% (augmented)
+More Currency: +47% (augmented)
+--------
+Item Level: 83
+--------
+Monster Level: 83
+--------
+93% more Monster Life
+Monsters reflect 18% of Physical Damage
+Monsters gain a Power Charge on Hit
+Monsters take 36% reduced Extra Damage from Critical Strikes
+Monsters' Attacks have 60% chance to Impale on Hit
+Rare monsters in area Temporarily Revive on death
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.
+--------
+Modifiable only with Chaos Orbs, Vaal Orbs, Delirium Orbs and Chisels

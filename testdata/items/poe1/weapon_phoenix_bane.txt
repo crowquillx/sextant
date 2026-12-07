@@ -1,0 +1,28 @@
+Item Class: Thrusting One Hand Swords
+Rarity: Rare
+Phoenix Bane
+Fancy Foil
+--------
+One Handed Sword
+Physical Damage: 37-71 (augmented)
+Elemental Damage: 56-105 (augmented), 10-175 (augmented)
+Critical Strike Chance: 7.04% (augmented)
+Attacks per Second: 1.71 (augmented)
+Weapon Range: 1.4 metres
+--------
+Requirements:
+Level: 58
+Dex: 167
+--------
+Sockets: G-G G 
+--------
+Item Level: 57
+--------
++25% to Global Critical Strike Multiplier (implicit)
+--------
+Adds 9 to 20 Physical Damage
+Adds 56 to 105 Fire Damage
+Adds 10 to 175 Lightning Damage
+7% increased Attack Speed
+28% increased Critical Strike Chance
+9% increased Lightning Damage (crafted)

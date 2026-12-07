@@ -1,0 +1,18 @@
+Item Class: Abyss Jewels
+Rarity: Rare
+Hollow Gaze
+Ghastly Eye Jewel
+--------
+Abyss
+--------
+Requirements:
+Level: 59
+--------
+Item Level: 80
+--------
++31 to maximum Life
++14% to Fire Resistance
+Minions have 15% chance to Poison Enemies on Hit
+Minions deal 2 to 53 additional Lightning Damage
+--------
+Place into an Abyssal Socket on an Item or into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.

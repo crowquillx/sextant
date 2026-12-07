@@ -1,0 +1,33 @@
+Item Class: Body Armours
+Rarity: Unique
+Daresso's Defiance
+Full Dragonscale
+--------
+Armour: 1260 (augmented)
+Evasion Rating: 1000 (augmented)
+--------
+Requirements:
+Level: 63
+Str: 115
+Dex: 94
+--------
+Sockets: G-R-G
+--------
+Item Level: 74
+--------
+168% increased Armour and Evasion
++65 to maximum Life
+0.55% of Physical Attack Damage Leeched as Life
+6% chance to Dodge Attack Hits
+You lose all Endurance Charges when Hit
+You gain an Endurance Charge on Kill
+You gain Onslaught for 5 seconds per Endurance Charge when Hit
+67% increased Onslaught Effect
+--------
+"When your back is against the wall,
+And your opponent is bleeding you dry,
+There is only one appropriate response:
+Unbridled, overwhelming violence."
+- Daresso, the Sword King
+--------
+Note: ~price 2 chaos

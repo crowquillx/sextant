@@ -1,0 +1,14 @@
+[package]
+name = "sextant-log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sextant-core = { path = "../sextant-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+notify = "8"
+
+[dev-dependencies]
+tempfile = "3"

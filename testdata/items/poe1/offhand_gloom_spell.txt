@@ -1,0 +1,26 @@
+Item Class: Shields
+Rarity: Rare
+Gloom Spell
+Titanium Spirit Shield
+--------
+Quality: +20% (augmented)
+Chance to Block: 43% (augmented)
+Energy Shield: 226 (augmented)
+--------
+Requirements:
+Level: 68
+Int: 159
+--------
+Sockets: B-B-B 
+--------
+Item Level: 86
+--------
+{ Prefix Modifier "Seraphim's" (Tier: 1) � Defences, Energy Shield }
+42(39-42)% increased Energy Shield
+17(16-17)% increased Stun and Block Recovery
+{ Prefix Modifier "Enduring" (Tier: 2) }
+75(70-75)% increased Chance to Block
+{ Prefix Modifier "Unfaltering" (Tier: 1) � Defences, Energy Shield }
+109(101-110)% increased Energy Shield
+{ Suffix Modifier "of Steel Skin" (Tier: 3) }
+22(20-22)% increased Stun and Block Recovery

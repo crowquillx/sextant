@@ -1,0 +1,19 @@
+Item Class: Utility Flasks
+Rarity: Magic
+Flagellant's Bismuth Flask of the Rabbit
+--------
+Lasts 8.50 Seconds
+Consumes 15 of 40 Charges on use
+Currently has 0 Charges
++35% to all Elemental Resistances
+--------
+Requirements:
+Level: 64
+--------
+Item Level: 84
+--------
+Gain 3 Charges when you are Hit by an Enemy
+40% reduced Effect of Chill on you during Effect
+41% reduced Freeze Duration on you during Effect
+--------
+Right click to drink. Can only hold charges while in belt. Refills as you kill monsters.

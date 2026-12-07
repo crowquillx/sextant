@@ -1,0 +1,17 @@
+[package]
+name = "sextant"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rune = { workspace = true }
+rune-kit = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = "0.9"
+libc = "0.2"
+sextant-core = { path = "../sextant-core" }
+sextant-net = { path = "../sextant-net" }
+sextant-log = { path = "../sextant-log" }
+sextant-platform = { path = "../sextant-platform" }

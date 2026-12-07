@@ -1,0 +1,16 @@
+Item Class: Hybrid Flasks
+Rarity: Normal
+Superior Sacred Hybrid Flask
+--------
+Quality: +13% (augmented)
+Recovers 1627 (augmented) Life over 5 Seconds
+Recovers 452 (augmented) Mana over 5 Seconds
+Consumes 20 of 40 Charges on use
+Currently has 0 Charges
+--------
+Requirements:
+Level: 50
+--------
+Item Level: 76
+--------
+Right click to drink. Can only hold charges while in belt. Refills as you kill monsters.

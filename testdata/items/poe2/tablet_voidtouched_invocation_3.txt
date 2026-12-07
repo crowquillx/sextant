@@ -1,0 +1,21 @@
+Item Class: Tablet
+Rarity: Rare
+Transcendental Myth
+Overseer Tablet
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Empowers the Map Boss of a Map
+10 uses remaining
+--------
+{ Prefix Modifier "Abounding" (Tier: 1) }
+Map has 16(15-20)% increased Monster Rarity
+{ Prefix Modifier "Summoner's" (Tier: 1) }
+Map contains an additional Summoning Circle
+{ Suffix Modifier "of Crystals" (Tier: 1) }
+Map contains 2(1-2) additional Essences — Unscalable Value
+{ Suffix Modifier "of Shrines" (Tier: 1) }
+Map has 77(70-100)% increased chance to contain Shrines
+--------
+Can be used in a personal Map Device to add modifiers to a Map.

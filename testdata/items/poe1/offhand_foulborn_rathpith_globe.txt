@@ -1,0 +1,27 @@
+Item Class: Shields
+Rarity: Unique
+Foulborn Rathpith Globe
+Titanium Spirit Shield
+--------
+Chance to Block: 25%
+Energy Shield: 167 (augmented)
+--------
+Requirements:
+Level: 68
+Int: 159
+--------
+Sockets: R-R-G 
+--------
+Item Level: 85
+--------
+14% Chance to Block Spell Damage
+122% increased Energy Shield
+10% increased maximum Life
+Sacrifice 10% of your Life when you Use or Trigger a Spell Skill
+5% increased Spell Damage per 100 Player Maximum Life
+Deal 5% increased Damage Over Time per 100 Player Maximum Life (mutated)
+--------
+The Vaal emptied their slaves of beating hearts,
+and left a mountain of twitching dead.
+--------
+Note: ~b/o 250 divine

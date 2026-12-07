@@ -1,0 +1,30 @@
+Item Class: Thrusting One Hand Swords
+Rarity: Unique
+Daresso's Passion
+Estoc
+--------
+One Handed Sword
+Physical Damage: 58-90 (augmented)
+Elemental Damage: 36-43 (cold)
+Critical Strike Chance: 5.50%
+Attacks per Second: 1.50
+Weapon Range: 1.4 metres
+--------
+Requirements:
+Level: 43
+Dex: 140 (unmet)
+--------
+Sockets: B-G 
+--------
+Item Level: 84
+--------
++25% to Global Critical Strike Multiplier (implicit)
+--------
+Adds 37 to 40 Physical Damage
+Adds 36 to 43 Cold Damage
+20% reduced Frenzy Charge Duration
+25% chance to gain a Frenzy Charge on Kill
+76% increased Damage while you have no Frenzy Charges
+--------
+It doesn't matter how well the young swordsman trains.
+All form and finesse are forgotten when blood first hits the ground.

@@ -1,0 +1,423 @@
+//! The game switch, market history, saved searches and icons.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sextant_core::Game;
+use sextant_net::ninja::{PriceEntry, PriceIndex};
+
+use super::price::{Body, Done, spawn};
+use super::{Engine, Msg};
+use crate::config::{Config, GameChoice};
+use crate::ui::icons;
+use crate::ui::model::*;
+use crate::ui::panel::Tab;
+
+/// Downloads an icon (through the disk cache). `None` when it cannot be had.
+pub type IconLoader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+
+const TREND_ROWS: usize = 80;
+const CDN: &str = "https://web.poecdn.com";
+
+/// A search kept for later. Bodies carry no league, so a saved search follows the game's
+/// current league.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Saved {
+    pub id: u64,
+    pub game: String,
+    pub name: String,
+    /// Bulk exchange rather than an item search.
+    pub exchange: bool,
+    pub body: Value,
+}
+
+fn saved_path() -> PathBuf {
+    Config::state_dir().join("searches.json")
+}
+
+pub fn load_saved() -> Vec<Saved> {
+    std::fs::read_to_string(saved_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn store_saved(saved: &[Saved]) -> std::io::Result<()> {
+    let path = saved_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(saved).unwrap_or_default())?;
+    std::fs::rename(tmp, path)
+}
+
+/// `UniqueArmour` → `Unique Armour`.
+pub fn category_label(id: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = id.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        let lower_before = i > 0 && chars[i - 1].is_lowercase();
+        let starts_word = i > 0 && chars[i - 1].is_uppercase() && chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+        if c.is_uppercase() && (lower_before || starts_word) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The absolute URL of an icon given as a URL or a CDN path. Only GGG's CDN and poe.ninja's
+/// are accepted: icon locations come from downloaded data.
+pub fn icon_url(icon: &str) -> Option<String> {
+    let url = if icon.starts_with('/') { format!("{CDN}{icon}") } else { icon.to_owned() };
+    let rest = url.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let ok = host == "web.poecdn.com" || host.ends_with(".poecdn.com") || host == "poe.ninja" || host.ends_with(".poe.ninja") || host == "www.pathofexile.com";
+    ok.then_some(url)
+}
+
+/// One unit's worth in the currency a player would quote it in.
+pub fn entry_money(game: Game, e: &PriceEntry) -> Option<Money> {
+    let primary = if game == Game::Poe1 { "chaos" } else { "exalted" };
+    let unit = |id: &str| e.value.in_currency(id).filter(|v| *v > 0.0);
+    let (amount, currency) = match (unit("divine"), unit(primary)) {
+        (Some(d), _) if d >= 1.0 => (d, "divine"),
+        (_, Some(p)) => (p, primary),
+        (Some(d), None) => (d, "divine"),
+        (None, None) => (unit("chaos")?, "chaos"),
+    };
+    Some(Money { amount, currency: currency.into() })
+}
+
+/// A sortable worth: divines are scaled by the index's own rate.
+fn entry_worth(game: Game, index: &PriceIndex, e: &PriceEntry) -> f64 {
+    let primary = if game == Game::Poe1 { "chaos" } else { "exalted" };
+    let per_divine = if game == Game::Poe1 { index.rates.chaos_per_divine() } else { index.rates.exalted_per_divine() };
+    e.value
+        .in_currency(primary)
+        .or_else(|| Some(e.value.divine? * per_divine?))
+        .or(e.value.chaos)
+        .unwrap_or(0.0)
+}
+
+fn entry_detail(e: &PriceEntry) -> String {
+    let mut d = Vec::new();
+    if let Some(v) = e.variant.as_deref().filter(|v| !v.is_empty()) {
+        d.push(v.to_owned());
+    }
+    if let Some(l) = e.links {
+        d.push(format!("{l}-link"));
+    }
+    if let (Some(l), None) = (e.gem_level, &e.variant) {
+        d.push(format!("level {l}"));
+    }
+    if e.corrupted && e.variant.is_none() {
+        d.push("corrupted".into());
+    }
+    if let Some(n) = e.listing_count {
+        d.push(format!("{n} listed"));
+    }
+    d.join(" · ")
+}
+
+/// Builds the market history view of one category.
+pub fn trends_view(game: Game, index: &PriceIndex, category: usize, filter: &str, age_mins: u64) -> (TrendsView, Vec<String>) {
+    let mut ids: Vec<&str> = Vec::new();
+    for e in &index.entries {
+        if !ids.contains(&e.category.as_str()) {
+            ids.push(&e.category);
+        }
+    }
+    let category = category.min(ids.len().saturating_sub(1));
+    let needle = filter.to_lowercase();
+    let mut rows: Vec<&PriceEntry> = index
+        .entries
+        .iter()
+        .filter(|e| ids.get(category).is_some_and(|c| e.category == *c) || (!needle.is_empty() && ids.is_empty()))
+        .filter(|e| needle.is_empty() || e.name.to_lowercase().contains(&needle))
+        .collect();
+    rows.sort_by(|a, b| entry_worth(game, index, b).total_cmp(&entry_worth(game, index, a)));
+    let total = rows.len();
+    rows.truncate(TREND_ROWS);
+    let mut urls = Vec::new();
+    let rows: Vec<TrendRow> = rows
+        .into_iter()
+        .map(|e| {
+            let icon = e.icon.as_deref().and_then(icon_url).unwrap_or_default();
+            if !icon.is_empty() {
+                urls.push(icon.clone());
+            }
+            TrendRow {
+                name: e.name.clone(),
+                value: entry_money(game, e),
+                change: e.change_7d.map(|c| c as f32),
+                trend: e.sparkline.iter().flatten().map(|v| *v as f32).collect(),
+                icon,
+                detail: entry_detail(e),
+            }
+        })
+        .collect();
+    let mut note = format!("poe.ninja · {} · 7-day change", index.league);
+    note.push_str(&match age_mins {
+        0 => " · just updated".to_owned(),
+        m => format!(" · updated {m} min ago"),
+    });
+    if total > rows.len() {
+        note.push_str(&format!(" · top {} of {total}, filter to narrow", rows.len()));
+    }
+    (TrendsView { categories: ids.iter().map(|c| category_label(c)).collect(), category, rows, note }, urls)
+}
+
+impl Engine {
+    /// The panel's game switch. With the game set to follow the focused window this lasts
+    /// until the other game's window takes focus; a pinned game is re-pinned.
+    pub(super) fn set_game(&mut self, poe2: bool) {
+        let game = if poe2 { Game::Poe2 } else { Game::Poe1 };
+        if game == self.active {
+            return;
+        }
+        if self.cfg.general.game != GameChoice::Auto {
+            self.cfg.general.game = if poe2 { GameChoice::Poe2 } else { GameChoice::Poe1 };
+            self.save_config();
+        }
+        self.set_active(game);
+    }
+
+    /// Makes every view speak for the active game: switch, league, saved searches, currency
+    /// art, market history, stash.
+    pub(super) fn sync_game(&mut self) {
+        let game = self.active;
+        icons::set_game(game == Game::Poe2);
+        self.market = None;
+        self.market_last = None;
+        self.market_generation += 1;
+        let league = self.league(game);
+        self.ui.update_panel(move |s| {
+            let changed = s.poe2 != (game == Game::Poe2);
+            s.poe2 = game == Game::Poe2;
+            s.game = if game == Game::Poe1 { "PoE 1".into() } else { "PoE 2".into() };
+            s.league = league;
+            if changed {
+                // Results of the other game must not be read as this one's.
+                s.market = SearchView::default();
+                s.market_title.clear();
+                s.trends = TrendsView::default();
+                if s.tab == Tab::Price {
+                    s.tab = Tab::Market;
+                }
+            }
+        });
+        self.check = None;
+        self.push_saved();
+        self.preload_icons();
+        self.refresh_trends();
+        self.refresh_stash_view();
+    }
+
+    /// Opens the panel on one of the tabs that need no hovered item.
+    pub(super) fn show_tab(&mut self, tab: &str) {
+        let tab = match tab {
+            "history" => Tab::Trends,
+            "stash" => Tab::Stash,
+            "account" => {
+                self.ui.update_settings(|s| s.show_account());
+                return self.ui.open_settings();
+            }
+            _ => return self.open_market(),
+        };
+        self.ui.update_panel(move |s| s.tab = tab);
+        if tab == Tab::Trends { self.refresh_trends() } else { self.stash_open() }
+        self.show_panel(false);
+    }
+
+    // ---- market history ---------------------------------------------------------------------
+
+    pub(super) fn trends(&mut self, category: usize, filter: String) {
+        self.trends_query = (category, filter);
+        self.refresh_trends();
+    }
+
+    pub(super) fn refresh_trends(&mut self) {
+        let game = self.active;
+        let (category, filter) = self.trends_query.clone();
+        let view = match &self.g(game).prices {
+            Some(index) => {
+                let age = self.g(game).prices_age().map(|d| d.as_secs() / 60).unwrap_or(0);
+                let (view, urls) = trends_view(game, index, category, &filter, age);
+                self.want_icons(urls.into_iter().map(|u| (u.clone(), u)).collect());
+                view
+            }
+            None => {
+                self.refresh_prices(game);
+                let note = if !self.cfg.price_check.ninja {
+                    "poe.ninja prices are turned off in settings."
+                } else if self.ninja.is_none() {
+                    "The network client could not be started."
+                } else {
+                    "Loading prices from poe.ninja…"
+                };
+                TrendsView { note: note.into(), ..TrendsView::default() }
+            }
+        };
+        self.ui.update_panel(move |s| s.trends = view);
+    }
+
+    // ---- saved searches ---------------------------------------------------------------------
+
+    fn push_saved(&self) {
+        let game = self.active.short();
+        let list: Vec<(u64, String)> = self.saved.iter().filter(|s| s.game == game).map(|s| (s.id, s.name.clone())).collect();
+        self.ui.update_panel(move |s| s.saved = list);
+    }
+
+    pub(super) fn save_search(&mut self, market: bool) {
+        let found = if market {
+            self.market_last.clone()
+        } else {
+            self.check.as_ref().filter(|c| c.game == self.active).and_then(|c| {
+                let body = if c.query.is_exchange() { c.query.to_exchange_json().map(Body::Exchange) } else { Some(Body::Search(c.query.to_trade_json())) };
+                Some((c.item.display_name().to_owned(), body?))
+            })
+        };
+        let Some((name, body)) = found else {
+            return self.toast("Nothing to save yet: run a search first", Tone::Warn, 3);
+        };
+        let (exchange, body) = match body {
+            Body::Exchange(b) => (true, b),
+            Body::Search(b) => (false, b),
+        };
+        let game = self.active.short().to_owned();
+        if self.saved.iter().any(|s| s.game == game && s.body == body) {
+            return self.toast("That search is already saved", Tone::Neutral, 2);
+        }
+        let taken = |n: &str| self.saved.iter().any(|s| s.game == game && s.name == n);
+        let mut unique = name.clone();
+        let mut n = 2;
+        while taken(&unique) {
+            unique = format!("{name} ({n})");
+            n += 1;
+        }
+        let id = self.saved.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        self.saved.push(Saved { id, game, name: unique.clone(), exchange, body });
+        self.persist_saved();
+        self.toast(format!("Saved “{unique}” to the Market tab"), Tone::Good, 3);
+    }
+
+    pub(super) fn run_saved(&mut self, id: u64) {
+        let Some(s) = self.saved.iter().find(|s| s.id == id && s.game == self.active.short()).cloned() else { return };
+        let body = if s.exchange { Body::Exchange(s.body) } else { Body::Search(s.body) };
+        self.ui.update_panel(|p| p.tab = Tab::Market);
+        self.market_start(s.name, body);
+    }
+
+    pub(super) fn delete_saved(&mut self, id: u64) {
+        self.saved.retain(|s| s.id != id);
+        self.persist_saved();
+    }
+
+    fn persist_saved(&mut self) {
+        if let Err(e) = store_saved(&self.saved) {
+            self.toast(format!("Cannot store saved searches: {e}"), Tone::Bad, 5);
+        }
+        self.push_saved();
+    }
+
+    // ---- icons ------------------------------------------------------------------------------
+
+    /// Currency art for the active game, so prices show the orb instead of its name.
+    pub(super) fn preload_icons(&mut self) {
+        let game = self.active;
+        let Some(data) = self.g(game).data.clone() else { return };
+        let wanted: Vec<(String, String)> = data
+            .statics
+            .iter()
+            .filter(|s| s.group == "Currency")
+            .filter_map(|s| Some((icons::currency_key(game == Game::Poe2, &s.id), icon_url(s.image.as_deref()?)?)))
+            .collect();
+        self.want_icons(wanted);
+    }
+
+    /// Fetches the icons not yet known, off the engine thread. `(registry key, url)`.
+    pub(super) fn want_icons(&mut self, wanted: Vec<(String, String)>) {
+        let Some(loader) = self.icon_loader.clone() else { return };
+        let todo: Vec<(String, String)> = wanted.into_iter().filter(|(key, _)| !icons::has(key) && self.icon_pending.insert(key.clone())).collect();
+        if todo.is_empty() {
+            return;
+        }
+        let bus = self.bus.clone();
+        spawn("icons", move || {
+            // A few at a time, so the first rows fill in before the whole list is down.
+            for chunk in todo.chunks(8) {
+                let got: Vec<(String, Option<Vec<u8>>)> = chunk.iter().map(|(key, url)| (key.clone(), loader(url))).collect();
+                bus.post(Msg::Done(Done::Icons(got)));
+            }
+        });
+    }
+
+    pub(super) fn on_icons(&mut self, got: Vec<(String, Option<Vec<u8>>)>) {
+        let mut any = false;
+        for (key, bytes) in got {
+            // Failures stay pending: one attempt per run is enough for a decoration.
+            any |= bytes.is_some_and(|b| icons::put(&key, &b));
+        }
+        if any {
+            self.ui.update_panel(|_| {});
+            self.ui.update_trades(|_| {});
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn categories_read_as_words() {
+        assert_eq!(category_label("UniqueArmour"), "Unique Armour");
+        assert_eq!(category_label("Currency"), "Currency");
+        assert_eq!(category_label("DivinationCard"), "Divination Card");
+        assert_eq!(category_label("LineageSupportGems"), "Lineage Support Gems");
+    }
+
+    #[test]
+    fn icons_only_come_from_known_hosts() {
+        assert_eq!(icon_url("/image/Art/x.png").as_deref(), Some("https://web.poecdn.com/image/Art/x.png"));
+        assert!(icon_url("https://web.poecdn.com/gen/image/abc.png").is_some());
+        assert!(icon_url("http://web.poecdn.com/x.png").is_none());
+        assert!(icon_url("https://evil.example/web.poecdn.com/x.png").is_none());
+        assert!(icon_url("https://web.poecdn.com.evil.example/x.png").is_none());
+        assert!(icon_url("file:///etc/passwd").is_none());
+    }
+
+    #[test]
+    fn trends_sort_by_worth_and_filter() {
+        let mut index = PriceIndex::new(Game::Poe1, "Standard");
+        let mk = |name: &str, chaos: f64, cat: &str| PriceEntry {
+            name: name.into(),
+            base_type: None,
+            category: cat.into(),
+            variant: None,
+            links: None,
+            gem_level: None,
+            gem_quality: None,
+            corrupted: false,
+            trade_id: None,
+            value: sextant_net::ninja::PriceValue { chaos: Some(chaos), divine: Some(chaos / 200.0), exalted: None },
+            change_7d: Some(4.0),
+            sparkline: vec![Some(0.0), None, Some(4.0)],
+            listing_count: None,
+            confidence: sextant_net::ninja::Confidence::High,
+            icon: None,
+        };
+        index.entries = vec![mk("Cheap Orb", 1.0, "Currency"), mk("Dear Orb", 400.0, "Currency"), mk("Some Card", 9.0, "DivinationCard")];
+        let (v, _) = trends_view(Game::Poe1, &index, 0, "", 3);
+        assert_eq!(v.categories, ["Currency", "Divination Card"]);
+        assert_eq!(v.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Dear Orb", "Cheap Orb"]);
+        assert_eq!(v.rows[0].value, Some(Money { amount: 2.0, currency: "divine".into() }));
+        assert_eq!(v.rows[0].trend, [0.0, 4.0]);
+        let (v, _) = trends_view(Game::Poe1, &index, 0, "cheap", 0);
+        assert_eq!(v.rows.len(), 1);
+        let (v, _) = trends_view(Game::Poe1, &index, 9, "", 0);
+        assert_eq!(v.category, 1);
+    }
+}

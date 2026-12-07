@@ -1,0 +1,9 @@
+Item Class: Map Fragments
+Rarity: Currency
+Sacred Bloom
+--------
+Adds a Viridian Wildwood to a Map and all Maps connected to it
+--------
+It neither blooms nor withers.
+--------
+Right click this item then left click an Endgame World Area to apply it.

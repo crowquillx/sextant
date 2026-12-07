@@ -1,0 +1,23 @@
+Item Class: Maps
+Rarity: Rare
+Blood Bearings
+Map (Tier 16)
+--------
+Item Quantity: +68% (augmented)
+Item Rarity: +41% (augmented)
+Monster Pack Size: +26% (augmented)
+--------
+Item Level: 83
+--------
+Monster Level: 83
+--------
+Map contains Drox's Citadel (implicit)
+Item Quantity increases amount of Rewards Drox drops by 20% of its value (implicit)
+--------
+23% increased number of Rare Monsters
+Players have -10% to all maximum Resistances
+Monsters have a 20% chance to Ignite, Freeze and Shock on Hit
+Monsters have +60% chance to Suppress Spell Damage
+Monsters steal Power, Frenzy and Endurance charges on Hit
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.

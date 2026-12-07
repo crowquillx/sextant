@@ -1,0 +1,190 @@
+{
+ "numTabs": 3,
+ "quadLayout": true,
+ "items": [
+  {
+   "verified": false,
+   "w": 2,
+   "h": 3,
+   "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQXJtb3Vycy9Cb2R5QXJtb3Vycy8/Occultist'sVestment.png",
+   "league": "Standard",
+   "id": "0000000000000000000000000000000000000000000000004f03cb95aad0cc72",
+   "name": "Shavronne's Wrappings",
+   "typeLine": "Occultist's Vestment",
+   "baseType": "Occultist's Vestment",
+   "identified": true,
+   "ilvl": 84,
+   "frameType": 3,
+   "x": 0,
+   "y": 2,
+   "inventoryId": "Stash3",
+   "sockets": [
+    {
+     "group": 0,
+     "attr": "S",
+     "sColour": "R"
+    },
+    {
+     "group": 0,
+     "attr": "S",
+     "sColour": "R"
+    },
+    {
+     "group": 0,
+     "attr": "S",
+     "sColour": "R"
+    },
+    {
+     "group": 0,
+     "attr": "S",
+     "sColour": "R"
+    },
+    {
+     "group": 0,
+     "attr": "S",
+     "sColour": "R"
+    },
+    {
+     "group": 1,
+     "attr": "S",
+     "sColour": "R"
+    }
+   ],
+   "corrupted": true
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy8/Determination.png",
+   "support": false,
+   "league": "Standard",
+   "id": "00000000000000000000000000000000000000000000000079565c4592ab95b6",
+   "name": "",
+   "typeLine": "Determination",
+   "baseType": "Determination",
+   "identified": true,
+   "ilvl": 0,
+   "properties": [
+    {
+     "name": "Aura, Spell, AoE",
+     "values": [],
+     "displayMode": 0
+    },
+    {
+     "name": "Level",
+     "values": [
+      [
+       "20 (Max)",
+       0
+      ]
+     ],
+     "displayMode": 0,
+     "type": 5
+    },
+    {
+     "name": "Quality",
+     "values": [
+      [
+       "+20%",
+       1
+      ]
+     ],
+     "displayMode": 0,
+     "type": 6
+    }
+   ],
+   "frameType": 4,
+   "x": 0,
+   "y": 0,
+   "inventoryId": "Stash3"
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy8/EmpowerSupport.png",
+   "support": true,
+   "league": "Standard",
+   "id": "00000000000000000000000000000000000000000000000000dfccb79e5668c4",
+   "name": "",
+   "typeLine": "Empower Support",
+   "baseType": "Empower Support",
+   "identified": true,
+   "ilvl": 0,
+   "properties": [
+    {
+     "name": "Aura, Spell, AoE",
+     "values": [],
+     "displayMode": 0
+    },
+    {
+     "name": "Level",
+     "values": [
+      [
+       "3",
+       0
+      ]
+     ],
+     "displayMode": 0,
+     "type": 5
+    }
+   ],
+   "frameType": 4,
+   "x": 1,
+   "y": 0,
+   "inventoryId": "Stash3",
+   "corrupted": true
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvTWFwcy8/Strand.png",
+   "league": "Standard",
+   "id": "aa",
+   "name": "",
+   "typeLine": "Strand Map",
+   "baseType": "Strand Map",
+   "identified": true,
+   "ilvl": 83,
+   "properties": [
+    {
+     "name": "Map Tier",
+     "values": [
+      [
+       "16",
+       0
+      ]
+     ],
+     "displayMode": 0,
+     "type": 1
+    }
+   ],
+   "frameType": 0,
+   "x": 5,
+   "y": 5,
+   "inventoryId": "Stash3"
+  },
+  {
+   "typeLine": "Mystery Thing",
+   "ilvl": "eighty",
+   "stackSize": "many",
+   "frameType": "5",
+   "sockets": "none",
+   "properties": {
+    "oops": 1
+   },
+   "x": -1,
+   "futureField": {
+    "nested": [
+     1,
+     2,
+     3
+    ]
+   }
+  },
+  "not an object",
+  null
+ ]
+}

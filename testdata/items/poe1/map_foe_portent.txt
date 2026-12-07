@@ -1,0 +1,31 @@
+Item Class: Maps
+Rarity: Rare
+Foe Portent
+Map (Tier 16)
+--------
+Item Quantity: +113% (augmented)
+Item Rarity: +117% (augmented)
+Monster Pack Size: +72% (augmented)
+More Maps: +35% (augmented)
+More Currency: +64% (augmented)
+--------
+Item Level: 85
+--------
+Monster Level: 83
+--------
+Area is Influenced by the Originator's Memories (implicit)
+--------
+Area has patches of Chilled Ground
+Monsters have 100% increased Area of Effect
+34% increased Monster Damage
++50% Monster Physical Damage Reduction
+Monsters gain an Endurance Charge on Hit
+Debuffs on Monsters expire 100% faster
++35% Monster Chaos Resistance
++55% Monster Elemental Resistances
+Rare monsters in area are Shaper-Touched
+Area contains Drowning Orbs
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.
+--------
+Corrupted

@@ -1,0 +1,379 @@
+//! Keyboard layout knowledge: which key (and level) produces which keysym.
+//!
+//! A [`Layout`] is compiled once from an XKB keymap string and then reduced
+//! to plain lookup tables, so it is `Send` and needs no live libxkbcommon
+//! objects afterwards.
+
+use std::collections::HashMap;
+
+use xkbcommon::xkb;
+
+use crate::error::{Error, Result};
+use crate::keys::{Key, Modifiers};
+
+/// Where a keysym lives in a layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyPosition {
+    /// XKB keycode (evdev code + 8).
+    pub keycode: u32,
+    /// Layout (group) index the symbol is found in.
+    pub group: u32,
+    /// XKB real-modifier mask that selects the symbol's level (0 for level 1).
+    pub level_mods: u32,
+}
+
+impl KeyPosition {
+    /// The evdev key code (`keycode - 8`).
+    pub fn evdev(&self) -> u32 {
+        self.keycode.saturating_sub(8)
+    }
+}
+
+/// XKB modifier bit masks of a keymap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModMasks {
+    /// `Shift`
+    pub shift: u32,
+    /// `Lock` (Caps Lock)
+    pub lock: u32,
+    /// `Control`
+    pub ctrl: u32,
+    /// `Mod1` (Alt)
+    pub alt: u32,
+    /// `Mod4` (Super)
+    pub logo: u32,
+}
+
+impl ModMasks {
+    /// Translates crate modifiers into this keymap's XKB mask.
+    pub fn mask(&self, mods: Modifiers) -> u32 {
+        let mut mask = 0;
+        for (m, bit) in [
+            (Modifiers::CTRL, self.ctrl),
+            (Modifiers::ALT, self.alt),
+            (Modifiers::SHIFT, self.shift),
+            (Modifiers::SUPER, self.logo),
+        ] {
+            if mods.contains(m) {
+                mask |= bit;
+            }
+        }
+        mask
+    }
+}
+
+/// A compiled keyboard layout reduced to lookup tables.
+#[derive(Clone, Debug)]
+pub struct Layout {
+    keymap_text: String,
+    positions: HashMap<u32, KeyPosition>,
+    masks: ModMasks,
+}
+
+fn context() -> xkb::Context {
+    xkb::Context::new(xkb::CONTEXT_NO_FLAGS)
+}
+
+impl Layout {
+    /// Compiles an XKB keymap in text format (as sent by `wl_keyboard.keymap`).
+    pub fn from_keymap_string(text: &str) -> Result<Layout> {
+        let text = text.trim_end_matches('\0').to_string();
+        let keymap = xkb::Keymap::new_from_string(
+            &context(),
+            text.clone(),
+            xkb::KEYMAP_FORMAT_TEXT_V1,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .ok_or_else(|| Error::Parse("libxkbcommon rejected the keymap".into()))?;
+        Ok(Self::from_keymap(&keymap, text))
+    }
+
+    /// Compiles the system's plain US layout (used when the seat keymap is unknown).
+    pub fn us() -> Result<Layout> {
+        let keymap = xkb::Keymap::new_from_names(
+            &context(),
+            "evdev",
+            "pc105",
+            "us",
+            "",
+            None,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .ok_or_else(|| {
+            Error::unsupported(
+                "US keymap",
+                "libxkbcommon could not compile it; install xkeyboard-config",
+            )
+        })?;
+        let text = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+        Ok(Self::from_keymap(&keymap, text))
+    }
+
+    /// A throw-away keymap whose keys produce exactly `chars` (one key each,
+    /// first level). Used to type text the user's layout cannot produce.
+    pub fn for_text(chars: &[char]) -> Result<Layout> {
+        let mut keycodes = String::new();
+        let mut symbols = String::new();
+        for (i, c) in chars.iter().enumerate() {
+            let name = match c {
+                '\n' | '\r' => "Return".to_string(),
+                '\t' => "Tab".to_string(),
+                _ => {
+                    let sym = xkb::utf32_to_keysym(u32::from(*c));
+                    let name = xkb::keysym_get_name(sym);
+                    if sym.raw() == 0 || name.is_empty() {
+                        return Err(Error::Unmappable(format!("{c:?}")));
+                    }
+                    name
+                }
+            };
+            keycodes.push_str(&format!("<K{i}> = {};\n", i + 9));
+            symbols.push_str(&format!("key <K{i}> {{ [ {name} ] }};\n"));
+        }
+        let text = format!(
+            "xkb_keymap {{\n\
+             xkb_keycodes \"sextant\" {{\nminimum = 8;\nmaximum = {max};\n{keycodes}}};\n\
+             xkb_types \"sextant\" {{ include \"complete\" }};\n\
+             xkb_compatibility \"sextant\" {{ include \"complete\" }};\n\
+             xkb_symbols \"sextant\" {{\n{symbols}}};\n}};\n",
+            max = chars.len() + 9,
+        );
+        Self::from_keymap_string(&text)
+    }
+
+    fn from_keymap(keymap: &xkb::Keymap, keymap_text: String) -> Layout {
+        let index = |name: &str| {
+            let idx = keymap.mod_get_index(name);
+            if idx == xkb::MOD_INVALID {
+                0
+            } else {
+                1u32 << idx
+            }
+        };
+        let masks = ModMasks {
+            shift: index(xkb::MOD_NAME_SHIFT),
+            lock: index(xkb::MOD_NAME_CAPS),
+            ctrl: index(xkb::MOD_NAME_CTRL),
+            alt: index(xkb::MOD_NAME_ALT),
+            logo: index(xkb::MOD_NAME_LOGO),
+        };
+        // Level-selecting modifiers we refuse: they would turn text into shortcuts.
+        let forbidden = masks.ctrl | masks.alt | masks.logo | masks.lock;
+
+        let mut positions: HashMap<u32, (KeyPosition, (u32, u32))> = HashMap::new();
+        let (min, max) = (keymap.min_keycode().raw(), keymap.max_keycode().raw());
+        for raw in min..=max {
+            let keycode = xkb::Keycode::new(raw);
+            for group in 0..keymap.num_layouts_for_key(keycode) {
+                for level in 0..keymap.num_levels_for_key(keycode, group) {
+                    let syms = keymap.key_get_syms_by_level(keycode, group, level);
+                    let [sym] = syms else { continue };
+                    let mut level_masks = [0u32; 16];
+                    let count =
+                        keymap.key_get_mods_for_level(keycode, group, level, &mut level_masks);
+                    let Some(level_mods) = level_masks[..count.min(level_masks.len())]
+                        .iter()
+                        .copied()
+                        .filter(|mask| mask & forbidden == 0)
+                        .min_by_key(|mask| mask.count_ones())
+                    else {
+                        continue;
+                    };
+                    // Prefer the first group, then the fewest level modifiers, then the lowest keycode.
+                    let rank = (group, level_mods.count_ones());
+                    let candidate = KeyPosition {
+                        keycode: raw,
+                        group,
+                        level_mods,
+                    };
+                    match positions.get(&sym.raw()) {
+                        Some((_, best)) if *best <= rank => {}
+                        _ => {
+                            positions.insert(sym.raw(), (candidate, rank));
+                        }
+                    }
+                }
+            }
+        }
+        Layout {
+            keymap_text,
+            positions: positions
+                .into_iter()
+                .map(|(sym, (pos, _))| (sym, pos))
+                .collect(),
+            masks,
+        }
+    }
+
+    /// The keymap in XKB text format, ready to upload to a virtual keyboard.
+    pub fn keymap_text(&self) -> &str {
+        &self.keymap_text
+    }
+
+    /// The keymap's modifier masks.
+    pub fn masks(&self) -> ModMasks {
+        self.masks
+    }
+
+    /// Finds the key producing the keysym with the given XKB name.
+    pub fn find_keysym_name(&self, name: &str) -> Option<KeyPosition> {
+        let sym = xkb::keysym_from_name(name, xkb::KEYSYM_NO_FLAGS);
+        (sym.raw() != 0)
+            .then(|| self.positions.get(&sym.raw()).copied())
+            .flatten()
+    }
+
+    /// Finds the key producing a character (`\n` and `\t` map to Return and Tab).
+    pub fn find_char(&self, c: char) -> Option<KeyPosition> {
+        match c {
+            '\n' | '\r' => self.find_keysym_name("Return"),
+            '\t' => self.find_keysym_name("Tab"),
+            _ => {
+                let sym = xkb::utf32_to_keysym(u32::from(c));
+                (sym.raw() != 0)
+                    .then(|| self.positions.get(&sym.raw()).copied())
+                    .flatten()
+            }
+        }
+    }
+
+    /// Finds the key for a chord key. Letters are matched case-insensitively.
+    pub fn find_key(&self, key: Key) -> Option<KeyPosition> {
+        match key {
+            Key::Named(named) => self.find_keysym_name(&named.keysym_name()),
+            Key::Char(c) => self
+                .find_char(c)
+                .or_else(|| c.to_lowercase().next().and_then(|l| self.find_char(l)))
+                .or_else(|| c.to_uppercase().next().and_then(|u| self.find_char(u))),
+        }
+    }
+
+    /// Like [`find_key`](Self::find_key), but falls back to the key's US
+    /// QWERTY position when the layout has no such symbol (`ctrl+c` on a
+    /// Cyrillic-only layout). Games and Wine identify shortcut keys by
+    /// position, so the physical key is the right substitute.
+    pub fn find_key_or_us_position(&self, key: Key) -> Option<KeyPosition> {
+        self.find_key(key).or_else(|| {
+            let (code, shift) = key.evdev_us()?;
+            (!shift).then_some(KeyPosition {
+                keycode: u32::from(code) + 8,
+                group: 0,
+                level_mods: 0,
+            })
+        })
+    }
+
+    /// Whether this looks like a real keyboard's keymap rather than the
+    /// throw-away keymap of some other tool's virtual keyboard (which the
+    /// seat reports while that keyboard was the last one used).
+    pub fn is_complete(&self) -> bool {
+        ["Return", "Escape", "Control_L", "Shift_L", "Alt_L", "Left"]
+            .iter()
+            .all(|name| self.find_keysym_name(name).is_some())
+    }
+
+    /// Keycodes of the left and right keys for a single modifier, where present.
+    pub fn modifier_keycodes(&self, modifier: Modifiers) -> Vec<u32> {
+        modifier
+            .keysym_names()
+            .iter()
+            .filter_map(|name| self.find_keysym_name(name))
+            .map(|pos| pos.keycode)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::NamedKey;
+
+    #[test]
+    fn us_layout_matches_evdev_table() {
+        let Ok(layout) = Layout::us() else {
+            eprintln!("skipping: no xkeyboard-config data");
+            return;
+        };
+        for c in "abcxyz0123456789-=[];',./\\`".chars() {
+            let pos = layout
+                .find_char(c)
+                .unwrap_or_else(|| panic!("no key for {c}"));
+            assert_eq!(pos.level_mods, 0, "{c}");
+            assert_eq!(
+                Some((pos.evdev() as u16, false)),
+                Key::Char(c).evdev_us(),
+                "{c}"
+            );
+        }
+        for c in "ABC!@#?{}|~\"".chars() {
+            let pos = layout
+                .find_char(c)
+                .unwrap_or_else(|| panic!("no key for {c}"));
+            assert_eq!(pos.level_mods, layout.masks().shift, "{c}");
+            assert_eq!(
+                Some((pos.evdev() as u16, true)),
+                Key::Char(c).evdev_us(),
+                "{c}"
+            );
+        }
+        assert_eq!(
+            layout
+                .find_key(Key::Named(NamedKey::Enter))
+                .unwrap()
+                .evdev(),
+            28
+        );
+        assert_eq!(
+            layout.find_key(Key::Named(NamedKey::Left)).unwrap().evdev(),
+            105
+        );
+        assert_eq!(
+            layout.find_key(Key::Named(NamedKey::F(5))).unwrap().evdev(),
+            63
+        );
+        assert_eq!(
+            layout.modifier_keycodes(Modifiers::CTRL),
+            vec![29 + 8, 97 + 8]
+        );
+        assert_eq!(
+            layout.masks().mask(Modifiers::CTRL | Modifiers::SHIFT),
+            0b101
+        );
+        assert!(layout.find_char('é').is_none());
+        assert!(layout.is_complete());
+        // Round trip through the text form.
+        let again = Layout::from_keymap_string(layout.keymap_text()).unwrap();
+        assert_eq!(again.find_char('c'), layout.find_char('c'));
+    }
+
+    #[test]
+    fn text_keymap_contains_requested_characters() {
+        let chars = ['é', '😀', 'a', 'Ж'];
+        let Ok(layout) = Layout::for_text(&chars) else {
+            eprintln!("skipping: no xkeyboard-config data");
+            return;
+        };
+        for (i, c) in chars.iter().enumerate() {
+            let pos = layout.find_char(*c).unwrap();
+            assert_eq!(pos.keycode, i as u32 + 9);
+            assert_eq!(pos.level_mods, 0);
+        }
+        // Such a keymap must never be mistaken for the user's layout...
+        assert!(!layout.is_complete());
+        // ...and shortcut keys missing from a layout fall back to their US position.
+        assert_eq!(layout.find_key(Key::Char('c')), None);
+        assert_eq!(
+            layout
+                .find_key_or_us_position(Key::Char('c'))
+                .unwrap()
+                .evdev(),
+            46
+        );
+        assert_eq!(layout.find_key_or_us_position(Key::Char('?')), None);
+    }
+
+    #[test]
+    fn rejects_garbage_keymap() {
+        assert!(Layout::from_keymap_string("not a keymap").is_err());
+    }
+}

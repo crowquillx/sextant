@@ -1,0 +1,12 @@
+Item Class: Pieces
+Rarity: Unique
+Curiosity
+Vaal Aspect
+--------
+Item Level: 84
+--------
+--------
+Delving into the mysteries of existence, they deciphered
+the secret laws of nature... and then, harnessed them.
+--------
+This item will transform when correctly arranged with other items.

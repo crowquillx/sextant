@@ -1,0 +1,17 @@
+Item Class: Stackable Currency
+Rarity: Rare
+Shadowchew
+Farric Flame Hellion Alpha
+--------
+Genus: Hellions
+Group: Felines
+Family: The Wilds
+--------
+Item Level: 82
+--------
+Burning Ground on Death
+Hasted
+Fertile Presence
+Aspect of the Hellion
+--------
+Right-click to add this to your bestiary.

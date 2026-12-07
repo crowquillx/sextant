@@ -1,0 +1,14 @@
+Item Class: Delve Stackable Socketable Currency
+Rarity: Currency
+Powerful Chaotic Resonator
+--------
+Stack Size: 1/10
+Requires 3 Socketed Fossils
+--------
+Sockets: D D D 
+--------
+Reforges a rare item with new random modifiers
+--------
+All sockets must be filled with Fossils before this item can be used.
+--------
+Note: ~price 4 chaos

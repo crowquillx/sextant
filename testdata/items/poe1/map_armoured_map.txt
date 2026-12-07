@@ -1,0 +1,15 @@
+Item Class: Maps
+Rarity: Magic
+Armoured Map (Tier 2)
+--------
+Item Quantity: +13% (augmented)
+Item Rarity: +8% (augmented)
+Monster Pack Size: +5% (augmented)
+--------
+Item Level: 71
+--------
+Monster Level: 69
+--------
++20% Monster Physical Damage Reduction
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.

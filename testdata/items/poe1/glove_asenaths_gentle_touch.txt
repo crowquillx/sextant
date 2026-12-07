@@ -1,0 +1,31 @@
+Item Class: Gloves
+Rarity: Unique
+Asenath's Gentle Touch
+Silk Gloves
+--------
+Quality: +20% (augmented)
+Energy Shield: 28 (augmented)
+--------
+Requirements:
+Level: 25
+Int: 39
+--------
+Sockets: B 
+--------
+Item Level: 80
+--------
+Curse Enemies with Despair on Hit (implicit)
+Curse Enemies with Enfeeble on Hit (implicit)
+--------
++25 to Intelligence
++67 to maximum Life
++72 to maximum Mana
+Curse Enemies with Temporal Chains on Hit
+Non-Aura Curses you inflict are not removed from Dying Enemies
+Enemies near corpses affected by your Curses are Blinded
+Enemies Killed near corpses affected by your Curses explode, dealing
+3% of their Life as Physical Damage
+--------
+Cool the head and cool the blade.
+--------
+Corrupted

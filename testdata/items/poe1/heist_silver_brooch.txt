@@ -1,0 +1,14 @@
+Item Class: Heist Brooches
+Rarity: Normal
+Silver Brooch
+--------
+Any Heist member can equip this item.
+--------
+Requirements:
+Level 2 in Any Job
+--------
+Item Level: 73
+--------
+12% increased Rarity of Items dropped in Heists (implicit)
+--------
+Can only be equipped to Heist members.

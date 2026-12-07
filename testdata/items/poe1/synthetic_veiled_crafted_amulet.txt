@@ -1,0 +1,21 @@
+Item Class: Amulets
+Rarity: Rare
+Dusk Pendant
+Onyx Amulet
+--------
+Requirements:
+Level: 60
+--------
+Item Level: 83
+--------
++14 to all Attributes (implicit)
+--------
++72 to maximum Life
++12% to all Elemental Resistances
++31% to Global Critical Strike Multiplier
+28% reduced Mana Cost of Skills (crafted)
+--------
+Shaper Item
+Elder Item
+--------
+Note: ~b/o 1.5 divine

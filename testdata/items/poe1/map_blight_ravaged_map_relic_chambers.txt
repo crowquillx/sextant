@@ -1,0 +1,19 @@
+Item Class: Maps
+Rarity: Normal
+Blight-ravaged Map (Tier 16)
+--------
+Map Area: Relic Chambers
+--------
+Item Level: 83
+--------
+Monster Level: 85
+--------
+Monster Level: 85 (implicit)
+200% more Monster Life (implicit)
+20% increased Monster Movement Speed (implicit)
+Area is infested with Fungal Growths (implicit)
+Map's Item Quantity Modifiers also affect Blight Chest count at 50% value (implicit)
+Can be Anointed up to 9 times (implicit)
+Natural inhabitants of this area have been removed (implicit)
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.

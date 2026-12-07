@@ -1,0 +1,12 @@
+Item Class: Maps
+Rarity: Normal
+Map (Tier 16)
+--------
+More Divination Cards: +50% (augmented)
+Quality (Divination Cards): +20% (augmented)
+--------
+Item Level: 83
+--------
+Monster Level: 83
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.

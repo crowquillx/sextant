@@ -1,0 +1,8 @@
+Item Class: Stackable Currency
+Rarity: Currency
+Crystallised Rancour
+--------
+Stack Size: 2/10
+--------
+Can be used at the Horticrafting bench in your hideout.
+Shift click to unstack.

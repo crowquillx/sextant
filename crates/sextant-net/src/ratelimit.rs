@@ -1,0 +1,709 @@
+//! Client-side rate limiter driven by the `X-Rate-Limit-*` response headers
+//! of the official Path of Exile web APIs.
+//!
+//! The server announces, per response, a *policy* (e.g. `trade-search-request-limit`),
+//! the *rules* that apply (`Ip`, `Account`, `Client`), and for every rule a list of
+//! windows `hits:period:penalty` plus the current state `hits:period:restricted`.
+//! Exceeding a window locks the caller out for `penalty` seconds, so the limiter keeps
+//! a safety margin and never lets a request go out when any window would overflow.
+
+use crate::error::NetError;
+use crate::http::HttpResponse;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Monotonic time source; replaceable in tests.
+pub trait Clock: Send + Sync {
+    /// Monotonic time since an arbitrary origin.
+    fn now(&self) -> Duration;
+    /// Blocks the calling thread for `d`.
+    fn sleep(&self, d: Duration);
+}
+
+/// Real clock.
+pub struct SystemClock(Instant);
+
+impl Default for SystemClock {
+    fn default() -> Self {
+        Self(Instant::now())
+    }
+}
+
+impl Clock for SystemClock {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+    fn sleep(&self, d: Duration) {
+        std::thread::sleep(d);
+    }
+}
+
+/// Deterministic clock for tests: `sleep` simply advances time.
+#[derive(Default)]
+pub struct FakeClock(Mutex<Duration>);
+
+impl FakeClock {
+    /// Moves time forward.
+    pub fn advance(&self, d: Duration) {
+        *self.0.lock().unwrap() += d;
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> Duration {
+        *self.0.lock().unwrap()
+    }
+    fn sleep(&self, d: Duration) {
+        self.advance(d);
+    }
+}
+
+/// What to do when a request would exceed a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitMode {
+    /// Sleep until the request is allowed, unless that takes longer than `max_wait`,
+    /// in which case fail with [`NetError::RateLimited`].
+    Wait {
+        /// Longest acceptable blocking time for one call.
+        max_wait: Duration,
+    },
+    /// Never block: fail immediately with [`NetError::RateLimited`] ("wait N seconds").
+    Refuse,
+}
+
+/// Limiter tuning.
+#[derive(Clone, Copy, Debug)]
+pub struct LimiterConfig {
+    /// Blocking behaviour.
+    pub mode: LimitMode,
+    /// Hits kept in reserve per window (a `5:10` window is used as `4:10` with margin 1).
+    pub hit_margin: u32,
+    /// Extra time added to every window, covering clock skew and latency.
+    pub time_margin: Duration,
+}
+
+impl Default for LimiterConfig {
+    fn default() -> Self {
+        Self {
+            mode: LimitMode::Wait { max_wait: Duration::from_secs(12) },
+            hit_margin: 1,
+            time_margin: Duration::from_millis(750),
+        }
+    }
+}
+
+/// One window of a rule: at most `max_hits` per `period`, else locked out for `penalty`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RateRule {
+    /// Rule name as announced by the server (`Ip`, `Account`, `Client`).
+    pub rule: String,
+    /// Allowed hits in the period.
+    pub max_hits: u32,
+    /// Window length.
+    pub period: Duration,
+    /// Lock-out applied when the window is exceeded.
+    pub penalty: Duration,
+}
+
+impl RateRule {
+    /// Convenience constructor with seconds.
+    pub fn new(rule: &str, max_hits: u32, period_secs: u64, penalty_secs: u64) -> Self {
+        Self {
+            rule: rule.to_string(),
+            max_hits,
+            period: Duration::from_secs(period_secs),
+            penalty: Duration::from_secs(penalty_secs),
+        }
+    }
+}
+
+/// Server-reported usage of one window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleState {
+    /// Rule name.
+    pub rule: String,
+    /// Hits the server has counted in the window.
+    pub hits: u32,
+    /// Window length.
+    pub period: Duration,
+    /// Remaining lock-out, zero when not restricted.
+    pub restricted: Duration,
+}
+
+/// Rate-limit information extracted from one response.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RateLimitHeaders {
+    /// `X-Rate-Limit-Policy`.
+    pub policy: Option<String>,
+    /// Every window of every rule.
+    pub rules: Vec<RateRule>,
+    /// Current state of every window.
+    pub states: Vec<RuleState>,
+    /// `Retry-After`, when present.
+    pub retry_after: Option<Duration>,
+}
+
+impl RateLimitHeaders {
+    /// Parses the rate-limit headers of a response. Malformed parts are skipped.
+    pub fn parse(resp: &HttpResponse) -> Self {
+        let mut out = RateLimitHeaders {
+            policy: resp.header("x-rate-limit-policy").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            retry_after: resp.header("retry-after").and_then(|s| s.trim().parse::<u64>().ok()).map(Duration::from_secs),
+            ..Default::default()
+        };
+        let Some(rule_names) = resp.header("x-rate-limit-rules") else {
+            return out;
+        };
+        for name in rule_names.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(v) = resp.header(&format!("x-rate-limit-{name}")) {
+                for (a, b, c) in parse_triples(v) {
+                    out.rules.push(RateRule {
+                        rule: name.to_string(),
+                        max_hits: a as u32,
+                        period: Duration::from_secs(b),
+                        penalty: Duration::from_secs(c),
+                    });
+                }
+            }
+            if let Some(v) = resp.header(&format!("x-rate-limit-{name}-state")) {
+                for (a, b, c) in parse_triples(v) {
+                    out.states.push(RuleState {
+                        rule: name.to_string(),
+                        hits: a as u32,
+                        period: Duration::from_secs(b),
+                        restricted: Duration::from_secs(c),
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+fn parse_triples(v: &str) -> Vec<(u64, u64, u64)> {
+    v.split(',')
+        .filter_map(|part| {
+            let mut it = part.trim().split(':').map(|n| n.trim().parse::<u64>());
+            match (it.next(), it.next(), it.next()) {
+                (Some(Ok(a)), Some(Ok(b)), Some(Ok(c))) => Some((a, b, c)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+struct Window {
+    rule: RateRule,
+    /// Times of hits believed to be inside the server's window (ours plus
+    /// "phantom" hits that the server reported but we did not send).
+    hits: VecDeque<Duration>,
+}
+
+#[derive(Default)]
+struct Policy {
+    windows: Vec<Window>,
+    blocked_until: Option<Duration>,
+}
+
+impl Policy {
+    fn set_rules(&mut self, rules: &[RateRule]) {
+        let mut old: Vec<Window> = std::mem::take(&mut self.windows);
+        for r in rules {
+            let hits = old
+                .iter()
+                .position(|w| w.rule.rule == r.rule && w.rule.period == r.period)
+                .map(|i| old.swap_remove(i).hits)
+                .unwrap_or_default();
+            self.windows.push(Window { rule: r.clone(), hits });
+        }
+    }
+
+    fn prune(&mut self, now: Duration, margin: Duration) {
+        for w in &mut self.windows {
+            let keep = w.rule.period + margin;
+            while w.hits.front().is_some_and(|t| *t + keep <= now) {
+                w.hits.pop_front();
+            }
+        }
+        if self.blocked_until.is_some_and(|t| t <= now) {
+            self.blocked_until = None;
+        }
+    }
+
+    /// How long until one more request fits in every window.
+    fn wait(&mut self, now: Duration, cfg: &LimiterConfig) -> Duration {
+        self.prune(now, cfg.time_margin);
+        let mut wait = self.blocked_until.map(|t| t.saturating_sub(now)).unwrap_or_default();
+        for w in &self.windows {
+            let limit = w.rule.max_hits.saturating_sub(cfg.hit_margin).max(1) as usize;
+            if w.hits.len() >= limit {
+                let release = w.hits[w.hits.len() - limit] + w.rule.period + cfg.time_margin;
+                wait = wait.max(release.saturating_sub(now));
+            }
+        }
+        wait
+    }
+
+    fn record(&mut self, now: Duration) {
+        for w in &mut self.windows {
+            w.hits.push_back(now);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    endpoint_policy: HashMap<String, String>,
+    policies: HashMap<String, Policy>,
+}
+
+/// Usage of one window, for display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowSnapshot {
+    /// The window definition.
+    pub rule: RateRule,
+    /// Hits currently counted against it.
+    pub used: u32,
+}
+
+/// State of one policy, for display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicySnapshot {
+    /// Policy name.
+    pub policy: String,
+    /// Windows and their usage.
+    pub windows: Vec<WindowSnapshot>,
+    /// Remaining lock-out, if any.
+    pub blocked_for: Option<Duration>,
+}
+
+/// Thread-safe limiter shared by every client that talks to the same host.
+///
+/// PoE1 and PoE2 trade endpoints share the same server-side policies, so both
+/// [`crate::TradeClient`]s should use the same limiter (the default is [`RateLimiter::global`]).
+pub struct RateLimiter {
+    cfg: Mutex<LimiterConfig>,
+    clock: Arc<dyn Clock>,
+    inner: Mutex<Inner>,
+}
+
+impl RateLimiter {
+    /// Limiter on the system clock.
+    pub fn new(cfg: LimiterConfig) -> Self {
+        Self::with_clock(cfg, Arc::new(SystemClock::default()))
+    }
+
+    /// Limiter on a custom clock (tests).
+    pub fn with_clock(cfg: LimiterConfig, clock: Arc<dyn Clock>) -> Self {
+        Self { cfg: Mutex::new(cfg), clock, inner: Mutex::new(Inner::default()) }
+    }
+
+    /// Process-wide limiter for `www.pathofexile.com`, pre-seeded with the trade policies.
+    pub fn global() -> Arc<RateLimiter> {
+        static GLOBAL: OnceLock<Arc<RateLimiter>> = OnceLock::new();
+        GLOBAL
+            .get_or_init(|| {
+                let l = RateLimiter::new(LimiterConfig::default());
+                l.seed_trade_defaults();
+                Arc::new(l)
+            })
+            .clone()
+    }
+
+    /// Registers the trade-API policies as observed in December 2026, so the very first
+    /// requests are already paced. Real headers replace these as soon as they arrive.
+    pub fn seed_trade_defaults(&self) {
+        self.set_default_policy(
+            "search",
+            "trade-search-request-limit",
+            &[RateRule::new("Ip", 5, 10, 60), RateRule::new("Ip", 15, 60, 300), RateRule::new("Ip", 30, 300, 1800)],
+        );
+        self.set_default_policy(
+            "fetch",
+            "trade-fetch-request-limit",
+            &[RateRule::new("Ip", 12, 4, 10), RateRule::new("Ip", 16, 12, 300), RateRule::new("Ip", 50, 300, 300)],
+        );
+        self.set_default_policy(
+            "exchange",
+            "trade-exchange-request-limit",
+            &[RateRule::new("Ip", 5, 15, 60), RateRule::new("Ip", 10, 90, 300), RateRule::new("Ip", 30, 300, 1800)],
+        );
+        // Undocumented endpoints: stay very conservative until headers say otherwise.
+        self.set_default_policy("whisper", "trade-whisper-request-limit", &[RateRule::new("Ip", 3, 10, 60)]);
+        self.set_default_policy("data", "trade-data-request-limit", &[RateRule::new("Ip", 4, 4, 60)]);
+    }
+
+    /// Changes the blocking behaviour and margins.
+    pub fn set_config(&self, cfg: LimiterConfig) {
+        *self.cfg.lock().unwrap() = cfg;
+    }
+
+    /// Current configuration.
+    pub fn config(&self) -> LimiterConfig {
+        *self.cfg.lock().unwrap()
+    }
+
+    /// Associates `endpoint` with `policy` and gives it initial rules, unless the
+    /// policy is already known from real headers.
+    pub fn set_default_policy(&self, endpoint: &str, policy: &str, rules: &[RateRule]) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.endpoint_policy.insert(endpoint.to_string(), policy.to_string());
+        let p = inner.policies.entry(policy.to_string()).or_default();
+        if p.windows.is_empty() {
+            p.set_rules(rules);
+        }
+    }
+
+    /// How long a request to `endpoint` would have to wait right now.
+    pub fn wait_time(&self, endpoint: &str) -> Duration {
+        let cfg = self.config();
+        let now = self.clock.now();
+        let mut inner = self.inner.lock().unwrap();
+        let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else {
+            return Duration::ZERO;
+        };
+        inner.policies.get_mut(&name).map(|p| p.wait(now, &cfg)).unwrap_or_default()
+    }
+
+    /// Reserves one request slot for `endpoint`, blocking or failing according to the
+    /// configured [`LimitMode`]. Must be called before every request.
+    pub fn acquire(&self, endpoint: &str) -> Result<(), NetError> {
+        let cfg = self.config();
+        let mut waited = Duration::ZERO;
+        loop {
+            let (wait, policy) = {
+                let now = self.clock.now();
+                let mut inner = self.inner.lock().unwrap();
+                let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else {
+                    return Ok(()); // nothing known yet; the response will teach us
+                };
+                let p = inner.policies.entry(name.clone()).or_default();
+                let wait = p.wait(now, &cfg);
+                if wait.is_zero() {
+                    p.record(now);
+                    return Ok(());
+                }
+                (wait, name)
+            };
+            let refuse = match cfg.mode {
+                LimitMode::Refuse => true,
+                LimitMode::Wait { max_wait } => waited + wait > max_wait,
+            };
+            if refuse {
+                return Err(NetError::RateLimited { retry_after: wait, policy: Some(policy), local: true });
+            }
+            self.clock.sleep(wait);
+            waited += wait;
+        }
+    }
+
+    /// Feeds the headers of a response back into the limiter. Returns the lock-out
+    /// duration when the response was a 429 (or reports an active restriction).
+    pub fn update(&self, endpoint: &str, resp: &HttpResponse) -> Option<Duration> {
+        let cfg = self.config();
+        let h = RateLimitHeaders::parse(resp);
+        let now = self.clock.now();
+        let mut inner = self.inner.lock().unwrap();
+        let name = match &h.policy {
+            Some(p) => {
+                inner.endpoint_policy.insert(endpoint.to_string(), p.clone());
+                p.clone()
+            }
+            None => match inner.endpoint_policy.get(endpoint) {
+                Some(p) => p.clone(),
+                None if resp.status == 429 => {
+                    let p = format!("unknown:{endpoint}");
+                    inner.endpoint_policy.insert(endpoint.to_string(), p.clone());
+                    p
+                }
+                None => return None,
+            },
+        };
+        let p = inner.policies.entry(name).or_default();
+        if !h.rules.is_empty() {
+            p.set_rules(&h.rules);
+        }
+        p.prune(now, cfg.time_margin);
+        let mut block = Duration::ZERO;
+        for s in &h.states {
+            if let Some(w) = p.windows.iter_mut().find(|w| w.rule.rule == s.rule && w.rule.period == s.period) {
+                // Hits we did not send (another tool or a browser on the same IP/account).
+                for _ in w.hits.len()..s.hits as usize {
+                    w.hits.push_back(now);
+                }
+            }
+            block = block.max(s.restricted);
+        }
+        if resp.status == 429 {
+            let fallback = p.windows.iter().map(|w| w.rule.penalty).min().unwrap_or(Duration::from_secs(60));
+            block = block.max(h.retry_after.unwrap_or(if block.is_zero() { fallback } else { block }));
+        }
+        if block.is_zero() {
+            return None;
+        }
+        let until = now + block + cfg.time_margin;
+        p.blocked_until = Some(p.blocked_until.map_or(until, |t| t.max(until)));
+        Some(block)
+    }
+
+    /// Current state of every known policy, for a status display.
+    pub fn snapshot(&self) -> Vec<PolicySnapshot> {
+        let cfg = self.config();
+        let now = self.clock.now();
+        let mut inner = self.inner.lock().unwrap();
+        let mut out: Vec<PolicySnapshot> = inner
+            .policies
+            .iter_mut()
+            .map(|(name, p)| {
+                p.prune(now, cfg.time_margin);
+                PolicySnapshot {
+                    policy: name.clone(),
+                    windows: p
+                        .windows
+                        .iter()
+                        .map(|w| WindowSnapshot { rule: w.rule.clone(), used: w.hits.len() as u32 })
+                        .collect(),
+                    blocked_for: p.blocked_until.map(|t| t.saturating_sub(now)),
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.policy.cmp(&b.policy));
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: fn(u64) -> Duration = Duration::from_secs;
+
+    fn resp(status: u16, headers: &[(&str, &str)]) -> HttpResponse {
+        HttpResponse {
+            status,
+            headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            body: String::new(),
+        }
+    }
+
+    fn search_resp(state: &str) -> HttpResponse {
+        resp(
+            200,
+            &[
+                ("X-Rate-Limit-Policy", "trade-search-request-limit"),
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "5:10:60,15:60:300,30:300:1800"),
+                ("X-Rate-Limit-Ip-State", state),
+            ],
+        )
+    }
+
+    fn limiter(mode: LimitMode) -> (Arc<FakeClock>, RateLimiter) {
+        let clock = Arc::new(FakeClock::default());
+        let cfg = LimiterConfig { mode, hit_margin: 1, time_margin: Duration::from_millis(500) };
+        (clock.clone(), RateLimiter::with_clock(cfg, clock))
+    }
+
+    #[test]
+    fn parses_headers_with_multiple_rules() {
+        let r = resp(
+            429,
+            &[
+                ("x-rate-limit-policy", "trade-search-request-limit"),
+                ("x-rate-limit-rules", "Account,Ip"),
+                ("x-rate-limit-account", "3:5:60"),
+                ("x-rate-limit-account-state", "4:5:60"),
+                ("x-rate-limit-ip", "8:10:60,15:60:120,garbage"),
+                ("x-rate-limit-ip-state", "1:10:0,1:60:0"),
+                ("retry-after", "60"),
+            ],
+        );
+        let h = RateLimitHeaders::parse(&r);
+        assert_eq!(h.policy.as_deref(), Some("trade-search-request-limit"));
+        assert_eq!(h.rules.len(), 3);
+        assert_eq!(h.rules[0], RateRule::new("Account", 3, 5, 60));
+        assert_eq!(h.rules[2], RateRule::new("Ip", 15, 60, 120));
+        assert_eq!(h.states[0].restricted, S(60));
+        assert_eq!(h.retry_after, Some(S(60)));
+    }
+
+    #[test]
+    fn unknown_endpoint_is_allowed_then_learned() {
+        let (_c, l) = limiter(LimitMode::Refuse);
+        l.acquire("search").unwrap();
+        assert_eq!(l.update("search", &search_resp("1:10:0,1:60:0,1:300:0")), None);
+        let snap = l.snapshot();
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].windows.len(), 3);
+        // The server counted the request we sent before knowing the policy.
+        assert_eq!(snap[0].windows[0].used, 1);
+    }
+
+    #[test]
+    fn refuse_mode_keeps_one_hit_in_reserve() {
+        let (clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        // 5:10 window with margin 1 => four requests pass, the fifth is refused.
+        for i in 1..=4u32 {
+            l.acquire("search").unwrap();
+            l.update("search", &search_resp(&format!("{i}:10:0,{i}:60:0,{i}:300:0")));
+            clock.advance(S(1));
+        }
+        let err = l.acquire("search").unwrap_err();
+        match err {
+            NetError::RateLimited { retry_after, local, policy } => {
+                assert!(local);
+                assert_eq!(policy.as_deref(), Some("trade-search-request-limit"));
+                // First hit at t=0 leaves the window at t=10 (+0.5 s margin); now t=4.
+                assert_eq!(retry_after, Duration::from_millis(6500));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(l.wait_time("search"), Duration::from_millis(6500));
+        clock.advance(Duration::from_millis(6500));
+        l.acquire("search").unwrap();
+    }
+
+    #[test]
+    fn wait_mode_sleeps_exactly_until_window_frees() {
+        let (clock, l) = limiter(LimitMode::Wait { max_wait: S(120) });
+        l.seed_trade_defaults();
+        for _ in 0..4 {
+            l.acquire("search").unwrap();
+        }
+        assert_eq!(clock.now(), S(0));
+        l.acquire("search").unwrap();
+        assert_eq!(clock.now(), Duration::from_millis(10_500));
+        // The sliding window never holds more than 4 hits in any 10 s span.
+        for _ in 0..20 {
+            l.acquire("search").unwrap();
+        }
+        let snap = l.snapshot();
+        let p = snap.iter().find(|p| p.policy == "trade-search-request-limit").unwrap();
+        assert!(p.windows[0].used <= 4);
+        // 15:60 window (limit 14): 25 requests need more than a minute.
+        assert!(clock.now() > S(60));
+    }
+
+    #[test]
+    fn wait_mode_gives_up_beyond_max_wait() {
+        let (clock, l) = limiter(LimitMode::Wait { max_wait: S(2) });
+        l.seed_trade_defaults();
+        for _ in 0..4 {
+            l.acquire("search").unwrap();
+        }
+        let err = l.acquire("search").unwrap_err();
+        assert_eq!(err.retry_after(), Some(Duration::from_millis(10_500)));
+        assert_eq!(clock.now(), S(0), "must not sleep when the wait exceeds max_wait");
+    }
+
+    #[test]
+    fn server_state_from_other_clients_is_respected() {
+        let (clock, l) = limiter(LimitMode::Refuse);
+        l.acquire("search").unwrap();
+        // A browser on the same IP already used three hits of the 10 s window.
+        l.update("search", &search_resp("4:10:0,4:60:0,4:300:0"));
+        let err = l.acquire("search").unwrap_err();
+        assert_eq!(err.retry_after(), Some(Duration::from_millis(10_500)));
+        clock.advance(S(11));
+        l.acquire("search").unwrap();
+    }
+
+    #[test]
+    fn http_429_blocks_until_retry_after() {
+        let (clock, l) = limiter(LimitMode::Wait { max_wait: S(5) });
+        l.acquire("search").unwrap();
+        let mut r = search_resp("6:10:60,6:60:0,6:300:0");
+        r.status = 429;
+        r.headers.push(("Retry-After".into(), "60".into()));
+        assert_eq!(l.update("search", &r), Some(S(60)));
+        // Waiting 60 s exceeds max_wait: refuse instead of retrying early.
+        let err = l.acquire("search").unwrap_err();
+        assert_eq!(err.retry_after(), Some(Duration::from_millis(60_500)));
+        assert_eq!(clock.now(), S(0));
+        clock.advance(S(50));
+        assert!(l.acquire("search").is_err());
+        assert_eq!(clock.now(), S(50));
+        clock.advance(S(8));
+        // 2.5 s left: short enough to wait out, and the request goes only after the lock-out.
+        l.acquire("search").unwrap();
+        assert_eq!(clock.now(), Duration::from_millis(60_500));
+    }
+
+    #[test]
+    fn http_429_without_headers_uses_fallback() {
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        assert_eq!(l.update("mystery", &resp(429, &[])), Some(S(60)));
+        assert!(l.acquire("mystery").is_err());
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        assert_eq!(l.update("mystery", &resp(429, &[("Retry-After", "7")])), Some(S(7)));
+        assert_eq!(l.wait_time("mystery"), Duration::from_millis(7500));
+    }
+
+    #[test]
+    fn restricted_state_blocks_even_on_200() {
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.acquire("search").unwrap();
+        assert_eq!(l.update("search", &search_resp("1:10:25,1:60:0,1:300:0")), Some(S(25)));
+        assert_eq!(l.acquire("search").unwrap_err().retry_after(), Some(Duration::from_millis(25_500)));
+    }
+
+    #[test]
+    fn policies_are_independent_and_shared_between_endpoints() {
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        for _ in 0..4 {
+            l.acquire("search").unwrap();
+        }
+        assert!(l.acquire("search").is_err());
+        l.acquire("fetch").unwrap();
+        l.acquire("exchange").unwrap();
+        // A second endpoint name that the server maps onto the same policy shares its windows.
+        l.update("search2", &search_resp("4:10:0,4:60:0,4:300:0"));
+        assert!(l.acquire("search2").is_err());
+    }
+
+    #[test]
+    fn account_and_ip_rules_both_apply() {
+        let (clock, l) = limiter(LimitMode::Refuse);
+        let r = resp(
+            200,
+            &[
+                ("X-Rate-Limit-Policy", "p"),
+                ("X-Rate-Limit-Rules", "Account,Ip"),
+                ("X-Rate-Limit-Account", "3:5:60"),
+                ("X-Rate-Limit-Account-State", "1:5:0"),
+                ("X-Rate-Limit-Ip", "20:10:60"),
+                ("X-Rate-Limit-Ip-State", "1:10:0"),
+            ],
+        );
+        l.acquire("e").unwrap();
+        l.update("e", &r);
+        l.acquire("e").unwrap(); // 2 of (3-1)
+        assert_eq!(l.acquire("e").unwrap_err().retry_after(), Some(Duration::from_millis(5500)));
+        clock.advance(S(6));
+        l.acquire("e").unwrap();
+    }
+
+    #[test]
+    fn rule_change_keeps_history_of_matching_windows() {
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        for _ in 0..3 {
+            l.acquire("search").unwrap();
+        }
+        // Server tightens the short window to 4 per 10 s: three hits already used it up.
+        let r = resp(
+            200,
+            &[
+                ("X-Rate-Limit-Policy", "trade-search-request-limit"),
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "4:10:60"),
+                ("X-Rate-Limit-Ip-State", "3:10:0"),
+            ],
+        );
+        l.update("search", &r);
+        assert!(l.acquire("search").is_err());
+    }
+}

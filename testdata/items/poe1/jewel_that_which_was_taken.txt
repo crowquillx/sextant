@@ -1,0 +1,21 @@
+Item Class: Jewels
+Rarity: Unique
+That Which Was Taken
+Crimson Jewel
+--------
+Limited to: 1
+--------
+Requirements:
+Level: 48
+--------
+Item Level: 86
+--------
+8% increased Strength
+16% chance to gain Onslaught for 4 seconds on Kill
+Enemies you Kill that are affected by Elemental Ailments
+grant 32% increased Flask Charges
+Cannot take Reflected Elemental Damage
+--------
+Faith given under false pretenses still carries the same power.
+--------
+Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.

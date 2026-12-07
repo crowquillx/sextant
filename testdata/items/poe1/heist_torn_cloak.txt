@@ -1,0 +1,14 @@
+Item Class: Heist Cloaks
+Rarity: Normal
+Torn Cloak
+--------
+Any Heist member can equip this item.
+--------
+Requirements:
+Level 2 in Any Job
+--------
+Item Level: 67
+--------
+2% reduced raising of Alert Level (implicit)
+--------
+Can only be equipped to Heist members.

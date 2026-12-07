@@ -1,0 +1,27 @@
+Item Class: Maps
+Rarity: Unique
+Poorjoy's Asylum
+Map (Tier 16)
+--------
+Item Quantity: +100% (augmented)
+Item Rarity: +250% (augmented)
+--------
+Item Level: 85
+--------
+Monster Level: 83
+--------
+150% increased Experience gain
+149% more Monster Life
+144% increased Monster Damage
+25% increased Monster Movement Speed
+25% increased Monster Attack Speed
+25% increased Monster Cast Speed
+Area is a large Maze
+Unique Boss drops 13 additional Rare Two Hand Swords
+--------
+Laughs of all the twisted
+Echo through these halls of gold.
+In this cold forgotten void
+They wander, forever uncontrolled.
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.

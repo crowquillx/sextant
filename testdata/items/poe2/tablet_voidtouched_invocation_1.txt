@@ -1,0 +1,21 @@
+Item Class: Tablet
+Rarity: Rare
+Transcendental Judgment
+Ritual Tablet
+--------
+Item Level: 79
+--------
+{ Implicit Modifier }
+Adds Ritual Altars to a Map
+10 uses remaining
+--------
+{ Prefix Modifier "Elevated" (Tier: 1) }
+17(12-18)% increased Experience gain in Map
+{ Prefix Modifier "Treasurer's" (Tier: 1) }
+Map contains 2(2-3) additional Rare Chests
+{ Suffix Modifier "of the Essence" (Tier: 1) }
+Map has 86(70-100)% increased chance to contain Essences
+{ Suffix Modifier "of the Occult" (Tier: 1) }
+Favours Rerolled at Ritual Altars in Map have 6(3-6)% chance to cost no Tribute
+--------
+Can be used in a personal Map Device to add modifiers to a Map.

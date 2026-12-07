@@ -1,0 +1,20 @@
+Item Class: Abyss Jewels
+Rarity: Rare
+Whispering Leer
+Hypnotic Eye Jewel
+--------
+Abyss
+--------
+Requirements:
+Level: 52
+--------
+Item Level: 69
+--------
+Adds 12 to 18 Fire Damage to Spells
+Adds 16 to 23 Cold Damage to Spells
+2 to 20 Added Spell Lightning Damage while wielding a Two Handed Weapon
+9 to 15 Added Spell Physical Damage while wielding a Two Handed Weapon
+--------
+Place into an Abyssal Socket on an Item or into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.
+--------
+Note: ~price 1 alch

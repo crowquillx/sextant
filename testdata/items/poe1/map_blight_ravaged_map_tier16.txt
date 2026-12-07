@@ -1,0 +1,20 @@
+Item Class: Maps
+Rarity: Normal
+Blight-ravaged Map (Tier 16)
+--------
+Map Area: Foundry
+--------
+Item Level: 82
+--------
+Monster Level: 85
+--------
+{ Implicit Modifier }
+Monster Level: 85
+200% more Monster Life
+20% increased Monster Movement Speed
+Area is infested with Fungal Growths
+Map's Item Quantity Modifiers also affect Blight Chest count at 50% value
+Can be Anointed up to 9 times
+Natural inhabitants of this area have been removed
+--------
+Travel to a Map of this tier or lower by using this in a personal Map Device. Maps can only be used once.

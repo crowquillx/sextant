@@ -1,0 +1,24 @@
+Item Class: Boots
+Rarity: Unique
+Bubonic Trail
+Murder Boots
+--------
+Evasion Rating: 185
+Energy Shield: 17
+--------
+Requirements:
+Level: 69
+Dex: 82
+Int: 42
+--------
+Sockets: G-G A
+--------
+Item Level: 84
+--------
+Has 1 Abyssal Socket
+Triggers Level 20 Death Walk when Equipped
+6% increased maximum Life
+30% increased Movement Speed
+10% increased Damage for each type of Abyss Jewel affecting you
+--------
+Even the dead serve the Lightless.

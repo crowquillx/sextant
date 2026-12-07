@@ -1,0 +1,24 @@
+Item Class: Misc Map Items
+Rarity: Currency
+Chronicle of Atzoatl
+--------
+Area Level: 72
+--------
+Open Rooms:
+Hall of Mettle (Tier 1)
+Doryani's Institute (Tier 3)
+Jeweller's Workshop (Tier 1)
+Toxic Grove (Tier 3)
+Chasm
+Factory (Tier 3)
+Locus of Corruption (Tier 3)
+Storage Room (Tier 1)
+Pools of Restoration (Tier 1)
+Tempest Generator (Tier 1)
+Shrine of Unmaking (Tier 3)
+Apex of Atzoatl
+--------
+"The Vaal had little concern for the externalities of their engineering. The toxins produced by their manufacturing may have poisoned the entirety of Atzoatl." - Icius Perandus, Antiquities Collection, Desiccated Corpse of a Vaal Citizen
+--------
+Right click this item to view the Temple of Atzoatl.
+Can be used in a personal Map Device to open portals to the Temple of Atzoatl in the present day.

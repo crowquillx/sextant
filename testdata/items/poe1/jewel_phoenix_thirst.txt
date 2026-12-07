@@ -1,0 +1,13 @@
+Item Class: Jewels
+Rarity: Rare
+Phoenix Thirst
+Viridian Jewel
+--------
+Item Level: 85
+--------
+8% increased Damage
+15% increased Damage with Axes
+7% increased Attack Speed with Axes
+14% increased Global Accuracy Rating
+--------
+Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.

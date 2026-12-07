@@ -1,0 +1,27 @@
+Item Class: Maps
+Rarity: Rare
+Hidden Realm
+Map (Tier 16)
+--------
+Item Quantity: +116% (augmented)
+Item Rarity: +68% (augmented)
+Monster Pack Size: +44% (augmented)
+--------
+Item Level: 84
+--------
+Monster Level: 83
+--------
+Monsters have 363% increased Critical Strike Chance
++45% to Monster Critical Strike Multiplier
+Monsters fire 2 additional Projectiles
+Monsters deal 104% extra Physical Damage as Cold
+Monsters deal 100% extra Physical Damage as Lightning
++25% Monster Chaos Resistance
++40% Monster Elemental Resistances
+Monsters Blind on Hit
+Players have 60% reduced effect of Non-Curse Auras from Skills
+Players have 25% less Area of Effect
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.
+--------
+Corrupted

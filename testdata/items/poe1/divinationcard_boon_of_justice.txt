@@ -1,0 +1,11 @@
+Item Class: Divination Cards
+Rarity: Divination Card
+Boon of Justice
+--------
+Stack Size: 1/6
+--------
+Offering to the Goddess
+--------
+Some gifts are obligations while others are simply opportunities.
+--------
+Note: ~price 1 blessed

@@ -1,0 +1,21 @@
+Item Class: Heist Gear
+Rarity: Rare
+Miracle Equipment
+Rough Sharpening Stone
+--------
+Any Heist member can equip this item.
+--------
+Requirements:
+Level 2 in Any Job
+--------
+Item Level: 69
+--------
+13% increased Melee Damage (implicit)
+--------
+27% increased Melee Damage
+20 to 25 added Fire Damage
+Players and their Minions have 20 to 25 added Fire Damage
+68% increased Critical Strike Chance
+Grants Level 10 Anger Skill
+--------
+Can only be equipped to Heist members.

@@ -1,0 +1,10 @@
+Item Class: Stackable Currency
+Rarity: Currency
+Ritual Splinter
+--------
+Stack Size: 17/100
+--------
+Combine 100 Splinters to create a Ritual Vessel.
+Shift click to unstack.
+--------
+Note: ~price 1 alch

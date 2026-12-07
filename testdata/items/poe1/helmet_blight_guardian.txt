@@ -1,0 +1,23 @@
+Item Class: Helmets
+Rarity: Rare
+Blight Guardian
+Hunter Hood
+--------
+Evasion Rating: 231 (augmented)
+--------
+Requirements:
+Level: 64
+Dex: 87
+--------
+Sockets: G
+--------
+Item Level: 80
+--------
+Adds 28 to 51 Fire Damage to Spells
++28 to Evasion Rating
++47 to maximum Life
+11% increased Rarity of Items found
++29% to Cold Resistance
+You have Shocking Conflux for 3 seconds every 8 seconds
+--------
+Hunter Item

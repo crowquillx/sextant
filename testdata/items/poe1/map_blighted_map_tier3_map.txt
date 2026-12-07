@@ -1,0 +1,18 @@
+Item Class: Maps
+Rarity: Normal
+Blighted Map (Tier 3)
+--------
+Map Area: Tropical Island
+--------
+Item Level: 79
+--------
+Monster Level: 70
+--------
+Area is infested with Fungal Growths (implicit)
+Map's Item Quantity Modifiers also affect Blight Chest count at 25% value (implicit)
+Can be Anointed up to 3 times (implicit)
+Natural inhabitants of this area have been removed (implicit)
+--------
+Travel to a Map by using this in a personal Map Device. Maps can only be used once.
+--------
+Note: ~b/o 1 chaos

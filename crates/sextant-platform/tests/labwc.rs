@@ -1,0 +1,496 @@
+//! End-to-end tests against a headless labwc (wlroots) compositor.
+//!
+//! Run with:
+//!
+//! ```text
+//! cargo test -p sextant-platform --test labwc -- --ignored
+//! ```
+//!
+//! `labwc_suite` starts labwc with a headless backend in a private
+//! `XDG_RUNTIME_DIR`, then re-executes this test binary inside that session
+//! to run the `inner_*` tests one after another. Run directly (outside the
+//! suite) the `inner_*` tests do nothing.
+//!
+//! Needs `labwc`, `foot`, `wl-copy`/`wl-paste`; the XWayland test also needs
+//! `Xwayland`, `xev` and `xclip` and is skipped without them.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use sextant_platform::Chord;
+use sextant_platform::clipboard::{Clipboard, ClipboardContent, ClipboardProtocol};
+use sextant_platform::env::Capabilities;
+use sextant_platform::input::{KeySender, VirtualKeyboard};
+use sextant_platform::windows::{FocusBackend, FocusEvent, FocusWatcher, WindowInfo};
+
+const INNER: &str = "SEXTANT_LABWC_INNER";
+
+fn installed(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+}
+
+struct Labwc {
+    child: Child,
+    runtime: tempfile::TempDir,
+    wayland_display: String,
+    x_display: String,
+}
+
+impl Labwc {
+    fn start() -> Labwc {
+        let runtime = tempfile::Builder::new()
+            .prefix("sextant-labwc-")
+            .tempdir()
+            .unwrap();
+        let config = runtime.path().join("config");
+        std::fs::create_dir(&config).unwrap();
+        let ready = runtime.path().join("ready");
+        let startup = format!(
+            "sh -c 'echo \"$WAYLAND_DISPLAY $DISPLAY\" > {}'",
+            ready.display()
+        );
+        let child = Command::new("labwc")
+            .arg("-C")
+            .arg(&config)
+            .arg("-s")
+            .arg(startup)
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .env("WLR_BACKENDS", "headless")
+            .env("WLR_LIBINPUT_NO_DEVICES", "1")
+            .env("WLR_RENDERER", "pixman")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("labwc starts");
+        let mut labwc = Labwc {
+            child,
+            runtime,
+            wayland_display: String::new(),
+            x_display: String::new(),
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&ready)
+                && text.ends_with('\n')
+            {
+                let mut parts = text.split_whitespace();
+                labwc.wayland_display = parts.next().unwrap_or_default().to_string();
+                labwc.x_display = parts.next().unwrap_or_default().to_string();
+                break;
+            }
+            assert!(Instant::now() < deadline, "labwc did not become ready");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            !labwc.wayland_display.is_empty(),
+            "labwc reported no WAYLAND_DISPLAY"
+        );
+        labwc
+    }
+}
+
+impl Drop for Labwc {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+#[ignore = "needs labwc; run with --ignored"]
+fn labwc_suite() {
+    if std::env::var_os(INNER).is_some() {
+        return;
+    }
+    for program in ["labwc", "foot", "wl-copy", "wl-paste"] {
+        assert!(
+            installed(program),
+            "`{program}` is required for the labwc suite"
+        );
+    }
+    let labwc = Labwc::start();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--test-threads=1", "--nocapture", "inner_"])
+        .env(INNER, "1")
+        .env("XDG_RUNTIME_DIR", labwc.runtime.path())
+        .env("WAYLAND_DISPLAY", &labwc.wayland_display)
+        .env("DISPLAY", &labwc.x_display)
+        .env("XDG_CURRENT_DESKTOP", "labwc:wlroots")
+        .env_remove("UMBRIEL_SOCKET")
+        .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .env_remove("NIRI_SOCKET")
+        .env_remove("SWAYSOCK")
+        .env_remove("I3SOCK")
+        .status()
+        .unwrap();
+    assert!(status.success(), "inner labwc tests failed");
+}
+
+/// Kills a helper process when the test ends, pass or fail, so that a
+/// failing test cannot leave a focused window behind for the next one.
+struct Helper(Child);
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// True when running inside the session `labwc_suite` created.
+fn inside() -> bool {
+    std::env::var_os(INNER).is_some()
+}
+
+fn scratch(name: &str) -> PathBuf {
+    Path::new(&std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(name)
+}
+
+/// Waits for a focus event satisfying `wanted`.
+fn wait_focus(
+    watcher: &FocusWatcher,
+    what: &str,
+    wanted: impl Fn(Option<&WindowInfo>) -> bool,
+) -> Option<WindowInfo> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    if wanted(watcher.current().as_ref()) {
+        return watcher.current();
+    }
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or_else(|| panic!("no focus event: {what}"));
+        match watcher.recv_timeout(left).unwrap() {
+            Some(FocusEvent::Changed(window)) if wanted(window.as_ref()) => return window,
+            Some(FocusEvent::Lost(reason)) => panic!("focus watcher lost: {reason}"),
+            Some(_) => {}
+            None => panic!("no focus event: {what}"),
+        }
+    }
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn output_of(program: &str, args: &[&str]) -> String {
+    let output = Command::new(program).args(args).output().unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_capabilities() {
+    if !inside() {
+        return;
+    }
+    let capabilities = Capabilities::detect();
+    let globals = capabilities.facts.globals.clone().expect("wayland globals");
+    assert!(globals.layer_shell && globals.virtual_keyboard && globals.foreign_toplevel);
+    assert!(globals.data_control_ext || globals.data_control_wlr);
+    assert_eq!(
+        capabilities.facts.compositor,
+        sextant_platform::Compositor::Labwc
+    );
+    for name in ["overlay surfaces", "synthetic input", "clipboard"] {
+        assert_eq!(
+            capabilities.get(name).unwrap().status,
+            sextant_platform::env::Status::Ok,
+            "{name}"
+        );
+    }
+    print!("{}", capabilities.report());
+}
+
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_virtual_keyboard_types_into_focused_window() {
+    if !inside() {
+        return;
+    }
+    let watcher = FocusWatcher::spawn().unwrap();
+    assert_eq!(watcher.backend(), FocusBackend::WlrForeignToplevel);
+
+    let typed = scratch("typed.txt");
+    let script = format!("stty -echo; cat > {}", typed.display());
+    let mut foot = Helper(
+        Command::new("foot")
+            .args([
+                "-a",
+                "sextant-test-foot",
+                "-T",
+                "sextant typing test",
+                "sh",
+                "-c",
+                &script,
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let window = wait_focus(&watcher, "foot focused", |w| {
+        w.is_some_and(|w| w.app_id == "sextant-test-foot")
+    })
+    .unwrap();
+    assert_eq!(window.title, "sextant typing test");
+    assert_eq!(window.output.as_deref(), Some("HEADLESS-1"));
+    assert!(!window.fullscreen);
+    wait_for("cat to start", || typed.exists());
+
+    // Fullscreen state is tracked; a fullscreen window's geometry is its output's box.
+    if installed("wlrctl") {
+        let status = Command::new("wlrctl")
+            .args(["toplevel", "fullscreen", "app_id:sextant-test-foot"])
+            .status();
+        assert!(status.unwrap().success());
+        let window = wait_focus(&watcher, "foot fullscreen", |w| {
+            w.is_some_and(|w| w.fullscreen)
+        })
+        .unwrap();
+        assert!(
+            window.geometry.is_some_and(|g| g.width > 0 && g.height > 0),
+            "{window:?}"
+        );
+        assert_eq!(window.geometry, window.output_geometry);
+        assert_eq!(
+            window.geometry_on_output().map(|g| (g.x, g.y)),
+            Some((0, 0))
+        );
+    }
+
+    let mut keyboard = VirtualKeyboard::connect().unwrap();
+    keyboard
+        .type_text("Hello, World! /hideout 123 #%{}|~\n")
+        .unwrap();
+    // Characters a US layout lacks go through a temporary keymap.
+    keyboard.type_text("héllo ✓ Ж\n").unwrap();
+    for chord in ["a", "shift+b", "ctrl+shift+left", "enter"] {
+        keyboard.tap(&chord.parse::<Chord>().unwrap()).unwrap();
+    }
+    // Ctrl+D on an empty line: end of input, cat and foot exit.
+    keyboard.tap(&"ctrl+d".parse::<Chord>().unwrap()).unwrap();
+    let status = foot.0.wait().unwrap();
+    assert!(status.success());
+    let text = std::fs::read_to_string(&typed).unwrap();
+    assert_eq!(
+        text,
+        "Hello, World! /hideout 123 #%{}|~\nhéllo ✓ Ж\naB\u{1b}[1;6D\n"
+    );
+
+    wait_focus(&watcher, "focus gone after foot exits", |w| w.is_none());
+}
+
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_clipboard_round_trip() {
+    if !inside() {
+        return;
+    }
+    let clipboard = Clipboard::connect().unwrap();
+
+    clipboard.set_text("from sextant").unwrap();
+    assert_eq!(
+        clipboard.get_text().unwrap().as_deref(),
+        Some("from sextant")
+    );
+    assert_eq!(output_of("wl-paste", &["-n"]), "from sextant");
+
+    // Another client takes the clipboard: the change is observed, not polled.
+    let mark = clipboard.mark();
+    assert!(
+        Command::new("wl-copy")
+            .arg("Rarity: Rare\nfrom wl-copy")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let seen = clipboard.wait_for_change_since(mark, Duration::from_secs(5), |text| {
+        text.starts_with("Rarity:")
+    });
+    assert_eq!(seen.as_deref(), Some("Rarity: Rare\nfrom wl-copy"));
+
+    // The same text copied again still counts as a change; a rejecting predicate does not.
+    let mark = clipboard.mark();
+    assert!(
+        Command::new("wl-copy")
+            .arg("Rarity: Rare\nfrom wl-copy")
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        clipboard
+            .wait_for_change_since(mark, Duration::from_secs(5), |_| true)
+            .is_some()
+    );
+    assert_eq!(
+        clipboard.wait_for_change(Duration::from_millis(100), |_| true),
+        None
+    );
+
+    // with_restored puts the user's clipboard back.
+    let inside = clipboard.with_restored(|cb| {
+        cb.set_text("temporary").unwrap();
+        output_of("wl-paste", &["-n"])
+    });
+    assert_eq!(inside, "temporary");
+    assert_eq!(output_of("wl-paste", &["-n"]), "Rarity: Rare\nfrom wl-copy");
+
+    // The older wlr protocol behaves the same when the compositor still has it.
+    match Clipboard::connect_with(Some(ClipboardProtocol::Wlr)) {
+        Ok(legacy) => {
+            assert_eq!(legacy.protocol(), ClipboardProtocol::Wlr);
+            assert_eq!(
+                legacy.get_text().unwrap().as_deref(),
+                Some("Rarity: Rare\nfrom wl-copy")
+            );
+            let mark = clipboard.mark();
+            legacy.set_text("via wlr").unwrap();
+            assert_eq!(output_of("wl-paste", &["-n"]), "via wlr");
+            // The ext-protocol handle sees the other handle's selection too.
+            assert_eq!(
+                clipboard
+                    .wait_for_change_since(mark, Duration::from_secs(5), |_| true)
+                    .as_deref(),
+                Some("via wlr")
+            );
+        }
+        Err(err) => eprintln!("wlr-data-control not offered, skipping: {err}"),
+    }
+
+    clipboard.clear().unwrap();
+    assert_eq!(clipboard.content().unwrap(), ClipboardContent::Empty);
+    let restored_empty = clipboard.with_restored(|cb| cb.set_text("x").is_ok());
+    assert!(restored_empty);
+    assert_eq!(clipboard.content().unwrap(), ClipboardContent::Empty);
+}
+
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_xwayland_client_clipboard_and_keys() {
+    if !inside() {
+        return;
+    }
+    if !["Xwayland", "xev", "xclip"]
+        .iter()
+        .all(|program| installed(program))
+    {
+        eprintln!("skipping: Xwayland, xev and xclip are needed");
+        return;
+    }
+    let watcher = FocusWatcher::spawn().unwrap();
+    let log_path = scratch("xev.log");
+    let log = std::fs::File::create(&log_path).unwrap();
+    // xev stands in for the game: an X11 window that has keyboard focus.
+    let xev = Helper(
+        Command::new("xev")
+            .args(["-name", "Path of Exile"])
+            .stdout(log)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let window = wait_focus(&watcher, "xev focused", |w| {
+        w.is_some_and(|w| w.title == "Path of Exile")
+    })
+    .unwrap();
+    assert_eq!(
+        window.game(),
+        Some(sextant_platform::Game::Poe1),
+        "{window:?}"
+    );
+
+    let clipboard = Clipboard::connect().unwrap();
+
+    // X11 -> Wayland: what the game does on Ctrl+C. wlroots only bridges an
+    // X11 selection while an X11 window is focused, as the game would be.
+    let mark = clipboard.mark();
+    let mut xclip = Command::new("xclip")
+        .args(["-selection", "clipboard", "-i"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(
+        xclip.stdin.as_mut().unwrap(),
+        "Item Class: Rings\nRarity: Unique".as_bytes(),
+    )
+    .unwrap();
+    drop(xclip.stdin.take());
+    assert!(xclip.wait().unwrap().success());
+    let seen = clipboard.wait_for_change_since(mark, Duration::from_secs(5), |text| {
+        text.contains("Rarity:")
+    });
+    assert_eq!(seen.as_deref(), Some("Item Class: Rings\nRarity: Unique"));
+
+    // Wayland -> X11: what the game reads on Ctrl+V.
+    clipboard.set_text("/hideout").unwrap();
+    assert_eq!(
+        output_of("xclip", &["-selection", "clipboard", "-o"]),
+        "/hideout"
+    );
+
+    // Chords reach the X11 client with exactly the chord's modifier state.
+    let mut keyboard = VirtualKeyboard::connect().unwrap();
+    keyboard.tap(&"ctrl+c".parse::<Chord>().unwrap()).unwrap();
+    keyboard
+        .tap(&"ctrl+alt+c".parse::<Chord>().unwrap())
+        .unwrap();
+    keyboard
+        .tap_clean(
+            &"left".parse::<Chord>().unwrap(),
+            sextant_platform::Modifiers::ALT,
+        )
+        .unwrap();
+    let presses = || {
+        let text = std::fs::read_to_string(&log_path).unwrap_or_default();
+        // xev prints "KeyPress event, ..." followed two lines later by "state 0x4, keycode 54 (keysym 0x63, c), ...".
+        let lines: Vec<&str> = text.lines().collect();
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with("KeyPress"))
+            .filter_map(|(i, _)| lines.get(i + 2))
+            .map(|line| {
+                line.trim()
+                    .split(", same_screen")
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    wait_for("xev to log the key presses", || {
+        presses().iter().any(|p| p.contains("Left"))
+    });
+    let presses = presses();
+    assert!(
+        presses
+            .iter()
+            .any(|p| p.starts_with("state 0x4,") && p.ends_with("(keysym 0x63, c)")),
+        "{presses:?}"
+    );
+    assert!(
+        presses
+            .iter()
+            .any(|p| p.starts_with("state 0xc,") && p.ends_with("(keysym 0x63, c)")),
+        "{presses:?}"
+    );
+    assert!(
+        presses
+            .iter()
+            .any(|p| p.starts_with("state 0x0,") && p.contains("(keysym 0xff51, Left)")),
+        "{presses:?}"
+    );
+
+    drop(xev);
+    wait_focus(&watcher, "focus gone after xev exits", |w| w.is_none());
+}

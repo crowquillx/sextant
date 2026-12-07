@@ -1,0 +1,125 @@
+//! Trade whisper notifications: a stack of cards at a screen edge.
+
+use rune::{Cx, El, col, el, icon, row, spacer, text};
+use rune_kit::glyphs;
+
+use super::model::*;
+use super::theme::{self, Btn, pal};
+use crate::bus::{Bus, Cmd, TradeOp};
+
+pub const TRADES_WIDTH: f32 = 348.0;
+
+pub struct TradesState {
+    pub bus: Bus,
+    pub cards: Vec<TradeCard>,
+    pub compact: bool,
+    /// Labels of the user's quick replies, shown as extra buttons on incoming cards.
+    pub quick: Vec<String>,
+    pub opacity: f32,
+    /// How many requests are hidden beyond the visible cards.
+    pub overflow: usize,
+    /// Stack from the bottom edge upwards.
+    pub from_bottom: bool,
+}
+
+impl TradesState {
+    pub fn new(bus: Bus) -> TradesState {
+        TradesState { bus, cards: Vec::new(), compact: false, quick: Vec::new(), opacity: 0.96, overflow: 0, from_bottom: false }
+    }
+}
+
+pub fn view(s: &TradesState, _: &mut Cx<TradesState>) -> El {
+    let p = pal();
+    let mut stack = col().w(TRADES_WIDTH).gap(8.0);
+    for c in &s.cards {
+        stack = stack.child(card(s, c));
+    }
+    if s.overflow > 0 {
+        stack = stack.child(
+            el().self_center().px(10.0).h(22.0).center().radius(11.0).fill(p.bg).border(1.0, p.border).opacity(s.opacity)
+                .child(text(format!("+{} more", s.overflow)).font(theme::SMALL_STRONG).color(p.muted)),
+        );
+    }
+    stack
+}
+
+fn op(id: u64, op: TradeOp) -> impl Fn(&mut TradesState) + 'static {
+    move |s: &mut TradesState| s.bus.send(Cmd::Trade { id, op: op.clone() })
+}
+
+fn small_button(label: &str, kind: Btn) -> El {
+    theme::button(label, kind).h(23.0).px(8.0)
+}
+
+fn card(s: &TradesState, c: &TradeCard) -> El {
+    let p = pal();
+    let id = c.id;
+    let accent = if c.incoming { p.good } else { p.info };
+    let mut head = row().w_full().gap(6.0).center_y()
+        .child(el().px(5.0).h(16.0).center().radius(4.0).fill(accent.alpha(0.16)).child(text(if c.incoming { "SELL" } else { "BUY" }).font(theme::CAPTION).color(accent)))
+        .child(text(c.player.clone()).font(theme::BODY_STRONG).color(p.text).truncate().shrink().help_when_truncated(c.player.clone()));
+    if c.joined {
+        head = head.child(icon(&theme::ICON_HOME, 12.0).color(p.good).help(if c.incoming { "Buyer is in your hideout" } else { "You are in the seller's area" }));
+    }
+    if c.repeats > 1 {
+        head = head.child(text(format!("×{}", c.repeats)).font(theme::SMALL_STRONG).color(p.warn).help("Repeated requests"));
+    }
+    head = head
+        .child(spacer())
+        .child(text(c.age.clone()).font(theme::SMALL).color(p.faint))
+        .child(theme::icon_button(&glyphs::CLOSE, "Dismiss").key(format!("trade-{id}-dismiss")).size(20.0, 20.0).on_press(op(id, TradeOp::Dismiss)));
+
+    let mut item_line = row().w_full().gap(8.0).items_end()
+        .child(text(c.item.clone()).font(theme::BODY).color(theme::rarity_color(Rarity::Rare)).truncate().grow(1.0).help_when_truncated(c.item.clone()));
+    if let Some(m) = &c.price {
+        item_line = item_line.child(theme::money(m, false));
+    }
+
+    let mut body = col().w_full().gap(5.0).child(head).child(item_line);
+    if !s.compact || c.expanded {
+        if !c.location.is_empty() {
+            let mut loc = row().w_full().gap(6.0).center_y().child(text(c.location.clone()).font(theme::SMALL).color(p.muted).truncate().grow(1.0));
+            if c.incoming {
+                loc = loc.child(
+                    theme::chip("Highlight", c.highlighted.then_some(true)).key(format!("trade-{id}-hl")).h(18.0).px(6.0)
+                        .on_press(op(id, TradeOp::Highlight(!c.highlighted))),
+                );
+            }
+            body = body.child(loc);
+        }
+        if !c.message.is_empty() {
+            body = body.child(text(format!("“{}”", c.message)).font(theme::SMALL).color(p.text).wrap().max_lines(3));
+        }
+    }
+
+    let mut buttons = row().w_full().gap(4.0).flex_wrap();
+    if c.incoming {
+        buttons = buttons
+            .child(small_button("Invite", if c.joined { Btn::Normal } else { Btn::Primary }).key(format!("trade-{id}-invite")).on_press(op(id, TradeOp::Invite)))
+            .child(small_button("Trade", if c.joined { Btn::Primary } else { Btn::Normal }).key(format!("trade-{id}-trade")).on_press(op(id, TradeOp::TradeWith)))
+            .child(small_button("Thanks", Btn::Normal).key(format!("trade-{id}-thanks")).help("Say thanks, leave the party, dismiss").on_press(op(id, TradeOp::Thanks)))
+            .child(small_button("Still?", Btn::Ghost).key(format!("trade-{id}-still")).help("Ask if still interested").on_press(op(id, TradeOp::StillInterested)))
+            .child(small_button("Busy", Btn::Ghost).key(format!("trade-{id}-busy")).on_press(op(id, TradeOp::Busy)))
+            .child(small_button("Sold", Btn::Ghost).key(format!("trade-{id}-sold")).help("Tell the buyer it is sold and dismiss").on_press(op(id, TradeOp::Sold)));
+        for (i, label) in s.quick.iter().enumerate() {
+            buttons = buttons.child(small_button(label, Btn::Ghost).key(format!("trade-{id}-quick-{i}")).on_press(op(id, TradeOp::Quick(i))));
+        }
+        buttons = buttons.child(small_button("Kick", Btn::Ghost).key(format!("trade-{id}-kick")).on_press(op(id, TradeOp::Kick)));
+    } else {
+        buttons = buttons
+            .child(small_button("Hideout", if c.joined { Btn::Normal } else { Btn::Primary }).key(format!("trade-{id}-hideout")).help("Travel to the seller's hideout").on_press(op(id, TradeOp::Hideout)))
+            .child(small_button("Trade", if c.joined { Btn::Primary } else { Btn::Normal }).key(format!("trade-{id}-trade")).on_press(op(id, TradeOp::TradeWith)))
+            .child(small_button("Thanks", Btn::Normal).key(format!("trade-{id}-thanks")).on_press(op(id, TradeOp::Thanks)))
+            .child(small_button("Whisper again", Btn::Ghost).key(format!("trade-{id}-repeat")).on_press(op(id, TradeOp::Repeat)))
+            .child(small_button("Whois", Btn::Ghost).key(format!("trade-{id}-whois")).on_press(op(id, TradeOp::Whois)));
+    }
+    body = body.child(buttons);
+
+    theme::card()
+        .key(format!("trade-{id}"))
+        .w_full()
+        .opacity(s.opacity)
+        .border_sides([1.0, 1.0, 1.0, 3.0], if c.joined { p.good } else { p.border })
+        .padding(10.0)
+        .child(body)
+}

@@ -1,0 +1,5 @@
+HTTP/2 200 
+x-rate-limit-policy: trade-search-request-limit
+x-rate-limit-rules: Ip
+x-rate-limit-ip: 5:10:60,15:60:300,30:300:1800,600:21600:3600
+x-rate-limit-ip-state: 1:10:0,1:60:0,1:300:0,1:21600:0

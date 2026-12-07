@@ -1,0 +1,22 @@
+Item Class: Rings
+Rarity: Rare
+Havoc Whorl
+Synthesised Two-Stone Ring
+--------
+Requirements:
+Level: 64
+--------
+Item Level: 84
+--------
++12% to Fire and Cold Resistances (implicit)
+6% increased maximum Life (implicit)
+--------
++64 to maximum Life
++38 to Intelligence
++31% to Lightning Resistance
++14% to Chaos Resistance
+Veiled Suffix
+--------
+Synthesised Item
+--------
+Mirrored

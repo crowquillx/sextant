@@ -1,0 +1,23 @@
+2026/12/07 19:00:00 1000 b5a1c3f0 [INFO Client 4242] Async connecting to fra.login.pathofexile.com:20481
+2026/12/07 19:00:12 13000 1186a0e0 [DEBUG Client 4242] Got Instance Details from login server
+2026/12/07 19:00:12 13010 1186a0e1 [INFO Client 4242] Connecting to instance server at 169.63.67.235:6112
+2026/12/07 19:00:13 14000 1186a0e0 [DEBUG Client 4242] Generating level 60 area "HideoutCelestial" with seed 1
+2026/12/07 19:00:20 21000 cff945b9 [INFO Client 4242] : You have entered Celestial Hideout.
+2026/12/07 19:00:21 22000 cff945b9 [INFO Client 4242] Tile hash: 3141592653
+2026/12/07 19:01:00 61000 cff945b9 [INFO Client 4242] #SomeGlobalGuy: anyone doing 5 way?
+2026/12/07 19:02:00 121000 1186a0e0 [DEBUG Client 4242] Generating level 83 area "MapWorldsBeach" with seed 2718281828
+2026/12/07 19:02:05 126000 cff945b9 [INFO Client 4242] : You have entered Beach.
+2026/12/07 19:03:10 191000 cff945b9 [INFO Client 4242] @From <ÆON> Buyer_One: Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in Standard (stash tab "HANDEL"; position: left 5, top 1)
+2026/12/07 19:03:30 211000 cff945b9 [INFO Client 4242] @From <ÆON> Buyer_One: Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in Standard (stash tab "HANDEL"; position: left 5, top 1)
+2026/12/07 19:03:40 221000 cff945b9 [INFO Client 4242] @To Buyer_One: one sec, in map
+2026/12/07 19:04:00 241000 cff945b9 [INFO Client 4242] : MyWitch has been slain.
+2026/12/07 19:05:00 301000 cff945b9 [INFO Client 4242] : MyWitch (Elementalist) is now level 92
+2026/12/07 19:05:30 331000 1186a0e0 [DEBUG Client 4242] Generating level 60 area "HideoutCelestial" with seed 1
+2026/12/07 19:05:35 336000 cff945b9 [INFO Client 4242] : You have entered Celestial Hideout.
+2026/12/07 19:05:50 351000 cff945b9 [INFO Client 4242] : Buyer_One has joined the area.
+2026/12/07 19:06:05 366000 cff945b9 [INFO Client 4242] : Trade accepted.
+2026/12/07 19:06:10 371000 cff945b9 [INFO Client 4242] @From <ÆON> Buyer_One: ty
+2026/12/07 19:06:15 376000 cff945b9 [INFO Client 4242] : Buyer_One has left the area.
+2026/12/07 19:07:00 421000 cff945b9 [INFO Client 4242] @To SellerGuy: Hi, I'd like to buy your 2 Divine Orb for my 1798 Chaos Orb in Standard
+2026/12/07 19:07:30 451000 cff945b9 [INFO Client 4242] : AFK mode is now ON. Autoreply "This player is AFK."
+2026/12/07 19:09:30 571000 cff945b9 [INFO Client 4242] : AFK mode is now OFF.

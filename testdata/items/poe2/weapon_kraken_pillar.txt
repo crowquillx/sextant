@@ -1,0 +1,29 @@
+Item Class: Quarterstaves
+Rarity: Rare
+Kraken Pillar
+Slicing Quarterstaff
+--------
+Quality: +20% (augmented)
+Physical Damage: 45-94 (augmented)
+Elemental Damage: 14-21 (fire), 14-27 (cold), 1-46 (lightning)
+Critical Hit Chance: 10.00%
+Attacks per Second: 1.65 (augmented)
+--------
+Requires: Level 33, 60 Dex, 25 Int
+--------
+Sockets: S S 
+--------
+Item Level: 35
+--------
+7% increased Attack Speed (enchant)
+--------
+30% increased Physical Damage (rune)
+--------
+Adds 14 to 21 Fire Damage
+Adds 14 to 27 Cold Damage
+Adds 1 to 46 Lightning Damage
+11% increased Attack Speed
++3 to Level of all Melee Skills
+Leeches 5.21% of Physical Damage as Life
+--------
+Corrupted

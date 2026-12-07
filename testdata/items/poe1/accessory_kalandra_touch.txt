@@ -1,0 +1,13 @@
+Item Class: Rings
+Rarity: Unique
+Kalandra's Touch
+Ring
+--------
+Item Level: 85
+--------
+Reflects opposite Ring
+--------
+On one hand, you have a choice.
+On the other, you have its twin.
+--------
+Mirrored
