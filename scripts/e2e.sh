@@ -82,7 +82,9 @@ sleep 7; grim "$out/3-market.png"
 "$bin" show history; sleep 5; grim "$out/5-history.png"
 "$bin" show stash; sleep 1; grim "$out/6-stash.png"
 "$bin" game 2; sleep 1; "$bin" show history; sleep 12; grim "$out/7-history-poe2.png"
-"$bin" game 1; "$bin" trigger dismiss; sleep 0.5
+# Back to the first game: its panel must be where it was left (the History tab).
+"$bin" game 1; sleep 2; grim "$out/9-back-to-poe1.png"
+"$bin" trigger dismiss; sleep 0.5
 ls -l "$rt/sextant.sock" "$rt/config/sextant/config.toml"
 "$bin" trigger settings; sleep 2; grim "$out/4-settings.png"
 "$bin" show account; sleep 1.5; grim "$out/8-account.png"

@@ -309,11 +309,17 @@ fn run() -> i32 {
                 TrayItem::action("toggle-overlay", "Show or hide overlays"),
                 TrayItem::action("market", "Market search"),
                 TrayItem::Separator,
+                TrayItem::action("game:poe1", "Path of Exile"),
+                TrayItem::action("game:poe2", "Path of Exile 2"),
+                TrayItem::Separator,
                 TrayItem::action("quit", "Quit"),
             ]);
             let tray = Tray::new(spec, move |event| match event {
                 TrayEvent::Activate { .. } => bus.send(Cmd::Action(Action::Settings)),
                 TrayEvent::Menu(id) => {
+                    if let Some(game) = id.strip_prefix("game:") {
+                        return bus.send(Cmd::SetGame(game == "poe2"));
+                    }
                     if let Some(action) = Action::parse(&id) {
                         bus.send(Cmd::Action(action));
                     }

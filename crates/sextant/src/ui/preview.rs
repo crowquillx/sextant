@@ -24,7 +24,8 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("history", |s| { s.tab = Tab::Trends; s.trends = mock_trends(); }),
                     ("stash", |s| { s.tab = Tab::Stash; s.stash = mock_stash(); }),
                     ("stash-signed-out", |s| { s.tab = Tab::Stash; s.stash = StashView { supported: true, ..Default::default() }; }),
-                    ("stash-poe2", |s| { s.tab = Tab::Stash; s.poe2 = true; s.game = "PoE 2".into(); s.stash = StashView::default(); }),
+                    ("poe2", |s| { s.switch_game(true); s.tab = Tab::Trends; s.trends = mock_trends(); s.leagues = ["Covens".into(), "Runes of Aldur".into()]; }),
+                    ("single", |s| { s.single = true; }),
                     ("saved", |s| { s.tab = Tab::Market; s.saved = vec![(1, "Headhunter Leather Belt".into()), (2, "Divine Orb".into()), (3, "Mageblood Heavy Belt".into())]; }),
                     ("empty", |s| { *s = PanelState::new(Bus::dead()); s.game = "PoE 2".into(); s.league = "Standard".into(); }),
                     ("notice", |s| s.set_notice(3, "Nothing was copied. Hover an item in the game and press the hotkey again.", Tone::Warn)),
@@ -76,6 +77,7 @@ fn base_panel() -> PanelState {
     let mut s = PanelState::new(Bus::dead());
     s.game = "PoE 1".into();
     s.league = "Covens".into();
+    s.leagues = ["Covens".into(), "Runes of Aldur".into()];
     s
 }
 

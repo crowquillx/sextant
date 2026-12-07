@@ -24,6 +24,8 @@ pub enum Action {
     ToggleOverlay,
     /// Open the settings window.
     Settings,
+    /// Go to the other game's side of the overlay.
+    SwitchGame,
     /// Open the campaign guide / session widget.
     ToggleHud,
     /// Advance or rewind the campaign guide by one step.
@@ -56,6 +58,7 @@ impl Action {
         Action::Dismiss,
         Action::ToggleOverlay,
         Action::Settings,
+        Action::SwitchGame,
         Action::ToggleHud,
         Action::GuideNext,
         Action::GuidePrev,
@@ -79,6 +82,7 @@ impl Action {
             Action::Dismiss => "dismiss".into(),
             Action::ToggleOverlay => "toggle-overlay".into(),
             Action::Settings => "settings".into(),
+            Action::SwitchGame => "switch-game".into(),
             Action::ToggleHud => "toggle-hud".into(),
             Action::GuideNext => "guide-next".into(),
             Action::GuidePrev => "guide-prev".into(),
@@ -116,6 +120,7 @@ impl Action {
             Action::Dismiss => "Close the topmost panel".into(),
             Action::ToggleOverlay => "Show or hide all overlays".into(),
             Action::Settings => "Open settings".into(),
+            Action::SwitchGame => "Switch between Path of Exile and Path of Exile 2".into(),
             Action::ToggleHud => "Show or hide the guide and session widget".into(),
             Action::GuideNext => "Campaign guide: next step".into(),
             Action::GuidePrev => "Campaign guide: previous step".into(),

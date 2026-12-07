@@ -22,7 +22,11 @@ impl HudState {
     }
 }
 
-pub fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
+pub fn view(s: &HudState, cx: &mut Cx<HudState>) -> El {
+    theme::with_skin(if s.view.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx))
+}
+
+fn view_in(s: &HudState, _: &mut Cx<HudState>) -> El {
     let v = &s.view;
     let mut stack = col().w(HUD_WIDTH).gap(8.0);
     if v.show_guide {

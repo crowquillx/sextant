@@ -169,45 +169,66 @@ pub fn trends_view(game: Game, index: &PriceIndex, category: usize, filter: &str
 }
 
 impl Engine {
-    /// The panel's game switch. With the game set to follow the focused window this lasts
-    /// until the other game's window takes focus; a pinned game is re-pinned.
+    /// Whether a game is in use. With one game chosen in settings the other does not exist as
+    /// far as the overlay is concerned: no switch, no log, no data.
+    pub(super) fn plays(&self, game: Game) -> bool {
+        match self.cfg.general.game {
+            GameChoice::Auto => true,
+            GameChoice::Poe1 => game == Game::Poe1,
+            GameChoice::Poe2 => game == Game::Poe2,
+        }
+    }
+
+    /// The game bar, `sextant game`, the tray and the switch hotkey. It lasts until the other
+    /// game's window takes focus.
     pub(super) fn set_game(&mut self, poe2: bool) {
         let game = if poe2 { Game::Poe2 } else { Game::Poe1 };
         if game == self.active {
             return;
         }
-        if self.cfg.general.game != GameChoice::Auto {
-            self.cfg.general.game = if poe2 { GameChoice::Poe2 } else { GameChoice::Poe1 };
-            self.save_config();
+        if !self.plays(game) {
+            return self.toast(format!("{} is turned off in settings (General → Games)", game.label()), Tone::Warn, 4);
         }
         self.set_active(game);
+        // The game bar says it when the panel is up; otherwise say it once.
+        if !self.ui.panel_shown() {
+            self.toast(game.label(), Tone::Neutral, 2);
+        }
     }
 
-    /// Makes every view speak for the active game: switch, league, saved searches, currency
-    /// art, market history, stash.
+    /// Sets the outgoing game's searches aside and brings back the incoming game's. Each game
+    /// keeps its own price check, market results and history view, as two programs would.
+    pub(super) fn swap_workspace(&mut self) {
+        std::mem::swap(&mut self.check, &mut self.parked.check);
+        std::mem::swap(&mut self.market, &mut self.parked.market);
+        std::mem::swap(&mut self.market_last, &mut self.parked.market_last);
+        std::mem::swap(&mut self.trends_query, &mut self.parked.trends_query);
+        std::mem::swap(&mut self.retry, &mut self.parked.retry);
+        // Answers still on their way belong to the game that was left; they are dropped.
+        self.generation += 1;
+        self.market_generation += 1;
+    }
+
+    /// Makes every overlay speak for the active game: skin, game bar, league, saved searches,
+    /// currency art, market history, stash.
     pub(super) fn sync_game(&mut self) {
         let game = self.active;
-        icons::set_game(game == Game::Poe2);
-        self.market = None;
-        self.market_last = None;
-        self.market_generation += 1;
-        let league = self.league(game);
+        let poe2 = game == Game::Poe2;
+        icons::set_game(poe2);
+        crate::ui::theme::set_game(poe2);
+        let leagues = [self.league(Game::Poe1), self.league(Game::Poe2)];
+        let single = self.cfg.general.game != GameChoice::Auto;
         self.ui.update_panel(move |s| {
-            let changed = s.poe2 != (game == Game::Poe2);
-            s.poe2 = game == Game::Poe2;
-            s.game = if game == Game::Poe1 { "PoE 1".into() } else { "PoE 2".into() };
-            s.league = league;
-            if changed {
-                // Results of the other game must not be read as this one's.
-                s.market = SearchView::default();
-                s.market_title.clear();
-                s.trends = TrendsView::default();
-                if s.tab == Tab::Price {
-                    s.tab = Tab::Market;
-                }
+            s.switch_game(poe2);
+            s.game = if poe2 { "PoE 2".into() } else { "PoE 1".into() };
+            s.league = leagues[usize::from(poe2)].clone();
+            s.leagues = leagues;
+            s.single = single;
+            if poe2 && s.tab == Tab::Stash {
+                s.tab = Tab::Market;
             }
         });
-        self.check = None;
+        self.ui.update_trades(|_| {});
         self.push_saved();
         self.preload_icons();
         self.refresh_trends();
@@ -218,6 +239,7 @@ impl Engine {
     pub(super) fn show_tab(&mut self, tab: &str) {
         let tab = match tab {
             "history" => Tab::Trends,
+            "stash" if self.active == Game::Poe2 => return self.toast("Path of Exile 2 has no stash tracker", Tone::Warn, 3),
             "stash" => Tab::Stash,
             "account" => {
                 self.ui.update_settings(|s| s.show_account());

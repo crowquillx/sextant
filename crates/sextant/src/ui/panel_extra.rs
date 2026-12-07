@@ -8,10 +8,7 @@ use super::panel::{PanelState, empty_hint};
 use super::theme::{self, Btn, pal};
 use crate::bus::Cmd;
 
-/// Colour that stands for a game wherever the two must not be confused.
-pub fn game_color(poe2: bool) -> rune::Color {
-    rune::color::hex(if poe2 { "#5fb4d8" } else { "#d9703f" }).unwrap_or(rune::Color::WHITE)
-}
+pub use super::theme::game_color;
 
 /// A small `PoE 1` / `PoE 2` label in the game's colour.
 pub fn game_badge(poe2: bool) -> El {
@@ -19,33 +16,42 @@ pub fn game_badge(poe2: bool) -> El {
     el().h(16.0).px(5.0).center().radius(4.0).fill(c.alpha(0.16)).child(text(if poe2 { "PoE 2" } else { "PoE 1" }).font(theme::SMALL_STRONG).color(c))
 }
 
-/// `PoE 1 | PoE 2`: shows which game every search, price and stash refers to, and switches it.
-pub fn game_switch(poe2: bool) -> El {
+/// The top of the panel: which game this is, and the way to the other one. Each side names the
+/// game and its league; the panel below belongs entirely to the lit one.
+pub fn game_bar(s: &PanelState) -> El {
     let p = pal();
-    let side = |label: &'static str, this: bool| {
-        let on = this == poe2;
+    let side = |this: bool| {
+        let on = this == s.poe2;
         let c = game_color(this);
-        el().key(format!("game-{label}"))
-            .h(22.0)
-            .px(8.0)
-            .center()
-            .radius(5.0)
-            .fill(if on { c.alpha(0.22) } else { rune::Color::TRANSPARENT })
-            .border(1.0, if on { c.alpha(0.7) } else { rune::Color::TRANSPARENT })
-            .hover_fill(c.alpha(0.14))
-            .cursor(rune::Cursor::Pointer)
-            .role("radio")
-            .label(if this { "Path of Exile 2" } else { "Path of Exile" })
+        let name = if this { "Path of Exile 2" } else { "Path of Exile" };
+        let league = s.leagues[usize::from(this)].clone();
+        let mut cell = col()
+            .key(if this { "game-poe2" } else { "game-poe1" })
+            .w(if s.single { super::panel::PANEL_WIDTH } else { super::panel::PANEL_WIDTH / 2.0 })
+            .h(40.0)
+            .px(14.0)
+            .justify_center()
+            .fill(if on { c.alpha(0.13) } else { rune::Color::BLACK.alpha(0.25) })
+            .border_sides([2.0, 0.0, 0.0, 0.0], if on { c } else { rune::Color::TRANSPARENT })
+            .role("tab")
+            .label(name)
             .checked(on)
-            .help(if this { "Path of Exile 2" } else { "Path of Exile" })
-            .on_press(move |s: &mut PanelState| {
-                if s.poe2 != this {
-                    s.bus.send(Cmd::SetGame(this));
-                }
-            })
-            .child(text(label).font(theme::SMALL_STRONG).color(if on { c } else { p.faint }).a11y_hidden())
+            .child(text(name).font(theme::BODY_STRONG).color(if on { c } else { p.faint }).truncate().a11y_hidden())
+            .child(text(league).font(theme::SMALL).color(if on { p.muted } else { p.faint }).truncate().a11y_hidden());
+        if !on {
+            cell = cell.hover_fill(c.alpha(0.08)).cursor(rune::Cursor::Pointer).help(format!("Switch to {name}")).on_press(move |s: &mut PanelState| s.bus.send(Cmd::SetGame(this)));
+        }
+        cell
     };
-    row().padding(2.0).gap(2.0).radius(7.0).fill(p.surface).border(1.0, p.border).child(side("PoE 1", false)).child(side("PoE 2", true))
+    let mut bar = row().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.border);
+    // With one game in use the other is simply not there.
+    if !s.single || !s.poe2 {
+        bar = bar.child(side(false));
+    }
+    if !s.single || s.poe2 {
+        bar = bar.child(side(true));
+    }
+    bar
 }
 
 pub fn saved_searches(s: &PanelState) -> El {

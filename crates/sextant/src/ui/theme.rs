@@ -34,26 +34,97 @@ fn hex(s: &str) -> Color {
     rune::color::hex(s).unwrap_or(Color::WHITE)
 }
 
-pub fn pal() -> &'static Pal {
-    static PAL: OnceLock<Pal> = OnceLock::new();
-    PAL.get_or_init(|| Pal {
-        bg: hex("#12131a"),
-        surface: hex("#1a1c25"),
-        raised: hex("#242733"),
-        border: hex("#2c2f3d"),
-        border_strong: hex("#434859"),
+/// Which palette `pal()` hands out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skin {
+    /// The settings window and anything that belongs to neither game.
+    Neutral,
+    Poe1,
+    Poe2,
+}
+
+static ACTIVE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+thread_local! {
+    static SCOPED: std::cell::Cell<Option<Skin>> = const { std::cell::Cell::new(None) };
+}
+
+/// The overlays take the active game's skin: every one of them changes together.
+pub fn set_game(poe2: bool) {
+    ACTIVE.store(if poe2 { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Builds `f` with a fixed skin, whatever game is active.
+pub fn with_skin<T>(skin: Skin, f: impl FnOnce() -> T) -> T {
+    let before = SCOPED.replace(Some(skin));
+    let out = f();
+    SCOPED.set(before);
+    out
+}
+
+fn skin() -> Skin {
+    SCOPED.get().unwrap_or(match ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        2 => Skin::Poe2,
+        _ => Skin::Poe1,
+    })
+}
+
+/// The colour that stands for a game, taken from its logo: gold for Path of Exile, crimson for
+/// Path of Exile 2.
+pub fn game_color(poe2: bool) -> Color {
+    hex(if poe2 { "#de3f4a" } else { "#d9b25f" })
+}
+
+struct Skinned {
+    bg: &'static str,
+    surface: &'static str,
+    raised: &'static str,
+    border: &'static str,
+    border_strong: &'static str,
+    accent: &'static str,
+    on_accent: &'static str,
+    bad: &'static str,
+}
+
+fn build(k: Skinned) -> Pal {
+    Pal {
+        bg: hex(k.bg),
+        surface: hex(k.surface),
+        raised: hex(k.raised),
+        border: hex(k.border),
+        border_strong: hex(k.border_strong),
         text: hex("#ebe7dc"),
         muted: hex("#a09c91"),
         faint: hex("#6d6a63"),
-        accent: hex("#d9b25f"),
-        accent_dim: hex("#d9b25f").alpha(0.16),
-        on_accent: hex("#17130a"),
+        accent: hex(k.accent),
+        accent_dim: hex(k.accent).alpha(0.16),
+        on_accent: hex(k.on_accent),
         good: hex("#6fcf8a"),
         warn: hex("#f0a94a"),
-        bad: hex("#ef6a5e"),
+        bad: hex(k.bad),
         info: hex("#6fb3e8"),
         shadow: Color::BLACK.alpha(0.55),
-    })
+    }
+}
+
+/// Path of Exile is gold on warm black, Path of Exile 2 crimson on red-black, after their logos,
+/// so a glance at any overlay says which game it is speaking for. Settings belong to neither
+/// and are bone on slate.
+pub fn pal() -> &'static Pal {
+    static PALS: OnceLock<[Pal; 3]> = OnceLock::new();
+    let pals = PALS.get_or_init(|| {
+        [
+            build(Skinned { bg: "#12131a", surface: "#1a1c25", raised: "#242733", border: "#2c2f3d", border_strong: "#434859", accent: "#cfc9ba", on_accent: "#15151a", bad: "#ef6a5e" }),
+            build(Skinned { bg: "#14130f", surface: "#1d1b16", raised: "#29261f", border: "#353127", border_strong: "#51493a", accent: "#d9b25f", on_accent: "#17130a", bad: "#ef6a5e" }),
+            // Errors are a pale coral here so they are not mistaken for the crimson chrome.
+            build(Skinned { bg: "#150f10", surface: "#1f1618", raised: "#2b1f21", border: "#3a2a2d", border_strong: "#584044", accent: "#de3f4a", on_accent: "#fff3f0", bad: "#ff9d8c" }),
+        ]
+    });
+    &pals[match skin() {
+        Skin::Neutral => 0,
+        Skin::Poe1 => 1,
+        Skin::Poe2 => 2,
+    }]
 }
 
 pub const TITLE: TextStyle = TextStyle::new(15.0, 650.0).lh(19.0);

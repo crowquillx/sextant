@@ -21,14 +21,18 @@ pub enum Sound {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
+    Game1,
+    Game2,
     General,
     Hotkeys,
     Price,
     Trade,
     Widgets,
-    Account,
     System,
 }
+
+/// The two games first, each with a page of its own; then what they share.
+const GAMES: &[(Section, &str)] = &[(Section::Game1, "Path of Exile"), (Section::Game2, "Path of Exile 2")];
 
 const SECTIONS: &[(Section, &str)] = &[
     (Section::General, "General"),
@@ -36,7 +40,6 @@ const SECTIONS: &[(Section, &str)] = &[
     (Section::Price, "Price check"),
     (Section::Trade, "Trade"),
     (Section::Widgets, "Widgets"),
-    (Section::Account, "Account"),
     (Section::System, "System"),
 ];
 
@@ -184,7 +187,7 @@ impl SettingsState {
             started_with: cfg.hotkeys.bindings.clone(),
             draft: cfg.clone(),
             cfg,
-            section: Section::General,
+            section: Section::Game1,
             fields: Vec::new(),
             hotkeys: Vec::new(),
             slots: Vec::new(),
@@ -269,7 +272,7 @@ impl SettingsState {
     }
 
     pub fn show_account(&mut self) {
-        self.section = Section::Account;
+        self.section = Section::Game1;
     }
 
     /// The engine's view of the account changed.
@@ -457,12 +460,12 @@ fn general(s: &SettingsState) -> El {
         GameChoice::Poe1 => "poe1",
         GameChoice::Poe2 => "poe2",
     };
-    let mut c = col().w_full().gap(4.0)
-        .child(section_title("General", ""))
+    col().w_full().gap(4.0)
+        .child(section_title("General", "What both games share. Each game's league, log and account are on its own page."))
         .child(choice_row(
-            "Game",
-            "Automatic follows the focused game window.",
-            segmented("game", &[("auto", "Automatic"), ("poe1", "Path of Exile"), ("poe2", "Path of Exile 2")], game, |c, v| {
+            "Games",
+            "Both: Sextant follows whichever game is focused. Choose one and the other disappears from the overlay altogether.",
+            segmented("game", &[("auto", "Both"), ("poe1", "Path of Exile only"), ("poe2", "Path of Exile 2 only")], game, |c, v| {
                 c.general.game = match v {
                     "poe1" => GameChoice::Poe1,
                     "poe2" => GameChoice::Poe2,
@@ -470,22 +473,44 @@ fn general(s: &SettingsState) -> El {
                 }
             }),
         ))
-        .child(field_row(s, "Path of Exile league", "Exactly as the trade site names it.", F::League1, 220.0, "Standard"));
-    if let Some(chips) = league_chips(s, 0, F::League1) {
-        c = c.child(chips);
-    }
-    c = c.child(field_row(s, "Path of Exile 2 league", "", F::League2, 220.0, "Standard"));
-    if let Some(chips) = league_chips(s, 1, F::League2) {
-        c = c.child(chips);
-    }
-    c.child(toggle("Only react while the game is focused", "Hotkeys do nothing and overlays hide in other windows.", d, |c| &mut c.general.require_game_focus))
+        .child(toggle("Only react while the game is focused", "Hotkeys do nothing and overlays hide in other windows.", d, |c| &mut c.general.require_game_focus))
         .child(field_row(s, "Overlay opacity", "Percent, 30–100.", F::Opacity, 80.0, "96"))
         .child(theme::divider())
-        .child(section_title("Game log", "Sextant finds Client.txt in Steam, Flatpak Steam and common Wine prefixes. Set a path only if yours is elsewhere."))
-        .child(wide_field(s, "Path of Exile Client.txt", "", F::Log1, "Found automatically"))
-        .child(wide_field(s, "Path of Exile 2 Client.txt", "", F::Log2, "Found automatically"))
-        .child(theme::divider())
         .child(wide_field(s, "HTTP proxy", "Optional, for example http://127.0.0.1:8080.", F::Proxy, "None"))
+}
+
+/// Everything that belongs to one game and not the other.
+fn game_page(s: &SettingsState, poe2: bool) -> El {
+    let p = pal();
+    let c = theme::game_color(poe2);
+    let (name, league, log) = if poe2 { ("Path of Exile 2", F::League2, F::Log2) } else { ("Path of Exile", F::League1, F::Log1) };
+    let unused = matches!((s.draft.general.game, poe2), (GameChoice::Poe1, true) | (GameChoice::Poe2, false));
+    let mut page = col().w_full().gap(4.0).child(
+        row().w_full().gap(10.0).center_y().pb(6.0)
+            .child(el().size(10.0, 10.0).radius(5.0).fill(c))
+            .child(text(name).font(theme::TITLE).color(c))
+            .child(spacer())
+            .child(text(if unused { "Not in use" } else { "In use" }).font(theme::SMALL_STRONG).color(if unused { p.faint } else { p.good })),
+    );
+    if unused {
+        page = page.child(text("This game is turned off under General → Games. Its settings are kept.").font(theme::SMALL).color(p.warn).wrap());
+    }
+    page = page.child(field_row(s, "League", "Exactly as the trade site names it.", league, 220.0, "Standard"));
+    if let Some(chips) = league_chips(s, usize::from(poe2), league) {
+        page = page.child(chips);
+    }
+    page = page.child(wide_field(
+        s,
+        "Client.txt",
+        "Found automatically in Steam, Flatpak Steam and common Wine prefixes. Set a path only if yours is elsewhere.",
+        log,
+        "Found automatically",
+    ));
+    if poe2 {
+        page.child(theme::divider()).child(text("Path of Exile 2 has no stash API, so there is no account to sign in to and no stash tracker here.").font(theme::SMALL).color(p.muted).wrap())
+    } else {
+        page.child(theme::divider()).child(account(s))
+    }
 }
 
 fn hotkeys(s: &SettingsState) -> El {
@@ -671,7 +696,7 @@ fn account(s: &SettingsState) -> El {
     let p = pal();
     let a = &s.account;
     let mut c = col().w_full().gap(8.0).child(section_title(
-        "Path of Exile account",
+        "Account",
         "Only the stash tracker needs this. Price checks, the market, trade notifications and the guide all work signed out.",
     ));
     let (status, color) = if !a.ready {
@@ -745,17 +770,29 @@ fn system(s: &SettingsState) -> El {
         .child(mono_block("paths", &format!("config   {}\ncache    {}\nhistory  {}", Config::path().display(), Config::cache_dir().display(), Config::state_dir().display())))
 }
 
-pub fn view(s: &SettingsState, _: &mut Cx<SettingsState>) -> El {
+pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
+    theme::with_skin(theme::Skin::Neutral, || view_in(s, cx))
+}
+
+fn view_in(s: &SettingsState, _: &mut Cx<SettingsState>) -> El {
     let p = pal();
     let mut nav = col().w(150.0).h_full().padding(10.0).gap(2.0).fill(p.surface).border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .child(text("Sextant").font(theme::TITLE).color(p.accent).px(8.0).pb(10.0).pt(4.0));
-    for (section, label) in SECTIONS.iter().copied() {
+    let entries = GAMES.iter().map(|e| (*e, true)).chain(SECTIONS.iter().map(|e| (*e, false)));
+    for (n, ((section, label), is_game)) in entries.enumerate() {
         let on = s.section == section;
+        if n == 0 {
+            nav = nav.child(theme::caption("Games").px(8.0).pb(2.0));
+        } else if n == GAMES.len() {
+            nav = nav.child(theme::caption("Both games").px(8.0).pt(12.0).pb(2.0));
+        }
+        let dot = is_game.then(|| el().size(7.0, 7.0).radius(3.5).fill(theme::game_color(section == Section::Game2)));
         nav = nav.child(
-            el().key(format!("nav-{label}"))
+            row().key(format!("nav-{label}"))
                 .w_full()
                 .h(28.0)
                 .px(8.0)
+                .gap(7.0)
                 .center_y()
                 .radius(6.0)
                 .fill(if on { p.raised } else { rune::Color::TRANSPARENT })
@@ -765,16 +802,18 @@ pub fn view(s: &SettingsState, _: &mut Cx<SettingsState>) -> El {
                 .label(label)
                 .checked(on)
                 .on_press(move |s: &mut SettingsState| s.section = section)
+                .children(dot)
                 .child(text(label).font(if on { theme::BODY_STRONG } else { theme::BODY }).color(if on { p.text } else { p.muted }).a11y_hidden()),
         );
     }
     let body = match s.section {
+        Section::Game1 => game_page(s, false),
+        Section::Game2 => game_page(s, true),
         Section::General => general(s),
         Section::Hotkeys => hotkeys(s),
         Section::Price => price(s),
         Section::Trade => trade(s),
         Section::Widgets => widgets(s),
-        Section::Account => account(s),
         Section::System => system(s),
     };
     let mut footer = row().w_full().h(48.0).px(16.0).gap(10.0).center_y().border_sides([1.0, 0.0, 0.0, 0.0], p.border);

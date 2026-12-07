@@ -51,6 +51,12 @@ pub struct PanelState {
     pub stash: StashView,
     /// The panel holds the keyboard; the game gets no keys until it is released.
     pub keys: bool,
+    /// Each game's league, for the game bar.
+    pub leagues: [String; 2],
+    /// Only one game is in use: there is nothing to switch to.
+    pub single: bool,
+    /// The other game's panel, exactly as it was left.
+    parked: Option<Box<PanelState>>,
 }
 
 impl PanelState {
@@ -81,7 +87,37 @@ impl PanelState {
             saved: Vec::new(),
             stash: StashView::default(),
             keys: false,
+            leagues: [String::new(), String::new()],
+            single: false,
+            parked: None,
         }
+    }
+
+    /// Puts this game's panel aside and brings back the other game's, as it was left: its tab,
+    /// its searches and its results. Nothing of one game is ever shown under the other's name.
+    pub fn switch_game(&mut self, poe2: bool) {
+        if self.poe2 == poe2 {
+            return;
+        }
+        let mut next = self.parked.take().map(|b| *b).unwrap_or_else(|| {
+            let mut fresh = PanelState::new(self.bus.clone());
+            fresh.tab = Tab::Market;
+            fresh
+        });
+        next.poe2 = poe2;
+        next.opacity = self.opacity;
+        next.keys = self.keys;
+        next.leagues = self.leagues.clone();
+        next.single = self.single;
+        let mut old = std::mem::replace(self, next);
+        // Answers for a parked search are dropped, so it must not look as if it were still running.
+        for view in [&mut old.search, &mut old.market] {
+            if view.status == SearchStatus::Loading {
+                view.status = SearchStatus::Error("Interrupted by switching games. Search again.".into());
+            }
+        }
+        old.keys = false;
+        self.parked = Some(Box::new(old));
     }
 
     /// A text field got focus: take the keyboard from the game.
@@ -190,6 +226,10 @@ pub fn on_key(s: &mut PanelState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn view(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
+    theme::with_skin(if s.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx))
+}
+
+fn view_in(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
     let (_, window_h) = cx.window_size();
     // The keyboard follows the pointer out: leaving the panel returns it to the game.
     let mut card = theme::card().key("panel").w(PANEL_WIDTH).max_h(window_h).opacity(s.opacity).clip_rounded(12.0).on_hover_change(|s: &mut PanelState, inside, tx| {
@@ -197,6 +237,7 @@ pub fn view(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
             s.give_keys_back(tx);
         }
     });
+    card = card.child(super::panel_extra::game_bar(s));
     card = card.child(header(s));
     card = card.child(tabs(s));
     let body = match s.tab {
@@ -240,16 +281,12 @@ fn header(s: &PanelState) -> El {
             titles = titles.child(text("Sextant").font(theme::TITLE).color(p.text));
         }
     }
-    if matches!(s.tab, Tab::Market | Tab::Trends | Tab::Stash) || s.item.is_none() {
-        titles = titles.child(text(s.league.clone()).font(theme::SMALL).color(p.muted).truncate());
-    }
     let mut head = col().w_full().px(14.0).pt(12.0).pb(8.0).gap(8.0).child(
         row()
             .w_full()
             .gap(8.0)
             .items_start()
             .child(titles)
-            .child(super::panel_extra::game_switch(s.poe2))
             .child(
                 theme::icon_button(&glyphs::CLOSE, "Close (Esc)")
                     .key("panel-close")
@@ -288,15 +325,19 @@ fn tabs(s: &PanelState) -> El {
             .child(text(label).font(theme::BODY_STRONG).color(if on { p.text } else { p.muted }).a11y_hidden())
             .child(el().h(2.0).w_full().radius(1.0).fill(if on { p.accent } else { rune::Color::TRANSPARENT }).pin(Some(8.0), None, Some(8.0), Some(0.0)))
     };
-    row()
+    let mut tabs = row()
         .w_full()
         .px(4.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
         .child(tab("Price", Tab::Price))
         .child(tab("Inspect", Tab::Inspect))
         .child(tab("Market", Tab::Market))
-        .child(tab("History", Tab::Trends))
-        .child(tab("Stash", Tab::Stash))
+        .child(tab("History", Tab::Trends));
+    // Path of Exile 2 has no stash API, so its panel has no stash tab.
+    if !s.poe2 {
+        tabs = tabs.child(tab("Stash", Tab::Stash));
+    }
+    tabs
 }
 
 fn notice(s: &PanelState) -> Option<El> {
@@ -895,5 +936,34 @@ mod tests {
         let e = s.edits();
         assert_eq!(e.stats, vec![(true, Some(90.0), None), (false, None, None)]);
         assert_eq!(e.toggles, vec![Some(false)]);
+    }
+}
+
+#[cfg(test)]
+mod game_tests {
+    use super::*;
+
+    #[test]
+    fn each_game_keeps_its_own_panel() {
+        let mut s = PanelState::new(Bus::dead());
+        s.tab = Tab::Trends;
+        s.market_title = "Headhunter".into();
+        s.search.status = SearchStatus::Loading;
+        s.leagues = ["Covens".into(), "Runes".into()];
+
+        s.switch_game(true);
+        assert!(s.poe2);
+        assert_eq!(s.tab, Tab::Market);
+        assert!(s.market_title.is_empty(), "nothing of the other game is carried over");
+        assert_eq!(s.leagues[1], "Runes");
+        s.market_title = "Divine Orb".into();
+
+        s.switch_game(false);
+        assert!(!s.poe2);
+        assert_eq!((s.tab, s.market_title.as_str()), (Tab::Trends, "Headhunter"));
+        assert!(matches!(s.search.status, SearchStatus::Error(_)), "an interrupted search does not spin forever");
+
+        s.switch_game(true);
+        assert_eq!(s.market_title, "Divine Orb");
     }
 }

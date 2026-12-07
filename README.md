@@ -18,7 +18,7 @@ and poe.ninja data, and a blank terminal standing in for the game.
 | ![Price check](docs/screenshots/price-check.png) Price check, with the guide top left | ![Inspect](docs/screenshots/inspect.png) Inspect |
 | ![Trade notifications](docs/screenshots/trades.png) Trade notifications and stash highlight | ![Market](docs/screenshots/market.png) Market search |
 | ![Market history, PoE 1](docs/screenshots/history-poe1.png) Market history, Path of Exile 1 | ![Market history, PoE 2](docs/screenshots/history-poe2.png) Market history, Path of Exile 2 |
-| ![Stash tracker](docs/screenshots/stash-sample.png) Stash tracker (sample data) | ![Account settings](docs/screenshots/account.png) Account settings |
+| ![Stash tracker](docs/screenshots/stash-sample.png) Stash tracker (sample data) | ![Path of Exile settings](docs/screenshots/account.png) The Path of Exile settings page |
 
 ## What it does
 
@@ -35,10 +35,27 @@ and poe.ninja data, and a blank terminal standing in for the game.
 | **Guide and session** | Campaign route for every act of both games, one zone at a time with its tasks, advancing as you enter zones; time in area, maps per hour, deaths. |
 | **Wiki / PoEDB** (`alt+w`, `alt+g`) | Opens the hovered item's page. |
 
-Both games are supported. The active one follows the focused game window, and the
-`PoE 1 | PoE 2` switch at the top of the panel (or `sextant game 2`) changes it by hand. Each
-game has its own colour, league, prices, saved searches and currency art, so the two are never
-mixed up.
+## Two games, kept apart
+
+Sextant treats Path of Exile and Path of Exile 2 as two workspaces that share one program:
+
+- **Its own look.** Path of Exile is gold on warm black, Path of Exile 2 crimson on
+  red-black, after the games' logos. Every overlay, including trade cards and the guide, takes the active
+  game's colours, so a glance says which game it is speaking for.
+- **Its own panel.** The bar at the top of the panel names both games and their leagues. Each
+  game keeps its own tab, price check, market results, history view and saved searches;
+  switching puts one aside and brings the other back exactly as it was left. Nothing of one game
+  is ever shown under the other's name. Path of Exile 2 has no Stash tab, because it has no
+  stash API.
+- **Its own settings page**, with its league, `Client.txt` and (for Path of Exile) account.
+- **Its own data**: trade history, prices, currency art, campaign route and session statistics.
+
+The active game follows the focused game window. You can also switch from the game bar, the
+tray menu, the `switch-game` hotkey action or `sextant game 1|2`; a manual switch lasts until
+the other game's window takes focus.
+
+If you play only one, choose it under Settings → General → Games. The other game then
+disappears from the overlay altogether: no game bar switch, no log watching, no downloads.
 
 ## Account and your session
 

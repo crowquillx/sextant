@@ -69,6 +69,16 @@ impl GameCtx {
     }
 }
 
+/// One game's searches while the other game is active.
+#[derive(Default)]
+struct Parked {
+    check: Option<price::Check>,
+    market: Option<price::Results>,
+    market_last: Option<(String, price::Body)>,
+    trends_query: (usize, String),
+    retry: [Option<Instant>; 2],
+}
+
 pub struct Engine {
     rx: Receiver<Msg>,
     pub bus: Bus,
@@ -117,6 +127,8 @@ pub struct Engine {
     stash_progress: String,
     stash_error: String,
     icon_wanted: Vec<(String, String)>,
+    /// The other game's searches, kept while it is not the active one.
+    parked: Parked,
     _hotkeys: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -241,6 +253,7 @@ impl Engine {
             stash_progress: String::new(),
             stash_error: String::new(),
             icon_wanted: Vec::new(),
+            parked: Parked::default(),
             _hotkeys: None,
             cfg,
         };
@@ -420,6 +433,7 @@ impl Engine {
                 }
             }
             Action::Settings => self.ui.open_settings(),
+            Action::SwitchGame => self.set_game(self.active == Game::Poe1),
             Action::ToggleHud => {
                 let on = !(self.cfg.hud.guide || self.cfg.hud.session);
                 self.cfg.hud.guide = on;
@@ -447,9 +461,8 @@ impl Engine {
 
     fn on_focus(&mut self, ev: FocusEvent) {
         match ev {
-            FocusEvent::Changed(Some(w)) => match w.game() {
+            FocusEvent::Changed(Some(w)) => match w.game().map(core_game).filter(|g| self.plays(*g)) {
                 Some(game) => {
-                    let game = core_game(game);
                     let moved = self.window.as_ref().map(|old| (old.geometry, &old.output)) != Some((w.geometry, &w.output));
                     self.ui.target_output(w.output.as_deref());
                     self.window = Some(w);
@@ -483,6 +496,9 @@ impl Engine {
     }
 
     fn set_active(&mut self, game: Game) {
+        if game != self.active {
+            self.swap_workspace();
+        }
         self.active = game;
         self.ensure_data(game);
         self.refresh_prices(game);
@@ -587,6 +603,12 @@ impl Engine {
                 GameChoice::Poe2 => self.set_active(Game::Poe2),
                 GameChoice::Auto => {}
             }
+            // A game that was turned off stops being watched; one turned on starts.
+            self.tailers.clear();
+            for game in Game::ALL {
+                self.g_mut(game).tailing = false;
+            }
+            self.locate_logs();
         }
         if leagues_changed {
             for game in Game::ALL {
@@ -607,6 +629,7 @@ impl Engine {
         self.refresh_hud();
         self.adopt_telegram_token();
         self.push_account();
+        self.sync_game();
     }
 
     /// Pushes the look-and-feel settings into every view.
@@ -750,11 +773,11 @@ impl Engine {
         if let Some(p) = &self.cfg.general.poe2_log {
             overrides.push((Game::Poe2, p.clone()));
         }
-        if Game::ALL.iter().all(|g| self.g(*g).tailing) {
+        if Game::ALL.iter().all(|g| self.g(*g).tailing || !self.plays(*g)) {
             return;
         }
         for loc in sextant_log::locate_logs_with(&overrides) {
-            if !loc.exists || self.g(loc.game).tailing {
+            if !loc.exists || self.g(loc.game).tailing || !self.plays(loc.game) {
                 continue;
             }
             match LogTailer::spawn(&loc.path, loc.game, TailerOptions::default()) {
@@ -779,6 +802,9 @@ impl Engine {
 
     fn on_log(&mut self, ev: LogEvent) {
         let game = ev.game;
+        if !self.plays(game) {
+            return;
+        }
         if !self.focus_tracked && self.cfg.general.game == GameChoice::Auto && game != self.active {
             // Without focus tracking, the game that is writing its log is the one being played.
             self.set_active(game);
