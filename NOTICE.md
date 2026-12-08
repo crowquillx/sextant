@@ -70,3 +70,245 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### Exile UI: Immortal Syndicate rewards
+
+- Also used for: the Path of Exile 1 "Immortal Syndicate rewards" reference sheets
+  (`betrayal`, `betrayal-ruthless`). `crates/sextant-core/src/sheets/exile_ui_betrayal.json` is an
+  unmodified copy of `data/english/Betrayal.json` at the commit above (its `_timestamp` is
+  2026-11-18; Exile UI's changelog describes it as updated for Path of Exile 3.30). The MIT
+  licence text above applies.
+
+### exile-leveling: Labyrinth links
+
+- Also used for: the four poelab.com permanent links returned by `sextant_core::sheets::lab_url`,
+  taken from `web/src/components/FragmentStep/Fragment/index.tsx` at the commit above. The MIT
+  licence text above applies.
+
+## Path of Exile Wiki and Path of Exile 2 Wiki
+
+- Sources: https://www.poewiki.net and https://www.poe2wiki.net
+- License: Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0),
+  https://creativecommons.org/licenses/by-nc-sa/3.0/ (full text:
+  https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode)
+- Used for: the reference sheets in `crates/sextant-core/src/sheets/wiki_cc_by_nc_sa.json`. **That
+  file is licensed CC BY-NC-SA 3.0, not MIT**: keep the attribution, do not use it commercially,
+  and share adaptations under the same licence. It is only compiled into `sextant-core` with the
+  default `wiki-sheets` feature. The wiki text was shortened and reworded into table rows.
+
+| Sheet | Wiki page | Revision read | Game version |
+| --- | --- | --- | --- |
+| `bandits` (PoE1) | [Deal with the Bandits](https://www.poewiki.net/wiki/Deal_with_the_Bandits) | 2025-11-25 | page history last records 3.26.0 |
+| `lab-trials` (PoE1) | [Trial of Ascendancy](https://www.poewiki.net/wiki/Trial_of_Ascendancy) | 2026-05-24 | page history last records 3.24.0 |
+| `vendor-recipes` (PoE1) | [Vendor recipe system](https://www.poewiki.net/wiki/Vendor_recipe_system) | 2026-11-19 | page history records up to 3.30.0c |
+| `permanent-bonuses` (PoE2) | [List of quest rewards](https://www.poe2wiki.net/wiki/List_of_quest_rewards), [Quest item](https://www.poe2wiki.net/wiki/Quest_item) | 2026-05-30, 2026-06-16 | not stated by the pages |
+
+- Also consulted, for formulas only (no text is reproduced): the "Experience" pages of both wikis,
+  for the experience-penalty functions in `crates/sextant-log/src/progress.rs`.
+
+### exile-leveling: quests, rewards and gems
+
+- Also used for: the rest of the Path of Exile 1 campaign data in
+  `crates/sextant-log/src/campaign/data.rs`: every route variant, and from `common/data/json/` the
+  areas (names, levels, waypoints, crafting recipes), quests with quest and vendor rewards, gems,
+  class starting gems and boss-kill waypoints. The MIT licence text above applies.
+
+### Exile UI: guide variants, picture names and log wording
+
+- Also used for: the twink-run variant and recommended levels of the Path of Exile 2 guide; the
+  *file names* of its zone-layout and hint pictures (`img/GUI/act-decoder/zones*/`,
+  `img/GUI/leveling tracker/hints 2/`). The pictures themselves are not included: Sextant shows
+  them only from a folder you supply. The wording of the `/kills` reply and of the
+  discoverable-hideout log line comes from its sources. The MIT licence text above applies.
+
+### Exile UI: reference sheets
+
+- Also used for: the reference sheets `anoints`, `anoints-rings`, `essences`, `timeless-*`,
+  `sanctum-relics`, `eldritch-altars`, `vaal-side-areas`, `unique-tiers` (Path of Exile 1) and
+  `anoints`, `trial-relics`, `maps`, `unique-tiers` (Path of Exile 2). The files
+  `crates/sextant-core/src/sheets/exile_ui_*.json` are unmodified copies of files under
+  `data/english/` at the commit above; oil names come from `modules/anoints.ahk`. Two files used
+  only by tests, `testdata/reference/exile_ui_map_info_poe1.txt` and `…_poe2.txt`, are copies of
+  its map-info data. The MIT licence text above applies.
+
+## Path of Building and Path of Building 2
+
+- Sources: https://github.com/PathOfBuildingCommunity/PathOfBuilding and
+  https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
+- License: MIT (both repositories carry the same copyright line; text below)
+- Used for:
+  - test fixtures only: the saves `testdata/builds/pob_real_*_3_13.xml`, unchanged from the
+    3.13 test builds of Path of Building, and `testdata/tree/poe2_pob_0_5_titan_trimmed.json` and
+    `poe2_pob_0_5_trimmed.json`, cut down from Path of Building 2's `src/TreeData/0_5/tree.json`;
+  - compiled in: the cluster-jewel table `CLUSTER_TABLE` in `crates/sextant-core/src/tree.rs`,
+    reduced from `src/Data/ClusterJewels.lua`, and the way cluster-jewel passives are laid out and
+    numbered, which follows Path of Building's `BuildSubgraph` so that its saves resolve.
+- At run time Sextant downloads the Path of Exile 2 passive tree and its texture arrays from the
+  Path of Building 2 repository. Nothing of that is part of this repository; the artwork in those
+  textures is Grinding Gear Games'.
+
+Details per file: `testdata/builds/README.md` and `testdata/tree/README.md`.
+
+```
+MIT License
+
+Copyright (c) 2016 David Gowor
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Grinding Gear Games
+
+- `testdata/tree/poe1_*.json` and `poe1_3.9.0_sample.txt` are cut down from
+  https://github.com/grindinggear/skilltree-export, the passive-tree data Grinding Gear Games
+  publish for third-party tools (the repository states no licence).
+  `testdata/builds/titan_warrior.build` is the example Build Planner file from their developer
+  documentation.
+- Passive trees, sprite sheets, item and currency images, the trade site's data and filter lists
+  are downloaded at run time from Grinding Gear Games' servers and are not part of this
+  repository.
+- Path of Exile and Path of Exile 2 are trademarks of Grinding Gear Games. Sextant is not
+  affiliated with or endorsed by them.
+
+# Log-line samples and area tables
+
+The following projects supplied real `Client.txt` lines used as test fixtures, and the area
+tables compiled into `sextant-log`. `crates/sextant-log/NOTICE.md` is the complete list for that
+crate. [poe2-saegida](https://github.com/ktu0216/poe2-saegida) (MIT) was read to learn the format
+of several Path of Exile 2 log lines; nothing was copied from it.
+
+## poe-log-events
+
+- Source: https://github.com/moepmoep12/poe-log-events (commit `581aabc3e8551dfdbe5ed2fef56415fb1f01d534`)
+- License: MIT
+- Used for: real Path of Exile 1 log lines in `testdata/log/poe1_locales.tsv` (from `tests/resources/Messages.json`) and the PoE1 area table `src/area/poe1_areas.tsv` (generated by `tools/gen_areas.py` from `src/resources/worldAreas/WorldAreas_en.json`).
+
+```
+MIT License
+
+Copyright (c) 2022 Andreas Schmidt
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## exile-toolbelt-2
+
+- Source: https://github.com/Physii/exile-toolbelt-2 (commit `4e99b578335af2f014536065aa44ce85d644c616`)
+- License: MIT
+- Used for: four real Path of Exile 2 log lines in `testdata/log/real_misc.tsv` and the PoE2 area table `src/area/poe2_areas.tsv` (generated by `tools/gen_areas.py` from `source/static/areas.json`).
+
+```
+MIT License
+
+Copyright (c) 2026 Physii
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## poe2campaigntracker
+
+- Source: https://github.com/matthewloverton/poe2campaigntracker (commit `9896a21d404c1cdd3b183e23f28e71c7909929a9`)
+- License: MIT
+- Used for: two real Path of Exile 2 log lines in `testdata/log/real_misc.tsv`.
+
+```
+MIT License
+
+Copyright (c) 2026 Matthew Overton
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## TraXile
+
+- Source: https://github.com/dermow/TraXile (commit `c5e87d2a63c6a33d9d8f05d177942db81c0b7d81`)
+- License: MIT
+- Used for: one real Path of Exile 1 log line in `testdata/log/real_misc.tsv`; the wording of the suicide message.
+
+```
+MIT License
+
+Copyright (c) 2022 dermow
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

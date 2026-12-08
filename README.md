@@ -1,12 +1,15 @@
 # Sextant
 
-A Path of Exile 1 and 2 overlay for Linux, built for Wayland. Price checks, trade
-notifications, map mod warnings, market search, chat commands, a campaign guide and session
-statistics, drawn as layer-shell overlays above the game.
+A Path of Exile 1 and 2 companion that draws over the game: price checks, trade search and
+bulk exchange, trade notifications, stash and sales tracking, builds and the passive tree, a
+levelling guide, session statistics, map warnings and reference sheets.
 
-Written in Rust with [Rune](https://github.com/anomalyco/rune). Umbriel is the compositor it is
-developed for; Hyprland, niri, Sway, labwc and other wlroots compositors are supported through
-the same standard protocols, and portals are used wherever one exists.
+Linux on Wayland is where it is developed and tested. Written in Rust with
+[Rune](https://github.com/anomalyco/rune). Umbriel is the compositor it is developed for;
+Hyprland, niri, Sway, labwc and other wlroots compositors are supported through the same standard
+protocols, portals are used wherever one exists, and GNOME and KDE work through XWayland and the
+RemoteDesktop portal. A Windows build exists and type-checks, but **has never been run**; see
+[docs/WINDOWS.md](docs/WINDOWS.md).
 
 ## Screenshots
 
@@ -19,21 +22,56 @@ and poe.ninja data, and a blank terminal standing in for the game.
 | ![Trade notifications](docs/screenshots/trades.png) Trade notifications and stash highlight | ![Market](docs/screenshots/market.png) Market search |
 | ![Market history, PoE 1](docs/screenshots/history-poe1.png) Market history, Path of Exile 1 | ![Market history, PoE 2](docs/screenshots/history-poe2.png) Market history, Path of Exile 2 |
 | ![Stash tracker](docs/screenshots/stash-sample.png) Stash tracker (sample data) | ![Path of Exile settings](docs/screenshots/account.png) The Path of Exile settings page |
+| ![Search editor](docs/screenshots/editor-sample.png) Search editor (sample data) | ![Sales](docs/screenshots/sales-sample.png) Sales (sample data) |
+| ![Build](docs/screenshots/build-sample.png) A build from the library (sample data) | ![Guide](docs/screenshots/guide-sample.png) Levelling guide (sample data) |
+
+![Passive tree](docs/screenshots/tree-sample.png)
+The passive tree of a build, with the next passives for the character's level (sample data).
 
 ## What it does
 
 | Feature | How |
 |---|---|
-| **Price check** (`alt+d`) | Copies the hovered item, suggests filters (Quick price, Exact, Broad, Crafting base), searches the official trade site, shows listings, a price histogram, and estimates from poe.ninja and poeprices.info. Whisper a seller with one click. |
-| **Inspect** (`alt+q`) | Mod tiers and roll ranges, DPS and defence totals, and warnings for dangerous map / waystone mods. Links to the wiki, PoEDB and Craft of Exile. |
-| **Market** (`alt+m`) | Search the trade site by name, or get bulk exchange rates, without leaving the game. Any search can be saved and run again with one click. |
-| **Market history** | The History tab lists what currency, fragments, cards, uniques and more are worth on poe.ninja, with the 7-day change and a sparkline. |
-| **Stash tracker** (PoE 1) | Reads your stash tabs, values them with poe.ninja, and tracks the total over time, per tab and per item. Needs you to sign in; see [Account](#account-and-your-session). |
-| **Trade notifications** | Whispers in `Client.txt` become cards: invite, trade, thank, kick, "still interested?", custom quick replies. The stash cell named in the whisper is framed when the buyer arrives. History is kept and exported as CSV. Optional Telegram forwarding. |
-| **Chat commands** | `/hideout`, `/dnd`, `/kick`, anything you like, on hotkeys. `{last}` is the last player who whispered you. |
-| **Stash** | `alt+f` searches the stash for the hovered item; Ctrl+wheel switches tabs. |
-| **Guide and session** | Campaign route for every act of both games, one zone at a time with its tasks, advancing as you enter zones; time in area, maps per hour, deaths. |
+| **Price check** (`alt+d`) | Copies the hovered item and builds a search: Quick, Exact, Broad or Crafting base. Every stat shows the item's value, its roll range and tier; any stat or any filter the trade site knows can be added, stats can be grouped (and, count, weighted sum, …), and price, currency, seller status, listing age and sale type are editable. Listings expand to the full item. One button per listing does what the site allows: travel to the seller's hideout, whisper through the site, paste the whisper, or open the page. Estimates from poe.ninja and poeprices.info sit beside the listings, with their age and caveats. |
+| **Bulk exchange** | Currency, fragments and other stackables are priced as exchange offers: lots, what you pay and receive, unit price, and whether the seller's stock covers the quantity you want. |
+| **Inspect** (`alt+q`) | Mod tiers and roll ranges, DPS and defence totals, links to the wiki, PoEDB and Craft of Exile. |
+| **Map check** | Dangerous, good, recognised and unknown mods of a map or waystone, from built-in rules plus your own (text or `/regex/`). Each build can carry its own profile (cannot run, ignore, wanted), suggested from the build's keystones and skills. A regex tool writes the stash search string for the mods you want. |
+| **Market** (`alt+m`) | Type a name: Sextant works out whether that is an exchange item, a unique or an item search. Searches can be saved, renamed, ordered and run again with one click. |
+| **Market history** | What currency, fragments, cards, uniques and more are worth on poe.ninja, with the 7-day change and a sparkline. |
+| **Trade notifications** | Whispers in `Client.txt` (English, German, French, Portuguese, Spanish, Russian, Thai and Korean clients) become cards: invite, trade, thank, kick, "still interested?", whois, ignore, your own quick replies. The stash cell named in the whisper is framed when the buyer arrives. AFK and DND are shown. History is kept and exported as CSV. Optional Telegram forwarding. |
+| **Stash tracker** (PoE 1) | Reads your stash tabs and, if you like, your characters; values them with poe.ninja; tracks the total over time per tab and per item, and lists what could not be priced and why. Can refresh on a timer while the game runs. Needs you to sign in; see [Account](#account-and-your-session). |
+| **Sales** | Your merchant-tab sale history for both games, with a notification for new sales, income per day in one currency, and CSV export. Needs you to sign in. |
+| **Builds** | Import from a Path of Building code, a link (pobb.in, pastebin, pob.codes, poe.ninja, rentry, poedb, Solved Exile, `pob://`), a Path of Exile 2 `.build` planner file, or one of your own characters. The library has folders, duplicate detection and "check for update". Skill sets follow your character's level and say which gems to pick up next. Builds export to `.build` files with a report of what could not be expressed. |
+| **Passive tree** | The build's tree, stage by stage, with search, keyboard control, a comparison between two stages, cluster jewels, and lists of keystones, notables, masteries and the next passives to take. |
+| **Guide** | Campaign route for every act of both games, per class, bandit choice and league-start or twink variant, with quest rewards for your class, vendor gems and recipes. It follows you through the zones and remembers its place per character. |
+| **Session** | Time per area and per map, maps with their tier and side areas, deaths, level history, act splits, monsters remaining; kept across restarts. |
+| **Reference sheets** | Anoints, essences, timeless jewels, Sanctum and trial relics, eldritch altars, Betrayal rewards, vendor recipes, lab trials, bandits and more, searchable across both games. |
+| **Chat commands** | `/hideout`, `/dnd`, `/kick`, anything you like, on hotkeys. `{last}` is the last player who whispered you, `{char}` your character. |
+| **Stash keys** | `alt+f` searches the stash for the hovered item; Ctrl+wheel switches tabs. |
 | **Wiki / PoEDB** (`alt+w`, `alt+g`) | Opens the hovered item's page. |
+
+Settings → System lists every part of Sextant and whether it is working right now, with what to
+do about what is not. The same goes to `~/.local/state/sextant/sextant.log`.
+
+### Known limits
+
+Stated here rather than discovered in play:
+
+- Much of this was built without the game: on a machine with no Path of Exile and no login.
+  Everything is tested against recorded data, and the price check, market and settings were run
+  against the live trade site and poe.ninja without a session. **Anything that needs a session was
+  never run for real**: stash and character reading, sales, hideout travel and whispering through
+  the site, character import.
+- Japanese and Chinese clients: only area changes are understood in the log. Item text must be
+  English in every client.
+- poe.ninja has no prices for Path of Exile 2 uniques and gems; the panel says so where a price
+  would be.
+- Timeless jewels in builds saved by current Path of Building are shown on their socket only; the
+  passives they change are not computed. Blight-ravaged cluster jewels are not laid out.
+- poe.ninja character pages are recognised but cannot be imported at present; the reason is shown.
+- The guide's zone-layout pictures are not bundled. Point Settings → Widgets at a folder of your
+  own to have them shown.
+- Map-mod severities and build-profile suggestions are judgement calls; edit them.
 
 ## Two games, kept apart
 
@@ -47,7 +85,7 @@ Sextant treats Path of Exile and Path of Exile 2 as two workspaces that share on
   switching puts one aside and brings the other back exactly as it was left. Nothing of one game
   is ever shown under the other's name. Path of Exile 2 has no Stash tab, because it has no
   stash API.
-- **Its own settings page**, with its league, `Client.txt` and (for Path of Exile) account.
+- **Its own settings page**, with its league, `Client.txt`, character and hideout.
 - **Its own data**: trade history, prices, currency art, campaign route and session statistics.
 
 The active game follows the focused game window. You can also switch from the game bar, the
@@ -59,24 +97,41 @@ disappears from the overlay altogether: no game bar switch, no log watching, no 
 
 ## Account and your session
 
-Only the stash tracker needs an account. Grinding Gear Games offers OAuth sign-in only to
-registered applications, which Sextant is not, so the tracker uses your website session cookie
-(`POESESSID`), entered under Settings → Account. That cookie is as good as a login to the
-website, so Sextant treats it accordingly:
+The stash tracker, sales, character import, private leagues, and travelling or whispering
+through the trade site need an account. Everything else works signed out. Grinding Gear Games
+offers OAuth sign-in only to registered applications, which Sextant is not, so these features use
+your website session cookie (`POESESSID`), entered under Settings → General. That cookie is as good
+as a login to the website, so Sextant treats it accordingly:
 
 - It is stored in the system keyring (freedesktop Secret Service: GNOME Keyring, KWallet,
-  KeePassXC). Without a keyring it is held in memory only and asked for again after a restart.
-  It is never written to the configuration, cache, history or log.
+  KeePassXC; Windows Credential Manager on Windows). Without a keyring it is held in memory only
+  and asked for again after a restart. It is never written to the configuration, cache, history,
+  status list or log, and error messages are scrubbed of it before they are shown.
 - It is sent only to `https://www.pathofexile.com`, redirects are not followed, and it is
   checked against the site before being kept.
-- A session the site refuses is deleted. Sign out deletes it too; to invalidate it everywhere,
-  log out on the website.
+- A session the site refuses is no longer sent anywhere, and you are told to sign in again. Sign
+  out deletes it; to invalidate it everywhere, log out on the website.
 - The Telegram bot token is kept in the keyring as well when there is one; otherwise it stays
   in the configuration file, which is readable only by you.
 - The control socket accepts connections only from your own user.
+- State files are written atomically with the previous version kept as `.bak`; a damaged file is
+  moved aside, never overwritten.
 
-The stash is read only when you press Refresh, one tab per request, within the site's rate
-limits. Path of Exile 2 has no stash API, so there is no tracker for it.
+The stash and sales are read within the site's rate limits, one tab per request. Path of Exile 2
+has no stash API, so there is no stash tracker for it; sales work for both games.
+
+## Install
+
+Releases carry ready-made packages, all built from one binary so nothing has to be compiled:
+an Arch package (`sextant-bin`, with a `PKGBUILD` that downloads the release binary), a `.deb`,
+an `.rpm`, a plain tarball for any other distribution, and for Windows a zip and an installer.
+[packaging/README.md](packaging/README.md) says how each is made and installed.
+
+```sh
+sudo pacman -U sextant-bin-*.pkg.tar.zst     # Arch
+sudo apt install ./sextant_*_amd64.deb       # Debian, Ubuntu
+sudo dnf install ./sextant-*.x86_64.rpm      # Fedora
+```
 
 ## Build
 
@@ -88,8 +143,13 @@ install -Dm755 target/release/sextant ~/.local/bin/sextant
 Needs a recent stable Rust, plus the usual Wayland development packages (on Debian/Ubuntu:
 `libwayland-dev libxkbcommon-dev libasound2-dev libdbus-1-dev pkg-config`).
 
-Run `sextant`. It lives in the tray; `sextant settings` opens the settings window.
-`sextant doctor` reports what your compositor supports and how to fix what is missing.
+Run `sextant`. It lives in the tray; the first start opens the settings window on the System page,
+which says what works on your desktop. `sextant install [--autostart]` adds it to the application
+menu (and to your session's autostart); `sextant uninstall` removes both. `sextant doctor` reports
+what your compositor supports and how to fix what is missing.
+
+For Windows, see [docs/WINDOWS.md](docs/WINDOWS.md): it needs the MSVC build tools and has not
+been tested on a real machine.
 
 ## Umbriel
 
@@ -114,53 +174,69 @@ keybind fallbacks. The settings window shows the same text under System.
 |---|---|---|
 | Overlays | `wlr-layer-shell` | XWayland / plain toplevel through Rune (GNOME) |
 | Hotkeys | GlobalShortcuts portal | reading `/dev/input` (needs the `input` group); compositor keybinds running `sextant trigger <action>` |
-| Sending keys to the game | `zwp_virtual_keyboard_v1` | `/dev/uinput` |
-| Clipboard | `ext-data-control` | `wlr-data-control` |
-| Focused window | Umbriel, Hyprland, niri, Sway IPC | `wlr-foreign-toplevel`; otherwise the game is assumed focused |
+| Sending keys to the game | `zwp_virtual_keyboard_v1` | `/dev/uinput`; the RemoteDesktop portal (libei) on GNOME and KDE, which asks for permission once |
+| Clipboard | `ext-data-control` | `wlr-data-control`; the X11 clipboard through XWayland |
+| Focused window | Umbriel, Hyprland, niri, Sway IPC | `wlr-foreign-toplevel`; XWayland's active window; otherwise unknown |
 
-If your compositor has no hotkey backend that suits you, set the backend to Off in settings and
-bind keys in the compositor:
+Each of these reconnects by itself after a compositor restart, and its state is a row in
+Settings → System.
+
+- **When the focused window is unknown**, Sextant does not type into anything while "Only react
+  while the game is focused" is on, and says so. Turn that setting off to use hotkeys anyway.
+- **A portal that registers hotkeys but never delivers them** (Hyprland without `global` binds, a
+  chord the desktop already uses) is noticed when the input devices can be read: after two presses
+  that the portal swallowed, Sextant acts on the keys itself and tells you what to fix.
+- **Hyprland, Sway and niri**: Settings → System shows the lines for your compositor's
+  configuration, and on Hyprland which binds are still missing.
+- **Mouse buttons** as hotkeys cannot go through a portal; they are read from the input devices.
+- **A game window Sextant does not recognise** (a renamed launcher, a streaming client) can be
+  described under Settings → System → Game window.
+
+If no hotkey backend suits you, set the backend to Off in settings and bind keys in the
+compositor:
 
 ```
 sextant trigger price-check
 sextant trigger command:hideout
 ```
 
-`sextant actions` lists every action. `sextant show market|history|stash` opens the panel on a
-tab and `sextant game 1|2` switches game.
-
-GNOME and KDE do not offer layer-shell (GNOME) or a virtual keyboard protocol to ordinary
-clients; there Sextant falls back to `/dev/uinput` for key input. The RemoteDesktop portal
-(libei) backend is not implemented yet.
+`sextant actions` lists every action. `sextant show market|history|stash|tree|guide|session|trades`
+opens the panel on a tab and `sextant game 1|2` switches game.
 
 ## Game setup
 
 - Run the game in **windowed fullscreen**. Exclusive fullscreen generally works on Umbriel
   because overlay-layer surfaces are drawn above fullscreen windows, but windowed fullscreen is
   the safe choice everywhere.
-- The game client must be in **English**: item text and log lines are parsed in English.
-- `Client.txt` is found automatically for Steam (native and Flatpak) and common Wine prefixes.
-  Set the path in settings if yours is elsewhere.
+- Item text is parsed in **English**. The log is read in English, German, French, Portuguese,
+  Spanish, Russian, Thai and Korean.
+- `Client.txt` is found automatically for Steam (native and Flatpak), Heroic, Lutris, Bottles and
+  common Wine prefixes, also when the game is installed after Sextant was started. Set the path in
+  settings if yours is elsewhere.
 
 ## Configuration
 
 `~/.config/sextant/config.toml`, edited through the settings window or by hand. Downloaded
-trade data and price indexes are cached in `~/.cache/sextant`; trade history, saved searches and
-stash value history are in `~/.local/state/sextant`.
+trade data, price indexes, passive trees and their art are cached in `~/.cache/sextant`; trade
+history, saved searches, the build library, guide positions, session state, stash snapshots, sale
+logs and CSV exports are in `~/.local/state/sextant`. A settings file that cannot be read is kept
+beside the new one as `config.toml.bad-<time>`.
 
 ## Being a good citizen
 
-Sextant only uses the trade site's public API, obeys its rate-limit headers (and keeps a margin
-below them), and never automates gameplay: every key it sends is a direct result of a key or
-button you pressed, one action per press.
+Sextant uses the trade site's public API and, when you sign in, the website's own stash,
+character and merchant pages; it obeys their rate-limit headers and keeps a margin below them. It
+does not automate gameplay: every key it sends is a direct result of a key or button you pressed,
+one action per press. The one exception is the opt-in `trade.auto_thanks` setting (off by
+default), which whispers your thanks message when a trade completes.
 
 ## Development
 
 ```
-crates/sextant-core      item parsing, stat matching, trade queries, map mod rules
-crates/sextant-net       trade API, rate limiter, poe.ninja, poeprices.info, stash, keyring, icons, disk cache
-crates/sextant-log       Client.txt tailing, trade tracker, session and campaign tracking
-crates/sextant-platform  Wayland: key injection, clipboard, focus tracking, hotkeys, Umbriel IPC
+crates/sextant-core      item parsing, stat matching, trade queries and filters, map rules, builds, passive tree, reference sheets
+crates/sextant-net       trade API, rate limiter, poe.ninja, poeprices.info, stash, sales, build and character import, keyring, icons, disk cache
+crates/sextant-log       Client.txt discovery and tailing, trade tracker, session, levels, campaign guide
+crates/sextant-platform  key injection, clipboard, focus tracking, hotkeys, Umbriel IPC (Wayland, XWayland, Windows)
 crates/sextant           the app: engine thread, Rune overlays, settings, CLI
 ```
 
@@ -172,7 +248,8 @@ crates/sextant           the app: engine thread, Rune overlays, settings, CLI
 
 The campaign routes are generated from [exile-leveling](https://github.com/HeartofPhos/exile-leveling)
 (Path of Exile 1) and [Exile UI](https://github.com/Lailloken/Exile-UI) (Path of Exile 2), both
-MIT licensed; see `NOTICE.md`. Item and currency images are downloaded from Grinding Gear Games'
+MIT licensed. Reference sheets come from Exile UI and, under CC BY-NC-SA, the community wikis;
+cluster-jewel tables and test builds from Path of Building. `NOTICE.md` has the full list. Item and currency images are downloaded from Grinding Gear Games'
 CDN and poe.ninja at run time and are not part of this repository.
 
 Sextant is released under the MIT licence; see `LICENSE`.
