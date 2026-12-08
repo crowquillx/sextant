@@ -1,0 +1,137 @@
+# Builds every download from one binary per platform.
+#
+#   push a tag `v<version>`  -> builds, then publishes a GitHub release with all files
+#   "Run workflow" by hand   -> builds only; the files are on the run page as artifacts
+#
+# Linux: the binary is built once (on the oldest supported Ubuntu, so it runs on older glibc
+# too) and the tarball, .deb, .rpm and Arch package are all made from that one build.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  SEXTANT_HOMEPAGE: https://github.com/${{ github.repository }}
+
+jobs:
+  linux:
+    name: Linux binary, tarball, deb, rpm
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, but Cargo.toml says $version" >&2; exit 1; }
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libasound2-dev libdbus-1-dev pkg-config rpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Binary and tarball
+        run: packaging/linux/build-tarball.sh
+      - name: Debian package
+        run: packaging/deb/build.sh
+      - name: RPM package
+        run: packaging/rpm/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          if-no-files-found: error
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+            dist/*.deb
+            dist/*.rpm
+
+  arch:
+    name: Arch package
+    needs: linux
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist
+      - name: Package from the prebuilt binary
+        env:
+          # On a tag the published PKGBUILD downloads the tarball from the release.
+          SEXTANT_RELEASE_URL: ${{ startsWith(github.ref, 'refs/tags/v') && format('https://github.com/{0}/releases/download/{1}', github.repository, github.ref_name) || '' }}
+        run: |
+          useradd -m builder
+          chown -R builder .
+          su builder -c 'packaging/arch/build.sh'
+      - name: The package installs and the binary starts
+        run: |
+          pacman -Sy --noconfirm
+          pacman -U --noconfirm dist/sextant-bin-*.pkg.tar.zst
+          sextant --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          if-no-files-found: error
+          path: |
+            dist/sextant-bin-*.pkg.tar.zst
+            dist/arch/PKGBUILD
+
+  windows:
+    name: Windows zip and installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and package
+        shell: pwsh
+        run: packaging\windows\package.ps1
+      - name: The executable starts
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist -Recurse -Filter sextant.exe | Select-Object -First 1
+          & $exe.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw 'sextant.exe --version failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          if-no-files-found: error
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+            dist/*.sha256
+
+  publish:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, arch, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: One checksum file for everything
+        run: |
+          cd out
+          find . -name '*.sha256' -delete
+          mv arch/PKGBUILD PKGBUILD 2>/dev/null || true
+          rmdir arch 2>/dev/null || true
+          sha256sum * > SHA256SUMS
+          ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true

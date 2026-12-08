@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Sextant
+GenericName=Path of Exile overlay
+Comment=Price checks, trade notifications, builds and guides for Path of Exile 1 and 2
+Exec=sextant
+Icon=dev.sextant.Sextant
+Terminal=false
+Categories=Game;Utility;
+Keywords=poe;path of exile;overlay;trade;price;
+StartupNotify=false
+StartupWMClass=dev.sextant.Sextant
+Actions=settings;quit;
+
+[Desktop Action settings]
+Name=Settings
+Exec=sextant settings
+
+[Desktop Action quit]
+Name=Quit
+Exec=sextant quit

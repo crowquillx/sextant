@@ -1,0 +1,6 @@
+# Optional. Lets members of the `input` group create a virtual keyboard through /dev/uinput.
+# Only needed where the compositor offers neither a virtual-keyboard protocol nor the
+# RemoteDesktop portal (`sextant doctor` says so). To use it:
+#   sudo cp 70-sextant-uinput.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"

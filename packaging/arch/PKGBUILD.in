@@ -1,0 +1,26 @@
+# Sextant, packaged from the prebuilt release binary: nothing is compiled.
+# Generated from packaging/arch/PKGBUILD.in by packaging/arch/build.sh.
+pkgname=sextant-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Path of Exile 1 and 2 overlay: price checks, trade notifications, builds, guide, stash and sales"
+arch=('x86_64')
+url="@URL@"
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'libxkbcommon' 'wayland' 'vulkan-icd-loader' 'hicolor-icon-theme')
+optdepends=('xdg-desktop-portal: global hotkeys and key sending through portals'
+            'alsa-lib: notification sounds'
+            'xorg-xwayland: window tracking and clipboard on GNOME and KDE'
+            'gnome-keyring: keeps the website session in a keyring'
+            'kwallet: keeps the website session in a keyring'
+            'keepassxc: keeps the website session in a keyring')
+provides=('sextant')
+conflicts=('sextant')
+# The binary is already stripped; makepkg has nothing to add.
+options=('!strip' '!debug')
+source=("@SOURCE@")
+sha256sums=('@SHA256@')
+
+package() {
+    cp -a "$srcdir/sextant-$pkgver-x86_64-linux/usr" "$pkgdir/usr"
+}
