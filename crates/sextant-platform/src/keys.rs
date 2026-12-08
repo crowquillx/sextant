@@ -585,7 +585,7 @@ const LATIN1_KEYSYMS: [&str; 95 + 96] = [
     "sterling", "currency", "yen", "brokenbar", "section", "diaeresis", "copyright",
     "ordfeminine", "guillemotleft", "notsign", "hyphen", "registered", "macron", "degree",
     "plusminus", "twosuperior", "threesuperior", "acute", "mu", "paragraph", "periodcentered",
-    "cedilla", "onesuperior", "ordmasculine", "guillemotright", "onequarter", "onehalf",
+    "cedilla", "onesuperior", "masculine", "guillemotright", "onequarter", "onehalf",
     "threequarters", "questiondown", "Agrave", "Aacute", "Acircumflex", "Atilde", "Adiaeresis",
     "Aring", "AE", "Ccedilla", "Egrave", "Eacute", "Ecircumflex", "Ediaeresis", "Igrave",
     "Iacute", "Icircumflex", "Idiaeresis", "ETH", "Ntilde", "Ograve", "Oacute", "Ocircumflex",
