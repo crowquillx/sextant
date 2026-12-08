@@ -583,9 +583,9 @@ const LATIN1_KEYSYMS: [&str; 95 + 96] = [
     "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
     "braceleft", "bar", "braceright", "asciitilde", "nobreakspace", "exclamdown", "cent",
     "sterling", "currency", "yen", "brokenbar", "section", "diaeresis", "copyright",
-    "ordfeminine", "guillemetleft", "notsign", "hyphen", "registered", "macron", "degree",
+    "ordfeminine", "guillemotleft", "notsign", "hyphen", "registered", "macron", "degree",
     "plusminus", "twosuperior", "threesuperior", "acute", "mu", "paragraph", "periodcentered",
-    "cedilla", "onesuperior", "ordmasculine", "guillemetright", "onequarter", "onehalf",
+    "cedilla", "onesuperior", "ordmasculine", "guillemotright", "onequarter", "onehalf",
     "threequarters", "questiondown", "Agrave", "Aacute", "Acircumflex", "Atilde", "Adiaeresis",
     "Aring", "AE", "Ccedilla", "Egrave", "Eacute", "Ecircumflex", "Ediaeresis", "Igrave",
     "Iacute", "Icircumflex", "Idiaeresis", "ETH", "Ntilde", "Ograve", "Oacute", "Ocircumflex",
@@ -1218,9 +1218,9 @@ mod tests {
     fn latin1_keysym_names_match_libxkbcommon() {
         use xkbcommon::xkb;
         for code in (0x20u32..=0x7E).chain(0xA0..=0xFF) {
-            // Compared by keysym, not by spelling: libxkbcommon versions
-            // differ in which alias they print (`guillemotleft` became
-            // `guillemetleft`), and every alias parses.
+            // Compared by keysym, not by spelling. The table uses the older
+            // spelling `guillemotleft`: every libxkbcommon parses it, while
+            // `guillemetleft` is unknown to the versions older distributions ship.
             let c = char::from_u32(code).unwrap();
             let name = char_keysym_name(c);
             assert_eq!(
