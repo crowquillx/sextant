@@ -1,0 +1,189 @@
+//! What is working and what is not, kept where the user can see it.
+//!
+//! Every subsystem reports its state here under a stable key. The list is shown in Settings →
+//! System and each change is appended to a log file in the state directory, so a Sextant started
+//! from autostart never fails only on a terminal nobody is looking at.
+
+use std::io::Write as _;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::config::Config;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// Working.
+    Ok,
+    /// Working with a limit the user should know about.
+    Warn,
+    /// Not working.
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// Stable id of the subsystem: `keys`, `clipboard`, `focus`, `log.poe1`, …
+    pub key: String,
+    /// Shown as the row's name.
+    pub label: String,
+    pub level: Level,
+    pub text: String,
+    /// What the user can do about it; empty when nothing.
+    pub remedy: String,
+    /// Unix seconds of the last change.
+    pub at: u64,
+}
+
+static ENTRIES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+static LOG: Mutex<Option<LogFile>> = Mutex::new(None);
+/// Bumped on every change so the engine knows when to refresh the settings page.
+static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+const LOG_MAX: u64 = 1024 * 1024;
+
+struct LogFile {
+    path: PathBuf,
+    file: std::fs::File,
+    written: u64,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+pub fn log_path() -> PathBuf {
+    Config::state_dir().join("sextant.log")
+}
+
+fn open_log() -> Option<LogFile> {
+    let path = log_path();
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok()?;
+    let written = file.metadata().map(|m| m.len()).unwrap_or(0);
+    Some(LogFile { path, file, written })
+}
+
+/// Appends a line to the log file and to stderr. Never put a secret in `line`.
+pub fn log(line: &str) {
+    eprintln!("sextant: {line}");
+    let Ok(mut guard) = LOG.lock() else { return };
+    if guard.is_none() {
+        *guard = open_log();
+    }
+    let Some(log) = guard.as_mut() else { return };
+    if log.written > LOG_MAX {
+        // One generation of history is enough to see what happened before a restart.
+        let _ = std::fs::rename(&log.path, log.path.with_extension("log.1"));
+        match open_log() {
+            Some(fresh) => *log = fresh,
+            None => return,
+        }
+    }
+    let text = format!("{} {line}\n", stamp(now()));
+    if log.file.write_all(text.as_bytes()).is_ok() {
+        log.written += text.len() as u64;
+    }
+}
+
+/// `2026-12-07 18:04:05Z` from Unix seconds, without a date library.
+fn stamp(secs: u64) -> String {
+    let days = secs / 86_400;
+    let rem = secs % 86_400;
+    // Civil-from-days (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// Records the state of one subsystem, replacing what was there under `key`.
+pub fn set(key: &str, label: &str, level: Level, text: impl Into<String>, remedy: impl Into<String>) {
+    let entry = Entry { key: key.into(), label: label.into(), level, text: text.into(), remedy: remedy.into(), at: now() };
+    let Ok(mut list) = ENTRIES.lock() else { return };
+    match list.iter_mut().find(|e| e.key == key) {
+        Some(old) if old.level == entry.level && old.text == entry.text && old.remedy == entry.remedy => return,
+        Some(old) => *old = entry.clone(),
+        None => list.push(entry.clone()),
+    }
+    drop(list);
+    REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tag = match level {
+        Level::Ok => "ok",
+        Level::Warn => "warning",
+        Level::Error => "error",
+    };
+    if entry.remedy.is_empty() {
+        log(&format!("[{tag}] {label}: {}", entry.text));
+    } else {
+        log(&format!("[{tag}] {label}: {} ({})", entry.text, entry.remedy));
+    }
+}
+
+pub fn ok(key: &str, label: &str, text: impl Into<String>) {
+    set(key, label, Level::Ok, text, "");
+}
+
+pub fn warn(key: &str, label: &str, text: impl Into<String>, remedy: impl Into<String>) {
+    set(key, label, Level::Warn, text, remedy);
+}
+
+pub fn error(key: &str, label: &str, text: impl Into<String>, remedy: impl Into<String>) {
+    set(key, label, Level::Error, text, remedy);
+}
+
+/// Removes an entry that no longer applies (a game that was turned off).
+pub fn clear(key: &str) {
+    let Ok(mut list) = ENTRIES.lock() else { return };
+    let before = list.len();
+    list.retain(|e| e.key != key);
+    if list.len() != before {
+        REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Every entry, problems first.
+pub fn all() -> Vec<Entry> {
+    let mut list = ENTRIES.lock().map(|l| l.clone()).unwrap_or_default();
+    list.sort_by(|a, b| b.level.cmp(&a.level).then_with(|| a.label.cmp(&b.label)));
+    list
+}
+
+pub fn revision() -> u64 {
+    REVISION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamps_are_civil_dates() {
+        assert_eq!(stamp(0), "1970-01-01 00:00:00Z");
+        assert_eq!(stamp(951_782_400), "2000-02-29 00:00:00Z");
+        assert_eq!(stamp(1_796_666_645), "2026-12-07 18:04:05Z");
+    }
+
+    #[test]
+    fn entries_replace_by_key_and_sort_problems_first() {
+        set("t.a", "Alpha", Level::Ok, "fine", "");
+        set("t.b", "Beta", Level::Error, "broken", "fix it");
+        let rev = revision();
+        set("t.a", "Alpha", Level::Ok, "fine", "");
+        assert_eq!(revision(), rev, "an unchanged entry is not a change");
+        set("t.a", "Alpha", Level::Warn, "limited", "");
+        let mine: Vec<Entry> = all().into_iter().filter(|e| e.key.starts_with("t.")).collect();
+        assert_eq!(mine.len(), 2);
+        assert_eq!(mine[0].key, "t.b");
+        assert_eq!(mine[1].level, Level::Warn);
+        clear("t.a");
+        clear("t.b");
+        assert!(all().iter().all(|e| !e.key.starts_with("t.")));
+    }
+}

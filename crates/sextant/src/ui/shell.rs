@@ -9,6 +9,7 @@ use super::model::Tone;
 use super::panel::PanelState;
 use super::settings::{SettingsState, Sound};
 use super::trades::TradesState;
+use super::tree::TreeState;
 
 /// Layer-shell namespaces, for compositor layer rules (`sextant-.*`).
 pub const NS_PANEL: &str = "sextant-panel";
@@ -16,6 +17,7 @@ pub const NS_TRADES: &str = "sextant-trades";
 pub const NS_HUD: &str = "sextant-hud";
 pub const NS_GRID: &str = "sextant-grid";
 pub const NS_TOAST: &str = "sextant-toast";
+pub const NS_TREE: &str = "sextant-tree";
 
 /// Splits a corner name such as `top-right` into the screen edge and the alignment along it.
 pub fn corner(name: &str) -> (ScreenEdge, Align) {
@@ -30,6 +32,13 @@ pub fn corner(name: &str) -> (ScreenEdge, Align) {
     (edge, align)
 }
 
+/// Whether the HUD steps aside for the stash highlight. The stash panel fills the left of the
+/// game window, so a HUD in a left corner would sit on the very cells the frame points at (and
+/// the frame on the guide); the highlight is short-lived and the HUD comes back when it goes.
+pub fn hud_yields_to_grid(hud_position: &str, highlight_shown: bool) -> bool {
+    highlight_shown && matches!(corner(hud_position).1, Align::Start)
+}
+
 #[derive(Default)]
 struct Shown {
     panel: bool,
@@ -37,6 +46,7 @@ struct Shown {
     hud: bool,
     grid: bool,
     toast: bool,
+    tree: bool,
 }
 
 pub struct Ui {
@@ -45,6 +55,7 @@ pub struct Ui {
     pub hud: OverlayHandle<HudState>,
     pub grid: OverlayHandle<GridState>,
     pub toast: OverlayHandle<ToastState>,
+    pub tree: OverlayHandle<TreeState>,
     pub app: AppHandle<SettingsState>,
     shown: Shown,
     output: Option<String>,
@@ -57,9 +68,10 @@ impl Ui {
         hud: OverlayHandle<HudState>,
         grid: OverlayHandle<GridState>,
         toast: OverlayHandle<ToastState>,
+        tree: OverlayHandle<TreeState>,
         app: AppHandle<SettingsState>,
     ) -> Ui {
-        Ui { panel, trades, hud, grid, toast, app, shown: Shown::default(), output: None }
+        Ui { panel, trades, hud, grid, toast, tree, app, shown: Shown::default(), output: None }
     }
 
     pub fn update_panel(&self, f: impl FnOnce(&mut PanelState) + Send + 'static) {
@@ -149,6 +161,22 @@ impl Ui {
         toggle(&self.toast, &mut self.shown.toast, true);
     }
 
+    pub fn update_tree(&self, f: impl FnOnce(&mut TreeState) + Send + 'static) {
+        self.tree.update(move |s, _| f(s));
+    }
+
+    pub fn tree_shown(&self) -> bool {
+        self.shown.tree
+    }
+
+    /// The tree viewer takes the keyboard while it is up, so Escape closes it and search works.
+    pub fn set_tree_visible(&mut self, on: bool) {
+        toggle(&self.tree, &mut self.shown.tree, on);
+        if on {
+            self.tree.request_keys();
+        }
+    }
+
     pub fn hide_toast(&mut self) {
         toggle(&self.toast, &mut self.shown.toast, false);
     }
@@ -161,7 +189,7 @@ impl Ui {
         }
         self.output = Some(name.to_owned());
         let name = name.to_owned();
-        let (panel, trades, hud, grid, toast) = (self.panel.clone(), self.trades.clone(), self.hud.clone(), self.grid.clone(), self.toast.clone());
+        let (panel, trades, hud, grid, toast, tree) = (self.panel.clone(), self.trades.clone(), self.hud.clone(), self.grid.clone(), self.toast.clone(), self.tree.clone());
         // Display handles only exist on the UI thread.
         self.app.update_if(move |_, _| {
             if let Some(id) = rune::displays().into_iter().find(|d| d.name.as_deref() == Some(name.as_str())).and_then(|d| d.id) {
@@ -169,6 +197,7 @@ impl Ui {
                 trades.set_display(DisplayTarget::Id(id.clone()));
                 hud.set_display(DisplayTarget::Id(id.clone()));
                 grid.set_display(DisplayTarget::Id(id.clone()));
+                tree.set_display(DisplayTarget::Id(id.clone()));
                 toast.set_display(DisplayTarget::Id(id));
             }
             false
@@ -178,7 +207,7 @@ impl Ui {
     pub fn open_url(&self, url: String) {
         self.app.update_if(move |_, tx| {
             if let Err(e) = tx.open_url(&url) {
-                eprintln!("sextant: cannot open {url}: {e:?}");
+                crate::status::warn("browser", "Opening links", format!("{url} could not be opened: {e:?}"), "Set a default browser (xdg-settings).");
             }
             false
         });
@@ -222,5 +251,16 @@ mod tests {
         assert!(matches!(corner("top-right"), (ScreenEdge::Top, Align::End)));
         assert!(matches!(corner("bottom-left"), (ScreenEdge::Bottom, Align::Start)));
         assert!(matches!(corner("top"), (ScreenEdge::Top, Align::Center)));
+    }
+
+    #[test]
+    fn a_hud_on_the_left_steps_aside_for_the_stash_highlight() {
+        for left in ["top-left", "bottom-left"] {
+            assert!(hud_yields_to_grid(left, true), "{left}");
+            assert!(!hud_yields_to_grid(left, false), "{left}: back as soon as the highlight is gone");
+        }
+        for elsewhere in ["top-right", "bottom-right", "top", "bottom"] {
+            assert!(!hud_yields_to_grid(elsewhere, true), "{elsewhere} is clear of the stash");
+        }
     }
 }

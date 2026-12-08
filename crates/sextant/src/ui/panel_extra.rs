@@ -1,11 +1,11 @@
 //! The panel's game switch, saved searches, market history and stash tracker.
 
-use rune::{El, col, el, row, spacer, text, text_input};
+use rune::{El, TextEdit, col, edit_access, el, row, text, text_input};
 
 use super::icons;
 use super::model::*;
 use super::panel::{PanelState, empty_hint};
-use super::theme::{self, Btn, pal};
+use super::theme::{self, pal};
 use crate::bus::Cmd;
 
 pub use super::theme::game_color;
@@ -54,10 +54,52 @@ pub fn game_bar(s: &PanelState) -> El {
     bar
 }
 
+/// A small text button for a list row.
+fn row_action(label: &str, key: String, hint: &str) -> El {
+    let p = pal();
+    row().key(key).h(20.0).px(6.0).radius(5.0).center_y().hover_fill(p.raised).cursor(rune::Cursor::Pointer).role("button").label(hint)
+        .child(text(label).font(theme::SMALL).color(p.muted).a11y_hidden())
+}
+
+fn saved_rename(id: u64, edit: &TextEdit) -> El {
+    let p = pal();
+    let commit = move |s: &mut PanelState| {
+        if let Some((id, edit)) = s.saved_edit.take() {
+            s.bus.send(Cmd::RenameSaved { id, name: edit.text.clone() });
+        }
+    };
+    row().key(format!("saved-{id}-rename")).w_full().h(26.0).px(8.0).gap(6.0).center_y().radius(6.0).fill(p.surface).border(1.0, p.accent)
+        .child(
+            text_input(edit, theme::BODY)
+                .key(format!("saved-{id}-name"))
+                .label("Name of the saved search")
+                .single_line()
+                .grow(1.0)
+                .shrink()
+                .color(p.text)
+                .max_len(80)
+                .on_edit(edit_access(|s: &mut PanelState| &mut s.saved_edit.as_mut().expect("a rename is open").1))
+                .on_focus_change(|s: &mut PanelState, on, _| {
+                    if on {
+                        s.take_keys();
+                    }
+                })
+                .on_submit(move |s: &mut PanelState, _| commit(s)),
+        )
+        .child(row_action("Save", format!("saved-{id}-rename-ok"), "Keep the new name").on_press(commit))
+        .child(row_action("Cancel", format!("saved-{id}-rename-cancel"), "Keep the old name").on_press(|s: &mut PanelState| s.saved_edit = None))
+}
+
 pub fn saved_searches(s: &PanelState) -> El {
     let p = pal();
     let mut list = col().w_full().gap(2.0);
-    for (id, name) in s.saved.iter().cloned() {
+    let count = s.saved.len();
+    for (n, (id, name)) in s.saved.iter().cloned().enumerate() {
+        if let Some((_, edit)) = s.saved_edit.as_ref().filter(|(editing, _)| *editing == id) {
+            list = list.child(saved_rename(id, edit));
+            continue;
+        }
+        let rename_from = name.clone();
         list = list.child(
             row()
                 .key(format!("saved-{id}"))
@@ -76,12 +118,29 @@ pub fn saved_searches(s: &PanelState) -> El {
                     s.bus.send(Cmd::RunSaved(id));
                 })
                 .child(text(name).font(theme::BODY).color(p.text).truncate().grow(1.0).shrink())
+                .children((n > 0).then(|| row_action("Up", format!("saved-{id}-up"), "Move this saved search up").on_press(move |s: &mut PanelState| s.bus.send(Cmd::MoveSaved { id, by: -1 }))))
+                .children((n + 1 < count).then(|| row_action("Down", format!("saved-{id}-down"), "Move this saved search down").on_press(move |s: &mut PanelState| s.bus.send(Cmd::MoveSaved { id, by: 1 }))))
+                .child(row_action("Rename", format!("saved-{id}-edit"), "Rename this saved search").on_press(move |s: &mut PanelState| {
+                    let mut edit = TextEdit::new(rename_from.clone());
+                    edit.focused = true;
+                    edit.set_selection(0, edit.text.len());
+                    s.saved_edit = Some((id, edit));
+                    s.take_keys();
+                }))
+                .child(row_action("Site", format!("saved-{id}-site"), "Open this search on the trade site").on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenSaved(id))))
                 .child(
                     theme::icon_button(&rune_kit::glyphs::CLOSE, "Delete this saved search")
                         .key(format!("saved-{id}-delete"))
                         .size(20.0, 20.0)
                         .on_press(move |s: &mut PanelState| s.bus.send(Cmd::DeleteSaved(id))),
                 ),
+        );
+    }
+    if let Some(name) = &s.saved_undo {
+        list = list.child(
+            row().key("saved-undo").w_full().h(24.0).px(8.0).gap(6.0).center_y()
+                .child(text(format!("Deleted “{name}”")).font(theme::SMALL).color(p.faint).truncate().grow(1.0).shrink())
+                .child(row_action("Undo", "saved-undo-button".into(), "Put the deleted search back").on_press(|s: &mut PanelState| s.bus.send(Cmd::RestoreSaved))),
         );
     }
     col().w_full().gap(6.0).child(theme::caption("Saved searches")).child(list)
@@ -108,10 +167,10 @@ fn refresh_trends(s: &mut PanelState) {
 pub fn trends_tab(s: &PanelState) -> El {
     let p = pal();
     let v = &s.trends;
-    let mut body = col().padding(14.0).gap(10.0);
+    let mut body = col().padding(14.0).gap(10.0).child(super::panel::market_views(s).key("trends-views"));
     if v.categories.is_empty() {
         let why = if v.note.is_empty() { "Prices are still loading." } else { v.note.as_str() };
-        return body.child(empty_hint(&["No market data yet", why]));
+        return body.child(empty_hint(&["No market data yet", why]).key("trends-empty"));
     }
     let mut chips = row().w_full().flex_wrap().gaps(5.0, 5.0);
     for (i, name) in v.categories.iter().enumerate() {
@@ -120,7 +179,7 @@ pub fn trends_tab(s: &PanelState) -> El {
             refresh_trends(s);
         }));
     }
-    let filter = el().w_full().h(28.0).px(9.0).radius(7.0).fill(p.surface).border(1.0, p.border).center_y().child(
+    let filter = el().key("trends-filter-box").w_full().h(28.0).px(9.0).radius(7.0).fill(p.surface).border(1.0, p.border).center_y().child(
         text_input(&s.trends_filter, theme::BODY)
             .key("trend-filter")
             .label("Filter by name")
@@ -136,10 +195,10 @@ pub fn trends_tab(s: &PanelState) -> El {
             })
             .on_input_change(|s: &mut PanelState, _| refresh_trends(s)),
     );
-    body = body.child(chips).child(filter);
+    body = body.child(chips.key("trends-chips")).child(filter);
     let mut list = col().w_full().radius(8.0).border(1.0, p.border).clip_rounded(8.0);
     for (i, r) in v.rows.iter().enumerate() {
-        let mut line = row().key(format!("trend-{i}")).w_full().min_h(30.0).px(8.0).gap(8.0).center_y().fill(if i % 2 == 1 { p.surface.alpha(0.5) } else { rune::Color::TRANSPARENT });
+        let mut line = row().key(format!("trend-{i}")).w_full().min_h(30.0).px(8.0).py(4.0).gap(8.0).center_y().fill(if i % 2 == 1 { p.surface.alpha(0.5) } else { rune::Color::TRANSPARENT });
         line = line.child(icons::icon(&r.icon, 22.0).unwrap_or_else(|| el().size(22.0, 22.0)));
         let mut names = col().grow(1.0).shrink().min_w(0.0).child(text(r.name.clone()).font(theme::BODY).color(p.text).truncate());
         if !r.detail.is_empty() {
@@ -159,96 +218,12 @@ pub fn trends_tab(s: &PanelState) -> El {
         list = list.child(line);
     }
     if v.rows.is_empty() {
-        body = body.child(text("Nothing matches that filter.").font(theme::SMALL).color(p.muted));
+        body = body.child(text("Nothing matches that filter.").key("trends-none").font(theme::SMALL).color(p.muted));
     } else {
-        body = body.child(list);
+        body = body.child(list.key("trends-list"));
     }
     if !v.note.is_empty() {
-        body = body.child(text(v.note.clone()).font(theme::SMALL).color(p.faint).wrap());
-    }
-    body
-}
-
-pub fn stash_tab(s: &PanelState) -> El {
-    let p = pal();
-    let v = &s.stash;
-    let mut body = col().padding(14.0).gap(12.0);
-    if !v.supported {
-        return body.child(empty_hint(&["Stash tracking is for Path of Exile 1", "Path of Exile 2 has no stash API, so there is nothing to read. Switch the game above to see your PoE 1 stash."]));
-    }
-    if !v.signed_in {
-        return body
-            .child(empty_hint(&["Sign in to value your stash", "Sextant reads your stash tabs from pathofexile.com and prices what it finds with poe.ninja. Your session is kept in the system keyring where there is one, and never in a file."]))
-            .child(row().w_full().justify_center().child(theme::button("Open account settings", Btn::Primary).key("stash-signin").on_press(|s: &mut PanelState| s.bus.send(Cmd::ShowTab("account".into())))));
-    }
-    let busy = !v.progress.is_empty();
-    let mut head = row().w_full().gap(10.0).items_end();
-    let mut total = col().gap(2.0).child(theme::caption("Stash value"));
-    match &v.total {
-        Some(m) => {
-            total = total.child(theme::money(m, true));
-            let mut sub = Vec::new();
-            if !v.total_alt.is_empty() {
-                sub.push(v.total_alt.clone());
-            }
-            if !v.delta.is_empty() {
-                sub.push(v.delta.clone());
-            }
-            if !sub.is_empty() {
-                total = total.child(text(sub.join(" · ")).font(theme::SMALL).color(p.muted));
-            }
-        }
-        None => total = total.child(text("Not read yet").font(theme::BODY).color(p.muted)),
-    }
-    head = head.child(total).child(spacer());
-    if v.history.len() > 1 {
-        head = head.child(theme::sparkline(&v.history, p.accent));
-    }
-    head = head.child(theme::button(if busy { "Reading…" } else { "Refresh" }, Btn::Primary).key("stash-refresh").on_press(|s: &mut PanelState| {
-        if s.stash.progress.is_empty() {
-            s.bus.send(Cmd::StashRefresh);
-        }
-    }));
-    body = body.child(theme::card().w_full().padding(12.0).child(head));
-    if busy {
-        body = body.child(text(v.progress.clone()).font(theme::SMALL).color(p.muted));
-    }
-    if !v.error.is_empty() {
-        body = body.child(text(v.error.clone()).font(theme::SMALL).color(p.bad).wrap());
-    }
-    if !v.tabs.is_empty() {
-        let mut tabs = row().w_full().flex_wrap().gaps(6.0, 6.0);
-        for (name, value) in &v.tabs {
-            tabs = tabs.child(
-                row().h(22.0).px(8.0).gap(6.0).center_y().radius(6.0).fill(p.surface).border(1.0, p.border)
-                    .child(text(name.clone()).font(theme::SMALL).color(p.muted))
-                    .child(text(value.clone()).font(theme::SMALL_STRONG).color(p.text)),
-            );
-        }
-        body = body.child(col().w_full().gap(6.0).child(theme::caption("By tab")).child(tabs));
-    }
-    if !v.items.is_empty() {
-        let mut list = col().w_full().radius(8.0).border(1.0, p.border).clip_rounded(8.0);
-        for (i, r) in v.items.iter().enumerate() {
-            let name = if r.count > 1 { format!("{} × {}", r.count, r.name) } else { r.name.clone() };
-            list = list.child(
-                row().key(format!("stash-{i}")).w_full().min_h(30.0).px(8.0).gap(8.0).center_y().fill(if i % 2 == 1 { p.surface.alpha(0.5) } else { rune::Color::TRANSPARENT })
-                    .child(icons::icon(&r.icon, 22.0).unwrap_or_else(|| el().size(22.0, 22.0)))
-                    .child(col().grow(1.0).shrink().min_w(0.0).child(text(name).font(theme::BODY).color(p.text).truncate()).child(text(r.tab.clone()).font(theme::SMALL).color(p.faint).truncate()))
-                    .child(theme::money(&r.total, false)),
-            );
-        }
-        body = body.child(col().w_full().gap(6.0).child(theme::caption("Most valuable")).child(list));
-    }
-    let mut foot = Vec::new();
-    if !v.updated.is_empty() {
-        foot.push(format!("Read {}", v.updated));
-    }
-    if v.unvalued > 0 {
-        foot.push(format!("{} items have no market price (rares, magic and unidentified gear) and are not counted", v.unvalued));
-    }
-    if !foot.is_empty() {
-        body = body.child(text(foot.join(" · ")).font(theme::SMALL).color(p.faint).wrap());
+        body = body.child(text(v.note.clone()).key("trends-note").font(theme::SMALL).color(p.faint).wrap());
     }
     body
 }

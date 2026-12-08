@@ -1,9 +1,16 @@
 mod action;
 mod bus;
 mod config;
+mod desktop;
 mod engine;
+mod install;
 mod ipc;
+mod os;
+mod status;
+mod store;
 mod ui;
+#[cfg(test)]
+mod winres;
 
 use std::sync::mpsc::channel;
 
@@ -21,6 +28,30 @@ use ui::settings::SettingsState;
 use ui::shell::{self, Ui};
 use ui::{grid, hud, panel, settings, trades};
 
+#[cfg(windows)]
+const HELP: &str = "\
+Sextant: a Path of Exile 1 & 2 overlay for Windows.
+
+Usage: sextant [command]
+
+  (no command)          start the overlay
+  trigger <action>      run an action in the running instance (for other hotkey tools)
+  actions               list actions and their hotkeys
+  settings              open the settings window
+  show <view>           open market, history, build, tree, tools, guide, session, trades,
+                        stash, sales or account
+  game <1|2>            switch between Path of Exile 1 and 2
+  check [file]          price check item text from a file or stdin, as if copied in game
+  doctor                report what works on this PC (elevation, fullscreen, hooks)
+  install [--autostart] add a Start Menu shortcut (and start Sextant when you sign in)
+  install --root-setup  explain what can block keys and overlays (nothing to install)
+  uninstall             remove the shortcut and the sign-in entry (settings are kept)
+  history [poe1|poe2]   print completed trades as CSV
+  quit                  stop the running instance
+  preview <view>        render one overlay as a window with sample data (development)
+";
+
+#[cfg(not(windows))]
 const HELP: &str = "\
 Sextant: a Path of Exile 1 & 2 overlay for Wayland.
 
@@ -30,10 +61,14 @@ Usage: sextant [command]
   trigger <action>      run an action in the running instance (for compositor keybinds)
   actions               list actions and their hotkeys
   settings              open the settings window
-  show <tab>            open market, history, stash or account
+  show <view>           open market, history, build, tree, tools, guide, session, trades,
+                        stash, sales or account
   game <1|2>            switch between Path of Exile 1 and 2
   check [file]          price check item text from a file or stdin, as if copied in game
   doctor                report what this compositor supports
+  install [--autostart] add Sextant to the application menu (and to session start)
+  install --root-setup  print the optional one-time system setup for key sending
+  uninstall             remove the menu and autostart entries (settings are kept)
   umbriel-config        print optional additions for Umbriel's configuration
   history [poe1|poe2]   print completed trades as CSV
   quit                  stop the running instance
@@ -78,6 +113,8 @@ fn main() {
             0
         }
         Some("history") => history(args.get(1).map(String::as_str)),
+        Some("install") => install::cli(&args[1..], false),
+        Some("uninstall") => install::cli(&[], true),
         Some("-V" | "--version" | "version") => {
             println!("sextant {}", env!("CARGO_PKG_VERSION"));
             0
@@ -124,12 +161,16 @@ fn check(file: Option<&String>) -> i32 {
                 eprintln!("sextant: no item text on stdin");
                 return 2;
             }
-            let path = std::env::temp_dir().join(format!("sextant-check-{}.txt", std::process::id()));
-            if let Err(e) = std::fs::write(&path, text) {
+            // The running instance reads the file before it answers, so it can go right after.
+            let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+            let path = dir.join(format!("sextant-check-{}.txt", std::process::id()));
+            if let Err(e) = config::write_private(&path, text.as_bytes()) {
                 eprintln!("sextant: {e}");
                 return 2;
             }
-            path
+            let code = remote(&format!("check {}", path.display()));
+            let _ = std::fs::remove_file(&path);
+            return code;
         }
     };
     remote(&format!("check {}", path.display()))
@@ -169,11 +210,19 @@ pub fn umbriel_config(cfg: &Config) -> String {
     })
 }
 
+/// Set by the first portal shortcut that arrives. Until then nobody knows whether the compositor
+/// really delivers them: some portals accept the registration and leave the key binding to the
+/// user's compositor configuration.
+static PORTAL_FIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// One portal shortcut handler per slot: the portal wants plain function pointers, so the
 /// slot number is baked into the type and the action is looked up at press time.
 fn slot<const N: usize>(s: &mut SettingsState, _: &mut Tx) {
+    if !PORTAL_FIRED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        status::ok("hotkeys", "Hotkeys", format!("Delivered by {}.", desktop::SYSTEM_HOTKEYS));
+    }
     if let Some(action) = s.slots.get(N) {
-        s.bus.send(Cmd::Action(action.clone()));
+        s.bus.send(Cmd::Portal(action.clone()));
     }
 }
 
@@ -211,14 +260,19 @@ fn run() -> i32 {
         eprintln!("sextant: already running; opening its settings");
         return remote("trigger settings");
     }
+    // Started from the Start Menu or at sign-in: close the console window Windows opened.
+    #[cfg(windows)]
+    os::win::detach_own_console();
+    let first_run = !Config::path().exists();
     let (cfg, warning) = Config::load();
+    status::log(&format!("starting Sextant {}", env!("CARGO_PKG_VERSION")));
     if let Some(w) = warning {
-        eprintln!("sextant: {w}");
+        status::error("config", "Settings file", format!("{w}. Defaults are in use for this run."), "Fix the file and restart. If you save settings first, the file is kept beside it as config.toml.bad-<time>.");
     }
     let (tx, rx) = channel();
     let bus = Bus(tx);
     if let Err(e) = ipc::serve(bus.clone()) {
-        eprintln!("sextant: control socket unavailable ({e}); `sextant trigger` will not work");
+        status::warn("ipc", "Control socket", format!("Unavailable: {e}"), "`sextant trigger` and compositor keybinds that call it will not work.");
     }
 
     let portal = match cfg.hotkeys.backend {
@@ -230,16 +284,19 @@ fn run() -> i32 {
     rune::run_windows_with(RunOptions { accessory: true }, move |_| {
         let spec = AppSpec { min_size: Some((640.0, 420.0)), ..AppSpec::new("Sextant", (800.0, 640.0), || unreachable!("state comes from App::init"), settings::view) };
         let state = SettingsState::new(bus.clone(), cfg.clone());
-        let mut app = App::new(spec).init(move || state).windowless().app_id(APP_ID).allow_unmodified_shortcuts();
+        let mut app = App::new(spec).init(move || state).windowless().app_id(APP_ID).allow_unmodified_shortcuts().on_key_capture(settings::on_key_capture);
 
         let mut slots = Vec::new();
         if portal {
             for (action, chord) in cfg.bound_actions() {
                 if slots.len() == SLOTS.len() {
-                    eprintln!("sextant: more than {} hotkeys; “{}” is not bound", SLOTS.len(), action.id());
+                    status::error(&format!("hotkey.{}", action.id()), "Hotkey", format!("More than {} hotkeys are bound; “{}” was left out.", SLOTS.len(), action.id()), "Unbind hotkeys you do not use.");
                     continue;
                 }
-                app = app.global_shortcut_named(&chord, action.id(), action.describe(), SLOTS[slots.len()]);
+                // The portal's own spelling of the chord; what it cannot express (mouse buttons)
+                // is left to the input-device listener, which the engine binds for exactly those.
+                let Ok(accelerator) = sextant_platform::Chord::parse(&chord).and_then(|c| c.to_portal_accelerator()) else { continue };
+                app = app.global_shortcut_named(&accelerator, action.id(), action.describe(), SLOTS[slots.len()]);
                 slots.push(action);
             }
         }
@@ -276,6 +333,13 @@ fn run() -> i32 {
                 .wayland_layer(WaylandLayer::Overlay),
             grid::GridState::default(),
         );
+        let tree = app.overlay(
+            OverlaySpec::new(shell::NS_TREE, (1280.0, 800.0), ui::tree::view)
+                .options(OverlayOptions { placement: Some(OverlayPlacement::FullScreen), keys: KeyPolicy::Exclusive, ..OverlayOptions::default() })
+                .on_key(ui::tree::on_key)
+                .wayland_layer(WaylandLayer::Overlay),
+            ui::tree::TreeState::new(bus.clone()),
+        );
         let toast = app.overlay(
             OverlaySpec { edge: ScreenEdge::Top, align: Align::Center, margin: 72.0, ..OverlaySpec::new(shell::NS_TOAST, (420.0, 56.0), hud::toast_view) }
                 .options(passive)
@@ -285,13 +349,42 @@ fn run() -> i32 {
         );
 
         let handle = app.handle();
+        let slots_len = slots.len();
         {
             let own = handle.clone();
             let umbriel = if sextant_platform::UmbrielClient::detect().is_some() { umbriel_config(&cfg) } else { String::new() };
             handle.update(move |s, _| {
                 s.slots = slots;
+                if first_run {
+                    s.show_setup();
+                }
                 s.app = Some(own);
                 s.umbriel = umbriel;
+            });
+        }
+        if portal {
+            let registered = slots_len;
+            // Windows answers each RegisterHotKey at once; a refusal arrives as an error below.
+            #[cfg(windows)]
+            status::ok("hotkeys", "Hotkeys", format!("{registered} hotkey(s) handed to Windows (RegisterHotKey). Combinations another program holds are listed as errors."));
+            #[cfg(not(windows))]
+            status::warn(
+                "hotkeys",
+                "Hotkeys",
+                format!("{registered} hotkey(s) registered with the GlobalShortcuts portal; none has arrived yet."),
+                "Press one in the game. If nothing happens, your compositor wants the keys bound in its own configuration (GNOME and KDE: Settings → Keyboard → Shortcuts; Hyprland: `bind = …, global, dev.sextant.Sextant:<action>`), or set the hotkey backend to evdev in Settings → Hotkeys.",
+            );
+            // Registration answers arrive after the portal's dialog; collect what it refused.
+            let handle = handle.clone();
+            engine::spawn("shortcut-errors", move || {
+                for _ in 0..12 {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let errors = handle.take_shortcut_errors();
+                    if !errors.is_empty() {
+                        let text = errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ");
+                        status::error("hotkeys.portal", "Hotkey registration", format!("{} refused {} hotkey(s): {text}", desktop::SYSTEM_HOTKEYS_SUBJECT, errors.len()), desktop::SYSTEM_HOTKEYS_REFUSED_REMEDY);
+                    }
+                }
             });
         }
         {
@@ -308,6 +401,9 @@ fn run() -> i32 {
                 TrayItem::action("settings", "Settings"),
                 TrayItem::action("toggle-overlay", "Show or hide overlays"),
                 TrayItem::action("market", "Market search"),
+                TrayItem::action("build", "Build"),
+                TrayItem::action("tree", "Passive tree"),
+                TrayItem::action("tools", "Tools"),
                 TrayItem::Separator,
                 TrayItem::action("game:poe1", "Path of Exile"),
                 TrayItem::action("game:poe2", "Path of Exile 2"),
@@ -329,11 +425,19 @@ fn run() -> i32 {
             match tray {
                 // The icon lives as long as the process.
                 Ok(tray) => std::mem::forget(tray),
-                Err(e) => eprintln!("sextant: no tray icon ({e:?}); use `sextant settings`"),
+                Err(e) => status::warn("tray", "Tray icon", format!("No tray host ({e:?})."), "Open settings with `sextant settings` or the settings hotkey."),
             }
         }
 
-        let ui = Ui::new(panel, trades, hud, grid, toast, handle);
+        let ui = Ui::new(panel, trades, hud, grid, toast, tree, handle);
+        if first_run {
+            // Nothing else on screen says Sextant started: no window, and maybe no tray. Open
+            // settings on the status page, and write the config so this happens once.
+            if let Err(e) = cfg.save() {
+                status::error("config.save", "Settings", format!("Cannot write the first configuration: {e}"), "");
+            }
+            bus.send(Cmd::Action(Action::Settings));
+        }
         let (cfg, bus) = (cfg.clone(), bus.clone());
         std::thread::Builder::new()
             .name("sextant-engine".into())
@@ -341,6 +445,6 @@ fn run() -> i32 {
             .expect("engine thread");
         vec![WindowSpec::from_app("settings", app)]
     });
-    let _ = std::fs::remove_file(ipc::path());
+    ipc::cleanup();
     0
 }

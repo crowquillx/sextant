@@ -1,0 +1,181 @@
+//! State files that are never silently lost.
+//!
+//! Every JSON file Sextant keeps (build library, saved searches, trade history, stash history,
+//! sale logs) goes through here. A file that cannot be read or parsed is moved aside under a
+//! `.bad-<time>` name and reported, so the next save cannot overwrite the only copy; saves are
+//! atomic and keep the previous version as `.bak`.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::config::write_private;
+use crate::status;
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Moves an unreadable file aside and returns where it went.
+pub fn quarantine(path: &Path) -> Option<PathBuf> {
+    let aside = path.with_file_name(format!("{}.bad-{}", file_name(path), now()));
+    std::fs::rename(path, &aside).ok().map(|()| aside)
+}
+
+/// Parses `text` with `parse`; on failure the file is quarantined and the problem reported.
+pub fn load_with<T: Default>(path: &Path, what: &str, parse: impl Fn(&str) -> Result<T, String>) -> T {
+    let key = format!("state.{}", file_name(path));
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        Err(e) => {
+            // Unreadable (permissions, I/O): leave it where it is, but say so. Saves still go
+            // through `save`, which keeps a `.bak` of whatever was there.
+            status::error(&key, what, format!("{} cannot be read: {e}", path.display()), "Fix the file's permissions; until then this starts empty.");
+            return T::default();
+        }
+    };
+    if text.trim().is_empty() {
+        return T::default();
+    }
+    match parse(&text) {
+        Ok(value) => {
+            status::clear(&key);
+            value
+        }
+        Err(e) => {
+            let kept = match quarantine(path) {
+                Some(aside) => format!("The damaged file was kept as {}.", aside.display()),
+                None => "The damaged file could not be moved aside and will be kept as .bak on the next save.".to_owned(),
+            };
+            // The previous good version, when there is one, is better than starting empty.
+            let bak = backup_path(path);
+            if let Some(value) = std::fs::read_to_string(&bak).ok().and_then(|t| parse(&t).ok()) {
+                status::warn(&key, what, format!("{} was damaged ({e}); the previous copy was restored.", path.display()), kept);
+                return value;
+            }
+            status::error(&key, what, format!("{} was damaged ({e}); starting empty.", path.display()), kept);
+            T::default()
+        }
+    }
+}
+
+pub fn load<T: DeserializeOwned + Default>(path: &Path, what: &str) -> T {
+    load_with(path, what, |text| serde_json::from_str(text).map_err(|e| e.to_string()))
+}
+
+fn backup_path(path: &Path) -> PathBuf {
+    path.with_file_name(format!("{}.bak", file_name(path)))
+}
+
+/// Writes atomically, keeping the previous version as `.bak`. `private` files are owner-only.
+pub fn save_bytes(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_file_name(format!("{}.tmp", file_name(path)));
+    if private {
+        write_private(&tmp, bytes)?;
+    } else {
+        std::fs::write(&tmp, bytes)?;
+    }
+    if path.exists() {
+        // A hard link would share the inode with the file about to be replaced, which is fine:
+        // rename swaps the directory entry, the old inode stays reachable as `.bak`.
+        let bak = backup_path(path);
+        let _ = std::fs::remove_file(&bak);
+        if std::fs::hard_link(path, &bak).is_err() {
+            let _ = std::fs::copy(path, &bak);
+        }
+    }
+    std::fs::rename(&tmp, path)
+}
+
+pub fn save<T: Serialize + ?Sized>(path: &Path, value: &T, private: bool) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(value).map_err(std::io::Error::other)?;
+    save_bytes(path, &bytes, private)
+}
+
+/// Saves and reports a failure under the file's status key instead of dropping it.
+pub fn save_reporting<T: Serialize + ?Sized>(path: &Path, what: &str, value: &T, private: bool) -> bool {
+    let key = format!("state.{}.save", file_name(path));
+    match save(path, value, private) {
+        Ok(()) => {
+            status::clear(&key);
+            true
+        }
+        Err(e) => {
+            status::error(&key, what, format!("Cannot save {}: {e}", path.display()), "Check free space and permissions of the state directory.");
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sextant-store-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn missing_file_is_default_and_round_trips() {
+        let d = dir("roundtrip");
+        let p = d.join("a.json");
+        let v: Vec<u32> = load(&p, "Test");
+        assert!(v.is_empty());
+        save(&p, &vec![1u32, 2, 3], false).unwrap();
+        assert_eq!(load::<Vec<u32>>(&p, "Test"), vec![1, 2, 3]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn damaged_file_is_kept_and_previous_copy_restored() {
+        let d = dir("damaged");
+        let p = d.join("b.json");
+        save(&p, &vec![1u32], false).unwrap();
+        save(&p, &vec![1u32, 2], false).unwrap();
+        // The previous version is the backup.
+        assert_eq!(std::fs::read_to_string(d.join("b.json.bak")).unwrap(), "[1]");
+        std::fs::write(&p, "{ not json").unwrap();
+        let v: Vec<u32> = load(&p, "Test");
+        assert_eq!(v, vec![1], "the backup is used when the file is damaged");
+        let kept: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("b.json.bad-")).collect();
+        assert_eq!(kept.len(), 1, "the damaged file is moved aside, not deleted");
+        assert_eq!(std::fs::read_to_string(d.join(&kept[0])).unwrap(), "{ not json");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn damaged_file_without_backup_starts_empty_but_survives() {
+        let d = dir("nobak");
+        let p = d.join("c.json");
+        std::fs::write(&p, "garbage").unwrap();
+        let v: Vec<u32> = load(&p, "Test");
+        assert!(v.is_empty());
+        assert!(!p.exists());
+        assert!(std::fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("c.json.bad-")));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = dir("private");
+        let p = d.join("d.json");
+        save(&p, &1u32, true).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

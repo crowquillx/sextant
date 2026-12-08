@@ -1,0 +1,305 @@
+//! Game-data reference: what can roll on the inspected item, and the map search-string builder.
+//! Both read the same modifier table, downloaded once per game and cached.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use sextant_core::item::Affix;
+use sextant_core::mapregex::{MapMod, build_regex_with, dangerous_mods, map_background, map_mods, search_limit, wanted_mods};
+use sextant_core::modref::{BaseMods, ModTable, influence_tags};
+use sextant_core::{Game, ParsedItem, Rarity};
+use sextant_net::repoe::RepoeClient;
+
+use super::price::{Done, spawn};
+use super::{Engine, Msg};
+use crate::config::Config;
+use crate::ui::model::*;
+
+/// One game's modifier table with the map list derived from it.
+pub struct Reference {
+    table: ModTable,
+    /// Rollable map modifiers, in the table's order.
+    maps: Vec<MapMod>,
+    /// Text the search string must not hit by accident (map names, header lines).
+    background: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct ReferenceState {
+    tables: [Option<Arc<Reference>>; 2],
+    loading: [bool; 2],
+    failed: [Option<String>; 2],
+    /// What the user chose in the regex builder, by modifier id: 1 avoid, 2 want.
+    chosen: [BTreeMap<String, u8>; 2],
+    loaded_choices: bool,
+}
+
+fn choices_path() -> PathBuf {
+    Config::state_dir().join("map-regex.json")
+}
+
+/// Whether "what can roll here" means anything for this item.
+pub fn has_affixes(item: &ParsedItem) -> bool {
+    matches!(item.rarity, Rarity::Normal | Rarity::Magic | Rarity::Rare) && item.gem.is_none() && item.stack_size.is_none() && !item.base_type.is_empty()
+}
+
+fn families(list: &[sextant_core::modref::ModFamily], total: u64, weighted: bool) -> Vec<ModFamily> {
+    let mut out: Vec<ModFamily> = list
+        .iter()
+        .filter(|f| !f.tiers.is_empty())
+        .map(|f| {
+            let best = f.best_allowed().or(f.tiers.first());
+            // The share of the pool this family takes at this item level; meaningless where the
+            // data has no real weights.
+            let chance = if weighted && total > 0 && f.allowed_weight() > 0 { format!("{:.1}%", f.allowed_weight() as f64 * 100.0 / total as f64) } else { String::new() };
+            ModFamily {
+                text: best.map(|t| t.text.clone()).unwrap_or_else(|| f.template.clone()),
+                have: f.present,
+                have_tier: f.present_tier,
+                chance,
+                tiers: f.tiers.iter().map(|t| (format!("T{}", t.tier), t.required_level, t.text.clone(), t.allowed)).collect(),
+            }
+        })
+        .collect();
+    // What the item has first, then what it could still get, then what its level rules out.
+    out.sort_by_key(|f| (!f.have, !f.tiers.iter().any(|t| t.3)));
+    out
+}
+
+/// The Inspect tab's "what can roll here" for one item.
+pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
+    let class = item.item_class.as_deref().unwrap_or_default();
+    let tags = influence_tags(class, &item.influences);
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let mut mods: BaseMods = table.for_base(&item.base_type, item.item_level, &tags)?;
+    mods.mark_item(item);
+    // Path of Exile 2's export gives every modifier the same weight, so odds would be invented.
+    let weighted = table.game() == Game::Poe1;
+    let prefixes = families(&mods.prefixes, mods.total_weight(Affix::Prefix), weighted);
+    let suffixes = families(&mods.suffixes, mods.total_weight(Affix::Suffix), weighted);
+    if prefixes.is_empty() && suffixes.is_empty() {
+        return None;
+    }
+    let mut note = "Game data from RePoE.".to_owned();
+    match item.item_level {
+        Some(l) => note.push_str(&format!(" Greyed-out tiers need a higher item level than this item's {l}.")),
+        None => note.push_str(" The item's level is unknown, so every tier is shown as reachable."),
+    }
+    if weighted {
+        note.push_str(" Percentages are each modifier's share of the prefix or suffix pool on this base.");
+    }
+    Some(ModRefView { prefixes, suffixes, note })
+}
+
+impl Engine {
+    fn reference(&mut self, game: Game) -> Option<Arc<Reference>> {
+        let i = game as usize;
+        if let Some(r) = &self.reference.tables[i] {
+            return Some(r.clone());
+        }
+        if !self.reference.loading[i] && self.reference.failed[i].is_none() {
+            self.reference.loading[i] = true;
+            let (cfg, cache, bus) = (self.net_config(), self.cache.clone(), self.bus.clone());
+            spawn("reference", move || {
+                let result = RepoeClient::new(game, &cfg)
+                    .and_then(|c| c.mod_table(&cache))
+                    .map(|cached| {
+                        let table = cached.table;
+                        let maps: Vec<MapMod> = map_mods(&table).into_iter().filter(|m| m.rollable).collect();
+                        let background = map_background(&table);
+                        Arc::new(Reference { table, maps, background })
+                    })
+                    .map_err(|e| e.to_string());
+                bus.post(Msg::Done(Done::Reference { game, result }));
+            });
+        }
+        None
+    }
+
+    pub(super) fn on_reference(&mut self, game: Game, result: Result<Arc<Reference>, String>) {
+        let i = game as usize;
+        self.reference.loading[i] = false;
+        match result {
+            Ok(r) => self.reference.tables[i] = Some(r),
+            Err(e) => {
+                crate::status::warn("modref", "Modifier reference", e.to_string(), "");
+                self.reference.failed[i] = Some(e);
+            }
+        }
+        if game == self.active {
+            self.refresh_modref();
+            self.refresh_tools_view();
+        }
+    }
+
+    fn reference_note(&self, game: Game) -> String {
+        match &self.reference.failed[game as usize] {
+            Some(e) => format!("The game's modifier data could not be downloaded: {e}"),
+            None => "Downloading the game's modifier data (once; it is kept for a week)…".to_owned(),
+        }
+    }
+
+    /// Fills "what can roll here" for the item being inspected.
+    pub(super) fn refresh_modref(&mut self) {
+        let Some(item) = self.check.as_ref().map(|c| c.item.clone()).filter(has_affixes) else {
+            return self.ui.update_panel(|s| s.modref = ModRefView::default());
+        };
+        let view = match self.reference(item.game) {
+            Some(r) => modref_view(&r.table, &item).unwrap_or_default(),
+            None => ModRefView { note: self.reference_note(item.game), ..ModRefView::default() },
+        };
+        self.ui.update_panel(move |s| s.modref = view);
+    }
+
+    fn load_choices(&mut self) {
+        if !std::mem::replace(&mut self.reference.loaded_choices, true) && choices_path().exists() {
+            self.reference.chosen = crate::store::load(&choices_path(), "Map search choices");
+        }
+    }
+
+    fn store_choices(&self) {
+        crate::store::save_reporting(&choices_path(), "Map search choices", &self.reference.chosen, false);
+    }
+
+    /// The map regex builder for the active game.
+    pub(super) fn regex_view(&mut self) -> RegexView {
+        self.load_choices();
+        let game = self.active;
+        let limit = search_limit(game);
+        let Some(r) = self.reference(game) else {
+            // A failed download is retried the next time the tab is opened.
+            let note = self.reference_note(game);
+            self.reference.failed[game as usize] = None;
+            return RegexView { limit, note, ..RegexView::default() };
+        };
+        let chosen = &self.reference.chosen[game as usize];
+        let rules = self.danger_rules(game);
+        let dangerous = dangerous_mods(&r.maps, &rules);
+        // What the settings or the build's map profile rate as good.
+        let wanted = wanted_mods(&r.maps, &rules);
+        let state = |m: &MapMod| chosen.get(&m.id).copied().unwrap_or(0);
+        let avoid: Vec<usize> = (0..r.maps.len()).filter(|i| state(&r.maps[*i]) == 1).collect();
+        let want: Vec<usize> = (0..r.maps.len()).filter(|i| state(&r.maps[*i]) == 2).collect();
+        let built = build_regex_with(&r.maps, &avoid, &want, limit, &r.background);
+        let mut notes = Vec::new();
+        if !built.uncovered.is_empty() {
+            let names: Vec<&str> = built.uncovered.iter().take(3).filter_map(|i| r.maps.get(*i)).map(|m| m.text.as_str()).collect();
+            let more = built.uncovered.len().saturating_sub(names.len());
+            notes.push(format!(
+                "{} chosen modifier{} cannot be searched for within the game's {limit}-character limit or on their own: {}{}.",
+                built.uncovered.len(),
+                if built.uncovered.len() == 1 { "" } else { "s" },
+                names.join("; "),
+                if more > 0 { format!(" and {more} more") } else { String::new() }
+            ));
+        }
+        let extra: Vec<&str> = built.also_matches.iter().filter(|i| !avoid.contains(i) && !want.contains(i)).take(3).filter_map(|i| r.maps.get(*i)).map(|m| m.text.as_str()).collect();
+        if !extra.is_empty() {
+            notes.push(format!("This also matches, because the game cannot tell them apart: {}.", extra.join("; ")));
+        }
+        RegexView {
+            mods: r.maps.iter().enumerate().map(|(id, m)| RegexMod { id, text: m.text.clone(), state: state(m), dangerous: dangerous.contains(&id), wanted: wanted.contains(&id) }).collect(),
+            len: built.text.chars().count(),
+            result: built.text,
+            limit,
+            note: notes.join(" "),
+        }
+    }
+
+    /// Cycles a modifier through untouched → avoid → want.
+    pub(super) fn regex_toggle(&mut self, id: usize) {
+        self.load_choices();
+        let game = self.active;
+        let Some(key) = self.reference.tables[game as usize].as_ref().and_then(|r| r.maps.get(id)).map(|m| m.id.clone()) else { return };
+        let chosen = &mut self.reference.chosen[game as usize];
+        match chosen.get(&key).copied().unwrap_or(0) {
+            0 => chosen.insert(key, 1),
+            1 => chosen.insert(key, 2),
+            _ => chosen.remove(&key),
+        };
+        self.store_choices();
+        self.refresh_tools_view();
+    }
+
+    /// Clears the builder, or starts it from the map check: what it calls dangerous is avoided
+    /// and what it (or the build's map profile) rates as good is asked for.
+    pub(super) fn regex_reset(&mut self, dangerous: bool) {
+        self.load_choices();
+        let game = self.active;
+        let mut chosen = BTreeMap::new();
+        if dangerous && let Some(r) = self.reference.tables[game as usize].clone() {
+            let rules = self.danger_rules(game);
+            for i in wanted_mods(&r.maps, &rules) {
+                chosen.insert(r.maps[i].id.clone(), 2);
+            }
+            // A modifier both lists claim is avoided: the safe reading wins.
+            for i in dangerous_mods(&r.maps, &rules) {
+                chosen.insert(r.maps[i].id.clone(), 1);
+            }
+        }
+        self.reference.chosen[game as usize] = chosen;
+        self.store_choices();
+        self.refresh_tools_view();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> String {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference").join(name)).unwrap()
+    }
+
+    fn table() -> ModTable {
+        ModTable::from_repoe(Game::Poe1, &fixture("poe1_base_items.json"), &fixture("poe1_mods.json"), &[&fixture("poe1_stat_translations.json")]).unwrap()
+    }
+
+    fn items() -> Vec<ParsedItem> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade_data_{what}.json"))).unwrap();
+        let data = sextant_core::GameData::from_json(Game::Poe1, &api("stats"), &api("items"), &api("static")).unwrap();
+        std::fs::read_dir(root.join("items/poe1"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .filter_map(|text| sextant_core::parse_item(&text, Game::Poe1, &data).ok())
+            .collect()
+    }
+
+    #[test]
+    fn real_items_show_what_they_have_and_what_they_could_have() {
+        let table = table();
+        let views: Vec<ModRefView> = items().iter().filter(|i| has_affixes(i)).filter_map(|i| modref_view(&table, i)).collect();
+        assert!(!views.is_empty(), "some real rare item is covered by the fixture table");
+        let v = views.iter().find(|v| v.prefixes.iter().chain(&v.suffixes).any(|f| f.have_tier.is_some())).expect("an item whose own modifiers are recognised");
+        // What the item has leads each list.
+        assert!(v.prefixes.windows(2).all(|w| w[0].have || !w[1].have));
+        assert!(v.prefixes.iter().chain(&v.suffixes).any(|f| !f.chance.is_empty()));
+    }
+
+    #[test]
+    fn uniques_currency_and_gems_have_no_affix_pool() {
+        let all = items();
+        assert!(all.iter().any(|i| i.rarity == Rarity::Unique || i.gem.is_some() || i.stack_size.is_some()));
+        for i in all.iter().filter(|i| i.rarity == Rarity::Unique || i.gem.is_some() || i.stack_size.is_some()) {
+            assert!(!has_affixes(i), "{}", i.base_type);
+        }
+    }
+
+    #[test]
+    fn regex_builder_avoids_what_is_marked() {
+        let table = table();
+        let maps: Vec<MapMod> = map_mods(&table).into_iter().filter(|m| m.rollable).collect();
+        assert!(maps.len() > 20);
+        let background = map_background(&table);
+        let reflect: Vec<usize> = maps.iter().enumerate().filter(|(_, m)| m.text.to_lowercase().contains("reflect")).map(|(i, _)| i).collect();
+        assert!(!reflect.is_empty());
+        let built = build_regex_with(&maps, &reflect, &[], search_limit(Game::Poe1), &background);
+        assert!(built.fits && built.text.trim_start_matches('"').starts_with('!'), "{}", built.text);
+        for i in &reflect {
+            assert!(!sextant_core::mapregex::search_matches(&built.text, &maps[*i].sample_full_text()), "{} should be filtered out", maps[*i].text);
+        }
+    }
+}

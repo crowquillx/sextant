@@ -3,6 +3,8 @@ name = "sextant"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# Embeds the program icon on Windows (see src/winres.rs); does nothing elsewhere.
+build = "build.rs"
 
 [dependencies]
 rune = { workspace = true }
@@ -10,8 +12,32 @@ rune-kit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = "0.9"
-libc = "0.2"
 sextant-core = { path = "../sextant-core" }
 sextant-net = { path = "../sextant-net" }
 sextant-log = { path = "../sextant-log" }
 sextant-platform = { path = "../sextant-platform" }
+# Passive tree icon art, fetched at run time: sprite sheets (JPEG/PNG) and zstd-packed DDS arrays.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+ruzstd = "0.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The control pipe, owner-only file ACLs, known folders, the Run key and local time (windows-sys,
+# the version sextant-platform uses), and the Start Menu shortcut's COM interfaces (windows).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_UI_Shell",
+] }
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }

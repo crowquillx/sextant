@@ -1,4 +1,4 @@
-//! Trade notifications, the stash highlight, and the guide / session widget.
+//! Trade notifications (cards, ignore list, away state, history) and the stash highlight.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use sextant_log::{CompletedTrade, OfferKind, TradeChange, TradeDirection, TradeR
 use sextant_net::{HttpRequest, Transport, UreqTransport};
 
 use super::Engine;
-use super::listing::{fmt_age, fmt_clock, fmt_span};
+use super::listing::{fmt_age, fmt_span};
 use crate::action::Action;
 use crate::bus::TradeOp;
 use crate::config::Config;
@@ -31,17 +31,7 @@ pub fn save_history(game: Game, history: &[CompletedTrade], days: u32) {
     let cutoff = now - (i64::from(days.max(1)) + 1) * 86_400;
     let kept: Vec<&CompletedTrade> = history.iter().filter(|t| t.time.unix_secs() >= cutoff).collect();
     let path = history_path(game);
-    let write = || -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(&kept).unwrap_or_default())?;
-        std::fs::rename(&tmp, &path)
-    };
-    if let Err(e) = write() {
-        eprintln!("sextant: cannot save the trade history to {}: {e}", path.display());
-    }
+    crate::store::save_reporting(&path, "Trade history", &kept, false);
 }
 
 fn item_text(r: &TradeRequest) -> String {
@@ -61,6 +51,7 @@ pub fn fill(template: &str, r: &TradeRequest) -> String {
         .replace("{item}", &item_text(r))
         .replace("{price}", &price_text(r))
         .replace("{player}", &r.player)
+        .replace("{buyer}", &r.player)
         .replace("{league}", r.offer.league.as_deref().unwrap_or(""))
 }
 
@@ -72,6 +63,43 @@ fn location(r: &TradeRequest) -> String {
     }
 }
 
+/// The name of a whisper's language code, for the card. English is not worth a tag.
+pub fn language_name(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "de" => "German",
+        "fr" => "French",
+        "pt" => "Portuguese",
+        "es" => "Spanish",
+        "ru" => "Russian",
+        "th" => "Thai",
+        "ko" => "Korean",
+        _ => return None,
+    })
+}
+
+/// What a request is waiting on, for the list in Tools → Trades.
+fn request_state(r: &TradeRequest) -> String {
+    let who = if r.direction == TradeDirection::Incoming { "buyer" } else { "seller" };
+    let mut parts = Vec::new();
+    if r.partner_in_area {
+        parts.push(if r.direction == TradeDirection::Incoming { "buyer is here".to_owned() } else { "you are there".to_owned() });
+    } else if r.partner_left {
+        parts.push(format!("{who} left"));
+    } else {
+        parts.push("waiting".to_owned());
+    }
+    if r.repeats > 1 {
+        parts.push(format!("asked {}×", r.repeats));
+    }
+    if r.cancelled_trades > 0 {
+        parts.push(format!("cancelled {}×", r.cancelled_trades));
+    }
+    if !r.chat.is_empty() {
+        parts.push(format!("{} message{}", r.chat.len(), if r.chat.len() == 1 { "" } else { "s" }));
+    }
+    parts.join(" · ")
+}
+
 impl Engine {
     pub(super) fn trade_wanted(&self, r: &TradeRequest) -> bool {
         match r.direction {
@@ -80,13 +108,71 @@ impl Engine {
         }
     }
 
+    /// The banner lines for AFK and Do Not Disturb.
+    fn away_lines(&self, game: Game) -> Vec<(String, Tone)> {
+        let away = self.g(game).tracker.away();
+        let mut out = Vec::new();
+        let reply = |r: &Option<String>| r.as_deref().filter(|t| !t.trim().is_empty()).map(|t| format!(" Auto-reply: “{t}”")).unwrap_or_default();
+        if away.dnd {
+            out.push((format!("Do Not Disturb is on: whispers do not reach you, so no trade request will arrive. Type /dnd in game to turn it off.{}", reply(&away.dnd_reply)), Tone::Bad));
+        }
+        if away.afk {
+            out.push((format!("AFK mode is on: buyers get the auto-reply and may not wait.{}", reply(&away.afk_reply)), Tone::Warn));
+        }
+        out
+    }
+
+    /// Whether the card stack has anything to show.
+    pub(super) fn trades_visible(&self, game: Game) -> bool {
+        let t = &self.cfg.trade;
+        if !t.notifications {
+            return false;
+        }
+        let away = self.g(game).tracker.away();
+        self.g(game).tracker.requests().iter().any(|r| self.trade_wanted(r)) || (t.show_away && (away.afk || away.dnd))
+    }
+
+    /// Hands the tracker the ignore list, the auto-dismiss switch and the home hideout.
+    pub(super) fn apply_trade_config(&mut self) {
+        let t = self.cfg.trade.clone();
+        for game in Game::ALL {
+            let wanted = match game {
+                Game::Poe1 => t.poe1_hideout.clone(),
+                Game::Poe2 => t.poe2_hideout.clone(),
+            }
+            .map(|h| h.trim().to_owned())
+            .filter(|h| !h.is_empty());
+            // The setting may hold the name shown in game; the tracker wants the area id.
+            let home = wanted.map(|h| self.g(game).log.book.hideouts.iter().find(|(id, name, _)| id.eq_ignore_ascii_case(&h) || name.eq_ignore_ascii_case(&h)).map(|(id, _, _)| id.clone()).unwrap_or(h));
+            let tracker = &mut self.g_mut(game).tracker;
+            if tracker.ignored() != t.ignored.as_slice() {
+                tracker.set_ignored(t.ignored.clone());
+                // Requests of somebody who was just put on the list go with it.
+                for name in &t.ignored {
+                    tracker.ignore(name);
+                }
+                tracker.set_ignored(t.ignored.clone());
+            }
+            tracker.set_auto_dismiss_on_leave(t.auto_dismiss_on_leave);
+            tracker.set_home_hideout(home);
+        }
+    }
+
+    fn note_trade(&mut self, game: Game, text: String, tone: Tone) {
+        let ctx = self.g_mut(game);
+        if let Some(now) = ctx.last_log {
+            ctx.log.book.say(now, text, tone);
+        }
+    }
+
     pub(super) fn on_trade_change(&mut self, game: Game, change: TradeChange) {
         let t = self.cfg.trade.clone();
         match change {
             TradeChange::NewRequest(id) => {
-                self.g_mut(game).seen.insert(id, Instant::now());
                 let Some(r) = self.g(game).tracker.get(id).cloned() else { return };
-                if r.direction == TradeDirection::Incoming && t.incoming && t.notifications {
+                let incoming = r.direction == TradeDirection::Incoming;
+                self.note_trade(game, if incoming { format!("{} wants {} for {}", r.player, item_text(&r), price_text(&r)) } else { format!("Asked {} for {} at {}", r.player, item_text(&r), price_text(&r)) }, Tone::Info);
+                if incoming && t.incoming && t.notifications {
                     if t.sound_on_request {
                         self.ui.play(Sound::Request);
                     }
@@ -94,7 +180,7 @@ impl Engine {
                 }
             }
             TradeChange::Repeated(id) => {
-                if t.sound_on_request && self.g(game).tracker.get(id).is_some_and(|r| r.direction == TradeDirection::Incoming) {
+                if t.sound_on_request && t.notifications && self.g(game).tracker.get(id).is_some_and(|r| r.direction == TradeDirection::Incoming) {
                     self.ui.play(Sound::Request);
                 }
             }
@@ -114,78 +200,225 @@ impl Engine {
                     self.highlight = None;
                     self.refresh_grid();
                 }
+                self.note_trade(game, format!("Trade with {} completed: {}", done.player, done.item), Tone::Good);
                 self.toast(format!("Trade with {} completed", done.player), Tone::Good, 3);
                 if t.auto_thanks && done.direction == TradeDirection::Incoming && !t.msg_thanks.trim().is_empty() {
                     self.chat(&format!("@{} {}", done.player, t.msg_thanks), true);
                 }
             }
-            TradeChange::PartnerLeft(_) | TradeChange::TradeCancelled(_) | TradeChange::Message(_) => {}
+            TradeChange::Message(id) => {
+                // A follow-up ("can you do 4 div?") is as easy to miss as the first whisper.
+                let theirs = self.g(game).tracker.get(id).is_some_and(|r| r.chat.last().is_some_and(|m| !m.from_me));
+                if theirs && t.sound_on_request && t.notifications {
+                    self.ui.play(Sound::Request);
+                }
+            }
+            TradeChange::PartnerLeft(id) => {
+                self.clear_highlight(game, id);
+            }
+            TradeChange::TradeCancelled(id) => {
+                // The card counts it; say whose trade it was while the window closes.
+                if let Some(player) = self.g(game).tracker.get(id).map(|r| r.player.clone()) {
+                    self.toast(format!("Trade with {player} was cancelled"), Tone::Warn, 3);
+                }
+            }
+            TradeChange::AwayChanged => {
+                let away = self.g(game).tracker.away().clone();
+                if away.dnd {
+                    self.toast("Do Not Disturb is on: trade whispers will not reach you", Tone::Bad, 6);
+                } else if away.afk {
+                    self.toast("AFK mode is on", Tone::Warn, 3);
+                } else {
+                    self.toast("Back: AFK and Do Not Disturb are off", Tone::Good, 3);
+                }
+                self.refresh_hud();
+            }
+            TradeChange::Unattributed { accepted } => {
+                if accepted {
+                    self.toast("A trade was accepted, but Sextant cannot tell which request it was for. Press Thanks on the right card.", Tone::Neutral, 6);
+                } else {
+                    self.note_trade(game, "A trade was cancelled that belongs to none of the open requests".to_owned(), Tone::Neutral);
+                }
+            }
+            TradeChange::AutoDismissed(r) => {
+                self.clear_highlight(game, r.id);
+                self.note_trade(game, format!("{} left without trading; the request was closed", r.player), Tone::Neutral);
+                self.toast(format!("{} left without trading", r.player), Tone::Neutral, 3);
+            }
+            TradeChange::Ignored { player } => {
+                crate::status::log(&format!("ignored a trade whisper from {player} (ignore list)"));
+                self.note_trade(game, format!("Dropped a trade whisper from {player} (ignore list)"), Tone::Neutral);
+            }
         }
+        self.g_mut(game).log.touch();
         self.refresh_trades();
+        self.refresh_log_panel();
     }
 
     /// Rebuilds the notification cards of the active game.
     pub(super) fn refresh_trades(&mut self) {
         let game = self.active;
-        let now = Instant::now();
         let max = usize::from(self.cfg.trade.max_visible.max(1));
         let wanted: Vec<TradeRequest> = self.g(game).tracker.requests().iter().filter(|r| self.trade_wanted(r)).cloned().collect();
         let (highlight, expanded, compact) = (self.highlight, self.expanded, self.cfg.trade.compact);
-        let ctx = self.g_mut(game);
+        let league = self.league(game);
+        let now = self.log_now(game);
         let cards: Vec<TradeCard> = wanted
             .iter()
             .take(max)
             .enumerate()
-            .map(|(i, r)| {
-                let seen = *ctx.seen.entry(r.id).or_insert(now);
-                TradeCard {
-                    id: r.id,
-                    incoming: r.direction == TradeDirection::Incoming,
-                    player: r.player.clone(),
-                    item: item_text(r),
-                    price: r.offer.price.as_ref().map(|p| Money { amount: p.amount, currency: p.currency.clone() }),
-                    league: r.offer.league.clone().unwrap_or_default(),
-                    location: location(r),
-                    message: r.offer.trailing.clone().unwrap_or_default(),
-                    age: fmt_age(now.duration_since(seen).as_secs() as i64),
-                    joined: r.partner_in_area,
-                    repeats: r.repeats,
-                    highlighted: highlight == Some((game, r.id)),
-                    expanded: !compact || expanded == Some((game, r.id)) || (expanded.is_none() && i == 0),
-                }
+            .map(|(i, r)| TradeCard {
+                id: r.id,
+                incoming: r.direction == TradeDirection::Incoming,
+                player: r.player.clone(),
+                item: item_text(r),
+                price: r.offer.price.as_ref().map(|p| Money { amount: p.amount, currency: p.currency.clone() }),
+                league: r.offer.league.clone().unwrap_or_default(),
+                location: location(r),
+                message: r.offer.trailing.clone().unwrap_or_default(),
+                // The age is counted on the log's own clock, so it is right after a restart too.
+                age: fmt_age(r.age_secs(now.unwrap_or(r.last_seen))),
+                joined: r.partner_in_area,
+                repeats: r.repeats,
+                highlighted: highlight == Some((game, r.id)),
+                expanded: !compact || expanded == Some((game, r.id)) || (expanded.is_none() && i == 0),
+                other_league: r.league_mismatch(&league),
+                guild: r.guild.clone().unwrap_or_default(),
+                left: r.partner_left && !r.partner_in_area,
+                cancelled: r.cancelled_trades,
+                chat: r.chat.iter().rev().take(4).rev().map(|m| (m.from_me, m.text.clone())).collect(),
+                language: r.offer.language.as_deref().and_then(language_name).unwrap_or_default().to_owned(),
+                resend: r.resend_command().is_some(),
+                joined_at: r.partner_joined_at.filter(|_| r.partner_in_area).map(super::logwatch::clock).unwrap_or_default(),
             })
             .collect();
         let overflow = wanted.len().saturating_sub(max);
-        ctx.seen.retain(|id, _| wanted.iter().any(|r| r.id == *id));
+        let away = if self.cfg.trade.show_away { self.away_lines(game) } else { Vec::new() };
         self.ui.update_trades(move |s| {
             s.cards = cards;
             s.overflow = overflow;
+            s.away = away;
         });
         self.refresh_visibility();
     }
 
-    pub(super) fn tick_trades(&mut self, now: Instant) {
+    pub(super) fn tick_trades(&mut self, _now: Instant) {
         let game = self.active;
         if self.g(game).tracker.requests().is_empty() {
             return;
         }
-        let limit = u64::from(self.cfg.trade.auto_dismiss_secs);
-        if limit > 0 {
-            let old: Vec<u64> = self.g(game).seen.iter().filter(|(_, t)| now.duration_since(**t) > Duration::from_secs(limit)).map(|(id, _)| *id).collect();
-            for id in old {
-                // A buyer who is already here is never dismissed automatically.
-                if self.g(game).tracker.get(id).is_some_and(|r| !r.partner_in_area) {
-                    self.g_mut(game).tracker.dismiss(id);
-                }
+        let limit = i64::from(self.cfg.trade.auto_dismiss_secs);
+        if limit > 0
+            && let Some(now) = self.log_now(game)
+        {
+            // A buyer who is already here is never dismissed automatically.
+            let gone = self.g_mut(game).tracker.expire(now, limit);
+            for r in &gone {
+                self.clear_highlight(game, r.id);
+            }
+            if !gone.is_empty() {
+                self.g_mut(game).log.touch();
+                self.refresh_log_panel();
             }
         }
         self.refresh_trades();
     }
 
-    /// Hotkey variants of the card buttons act on the oldest incoming request.
+    /// Takes a player off the ignore list (and out of the setting).
+    pub(super) fn unignore(&mut self, player: String) {
+        for game in Game::ALL {
+            self.g_mut(game).tracker.unignore(&player);
+        }
+        self.cfg.trade.ignored.retain(|p| !p.eq_ignore_ascii_case(&player));
+        self.save_trade_settings();
+        self.toast(format!("{player} is no longer ignored"), Tone::Neutral, 3);
+        self.refresh_log_panel();
+    }
+
+    fn save_trade_settings(&mut self) {
+        if let Err(e) = self.cfg.save() {
+            self.toast(format!("Cannot save settings: {e}"), Tone::Bad, 5);
+        }
+        let cfg = self.cfg.clone();
+        self.ui.update_settings(move |s| s.set_config(cfg));
+    }
+
+    /// Tools → Trades.
+    pub(super) fn trades_panel_view(&self, game: Game) -> TradesPanelView {
+        let ctx = self.g(game);
+        let tracker = &ctx.tracker;
+        let history = tracker.history();
+        let configured = match game {
+            Game::Poe1 => &self.cfg.trade.poe1_hideout,
+            Game::Poe2 => &self.cfg.trade.poe2_hideout,
+        }
+        .as_ref()
+        .is_some_and(|h| !h.trim().is_empty());
+        let hideout_name = |id: &str| ctx.log.book.hideouts.iter().find(|(known, _, _)| known.eq_ignore_ascii_case(id)).map(|(_, name, _)| name.clone()).unwrap_or_else(|| id.to_owned());
+        let hideout = match (tracker.home_hideout(), configured) {
+            (Some(id), true) => format!("{} (set in settings)", hideout_name(id)),
+            (Some(id), false) => format!("{} (the hideout you enter most; set it in settings if that is wrong)", hideout_name(id)),
+            (None, _) => "Not known yet. Until you have entered your hideout twice, or set it in settings, a buyer joining any hideout you stand in counts as arrived.".to_owned(),
+        };
+        let money = |amount: Option<f64>, currency: &Option<String>| match (amount, currency) {
+            (Some(a), Some(c)) => format!("{} {c}", fmt_amount(a)),
+            (None, Some(c)) => c.clone(),
+            (Some(a), None) => fmt_amount(a),
+            (None, None) => String::new(),
+        };
+        let sold = history.iter().filter(|h| h.direction == TradeDirection::Incoming).count();
+        let mut stats = vec![("Sold".to_owned(), sold.to_string()), ("Bought".to_owned(), (history.len() - sold).to_string())];
+        // What the sales brought in, per currency.
+        let mut earned: Vec<(String, f64)> = Vec::new();
+        for h in history.iter().filter(|h| h.direction == TradeDirection::Incoming) {
+            if let (Some(a), Some(c)) = (h.price_amount, &h.price_currency) {
+                match earned.iter_mut().find(|(k, _)| k == c) {
+                    Some(e) => e.1 += a,
+                    None => earned.push((c.clone(), a)),
+                }
+            }
+        }
+        earned.sort_by(|a, b| b.1.total_cmp(&a.1));
+        if !earned.is_empty() {
+            stats.push(("Earned".to_owned(), earned.iter().map(|(c, a)| format!("{} {c}", fmt_amount(*a))).collect::<Vec<_>>().join(", ")));
+        }
+        if let Some(avg) = (!history.is_empty()).then(|| history.iter().map(|h| h.duration_secs).sum::<i64>() / history.len() as i64) {
+            stats.push(("Average time to trade".to_owned(), fmt_span(avg)));
+        }
+        TradesPanelView {
+            away: self.away_lines(game),
+            open: tracker
+                .requests()
+                .iter()
+                .map(|r| [if r.direction == TradeDirection::Incoming { "SELL".to_owned() } else { "BUY".to_owned() }, r.player.clone(), item_text(r), price_text(r), request_state(r)])
+                .collect(),
+            ignored: tracker.ignored().to_vec(),
+            ignored_whispers: tracker.ignored_whispers(),
+            hideout,
+            history: history
+                .iter()
+                .rev()
+                .take(300)
+                .map(|h| {
+                    let item = match h.item_amount {
+                        Some(n) => format!("{} {}", fmt_amount(n), h.item),
+                        None => h.item.clone(),
+                    };
+                    [super::logwatch::day_clock(h.time), if h.direction == TradeDirection::Incoming { "Sold".to_owned() } else { "Bought".to_owned() }, h.player.clone(), item, money(h.price_amount, &h.price_currency), fmt_span(h.duration_secs)]
+                })
+                .collect(),
+            history_total: history.len(),
+            history_stats: stats,
+            csv: sextant_log::to_csv(history),
+        }
+    }
+
+    /// Hotkey variants of the card buttons act on the expanded card, or else on the oldest
+    /// incoming request (the one at the top of the stack).
     pub(super) fn trade_action(&mut self, action: &Action) {
         let game = self.active;
-        let Some(id) = self.g(game).tracker.incoming().next().map(|r| r.id) else {
+        let expanded = self.expanded.filter(|(g, id)| *g == game && self.g(game).tracker.get(*id).is_some()).map(|(_, id)| id);
+        let Some(id) = expanded.or_else(|| self.g(game).tracker.incoming().next().map(|r| r.id)) else {
             return self.toast("No trade request to act on", Tone::Neutral, 2);
         };
         let op = match action {
@@ -193,6 +426,10 @@ impl Engine {
             Action::TradeStart => TradeOp::TradeWith,
             Action::TradeThanks => TradeOp::Thanks,
             Action::TradeStillInterested => TradeOp::StillInterested,
+            Action::TradeBusy => TradeOp::Busy,
+            Action::TradeSold => TradeOp::Sold,
+            Action::TradeKick => TradeOp::Kick,
+            Action::TradeHideout => TradeOp::Hideout,
             _ => TradeOp::Dismiss,
         };
         self.trade_op(game, id, op);
@@ -243,12 +480,27 @@ impl Engine {
             TradeOp::Whois => {
                 self.chat(&format!("/whois {}", r.player), true);
             }
-            TradeOp::Repeat => match r.messages.first() {
-                Some(text) => {
-                    self.chat(&format!("@{} {text}", r.player), true);
+            TradeOp::Repeat => match r.resend_command() {
+                Some(command) => {
+                    self.chat(&command, true);
                 }
-                None => self.toast("The original whisper is not in the log any more", Tone::Warn, 3),
+                None => self.toast("The original whisper was not recorded for this request", Tone::Warn, 3),
             },
+            TradeOp::Ignore => {
+                for g in Game::ALL {
+                    let gone = self.g_mut(g).tracker.ignore(&r.player);
+                    for request in gone {
+                        self.clear_highlight(g, request.id);
+                    }
+                    self.g_mut(g).log.touch();
+                }
+                if !self.cfg.trade.ignored.iter().any(|p| p.eq_ignore_ascii_case(&r.player)) {
+                    self.cfg.trade.ignored.push(r.player.clone());
+                    self.save_trade_settings();
+                }
+                self.toast(format!("Ignoring trade whispers from {}. Undo in Tools → Trades or Settings → Trade.", r.player), Tone::Neutral, 5);
+                self.refresh_log_panel();
+            }
             TradeOp::Quick(i) => {
                 if let Some(q) = t.quick_replies.get(i) {
                     self.chat(&say(&q.text), true);
@@ -286,13 +538,21 @@ impl Engine {
             Some((game, r)) => {
                 let tab = r.offer.stash_tab.clone().unwrap_or_default();
                 let quad = self.cfg.stash.quad_tabs.iter().any(|t| t.eq_ignore_ascii_case(&tab));
+                // What the last stash reading knows about the tab (its type, the item's size, a
+                // special tab's slots) beats the list of quad tabs typed into the settings.
+                let known = self.stash_cell(game, &tab, r.offer.position);
                 let rect = self.game_rect().unwrap_or([0.0; 4]);
                 GridView {
                     game: rect,
                     grid: stash_rect(rect[2], rect[3], game == Game::Poe2),
                     poe2: game == Game::Poe2,
-                    cells: if quad { 24 } else { 12 },
-                    cell: r.offer.position.map(|(left, top)| [left, top, 1, 1]),
+                    cells: known.as_ref().map(|k| k.cells).unwrap_or(if quad { 24 } else { 12 }),
+                    cell: match &known {
+                        Some(k) => k.cell,
+                        None => r.offer.position.map(|(left, top)| [left, top, 1, 1]),
+                    },
+                    slot: known.as_ref().and_then(|k| k.slot),
+                    note: known.map(|k| k.note).unwrap_or_default(),
                     label: if tab.is_empty() { item_text(&r) } else { format!("{tab} · {}", item_text(&r)) },
                     show_grid: self.cfg.stash.show_grid,
                 }
@@ -303,87 +563,6 @@ impl Engine {
             }
         };
         self.ui.update_grid(move |s| s.view = view);
-        self.refresh_visibility();
-    }
-
-    /// Rebuilds the campaign guide and session statistics.
-    pub(super) fn refresh_hud(&mut self) {
-        let hud = self.cfg.hud.clone();
-        if !(hud.guide || hud.session) {
-            self.ui.set_hud_visible(false);
-            return;
-        }
-        let ctx = self.g(self.active);
-        let mut view = HudView { poe2: ctx.game == Game::Poe2, show_guide: hud.guide, show_session: hud.session, ..HudView::default() };
-        if hud.guide {
-            let current = ctx.campaign.current();
-            if let Some(cur) = current {
-                let title = sextant_log::route(ctx.game).iter().find(|a| a.number == cur.act).map(|a| a.title).unwrap_or("");
-                view.act = if title.is_empty() { format!("Act {}", cur.act) } else { format!("Act {} · {title}", cur.act) };
-            } else if ctx.campaign.finished() {
-                view.act = "Campaign complete".into();
-            }
-            let steps = current.into_iter().chain(ctx.campaign.upcoming(6).iter().copied());
-            for (i, s) in steps.enumerate() {
-                if i > 0 && s.step.optional && !hud.optional_steps {
-                    continue;
-                }
-                if view.steps.len() >= 4 {
-                    break;
-                }
-                let mut tags = Vec::new();
-                for (on, label, tone) in [
-                    (s.step.waypoint, "Waypoint", Tone::Info),
-                    (s.step.trial, "Trial", Tone::Accent),
-                    (s.step.lab, "Lab", Tone::Accent),
-                    (s.step.quest_reward, "Reward", Tone::Good),
-                    (s.step.boss, "Boss", Tone::Bad),
-                    (s.step.town, "Town", Tone::Neutral),
-                    (s.step.uncertain, "Unverified", Tone::Warn),
-                ] {
-                    if on {
-                        tags.push(Tag::new(label, tone));
-                    }
-                }
-                // The step being played is spelled out; later ones are only named.
-                let tasks = if i == 0 {
-                    s.step.tasks.iter().filter(|t| hud.optional_steps || !t.optional).map(|t| (t.text.to_owned(), t.optional, t.hints.iter().map(|h| (*h).to_owned()).collect())).collect()
-                } else {
-                    Vec::new()
-                };
-                let text = if i == 0 && !tasks.is_empty() { s.step.zone.to_owned() } else if i == 0 { s.step.objective.to_owned() } else { format!("{} · {}", s.step.zone, s.step.objective) };
-                view.steps.push(GuideStep { text, zone: s.step.zone.to_owned(), current: i == 0, done: false, optional: s.step.optional, tags, tasks });
-            }
-        }
-        if hud.session {
-            let sum = ctx.session.summary(None);
-            // Log time stops at the last line; the wall clock since then keeps the timers moving.
-            let extra = ctx.last_log_at.map(|t| t.elapsed().as_secs() as i64).unwrap_or(0).min(4 * 3600);
-            if let Some(area) = &sum.current_area {
-                view.area = match area.level {
-                    Some(l) if l > 0 => format!("{} · level {l}", area.name),
-                    _ => area.name.clone(),
-                };
-                view.area_time = fmt_clock(area.secs + extra);
-            }
-            if sum.started.is_some() {
-                view.stats.push(("Session".into(), fmt_span(sum.duration_secs + extra)));
-            }
-            if sum.maps_entered > 0 {
-                view.stats.push(("Maps".into(), sum.maps_entered.to_string()));
-                if let Some(v) = sum.maps_per_hour {
-                    view.stats.push(("Maps / hour".into(), format!("{v:.1}")));
-                }
-                if let Some(v) = sum.avg_map_secs {
-                    view.stats.push(("Average map".into(), fmt_span(v as i64)));
-                }
-            }
-            if let Some(l) = sum.character_level {
-                view.stats.push(("Level".into(), l.to_string()));
-            }
-            view.stats.push(("Deaths".into(), sum.deaths.to_string()));
-        }
-        self.ui.update_hud(move |s| s.view = view);
         self.refresh_visibility();
     }
 
@@ -402,7 +581,7 @@ impl Engine {
             if let Err(e) = send() {
                 // The token is part of the URL; keep it out of the log whatever the error says.
                 let e = e.replace(token.expose(), "<token>");
-                eprintln!("sextant: Telegram notification failed: {e}");
+                crate::status::warn("telegram", "Telegram", format!("A notification could not be sent: {e}"), "Check the bot token and chat id in Settings → Trade.");
             }
         });
     }
@@ -411,7 +590,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sextant_log::{EventKind, LogEvent, LogTime, TradeTracker};
+    use sextant_log::{EventKind, LogEvent, LogTime, TradeChange, TradeTracker};
 
     fn request() -> TradeRequest {
         let mut t = TradeTracker::new();
@@ -433,5 +612,101 @@ mod tests {
         assert_eq!(fill("Sorry, {item} is sold, {player}.", &r), "Sorry, Tabula Rasa Simple Robe is sold, Buyer.");
         assert_eq!(fill("{price} in {league}", &r), "15 chaos in Standard");
         assert_eq!(location(&r), "Stash tab “Sell” · left 3, top 5");
+    }
+
+    const LOCALES: &str = include_str!("../../../../testdata/log/poe1_locales.tsv");
+
+    /// Every real trade whisper of the fixtures, per language, as the tracker sees it.
+    fn whispers() -> Vec<(String, LogEvent)> {
+        LOCALES
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .filter_map(|l| {
+                let mut c = l.splitn(3, '\t');
+                let lang = c.next()?.to_owned();
+                let ev = sextant_log::parse_line(c.nth(1)?, Game::Poe1)?;
+                matches!(ev.kind, EventKind::WhisperFrom { .. }).then_some((lang, ev))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_ignore_list_drops_real_whispers_and_lets_them_back_in() {
+        let all = whispers();
+        let mut open = TradeTracker::new();
+        for (_, ev) in &all {
+            open.feed_all(ev);
+        }
+        let requests = open.requests().to_vec();
+        assert!(requests.len() >= 4, "the fixtures hold trade whispers in several languages");
+        let victim = requests[0].player.clone();
+        let theirs = requests.iter().filter(|r| r.player == victim).count();
+
+        // Ignoring by a card's button: their open requests go, new whispers are dropped.
+        let gone = open.ignore(&victim.to_uppercase());
+        assert_eq!(gone.len(), theirs);
+        assert!(open.requests().iter().all(|r| r.player != victim));
+        let mut dropped = 0;
+        for (_, ev) in &all {
+            for change in open.feed_all(ev) {
+                if let TradeChange::Ignored { player } = change {
+                    assert_eq!(player, victim);
+                    dropped += 1;
+                }
+            }
+        }
+        assert!(dropped >= 1);
+        assert_eq!(open.ignored_whispers(), dropped);
+        assert!(open.requests().iter().all(|r| r.player != victim));
+
+        // The list survives the state file, and taking the player off it lets them through.
+        let saved = serde_json::to_string(&open).unwrap();
+        let mut back: TradeTracker = serde_json::from_str(&saved).unwrap();
+        assert!(back.is_ignored(&victim));
+        assert!(back.unignore(&victim.to_lowercase()));
+        assert!(!back.unignore(&victim), "only once");
+        for (_, ev) in &all {
+            back.feed_all(ev);
+        }
+        assert!(back.requests().iter().any(|r| r.player == victim));
+    }
+
+    #[test]
+    fn cards_name_the_language_and_can_resend_whatever_the_client() {
+        let mut seen = Vec::new();
+        for (lang, ev) in whispers() {
+            let mut t = TradeTracker::new();
+            t.feed_all(&ev);
+            let Some(r) = t.requests().first() else { continue };
+            let code = r.offer.language.clone().unwrap_or_default();
+            if code != "en" && !code.is_empty() {
+                assert!(language_name(&code).is_some(), "{lang}: no name for language code {code}");
+            }
+            let command = r.resend_command().expect("the whisper text is kept");
+            assert!(command.starts_with(&format!("@{} ", r.player)), "{lang}: {command}");
+            // The league is compared as parsed, never by looking for English words.
+            if let Some(league) = r.league() {
+                assert!(!r.league_mismatch(&league.to_uppercase()), "{lang}");
+                assert!(r.league_mismatch("Some Other League"), "{lang}");
+            }
+            if !seen.contains(&code) {
+                seen.push(code);
+            }
+        }
+        assert!(seen.len() >= 4, "whispers in several languages were checked: {seen:?}");
+        assert_eq!(language_name("en"), None);
+    }
+
+    #[test]
+    fn a_request_says_what_it_is_waiting_on() {
+        let mut r = request();
+        assert_eq!(request_state(&r), "waiting");
+        r.partner_in_area = true;
+        r.repeats = 3;
+        r.cancelled_trades = 1;
+        assert_eq!(request_state(&r), "buyer is here · asked 3× · cancelled 1×");
+        r.partner_in_area = false;
+        r.partner_left = true;
+        assert!(request_state(&r).starts_with("buyer left"));
     }
 }

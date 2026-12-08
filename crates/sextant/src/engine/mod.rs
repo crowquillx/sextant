@@ -1,23 +1,34 @@
 //! The engine: one thread that owns every piece of logic. Hotkeys, the UI, log tailers, the focus
 //! watcher and background jobs all post [`Msg`]s; the engine answers by updating overlay state.
 
+mod build;
+mod reference;
+mod sales;
+mod tree;
+pub use build::build_view;
+pub use guide::{BANDIT_IDS, BANDIT_LABELS, bandit_index};
+pub use tree::tree_view;
 mod extra;
 mod stash;
+mod tools;
 pub mod listing;
+mod guide;
+mod keep;
+pub mod logwatch;
 mod price;
+mod session;
 mod trade;
 pub mod translate;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use rune::{Align, OverlayPlacement, ScreenEdge};
 use sextant_core::{Game, GameData};
-use sextant_log::{CampaignProgress, EventKind, LogEvent, LogTailer, LogTime, SessionTracker, TailerOptions, TradeTracker};
+use sextant_log::{CampaignProgress, LogTime, SessionTracker, TradeTracker};
 use sextant_net::{ClientConfig, DataCache, DataKind, NinjaClient, NinjaTypes, PoePricesClient, PriceIndex, TradeClient};
-use sextant_platform::{Binding, Chord, Clipboard, FocusEvent, FocusWatcher, HotkeyEvent, HotkeyListener, KeySender, Modifiers, WheelDirection, WindowInfo};
+use sextant_platform::{BackendState, Binding, Chord, Clipboard, FocusStatus, FocusTracker, GameMatcher, HotkeyEvent, HotkeyListener, KeySender, Modifiers, ResilientSender, ShortcutWatchdog, TrackerEvent, WheelDirection, WindowInfo};
 
 use crate::action::Action;
 use crate::bus::{Bus, Cmd, Msg};
@@ -53,20 +64,15 @@ pub struct GameCtx {
     pub tracker: TradeTracker,
     pub session: SessionTracker,
     pub campaign: CampaignProgress,
+    pub level: sextant_log::progress::LevelTracker,
     /// Timestamp of the newest log line, the "now" of log time.
     pub last_log: Option<LogTime>,
     /// Wall-clock moment that line arrived.
     pub last_log_at: Option<Instant>,
-    /// When each trade request was first seen (wall clock), by request id.
-    pub seen: HashMap<u64, Instant>,
-    tailing: bool,
-}
-
-impl GameCtx {
-    /// How old the price index is.
-    pub fn prices_age(&self) -> Option<Duration> {
-        self.prices_at.map(|t| t.elapsed())
-    }
+    /// Campaign act splits.
+    pub splits: sextant_log::Splits,
+    /// The game's Client.txt: its tailer, and what Sextant itself notes from it.
+    pub log: logwatch::LogState,
 }
 
 /// One game's searches while the other game is active.
@@ -79,12 +85,40 @@ struct Parked {
     retry: [Option<Instant>; 2],
 }
 
+/// Prefix of the ids of bindings that only shadow a portal shortcut.
+const SHADOW: &str = "shadow:";
+
+const ASSUMED_REMEDY: &str = "Sextant cannot see which window has focus here, so it will not type into anything while “Only react while the game is focused” is on. Turn that setting off to use hotkeys anyway (they then act in whatever window is focused).";
+
+/// One line of the status list from a platform backend's own account of itself.
+fn report_state(key: &str, label: &str, backend: &str, state: &BackendState) {
+    let text = |reason: &str| if backend.is_empty() { reason.to_owned() } else { format!("{backend}: {reason}") };
+    match state {
+        BackendState::Working => crate::status::ok(key, label, if backend.is_empty() { "Working.".to_owned() } else { format!("Working ({backend}).") }),
+        BackendState::Degraded { reason, remedy } => crate::status::warn(key, label, text(reason), remedy.clone().unwrap_or_default()),
+        BackendState::Unavailable { reason, remedy } => crate::status::error(key, label, text(reason), remedy.clone()),
+    }
+}
+
+fn report_focus(status: &FocusStatus) {
+    if status.assumed {
+        crate::status::warn("focus", "Game window tracking", format!("{}: {}", status.backend.name(), status.detail), ASSUMED_REMEDY);
+    } else {
+        report_state("focus", "Game window tracking", status.backend.name(), &status.state);
+    }
+}
+
 pub struct Engine {
     rx: Receiver<Msg>,
     pub bus: Bus,
     pub ui: Ui,
     pub cfg: Config,
-    keys: Option<Box<dyn KeySender>>,
+    keys: ResilientSender,
+    /// The user's own rules for recognising the game window, ahead of the built-in ones.
+    matcher: GameMatcher,
+    /// Present while portal hotkeys are shadowed by the input devices: it tells a portal that
+    /// registers hotkeys and never delivers them from one that works.
+    watchdog: Option<ShortcutWatchdog>,
     clipboard: Option<Clipboard>,
     /// False when no compositor backend can report focus; the game is then assumed focused.
     focus_tracked: bool,
@@ -102,17 +136,21 @@ pub struct Engine {
     check: Option<price::Check>,
     market: Option<price::Results>,
     market_generation: u64,
+    /// Price data cache, the trade site's filter list, the session the trade clients carry.
+    px: price::PriceState,
     /// When the trade site lets us search again: price tab, market tab.
     retry: [Option<Instant>; 2],
     last_whisper: Option<String>,
     toast_until: Option<Instant>,
     highlight: Option<(Game, u64)>,
     expanded: Option<(Game, u64)>,
-    tailers: Vec<LogTailer>,
+    logs: logwatch::Logs,
     next_locate: Instant,
     /// The Market tab's last search, for "Save".
     market_last: Option<(String, price::Body)>,
     saved: Vec<extra::Saved>,
+    /// The saved search deleted last and where it was, for undo.
+    saved_deleted: Option<(usize, extra::Saved)>,
     icon_loader: Option<extra::IconLoader>,
     icon_pending: std::collections::HashSet<String>,
     /// Market history: category and name filter.
@@ -129,7 +167,26 @@ pub struct Engine {
     icon_wanted: Vec<(String, String)>,
     /// The other game's searches, kept while it is not the active one.
     parked: Parked,
+    stopwatch: tools::Stopwatch,
+    /// Map profiles and what the Tools tab is showing.
+    tools: tools::ToolsState,
+    /// The stash tracker's timer, filter and tab layouts, and whether the session was refused.
+    stash: stash::StashState,
+    builds: build::BuildState,
+    sales: sales::SalesState,
+    tree: tree::TreeState,
+    reference: reference::ReferenceState,
+    /// The reference sheet shown, per game.
+    sheet_index: [usize; 2],
     _hotkeys: Option<std::thread::JoinHandle<()>>,
+    /// The [`crate::status`] revision last shown in settings.
+    status_shown: u64,
+    /// The toggle-hud hotkey hid the widgets; which ones are on stays a setting.
+    hud_hidden: bool,
+    /// What the overlay-state file holds.
+    kept_saved: keep::Kept,
+    /// Whether the start-up summary of problems was shown.
+    status_announced: bool,
 }
 
 impl Engine {
@@ -139,7 +196,7 @@ impl Engine {
         let net = ClientConfig { proxy: cfg.general.proxy.clone().filter(|p| !p.trim().is_empty()), ..ClientConfig::default() };
         let client = |game: Game| {
             let c = TradeClient::new(game, net.clone()).or_else(|e| {
-                eprintln!("sextant: network settings rejected ({e}); using defaults");
+                crate::status::warn("network", "Network", format!("The proxy setting was rejected ({e}); connecting directly."), "Correct the proxy address in Settings → General.");
                 TradeClient::new(game, ClientConfig::default())
             });
             Arc::new(c.expect("HTTP client"))
@@ -147,12 +204,12 @@ impl Engine {
         let icon_loader: Option<extra::IconLoader> = match sextant_net::icons::IconCache::new(Config::cache_dir().join("icons"), &net) {
             Ok(cache) => Some(Arc::new(move |url: &str| cache.get(url).ok())),
             Err(e) => {
-                eprintln!("sextant: icons unavailable: {e}");
+                crate::status::warn("icons", "Item icons", format!("Icons cannot be cached: {e}"), "");
                 None
             }
         };
         let history = |game: Game| -> Vec<sextant_log::CompletedTrade> {
-            std::fs::read_to_string(trade::history_path(game)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+            crate::store::load(&trade::history_path(game), "Trade history")
         };
         let ctx = Game::ALL.map(|game| GameCtx {
             game,
@@ -165,52 +222,59 @@ impl Engine {
             tracker: TradeTracker::with_history(history(game)),
             session: SessionTracker::new(game),
             campaign: CampaignProgress::new(game),
+            level: sextant_log::progress::LevelTracker::new(game),
             last_log: None,
             last_log_at: None,
-            seen: HashMap::new(),
-            tailing: false,
+            splits: sextant_log::Splits::new(game),
+            log: logwatch::LogState::default(),
         });
 
-        let keys = match sextant_platform::input::connect() {
-            Ok(sel) => {
-                eprintln!("sextant: key input via {:?} ({})", sel.backend, sel.reason);
-                Some(sel.sender)
-            }
+        // Each of the three handles reconnects by itself; what they report goes to the status
+        // list, so a compositor restart or a late XWayland shows up (and clears) in settings.
+        let libei = sextant_platform::LibeiOptions { token_file: Some(Config::state_dir().join("remote-desktop.token")), ..Default::default() };
+        let mut keys = if sextant_platform::input::connect().is_err() && sextant_platform::env::remote_desktop_portal().is_ok() {
+            // No virtual keyboard and no uinput (GNOME, KDE): ask the desktop's RemoteDesktop
+            // portal. It shows a permission dialog once; the token file makes it once only.
+            ResilientSender::with_connector(move || sextant_platform::input::connect_with_libei(&libei))
+        } else {
+            ResilientSender::new()
+        };
+        let _ = keys.connect_now();
+        let clipboard = match Clipboard::resilient() {
+            Ok(c) => Some(c),
             Err(e) => {
-                eprintln!("sextant: cannot send keys to the game: {e}");
+                crate::status::error("clipboard", "Clipboard", format!("{e}"), "Every item feature reads the game's Ctrl+C through the clipboard. Run `sextant doctor` for details.");
                 None
             }
         };
-        let clipboard = Clipboard::connect().map_err(|e| eprintln!("sextant: clipboard unavailable: {e}")).ok();
 
+        let matcher = GameMatcher::new(cfg.general.window_rules.clone());
         let mut focus_tracked = false;
         let mut window = None;
-        match FocusWatcher::spawn() {
-            Ok(watcher) => {
-                focus_tracked = !watcher.is_assumed();
-                eprintln!("sextant: focus tracking via {:?} ({})", watcher.backend(), watcher.reason());
-                window = watcher.current().filter(|w| w.game().is_some());
+        match FocusTracker::spawn() {
+            Ok(tracker) => {
+                let status = tracker.status();
+                focus_tracked = !status.assumed;
+                report_focus(&status);
+                window = tracker.current().filter(|w| w.game_with(&matcher).is_some());
                 let bus = bus.clone();
                 std::thread::Builder::new()
                     .name("sextant-focus".into())
                     .spawn(move || {
-                        while let Ok(ev) = watcher.recv() {
-                            let lost = matches!(ev, FocusEvent::Lost(_));
+                        while let Ok(ev) = tracker.recv() {
                             bus.post(Msg::Focus(ev));
-                            if lost {
-                                break;
-                            }
                         }
+                        crate::status::error("focus", "Game window tracking", "The tracker stopped.", "Restart Sextant.");
                     })
                     .ok();
             }
-            Err(e) => eprintln!("sextant: focus tracking unavailable: {e}"),
+            Err(e) => crate::status::warn("focus", "Game window tracking", format!("Unavailable: {e}"), ASSUMED_REMEDY),
         }
 
         let active = match cfg.general.game {
             GameChoice::Poe1 => Game::Poe1,
             GameChoice::Poe2 => Game::Poe2,
-            GameChoice::Auto => window.as_ref().and_then(|w| w.game()).map(core_game).unwrap_or(Game::Poe1),
+            GameChoice::Auto => window.as_ref().and_then(|w| w.game_with(&matcher)).map(core_game).unwrap_or(Game::Poe1),
         };
         let cache = Arc::new(DataCache::new(Config::cache_dir()));
         let in_game = !focus_tracked || window.is_some();
@@ -219,6 +283,8 @@ impl Engine {
             bus,
             ui,
             keys,
+            matcher,
+            watchdog: None,
             clipboard,
             focus_tracked,
             window,
@@ -233,15 +299,17 @@ impl Engine {
             check: None,
             market: None,
             market_generation: 0,
+            px: price::PriceState::new(Config::cache_dir()),
             retry: [None, None],
             last_whisper: None,
             toast_until: None,
             highlight: None,
             expanded: None,
-            tailers: Vec::new(),
+            logs: logwatch::Logs::default(),
             next_locate: Instant::now(),
             market_last: None,
             saved: extra::load_saved(),
+            saved_deleted: None,
             icon_loader,
             icon_pending: Default::default(),
             trends_query: (0, String::new()),
@@ -254,7 +322,19 @@ impl Engine {
             stash_error: String::new(),
             icon_wanted: Vec::new(),
             parked: Parked::default(),
+            stopwatch: tools::Stopwatch::default(),
+            tools: tools::ToolsState::load(),
+            stash: stash::StashState::default(),
+            sales: sales::SalesState::default(),
+            tree: tree::TreeState::default(),
+            reference: reference::ReferenceState::default(),
+            sheet_index: [0; 2],
+            builds: build::BuildState { library: build::Library::load(), ..Default::default() },
             _hotkeys: None,
+            status_shown: u64::MAX,
+            hud_hidden: false,
+            kept_saved: keep::Kept::default(),
+            status_announced: false,
             cfg,
         };
         engine._hotkeys = engine.spawn_evdev(portal_hotkeys);
@@ -278,7 +358,7 @@ impl Engine {
 
     /// The evdev listener covers hotkeys when the portal does not, and always the Ctrl+wheel
     /// stash scrolling, which no portal can express.
-    fn spawn_evdev(&self, portal_hotkeys: bool) -> Option<std::thread::JoinHandle<()>> {
+    fn spawn_evdev(&mut self, portal_hotkeys: bool) -> Option<std::thread::JoinHandle<()>> {
         let mut bindings: Vec<(String, Binding)> = Vec::new();
         let want_keys = match self.cfg.hotkeys.backend {
             HotkeyBackend::Evdev => true,
@@ -289,9 +369,41 @@ impl Engine {
             for (action, chord) in self.cfg.bound_actions() {
                 match Chord::parse(&chord) {
                     Ok(c) => bindings.push((action.id(), Binding::Key(c))),
-                    Err(e) => eprintln!("sextant: hotkey “{chord}” for {}: {e}", action.id()),
+                    Err(e) => crate::status::error(&format!("hotkey.{}", action.id()), "Hotkey", format!("“{chord}” for {} is not a usable key combination: {e}", action.id()), "Change it in Settings → Hotkeys."),
                 }
             }
+        }
+        // With the portal in charge the devices are still watched when they can be read: a
+        // portal can accept a registration and never deliver it (Hyprland without `global`
+        // binds, a chord the desktop already uses). The shadow bindings only act once the
+        // watchdog has seen the keys pressed and the portal stay silent.
+        if portal_hotkeys && !want_keys && self.cfg.hotkeys.backend != HotkeyBackend::None {
+            // Chords no portal can express (mouse buttons) go to the devices directly.
+            for (action, chord) in self.cfg.bound_actions() {
+                let Ok(c) = Chord::parse(&chord) else {
+                    crate::status::error(&format!("hotkey.{}", action.id()), "Hotkey", format!("“{chord}” for {} is not a usable key combination.", action.id()), "Change it in Settings → Hotkeys.");
+                    continue;
+                };
+                if c.to_portal_accelerator().is_err() {
+                    if sextant_platform::hotkeys::can_read_input_devices() {
+                        bindings.push((action.id(), Binding::Key(c)));
+                    } else {
+                        crate::status::error(&format!("hotkey.{}", action.id()), "Hotkey", format!("“{chord}” for {} cannot be a portal shortcut, and the input devices cannot be read.", action.id()), sextant_platform::hotkeys::INPUT_GROUP_HINT);
+                    }
+                }
+            }
+        }
+        // Windows' RegisterHotKey reports a refused chord at once, so nothing needs shadowing.
+        let shadow = portal_hotkeys && !cfg!(windows) && !want_keys && self.cfg.hotkeys.backend != HotkeyBackend::None && sextant_platform::hotkeys::can_read_input_devices();
+        if shadow {
+            for (action, chord) in self.cfg.bound_actions() {
+                if let Ok(c) = Chord::parse(&chord)
+                    && c.to_portal_accelerator().is_ok()
+                {
+                    bindings.push((format!("{SHADOW}{}", action.id()), Binding::Key(c)));
+                }
+            }
+            self.watchdog = Some(ShortcutWatchdog::new(Duration::from_millis(400)));
         }
         if self.cfg.hotkeys.stash_scroll && self.cfg.hotkeys.backend != HotkeyBackend::None {
             bindings.push((Action::StashTabPrev.id(), Binding::Wheel { mods: Modifiers::CTRL, direction: WheelDirection::Up }));
@@ -299,12 +411,17 @@ impl Engine {
         }
         if bindings.is_empty() || !sextant_platform::hotkeys::can_read_input_devices() {
             if want_keys && !bindings.is_empty() {
-                eprintln!("sextant: no hotkey backend: the GlobalShortcuts portal is missing and {}", sextant_platform::hotkeys::INPUT_GROUP_HINT);
+                crate::status::error("hotkeys", "Hotkeys", "No way to receive hotkeys: the GlobalShortcuts portal is missing and the input devices cannot be read.", sextant_platform::hotkeys::INPUT_GROUP_HINT);
             }
             return None;
         }
-        let listener = HotkeyListener::spawn(bindings).map_err(|e| eprintln!("sextant: evdev hotkeys unavailable: {e}")).ok()?;
-        eprintln!("sextant: evdev hotkeys on {} device(s){}", listener.device_count(), if want_keys { "" } else { " (stash scrolling only)" });
+        // Windows: the hooks may keep hotkeys from the game (only while it has focus); Linux
+        // observes, exactly as `HotkeyListener::spawn`.
+        let listener = HotkeyListener::spawn_with_options(bindings, crate::desktop::hotkey_options(self.cfg.hotkeys.swallow))
+            .map_err(|e| crate::status::error("hotkeys", "Hotkeys", format!("{}: {e}", crate::desktop::LISTENER_FAILED), sextant_platform::hotkeys::INPUT_GROUP_HINT))
+            .ok()?;
+        crate::desktop::follow_focus(&listener);
+        crate::status::ok("hotkeys.evdev", crate::desktop::LISTENER_LABEL, crate::desktop::listening_line(listener.device_count(), if want_keys { " for hotkeys and Ctrl+wheel" } else if shadow { " for Ctrl+wheel stash scrolling, and to notice hotkeys the portal does not deliver" } else { " for Ctrl+wheel stash scrolling" }));
         let bus = self.bus.clone();
         std::thread::Builder::new()
             .name("sextant-hotkeys".into())
@@ -322,7 +439,11 @@ impl Engine {
         self.load_leagues();
         self.ensure_data(self.active);
         self.refresh_prices(self.active);
+        self.restore_logs();
+        self.restore_kept();
+        self.apply_guide_config();
         self.locate_logs();
+        self.push_log_facts();
         self.refresh_trades();
         self.refresh_hud();
         self.sync_game();
@@ -342,15 +463,19 @@ impl Engine {
         }
         self.save_history(Game::Poe1);
         self.save_history(Game::Poe2);
+        self.save_logs();
+        self.save_kept(true);
     }
 
     fn on_msg(&mut self, msg: Msg) {
         match msg {
             Msg::Cmd(cmd) => self.on_cmd(cmd),
-            Msg::Log(ev) => self.on_log(ev),
+            Msg::Logs(msg) => self.on_log_msg(msg),
             Msg::Focus(ev) => self.on_focus(ev),
             Msg::Hotkey(HotkeyEvent::Pressed { id }) => {
-                if let Some(action) = Action::parse(&id) {
+                if let Some(real) = id.strip_prefix(SHADOW) {
+                    self.on_shadow_press(real);
+                } else if let Some(action) = Action::parse(&id) {
                     self.on_action(action);
                 }
             }
@@ -369,35 +494,90 @@ impl Engine {
     fn on_cmd(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Action(action) => self.on_action(action),
+            Cmd::Portal(action) => {
+                if let Some(w) = self.watchdog.as_mut() {
+                    w.fired(&action.id(), Instant::now());
+                }
+                self.on_action(action);
+            }
             Cmd::Search { generation, edits } => self.search(generation, edits),
             Cmd::Profile { generation, profile } => self.set_profile(generation, profile),
             Cmd::LoadMore { generation } => self.load_more(generation),
-            Cmd::Whisper { generation, listing } => self.whisper(generation, listing),
             Cmd::OpenTradeSite { generation } => self.open_trade_site(generation),
             Cmd::OpenUrl(url) => self.ui.open_url(url),
             Cmd::MarketSearch { text } => self.market_search(text),
-            Cmd::Exchange { have, want } => self.market_exchange(have, want),
+            Cmd::ExchangeWith { want, options } => self.market_exchange(want, options),
+            Cmd::QueryOp { generation, edits, op } => self.query_op(generation, edits, op),
+            Cmd::StatSearch { generation, text } => self.stat_search(generation, text),
+            Cmd::Listing { generation, row, offer, act } => self.listing_act(generation, row, offer, act),
             Cmd::CheckText(text) => self.check_text(text),
             Cmd::PanelKeys(on) => self.ui.set_panel_keys(on),
             Cmd::PanelClosed => self.close_panel(),
             Cmd::Trade { id, op } => self.trade_op(self.active, id, op),
             Cmd::ConfigChanged(cfg) => self.set_config(*cfg),
-            Cmd::Guide(step) => {
-                let c = &mut self.g_mut(self.active).campaign;
-                if step < 0 { c.back() } else { c.advance() }
-                self.refresh_hud();
-            }
+            Cmd::Guide(step) => self.guide_step(step),
+            Cmd::GuideAct(act) => self.guide_act(act),
+            Cmd::GuideReset => self.guide_reset(),
+            Cmd::GuideOptions { bandit, league_start } => self.guide_options(bandit, league_start),
+            Cmd::GuideHere => self.guide_here(),
+            Cmd::GuideAutoResync(on) => self.guide_auto_resync(on),
+            Cmd::GuideJump(pos) => self.guide_jump(pos),
+            Cmd::GuideForget(name) => self.guide_forget(name),
+            Cmd::SessionPause(pause) => self.session_pause(pause),
+            Cmd::SessionReset => self.session_reset(),
+            Cmd::SplitsReset => self.splits_reset(),
+            Cmd::SetCharacter(name) => self.set_character(name),
+            Cmd::Unignore(player) => self.unignore(player),
+            Cmd::LogPanel(open) => self.log_panel(open),
             Cmd::SetGame(poe2) => self.set_game(poe2),
             Cmd::Trends { category, filter } => self.trends(category, filter),
-            Cmd::SaveSearch { market } => self.save_search(market),
+            Cmd::SaveSearch { market, edits } => self.save_search(market, edits),
             Cmd::RunSaved(id) => self.run_saved(id),
             Cmd::DeleteSaved(id) => self.delete_saved(id),
+            Cmd::RenameSaved { id, name } => self.rename_saved(id, name),
+            Cmd::MoveSaved { id, by } => self.move_saved(id, by),
+            Cmd::RestoreSaved => self.restore_saved(),
+            Cmd::OpenSaved(id) => self.open_saved(id),
+            Cmd::OpenMarketSite => self.open_market_site(),
             Cmd::StashOpen => self.stash_open(),
             Cmd::StashRefresh => self.stash_refresh(),
             Cmd::SignIn { account, session } => self.sign_in(account, session),
             Cmd::SignOut => self.sign_out(),
             Cmd::ForgetTelegram => self.forget_telegram(),
-            Cmd::ShowTab(tab) => self.show_tab(&tab),
+            Cmd::ShowTab(tab) => match tab.as_str() {
+                "guide" => self.show_log_section(session::SECTION_GUIDE),
+                "session" => self.show_log_section(session::SECTION_SESSION),
+                "trades" => self.show_log_section(session::SECTION_TRADES),
+                _ => self.show_tab(&tab),
+            },
+            Cmd::BuildOpen => self.build_open(),
+            Cmd::BuildImport(input) => self.build_import(input),
+            Cmd::BuildSelect(id) => self.build_select(id),
+            Cmd::BuildDelete(id) => self.build_delete(id),
+            Cmd::BuildSet(set) => self.build_set(set),
+            Cmd::BuildExport => self.build_export(),
+            Cmd::Build(cmd) => self.build_cmd(cmd),
+            Cmd::ToolsOpen => self.tools_open(),
+            Cmd::RegexToggle(id) => self.regex_toggle(id),
+            Cmd::RegexReset(dangerous) => self.regex_reset(dangerous),
+            Cmd::Sheet(index) => self.sheet(index),
+            Cmd::Copied => self.toast("Copied", Tone::Good, 2),
+            Cmd::PasteSearch(text) => self.paste_search(text),
+            Cmd::Sales { window, filter } => self.sales(window, filter),
+            Cmd::SalesRefresh => self.sales_refresh(),
+            Cmd::SalesExport(name) => self.sales_export(name),
+            Cmd::StashFilter(filter) => self.stash_filter(filter),
+            Cmd::StashCompare(at) => self.stash_compare(at),
+            Cmd::SheetSearch(query) => self.sheet_search(query),
+            Cmd::SheetJump { poe2, sheet, row } => self.sheet_jump(poe2, sheet, row),
+            Cmd::ProfileRule { id, state } => self.profile_rule(id, state),
+            Cmd::ProfileAddRule { pattern, severity, label } => self.profile_add_rule(pattern, severity, label),
+            Cmd::ProfileRemoveRule(index) => self.profile_remove_rule(index),
+            Cmd::ProfileApplySuggestion => self.profile_apply_suggestion(),
+            Cmd::ProfileReset => self.profile_reset(),
+            Cmd::TreeOpen => self.tree_open(),
+            Cmd::TreeClose => self.tree_close(),
+            Cmd::TreeSpec(i) => self.tree_spec(i),
             Cmd::Shutdown => {}
         }
     }
@@ -407,17 +587,35 @@ impl Engine {
         !self.cfg.general.require_game_focus || !self.focus_tracked || self.in_game
     }
 
+    /// Whether it is safe to type: with focus unknown and the user asking for "only in the
+    /// game", typing could land in a browser or a chat window, so it is refused.
+    fn may_send_keys(&mut self) -> bool {
+        if self.focus_tracked || !self.cfg.general.require_game_focus {
+            return true;
+        }
+        self.toast("Sextant cannot tell whether the game is focused on this desktop, so it did not type anything. See Settings → System.", Tone::Warn, 6);
+        false
+    }
+
     fn on_action(&mut self, action: Action) {
         if matches!(action, Action::ToggleOverlay) {
             self.enabled = !self.enabled;
             self.toast(if self.enabled { "Overlays on" } else { "Overlays off" }, Tone::Neutral, 2);
             if !self.enabled {
                 self.close_panel();
+                self.tree_close();
             }
             self.refresh_visibility();
             return;
         }
+        // With the overlays switched off, only the actions that have nothing to do with them run.
+        if !self.enabled && !matches!(action, Action::Settings | Action::Quit | Action::SwitchGame | Action::Command(_) | Action::StashTabPrev | Action::StashTabNext | Action::TimerToggle | Action::TimerReset) {
+            return;
+        }
         if action.needs_game_focus() && !self.game_focused() {
+            return;
+        }
+        if action.sends_keys() && !self.may_send_keys() {
             return;
         }
         // The hotkey's own modifiers are still physically held while we send keys.
@@ -426,7 +624,9 @@ impl Engine {
             Action::PriceCheck | Action::Inspect | Action::Wiki | Action::PoeDb | Action::StashSearch => self.item_action(action, held),
             Action::Market => self.open_market(),
             Action::Dismiss => {
-                if self.ui.panel_shown() {
+                if self.ui.tree_shown() {
+                    self.tree_close();
+                } else if self.ui.panel_shown() {
                     self.close_panel();
                 } else if self.highlight.take().is_some() {
                     self.refresh_grid();
@@ -434,21 +634,77 @@ impl Engine {
             }
             Action::Settings => self.ui.open_settings(),
             Action::SwitchGame => self.set_game(self.active == Game::Poe1),
+            Action::Build => self.show_tab("build"),
+            Action::History => self.show_tab("history"),
+            Action::Tools => self.show_tab("tools"),
+            Action::Stash => self.show_tab("stash"),
+            Action::Sales => self.show_tab("sales"),
+            Action::Tree => {
+                if self.ui.tree_shown() {
+                    self.tree_close();
+                } else {
+                    self.tree_open();
+                }
+            }
+            Action::StashRefresh => {
+                self.show_tab("stash");
+                self.stash_refresh();
+            }
+            Action::RepeatCheck => {
+                if self.check.is_some() {
+                    self.show_panel(false);
+                } else {
+                    self.toast("Nothing has been price checked yet", Tone::Neutral, 3);
+                }
+            }
+            Action::TimerToggle => self.timer_toggle(),
+            Action::TimerReset => self.timer_reset(),
             Action::ToggleHud => {
-                let on = !(self.cfg.hud.guide || self.cfg.hud.session);
-                self.cfg.hud.guide = on;
-                self.cfg.hud.session = on;
-                self.save_config();
+                if !(self.cfg.hud.guide || self.cfg.hud.session) {
+                    // Neither widget is turned on in settings: the hotkey has nothing to show.
+                    self.cfg.hud.guide = true;
+                    self.cfg.hud.session = true;
+                    self.hud_hidden = false;
+                    self.save_config();
+                } else {
+                    // Which widgets are on is a setting; the hotkey only hides and shows them.
+                    self.hud_hidden = !self.hud_hidden;
+                }
                 self.refresh_hud();
+                self.refresh_visibility();
             }
             Action::GuideNext => self.on_cmd(Cmd::Guide(1)),
             Action::GuidePrev => self.on_cmd(Cmd::Guide(-1)),
+            Action::Guide => self.show_log_section(session::SECTION_GUIDE),
+            Action::Session => self.show_log_section(session::SECTION_SESSION),
+            Action::SessionPause => {
+                let paused = self.g(self.active).log.book.paused;
+                self.session_pause(!paused);
+            }
+            Action::SessionReset => self.session_reset(),
             Action::StashTabPrev => self.tap("left", Modifiers::NONE),
             Action::StashTabNext => self.tap("right", Modifiers::NONE),
-            Action::TradeInvite | Action::TradeStart | Action::TradeThanks | Action::TradeStillInterested | Action::TradeDismiss => self.trade_action(&action),
+            Action::TradeInvite
+            | Action::TradeStart
+            | Action::TradeThanks
+            | Action::TradeStillInterested
+            | Action::TradeDismiss
+            | Action::TradeBusy
+            | Action::TradeSold
+            | Action::TradeKick
+            | Action::TradeHideout => self.trade_action(&action),
             Action::Command(id) => {
                 if let Some(cmd) = self.cfg.command(&id).cloned() {
-                    self.chat_held(&cmd.text, cmd.send, held);
+                    let other = match cmd.game.as_deref().map(str::trim) {
+                        Some("poe1") => self.active != Game::Poe1,
+                        Some("poe2") => self.active != Game::Poe2,
+                        _ => false,
+                    };
+                    if other {
+                        self.toast(format!("“{}” is not a {} command", cmd.label, self.active.label()), Tone::Warn, 3);
+                    } else {
+                        self.chat_held(&cmd.text, cmd.send, held);
+                    }
                 }
             }
             Action::Quit => {
@@ -459,9 +715,11 @@ impl Engine {
         }
     }
 
-    fn on_focus(&mut self, ev: FocusEvent) {
+    fn on_focus(&mut self, ev: TrackerEvent) {
+        // Windows: our own overlay taking the foreground is not "the game lost focus".
+        let ev = crate::desktop::ignore_own_windows(ev);
         match ev {
-            FocusEvent::Changed(Some(w)) => match w.game().map(core_game).filter(|g| self.plays(*g)) {
+            TrackerEvent::Changed(Some(w)) => match w.game_with(&self.matcher).map(core_game).filter(|g| self.plays(*g)) {
                 Some(game) => {
                     let moved = self.window.as_ref().map(|old| (old.geometry, &old.output)) != Some((w.geometry, &w.output));
                     self.ui.target_output(w.output.as_deref());
@@ -486,10 +744,14 @@ impl Engine {
                 }
             },
             // No focused toplevel: a layer surface (ours, after a click) or an empty workspace.
-            FocusEvent::Changed(None) => {}
-            FocusEvent::Lost(reason) => {
-                eprintln!("sextant: focus tracking stopped ({reason}); assuming the game is focused");
-                self.focus_tracked = false;
+            TrackerEvent::Changed(None) => {}
+            // Connected, lost or reconnected: the tracker restarts itself, we only follow.
+            TrackerEvent::Status(status) => {
+                report_focus(&status);
+                self.focus_tracked = !status.assumed;
+                if status.assumed {
+                    self.in_game = false;
+                }
             }
         }
         self.refresh_visibility();
@@ -504,6 +766,8 @@ impl Engine {
         self.refresh_prices(game);
         self.refresh_trades();
         self.refresh_hud();
+        self.logs.panel = None;
+        self.refresh_log_panel();
         self.sync_game();
     }
 
@@ -511,7 +775,8 @@ impl Engine {
     pub fn game_rect(&self) -> Option<[f32; 4]> {
         let w = self.window.as_ref()?;
         let r = w.geometry_on_output().or(w.output_geometry.map(|o| sextant_platform::Rect { x: 0, y: 0, ..o }))?;
-        (r.width > 0 && r.height > 0).then_some([r.x as f32, r.y as f32, r.width as f32, r.height as f32])
+        // Windows reports physical pixels and the monitor's DPI; overlays are placed in points.
+        (r.width > 0 && r.height > 0).then_some(crate::desktop::to_points([r.x as f32, r.y as f32, r.width as f32, r.height as f32], w.dpi))
     }
 
     /// Where the price panel goes: beside the inventory, where it hides nothing the player needs.
@@ -523,6 +788,7 @@ impl Engine {
                 let px = match self.cfg.price_check.panel_side.as_str() {
                     "left" => x + margin,
                     "right" => x + w - PANEL_WIDTH - margin,
+                    "center" => x + (w - PANEL_WIDTH) / 2.0,
                     _ => (x + w - INVENTORY_ASPECT * h - PANEL_WIDTH - 12.0).max(x + margin),
                 };
                 OverlayPlacement::Rect { x: px, y: y + margin, width: PANEL_WIDTH, height }
@@ -544,12 +810,18 @@ impl Engine {
     fn refresh_visibility(&mut self) {
         let visible = self.enabled && self.game_focused();
         let active = self.active;
-        let cards = self.cfg.trade.notifications && self.g(active).tracker.requests().iter().any(|r| self.trade_wanted(r));
+        let cards = self.trades_visible(active);
         self.ui.set_trades_visible(visible && cards);
-        self.ui.set_hud_visible(visible && (self.cfg.hud.guide || self.cfg.hud.session));
-        self.ui.set_grid_visible(visible && self.highlight.is_some_and(|(g, _)| g == active));
+        let grid = visible && self.highlight.is_some_and(|(g, _)| g == active);
+        let hud_yields = crate::ui::shell::hud_yields_to_grid(&self.cfg.hud.position, grid);
+        self.ui.set_hud_visible(visible && !self.hud_hidden && !hud_yields && (self.cfg.hud.guide || self.cfg.hud.session));
+        crate::ipc::set_game_focused(self.game_focused());
+        self.ui.set_grid_visible(grid);
         if !visible {
             self.ui.hide_panel();
+            if self.ui.tree_shown() {
+                self.ui.set_tree_visible(false);
+            }
         }
     }
 
@@ -564,17 +836,38 @@ impl Engine {
             self.toast_until = None;
             self.ui.hide_toast();
         }
+        self.save_kept(false);
+        self.refresh_backends();
+        self.tick_watchdog(now);
+        self.refresh_status();
         self.tick_retry(now);
         self.tick_trades(now);
         if self.cfg.hud.guide || self.cfg.hud.session {
             self.refresh_hud();
         }
-        if now >= self.next_locate {
-            self.locate_logs();
-        }
+        self.tick_logs(now);
+        self.tick_accounts();
         let active = self.active;
         if self.g(active).prices_at.is_some_and(|t| now.duration_since(t) > PRICE_REFRESH) {
             self.refresh_prices(active);
+        }
+    }
+
+    /// Pushes the status list to the settings window when it changed, and once after start-up
+    /// tells the player when something is not working: an autostarted Sextant has no terminal.
+    fn refresh_status(&mut self) {
+        let revision = crate::status::revision();
+        if revision != self.status_shown {
+            self.status_shown = revision;
+            let list = crate::status::all();
+            self.ui.update_settings(move |s| s.health = list);
+        }
+        if !self.status_announced {
+            self.status_announced = true;
+            let broken: Vec<String> = crate::status::all().into_iter().filter(|e| e.level == crate::status::Level::Error).map(|e| e.label).collect();
+            if !broken.is_empty() {
+                self.toast(format!("Not working: {}. See Settings → System.", broken.join(", ")), Tone::Bad, 10);
+            }
         }
     }
 
@@ -582,7 +875,7 @@ impl Engine {
 
     fn save_config(&mut self) {
         if let Err(e) = self.cfg.save() {
-            eprintln!("sextant: cannot save the configuration: {e}");
+            crate::status::error("config.save", "Settings", format!("Cannot save the configuration: {e}"), "");
         }
         let cfg = self.cfg.clone();
         self.ui.update_settings(move |s| s.set_config(cfg));
@@ -604,11 +897,7 @@ impl Engine {
                 GameChoice::Auto => {}
             }
             // A game that was turned off stops being watched; one turned on starts.
-            self.tailers.clear();
-            for game in Game::ALL {
-                self.g_mut(game).tailing = false;
-            }
-            self.locate_logs();
+            self.restart_logs();
         }
         if leagues_changed {
             for game in Game::ALL {
@@ -618,12 +907,9 @@ impl Engine {
             self.refresh_prices(self.active);
         }
         if logs_changed {
-            self.tailers.clear();
-            for game in Game::ALL {
-                self.g_mut(game).tailing = false;
-            }
-            self.locate_logs();
+            self.restart_logs();
         }
+        self.apply_log_config();
         self.apply_config();
         self.refresh_trades();
         self.refresh_hud();
@@ -634,6 +920,8 @@ impl Engine {
 
     /// Pushes the look-and-feel settings into every view.
     fn apply_config(&mut self) {
+        crate::ui::theme::set_color_blind(self.cfg.general.color_blind);
+        self.matcher = GameMatcher::new(self.cfg.general.window_rules.clone());
         let opacity = self.cfg.general.opacity;
         let (game, league) = (self.active, self.league(self.active));
         self.ui.update_panel(move |s| {
@@ -656,11 +944,14 @@ impl Engine {
             s.from_bottom = bottom;
         });
         self.ui.place_hud(&self.cfg.hud.position);
+        self.apply_map_settings();
         let color = rune::color::hex(&self.cfg.stash.highlight_color);
+        let calibration = [self.cfg.stash.grid_offset_x, self.cfg.stash.grid_offset_y, self.cfg.stash.grid_scale_percent];
         self.ui.update_grid(move |s| {
             if let Some(c) = color {
                 s.color = c;
             }
+            s.calibration = calibration;
         });
         self.refresh_visibility();
     }
@@ -711,13 +1002,16 @@ impl Engine {
             return;
         }
         let league = self.league(game);
+        if !self.prices_wanted(game, &league) {
+            return;
+        }
         let Some(ninja) = self.ninja.clone() else { return };
         let ctx = self.g_mut(game);
         if ctx.prices_loading {
             return;
         }
         ctx.prices_loading = true;
-        let (cache, bus) = (self.cache.clone(), self.bus.clone());
+        let (cache, bus) = (self.px.price_cache.clone(), self.bus.clone());
         price::spawn("prices", move || {
             let result = ninja.price_index_cached(&cache, game, &league, &NinjaTypes::defaults(game)).map(|(index, _)| Box::new(index)).map_err(|e| e.to_string());
             bus.post(Msg::Done(Done::Prices { game, league, result }));
@@ -737,7 +1031,7 @@ impl Engine {
                 }
             }
             Err(e) => {
-                eprintln!("sextant: loading {} trade data failed: {e}", game.label());
+                crate::status::error(&format!("data.{}", game.label()), "Trade data", format!("{}: {e}", game.label()), "Price checks need this; it is retried on the next check.");
                 self.toast(format!("Could not load {} trade data: {e}", game.label()), Tone::Bad, 6);
             }
         }
@@ -751,87 +1045,23 @@ impl Engine {
         match result {
             Ok(index) if current => {
                 ctx.prices = Some(Arc::new(*index));
-                if game == self.active {
-                    self.refresh_trends();
-                }
+                self.prices_changed(game, None);
             }
             Ok(_) => self.refresh_prices(game),
-            Err(e) => eprintln!("sextant: poe.ninja prices for {} ({league}) unavailable: {e}", game.label()),
+            Err(e) => self.prices_changed(game, Some(e)),
         }
     }
 
     // ---- Client.txt -------------------------------------------------------------------------
 
-    /// Finds each game's Client.txt and starts tailing it. Retried while a game has none (the
-    /// game may be installed or first launched later).
-    fn locate_logs(&mut self) {
-        self.next_locate = Instant::now() + Duration::from_secs(30);
-        let mut overrides = Vec::new();
-        if let Some(p) = &self.cfg.general.poe1_log {
-            overrides.push((Game::Poe1, p.clone()));
-        }
-        if let Some(p) = &self.cfg.general.poe2_log {
-            overrides.push((Game::Poe2, p.clone()));
-        }
-        if Game::ALL.iter().all(|g| self.g(*g).tailing || !self.plays(*g)) {
-            return;
-        }
-        for loc in sextant_log::locate_logs_with(&overrides) {
-            if !loc.exists || self.g(loc.game).tailing || !self.plays(loc.game) {
-                continue;
-            }
-            match LogTailer::spawn(&loc.path, loc.game, TailerOptions::default()) {
-                Ok((tailer, events)) => {
-                    eprintln!("sextant: watching {} ({})", loc.path.display(), loc.game.label());
-                    self.g_mut(loc.game).tailing = true;
-                    self.tailers.push(tailer);
-                    let bus = self.bus.clone();
-                    std::thread::Builder::new()
-                        .name("sextant-log".into())
-                        .spawn(move || {
-                            while let Ok(ev) = events.recv() {
-                                bus.post(Msg::Log(ev));
-                            }
-                        })
-                        .ok();
-                }
-                Err(e) => eprintln!("sextant: cannot watch {}: {e}", loc.path.display()),
-            }
-        }
-    }
-
-    fn on_log(&mut self, ev: LogEvent) {
-        let game = ev.game;
-        if !self.plays(game) {
-            return;
-        }
-        if !self.focus_tracked && self.cfg.general.game == GameChoice::Auto && game != self.active {
-            // Without focus tracking, the game that is writing its log is the one being played.
-            self.set_active(game);
-        }
-        if let EventKind::WhisperFrom { player, .. } = &ev.kind {
-            self.last_whisper = Some(player.clone());
-        }
-        let ctx = self.g_mut(game);
-        ctx.last_log = Some(ev.time);
-        ctx.last_log_at = Some(Instant::now());
-        ctx.session.feed(&ev);
-        let stepped = ctx.campaign.feed(&ev);
-        let change = ctx.tracker.feed(&ev);
-        if let Some(change) = change {
-            self.on_trade_change(game, change);
-        }
-        if stepped || matches!(ev.kind, EventKind::AreaEntered { .. } | EventKind::Death { .. } | EventKind::LevelUp { .. }) {
-            self.refresh_hud();
-        }
-    }
+    // Finding, tailing and applying the logs: see `logwatch.rs`.
 
     // ---- chat and keys ----------------------------------------------------------------------
 
     fn tap(&mut self, chord: &str, held: Modifiers) {
-        let (Some(keys), Ok(chord)) = (self.keys.as_mut(), Chord::parse(chord)) else { return };
-        if let Err(e) = keys.tap_clean(&chord, held) {
-            eprintln!("sextant: key injection failed: {e}");
+        let Ok(chord) = Chord::parse(chord) else { return };
+        if let Err(e) = self.keys.tap_clean(&chord, held) {
+            self.key_error(&e);
         }
     }
 
@@ -840,7 +1070,8 @@ impl Engine {
     }
 
     /// Types a line into game chat by pasting it: Enter opens chat, Ctrl+A replaces whatever
-    /// channel prefix is there, Ctrl+V pastes, and Enter sends. `{last}` is the last whisperer.
+    /// channel prefix is there, Ctrl+V pastes, and Enter sends. `{last}` is the last whisperer,
+    /// `{char}` the character being played.
     pub fn chat_held(&mut self, text: &str, send: bool, held: Modifiers) -> bool {
         let mut text = text.to_owned();
         if text.contains("{last}") {
@@ -852,14 +1083,23 @@ impl Engine {
                 }
             }
         }
+        if text.contains("{char}") {
+            match self.character_name(self.active) {
+                Some(name) => text = text.replace("{char}", &name),
+                None => {
+                    self.toast("Your character is not known yet. Set it on the game's settings page, or level up once.", Tone::Warn, 5);
+                    return false;
+                }
+            }
+        }
         self.paste("enter", &text, send, held)
     }
 
     /// Opens a text field in the game with `open`, replaces its content with `text` through the
     /// clipboard, and optionally confirms with Enter.
     pub fn paste(&mut self, open: &str, text: &str, confirm: bool, held: Modifiers) -> bool {
-        if self.keys.is_none() || self.clipboard.is_none() {
-            self.toast("Cannot type into the game here: run `sextant doctor`", Tone::Bad, 5);
+        if !self.keys.state().is_usable() || self.clipboard.is_none() {
+            self.toast("Cannot type into the game here. Settings → System says what is missing.", Tone::Bad, 5);
             return false;
         }
         if self.ui.panel_shown() {
@@ -867,7 +1107,7 @@ impl Engine {
             self.ui.set_panel_keys(false);
             std::thread::sleep(Duration::from_millis(90));
         }
-        let (Some(keys), Some(cb)) = (self.keys.as_mut(), self.clipboard.as_ref()) else { return false };
+        let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_ref()) else { return false };
         let chords = [open, "ctrl+a", "ctrl+v", "enter"].map(|c| Chord::parse(c).expect("chord"));
         let result = cb.with_restored(|cb| -> sextant_platform::Result<()> {
             cb.set_text(text)?;
@@ -886,7 +1126,7 @@ impl Engine {
         match result {
             Ok(()) => true,
             Err(e) => {
-                self.toast(format!("Could not type into the game: {e}"), Tone::Bad, 5);
+                self.key_error(&e);
                 false
             }
         }
@@ -897,15 +1137,18 @@ impl Engine {
         let timeout = Duration::from_millis(self.cfg.price_check.clipboard_timeout_ms.clamp(100, 3000));
         let advanced = self.cfg.price_check.advanced_copy;
         let restore = self.cfg.price_check.restore_clipboard;
-        let (Some(keys), Some(cb)) = (self.keys.as_mut(), self.clipboard.as_ref()) else {
-            return Err("Sextant cannot send keys or read the clipboard on this compositor. Run `sextant doctor` for details.".into());
+        let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_ref()) else {
+            return Err("Sextant cannot read the clipboard on this desktop. Settings → System says what is missing.".into());
         };
         let mut copy = |cb: &Clipboard| -> Result<String, String> {
             let attempts: &[&str] = if advanced { &["ctrl+alt+c", "ctrl+c"] } else { &["ctrl+c"] };
             for chord in attempts {
                 let chord = Chord::parse(chord).expect("chord");
                 let mark = cb.mark();
-                keys.tap_clean(&chord, held).map_err(|e| format!("Could not send the copy key: {e}"))?;
+                keys.tap_clean(&chord, held).map_err(|e| match e {
+                    sextant_platform::Error::Timeout(_) => "Let go of the hotkey's Ctrl/Alt/Shift a little sooner: Sextant waits for them before it presses Ctrl+C, and gave up.".to_owned(),
+                    e => format!("Could not send the copy key: {e}"),
+                })?;
                 if let Some(text) = cb.wait_for_change_since(mark, timeout, |t| !t.trim().is_empty()) {
                     return Ok(text);
                 }
@@ -913,6 +1156,53 @@ impl Engine {
             Err("Nothing was copied. Hover an item in the game and press the hotkey again.".into())
         };
         if restore { cb.with_restored(|cb| copy(cb)) } else { copy(cb) }
+    }
+
+    /// The keys of a portal shortcut were physically pressed.
+    fn on_shadow_press(&mut self, id: &str) {
+        let now = Instant::now();
+        let Some(w) = self.watchdog.as_mut() else { return };
+        w.poll(now);
+        let fall_back = w.should_fall_back(id);
+        w.physical(id, now);
+        if fall_back && let Some(action) = Action::parse(id) {
+            self.on_action(action);
+        }
+    }
+
+    fn tick_watchdog(&mut self, now: Instant) {
+        let Some(w) = self.watchdog.as_mut() else { return };
+        match w.poll(now) {
+            sextant_platform::keybinds::PortalHealth::Unconfirmed => {}
+            sextant_platform::keybinds::PortalHealth::Healthy => crate::status::ok("hotkeys", "Hotkeys", "Delivered by the GlobalShortcuts portal."),
+            sextant_platform::keybinds::PortalHealth::NotDelivering { id, misses } => crate::status::warn(
+                "hotkeys",
+                "Hotkeys",
+                format!("The keys for “{id}” were pressed {misses} times and the GlobalShortcuts portal did not deliver them. Sextant is reading them from the input devices instead."),
+                "On Hyprland the portal needs a `bind = …, global, …` line per hotkey: Settings → System has the lines to paste. Elsewhere check the shortcut in your desktop's keyboard settings, or set Hotkeys → Backend to Devices.",
+            ),
+        }
+    }
+
+    /// A key that could not be sent: said on screen, since the hotkey otherwise just "did nothing".
+    fn key_error(&mut self, e: &sextant_platform::Error) {
+        match e {
+            sextant_platform::Error::Timeout(_) => self.toast("Let go of the hotkey's Ctrl/Alt/Shift a little sooner: Sextant waits for them before typing, and gave up.", Tone::Warn, 5),
+            e => {
+                self.toast(format!("Could not type into the game: {e}"), Tone::Bad, 5);
+                self.refresh_backends();
+            }
+        }
+    }
+
+    /// Copies what the key sender and the clipboard say about themselves into the status list.
+    fn refresh_backends(&mut self) {
+        let keys = self.keys.status();
+        report_state("keys", "Sending keys to the game", &keys.backend, &keys.state);
+        if let Some(cb) = &self.clipboard {
+            let status = cb.status();
+            report_state("clipboard", "Clipboard", &status.backend, &status.state);
+        }
     }
 
     fn save_history(&self, game: Game) {

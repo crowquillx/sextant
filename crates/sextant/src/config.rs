@@ -22,8 +22,11 @@ pub struct Config {
     pub price_check: PriceCheck,
     pub trade: Trade,
     pub stash: Stash,
+    /// Merchant sales: polling and what a new sale does.
+    pub sales: Sales,
     pub hud: Hud,
     pub map_check: MapCheck,
+    pub builds: Builds,
     /// Chat commands, each bindable to a hotkey.
     pub commands: Vec<ChatCommand>,
     /// Saved stash / vendor search strings shown in the notes panel.
@@ -37,8 +40,6 @@ pub struct General {
     pub game: GameChoice,
     /// pathofexile.com account name, for the stash tracker. The session itself is never here.
     pub account: Option<String>,
-    /// UI scale multiplier applied on top of the output's scale.
-    pub ui_scale: f32,
     /// Panel opacity, 0.3–1.0.
     pub opacity: f32,
     /// Only react to game hotkeys while the game window has focus.
@@ -46,9 +47,17 @@ pub struct General {
     /// Explicit Client.txt paths; discovered automatically when empty.
     pub poe1_log: Option<PathBuf>,
     pub poe2_log: Option<PathBuf>,
+    /// The character you play in each game. Deaths, level-ups and the levelling guide follow
+    /// it; `{char}` in chat commands is its name. Empty follows the first character the log
+    /// shows levelling up or dying.
+    pub poe1_character: Option<String>,
+    pub poe2_character: Option<String>,
+    /// Your own rules for recognising the game window, tried before the built-in ones: a game
+    /// (`poe1` / `poe2`) with a window class and/or title, `*` matching anything.
+    pub window_rules: Vec<sextant_platform::WindowRule>,
     /// HTTP(S) proxy for every request.
     pub proxy: Option<String>,
-    /// Higher contrast colours that do not rely on red/green.
+    /// Colours that do not rely on telling red from green (blue / yellow / vermilion).
     pub color_blind: bool,
 }
 
@@ -90,6 +99,10 @@ pub struct Hotkeys {
     pub bindings: BTreeMap<String, String>,
     /// Ctrl+mouse wheel switches stash tabs (needs the evdev listener to see the wheel).
     pub stash_scroll: bool,
+    /// Windows only: while the game has focus, the keyboard and mouse hooks keep a hotkey's keys
+    /// (and a bound Ctrl+wheel) from reaching the game too. Ignored on Linux, where evdev only
+    /// observes and the portal or compositor decides.
+    pub swallow: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -110,7 +123,8 @@ pub struct PriceCheck {
     pub online_only: bool,
     /// Only instant-buyout ("securable") listings.
     pub instant_buyout_only: bool,
-    /// `any`, `1day`, `3days`, `1week`, `2weeks`.
+    /// `any`, or one of the trade site's ages: `1hour`, `3hours`, `12hours`, `1day`, `3days`,
+    /// `1week`, `2weeks`, `1month`, `2months`.
     pub listed_within: String,
     pub include_item_level: bool,
     pub exclude_corrupted: bool,
@@ -120,10 +134,27 @@ pub struct PriceCheck {
     pub poeprices: bool,
     /// Show poe.ninja values for uniques, gems, currency and other tracked items.
     pub ninja: bool,
-    /// Where the panel opens: `auto` (opposite the cursor), `left`, `right`, `center`.
+    /// Where the panel opens over the game window: `auto` (left of the inventory, so neither the
+    /// item nor its tooltip is covered), `left`, `right` or `center`.
     pub panel_side: String,
-    /// Close the panel when the game regains keyboard input and the pointer leaves it.
-    pub close_on_game_input: bool,
+    /// Which sellers a search starts with: `available` (instant buyout and in person),
+    /// `securable` (instant buyout), `onlineleague`, `online` or `any`. Empty: decided by
+    /// `online_only` and `instant_buyout_only`.
+    pub status: String,
+    /// Buyout currency a search starts with (`chaos`, `divine`, `chaos_divine`, `exalted`...).
+    /// Empty: any currency.
+    pub price_currency: String,
+    /// Show one listing per seller account.
+    pub collapse_by_account: bool,
+    /// Percent of the rolled value the Broad profile uses as the minimum.
+    pub broad_roll_percent: u8,
+    /// The Exact profile also caps each stat at the item's own roll.
+    pub exact_sets_max: bool,
+    /// What a bulk exchange search pays with, as exchange ids (`chaos`, `divine`). Empty: the
+    /// game's usual currencies.
+    pub exchange_have: Vec<String>,
+    /// When signed in, send whispers through the trade site instead of typing them into chat.
+    pub direct_whisper: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -133,7 +164,7 @@ pub struct Trade {
     pub notifications: bool,
     pub incoming: bool,
     pub outgoing: bool,
-    /// One-line cards instead of full ones.
+    /// Short cards: who, what tags and follow-up messages; the rest opens with the card.
     pub compact: bool,
     /// `top-right`, `top-left`, `bottom-right`, `bottom-left`, `top`, `bottom`.
     pub position: String,
@@ -145,9 +176,10 @@ pub struct Trade {
     pub highlight_stash: bool,
     /// Dismiss a card automatically after this many seconds (0 = never).
     pub auto_dismiss_secs: u32,
-    /// Leave the party and say thanks automatically once the trade is accepted.
+    /// Whisper the thanks message to the buyer automatically once the trade is accepted.
     pub auto_thanks: bool,
-    /// Message templates. `{buyer}`, `{item}`, `{price}`, `{league}` are substituted.
+    /// Message templates. `{player}` (or `{buyer}`), `{item}`, `{price}`, `{league}` are
+    /// substituted.
     pub msg_thanks: String,
     pub msg_still_interested: String,
     pub msg_busy: String,
@@ -159,6 +191,16 @@ pub struct Trade {
     /// Forward incoming requests to a Telegram chat via a bot (both must be set).
     pub telegram_bot_token: Option<String>,
     pub telegram_chat_id: Option<String>,
+    /// Players whose trade whispers are dropped (character names, any letter case).
+    pub ignored: Vec<String>,
+    /// Close a buyer's card when they leave your hideout without trading.
+    pub auto_dismiss_on_leave: bool,
+    /// Your hideout's name in each game, so "the buyer is here" is not said in someone else's
+    /// hideout. Empty lets Sextant take the hideout you enter most.
+    pub poe1_hideout: Option<String>,
+    pub poe2_hideout: Option<String>,
+    /// Show a banner over the trade cards while the game is in AFK or Do Not Disturb mode.
+    pub show_away: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -179,6 +221,36 @@ pub struct Stash {
     pub highlight_color: String,
     /// Draw the whole stash grid, not just the highlighted cell.
     pub show_grid: bool,
+    /// Read the stash again every this many minutes while the game runs (0 = only on request;
+    /// otherwise at least 10, so the site's rate limit is never the bottleneck).
+    pub auto_refresh_minutes: u32,
+    /// Names of the only tabs to read and value; empty reads every tab.
+    pub only_tabs: Vec<String>,
+    /// Also value what the league's characters wear and carry.
+    pub characters: bool,
+    /// Calibration of the highlight frame: horizontal and vertical shift in pixels of a
+    /// 1080-pixel-high game window, and a size correction in percent (100 = as measured).
+    pub grid_offset_x: f32,
+    pub grid_offset_y: f32,
+    pub grid_scale_percent: f32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Sales {
+    /// Ask the trade site for new merchant sales every this many minutes while the game runs
+    /// (0 = only on request; otherwise at least 15, the endpoint's budget is small).
+    pub poll_minutes: u32,
+    /// Show a toast when a sale is found.
+    pub notify: bool,
+    /// Play a sound when a sale is found.
+    pub sound: bool,
+    /// Currency totals and the income chart are converted into (trade id: `chaos`, `divine`,
+    /// `exalted`); empty picks divine.
+    pub currency: String,
+    /// Minutes east of UTC that a day starts at for the income chart; empty uses this
+    /// computer's time zone.
+    pub utc_offset_minutes: Option<i32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -192,6 +264,26 @@ pub struct Hud {
     pub position: String,
     /// Show optional quest steps in the guide.
     pub optional_steps: bool,
+    /// Lines of the session widget, each on its own switch: the area with its kind and time,
+    /// the character's level, the experience penalty, AFK / Do Not Disturb, the map timer,
+    /// campaign act splits, monsters remaining, and the session totals.
+    pub area: bool,
+    pub level: bool,
+    pub xp: bool,
+    pub away: bool,
+    pub map_timer: bool,
+    pub splits: bool,
+    pub monsters: bool,
+    pub stats: bool,
+    /// Bandit quest choice the guide's route is written for: `kill-all`, `alira`, `kraityn`
+    /// or `oak` (Path of Exile).
+    pub bandit: String,
+    /// The guide's route: on is a fresh league start, which collects every waypoint, trial
+    /// and quest reward; off is a rerun with twink gear, which skips what it does not need.
+    pub league_start: bool,
+    /// Folder with zone layout pictures of your own. None are bundled; when the folder holds
+    /// the files the guide names for a zone, they are shown under the current step.
+    pub layout_dir: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -201,13 +293,15 @@ pub struct MapCheck {
     pub enabled: bool,
     /// Extra rules on top of the built-in list.
     pub rules: Vec<MapRule>,
-    /// Ids or patterns of built-in rules to ignore.
+    /// Ids of built-in rules to ignore (older files named them by label; those are rewritten to
+    /// ids when the file is loaded, and entries that match nothing are kept and reported).
     pub ignore: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct MapRule {
-    /// Case-insensitive regular expression matched against each modifier line.
+    /// Text matched against each modifier line: plain text is a case-insensitive substring;
+    /// `/…/` is a case-insensitive regular expression.
     pub pattern: String,
     /// `deadly`, `warning`, `good` or `info`.
     pub severity: String,
@@ -220,12 +314,13 @@ pub struct ChatCommand {
     /// Stable id: bind it as `command:<id>`.
     pub id: String,
     pub label: String,
-    /// Chat text. `{last}` is the last character that whispered you, `{char}` your character.
+    /// Chat text. `{last}` is the last character that whispered you, `{char}` your own
+    /// character (known once the game log has named it).
     pub text: String,
     /// Press Enter after pasting; otherwise the text is left in the chat box for editing.
     #[serde(default = "yes")]
     pub send: bool,
-    /// Which game it applies to; both when absent.
+    /// Which game it applies to: `poe1` or `poe2`; both when absent.
     #[serde(default)]
     pub game: Option<String>,
 }
@@ -244,13 +339,16 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             general: General::default(),
-            leagues: Leagues::default(),
+            // Empty on a fresh install: the engine then picks the current challenge league.
+            leagues: Leagues { poe1: String::new(), poe2: String::new() },
             hotkeys: Hotkeys::default(),
             price_check: PriceCheck::default(),
             trade: Trade::default(),
             stash: Stash::default(),
+            sales: Sales::default(),
             hud: Hud::default(),
             map_check: MapCheck::default(),
+            builds: Builds::default(),
             commands: default_commands(),
             notes: default_notes(),
         }
@@ -262,11 +360,13 @@ impl Default for General {
         General {
             game: GameChoice::Auto,
             account: None,
-            ui_scale: 1.0,
             opacity: 0.96,
             require_game_focus: true,
             poe1_log: None,
             poe2_log: None,
+            poe1_character: None,
+            poe2_character: None,
+            window_rules: Vec::new(),
             proxy: None,
             color_blind: false,
         }
@@ -298,6 +398,7 @@ impl Default for Hotkeys {
             backend: HotkeyBackend::Auto,
             bindings: pairs.iter().map(|(a, c)| ((*a).to_owned(), (*c).to_owned())).collect(),
             stash_scroll: true,
+            swallow: true,
         }
     }
 }
@@ -320,7 +421,13 @@ impl Default for PriceCheck {
             poeprices: true,
             ninja: true,
             panel_side: "auto".into(),
-            close_on_game_input: false,
+            status: String::new(),
+            price_currency: String::new(),
+            collapse_by_account: false,
+            broad_roll_percent: 90,
+            exact_sets_max: true,
+            exchange_have: Vec::new(),
+            direct_whisper: true,
         }
     }
 }
@@ -350,19 +457,72 @@ impl Default for Trade {
             history_days: 14,
             telegram_bot_token: None,
             telegram_chat_id: None,
+            ignored: Vec::new(),
+            auto_dismiss_on_leave: false,
+            poe1_hideout: None,
+            poe2_hideout: None,
+            show_away: true,
         }
+    }
+}
+
+/// The Build tab and the passive tree viewer.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Builds {
+    /// The game's `BuildPlanner` folder, when Sextant should not look for it itself.
+    pub planner_dir: Option<String>,
+    /// Draw the passives with the game's own icons (downloaded once into the cache).
+    pub tree_art: bool,
+}
+
+impl Default for Builds {
+    fn default() -> Self {
+        Builds { planner_dir: None, tree_art: true }
     }
 }
 
 impl Default for Stash {
     fn default() -> Self {
-        Stash { quad_tabs: Vec::new(), highlight_color: "#ffb347".into(), show_grid: false }
+        Stash {
+            quad_tabs: Vec::new(),
+            highlight_color: "#ffb347".into(),
+            show_grid: false,
+            auto_refresh_minutes: 0,
+            only_tabs: Vec::new(),
+            characters: true,
+            grid_offset_x: 0.0,
+            grid_offset_y: 0.0,
+            grid_scale_percent: 100.0,
+        }
+    }
+}
+
+impl Default for Sales {
+    fn default() -> Self {
+        Sales { poll_minutes: 15, notify: true, sound: true, currency: String::new(), utc_offset_minutes: None }
     }
 }
 
 impl Default for Hud {
     fn default() -> Self {
-        Hud { guide: false, session: false, position: "top-left".into(), optional_steps: true }
+        Hud {
+            guide: false,
+            session: false,
+            position: "top-left".into(),
+            optional_steps: true,
+            area: true,
+            level: true,
+            xp: true,
+            away: true,
+            map_timer: true,
+            splits: true,
+            monsters: true,
+            stats: true,
+            bandit: "kill-all".into(),
+            league_start: true,
+            layout_dir: None,
+        }
     }
 }
 
@@ -411,12 +571,30 @@ fn default_notes() -> Vec<Note> {
 }
 
 /// Writes a file only its owner can read.
+#[cfg(unix)]
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
     // `mode` only applies to a new file; an old temporary file keeps its own.
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    f.write_all(bytes)
+}
+
+/// Writes a file only its owner can read: its DACL is replaced by a protected one that names
+/// only this user (and SYSTEM), so the profile folder's inherited entries (Administrators) no
+/// longer apply. The new DACL is set before any byte is written, and survives the rename that
+/// [`Config::save_to`] and the store do afterwards.
+#[cfg(windows)]
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::windows::fs::OpenOptionsExt as _;
+    // WRITE_DAC to replace the DACL, READ_CONTROL to go with it, and plain writing.
+    const WRITE_DAC: u32 = 0x0004_0000;
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const FILE_GENERIC_WRITE: u32 = 0x0012_0116;
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).access_mode(FILE_GENERIC_WRITE | WRITE_DAC | READ_CONTROL).open(path)?;
+    crate::os::win::restrict_file(&f)?;
     f.write_all(bytes)
 }
 
@@ -441,7 +619,8 @@ impl Config {
     }
 
     /// Loads the config, falling back to defaults when the file is missing. A file that fails to
-    /// parse is reported and left untouched; defaults are used for this run.
+    /// parse is reported and defaults are used for this run; the file itself is never lost,
+    /// because [`Config::save_to`] copies an unparseable file aside before replacing it.
     pub fn load() -> (Config, Option<String>) {
         Self::load_from(&Self::path())
     }
@@ -453,8 +632,14 @@ impl Config {
                     cfg.sanitize();
                     if cfg.trade.telegram_bot_token.is_some() {
                         // A hand-written file may be world-readable; it holds a token.
-                        use std::os::unix::fs::PermissionsExt as _;
-                        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt as _;
+                            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+                        }
+                        // A file copied in keeps the ACL it came with; make it owner-only.
+                        #[cfg(windows)]
+                        let _ = crate::os::win::restrict_path(path);
                     }
                     (cfg, None)
                 }
@@ -475,6 +660,15 @@ impl Config {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
+        // A hand-edited file with a typo holds work (commands, replies, rules) that the defaults
+        // about to be written do not: keep it.
+        if let Ok(old) = std::fs::read_to_string(path)
+            && toml::from_str::<Config>(&old).is_err()
+        {
+            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let aside = path.with_extension(format!("toml.bad-{secs}"));
+            write_private(&aside, old.as_bytes()).map_err(|e| format!("{}: {e} (the unreadable config was not replaced)", aside.display()))?;
+        }
         let tmp = path.with_extension("toml.tmp");
         // Private: the file can hold a Telegram bot token on systems without a keyring.
         write_private(&tmp, text.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -483,12 +677,24 @@ impl Config {
 
     /// Clamp values a hand-edited file may have pushed out of range.
     pub fn sanitize(&mut self) {
-        self.general.ui_scale = self.general.ui_scale.clamp(0.5, 3.0);
         self.general.opacity = self.general.opacity.clamp(0.3, 1.0);
         self.price_check.min_roll_percent = self.price_check.min_roll_percent.clamp(1, 100);
+        self.price_check.broad_roll_percent = self.price_check.broad_roll_percent.clamp(1, 100);
+        self.price_check.exchange_have.retain(|h| !h.trim().is_empty());
         self.price_check.fetch_count = (self.price_check.fetch_count.clamp(10, 100) / 10) * 10;
         self.price_check.clipboard_timeout_ms = self.price_check.clipboard_timeout_ms.clamp(50, 3000);
         self.trade.max_visible = self.trade.max_visible.clamp(1, 12);
+        if self.stash.auto_refresh_minutes != 0 {
+            self.stash.auto_refresh_minutes = self.stash.auto_refresh_minutes.clamp(10, 24 * 60);
+        }
+        if self.sales.poll_minutes != 0 {
+            self.sales.poll_minutes = self.sales.poll_minutes.clamp(15, 24 * 60);
+        }
+        let finite = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
+        self.stash.grid_offset_x = finite(self.stash.grid_offset_x, -400.0, 400.0, 0.0);
+        self.stash.grid_offset_y = finite(self.stash.grid_offset_y, -400.0, 400.0, 0.0);
+        self.stash.grid_scale_percent = finite(self.stash.grid_scale_percent, 50.0, 200.0, 100.0);
+        self.sales.utc_offset_minutes = self.sales.utc_offset_minutes.map(|m| m.clamp(-14 * 60, 14 * 60));
     }
 
     /// Bound actions with their chords, skipping unbound and unknown ones.
@@ -514,6 +720,19 @@ impl Config {
     }
 }
 
+/// Windows has no XDG directories: settings go to `%APPDATA%\Sextant` (roaming with the
+/// profile), cache and state to `%LOCALAPPDATA%\Sextant\{cache,state}` (see `os::windows_dirs`).
+#[cfg(windows)]
+fn xdg(var: &str, _fallback: &str) -> PathBuf {
+    let dirs = crate::os::windows_user_dirs();
+    match var {
+        "XDG_CACHE_HOME" => dirs.cache,
+        "XDG_STATE_HOME" => dirs.state,
+        _ => dirs.config,
+    }
+}
+
+#[cfg(not(windows))]
 fn xdg(var: &str, fallback: &str) -> PathBuf {
     std::env::var_os(var)
         .map(PathBuf::from)
@@ -559,12 +778,29 @@ mod tests {
     }
 
     #[test]
+    fn a_config_that_does_not_parse_is_kept_when_settings_are_saved() {
+        let dir = std::env::temp_dir().join(format!("sextant-config-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let hand_written = "[[commands]]\nid = \"hideout\"\ntext = \"/hideout\"\nlabel = oops no quotes\n";
+        std::fs::write(&path, hand_written).unwrap();
+        let (cfg, warning) = Config::load_from(&path);
+        assert!(warning.is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), hand_written, "loading never touches the file");
+        cfg.save_to(&path).unwrap();
+        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("config.toml.bad-")).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), hand_written);
+        assert!(Config::load_from(&path).1.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn sanitize_clamps() {
         let mut cfg = Config::default();
-        cfg.general.ui_scale = 40.0;
         cfg.price_check.fetch_count = 37;
         cfg.sanitize();
-        assert_eq!(cfg.general.ui_scale, 3.0);
         assert_eq!(cfg.price_check.fetch_count, 30);
     }
 }

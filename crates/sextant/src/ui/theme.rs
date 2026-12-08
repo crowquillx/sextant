@@ -7,6 +7,7 @@ use rune::{Color, El, Icon, TextStyle, el, icon, row, text};
 use super::model::{Money, Rarity, Tag, Tone, currency_short, fmt_amount};
 
 /// The overlay palette. One dark theme: the overlays sit on top of a game, never on a desktop.
+#[derive(Clone)]
 pub struct Pal {
     /// Panel background.
     pub bg: Color,
@@ -86,6 +87,23 @@ struct Skinned {
     bad: &'static str,
 }
 
+/// Whether the palette avoids telling things apart by red against green.
+static COLOR_BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_color_blind(on: bool) {
+    COLOR_BLIND.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The Okabe–Ito colours, which stay distinct under every common colour-vision deficiency:
+/// blue for good, yellow for caution, vermilion for bad.
+fn color_blind(mut p: Pal) -> Pal {
+    p.good = hex("#56b4e9");
+    p.warn = hex("#f0e442");
+    p.bad = hex("#e8743b");
+    p.info = hex("#cc79a7");
+    p
+}
+
 fn build(k: Skinned) -> Pal {
     Pal {
         bg: hex(k.bg),
@@ -111,20 +129,25 @@ fn build(k: Skinned) -> Pal {
 /// so a glance at any overlay says which game it is speaking for. Settings belong to neither
 /// and are bone on slate.
 pub fn pal() -> &'static Pal {
-    static PALS: OnceLock<[Pal; 3]> = OnceLock::new();
+    static PALS: OnceLock<[Pal; 6]> = OnceLock::new();
     let pals = PALS.get_or_init(|| {
-        [
+        let base = [
             build(Skinned { bg: "#12131a", surface: "#1a1c25", raised: "#242733", border: "#2c2f3d", border_strong: "#434859", accent: "#cfc9ba", on_accent: "#15151a", bad: "#ef6a5e" }),
             build(Skinned { bg: "#14130f", surface: "#1d1b16", raised: "#29261f", border: "#353127", border_strong: "#51493a", accent: "#d9b25f", on_accent: "#17130a", bad: "#ef6a5e" }),
             // Errors are a pale coral here so they are not mistaken for the crimson chrome.
             build(Skinned { bg: "#150f10", surface: "#1f1618", raised: "#2b1f21", border: "#3a2a2d", border_strong: "#584044", accent: "#de3f4a", on_accent: "#fff3f0", bad: "#ff9d8c" }),
-        ]
+        ];
+        let [a, b, c] = base.clone();
+        let [d, e, f] = base.map(color_blind);
+        [a, b, c, d, e, f]
     });
-    &pals[match skin() {
-        Skin::Neutral => 0,
-        Skin::Poe1 => 1,
-        Skin::Poe2 => 2,
-    }]
+    let set = if COLOR_BLIND.load(std::sync::atomic::Ordering::Relaxed) { 3 } else { 0 };
+    &pals[set
+        + match skin() {
+            Skin::Neutral => 0,
+            Skin::Poe1 => 1,
+            Skin::Poe2 => 2,
+        }]
 }
 
 pub const TITLE: TextStyle = TextStyle::new(15.0, 650.0).lh(19.0);

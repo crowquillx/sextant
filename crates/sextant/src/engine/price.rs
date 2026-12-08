@@ -1,15 +1,20 @@
 //! Price checking: copy the hovered item, suggest a search, run it against the trade site, and
-//! show listings and estimates. Also the market tab's free search and bulk exchange.
+//! show listings and estimates. Also the market tab's free search and bulk exchange, what can be
+//! done with a listing (travel, whisper), and how fresh the price data is.
 
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::{Value, json};
-use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, Severity, default_danger_rules, parse_item};
-use sextant_net::{Confidence, ExchangeListing, Listing, LookupHints, NetError, PriceEstimate, PriceIndex, Rates, TradeClient};
+use serde_json::Value;
+use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, parse_item};
+use sextant_core::query::ExchangeQuery;
+use sextant_core::{FilterSchema, resolve_exchange};
+use sextant_net::secrets::Secret;
+use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, Listing, LookupHints, NetError, OnlineStatus, PriceEstimate, PriceIndex, PricedItem, Rates, SearchResult, TradeClient, TravelOutcome, is_private_league};
 use sextant_platform::Modifiers;
 
-use super::listing::{Summary, exchange_rows, listing_rows, summarize};
+use super::listing::{RowOpts, Summary, exchange_rows, fmt_span, listing_rows, row_action, summarize};
+use super::translate::ViewCtx;
 use super::{Engine, translate};
 use crate::action::Action;
 use crate::bus::Msg;
@@ -21,9 +26,18 @@ pub enum Done {
     Data { game: Game, result: Result<(Box<GameData>, bool), String> },
     Prices { game: Game, league: String, result: Result<Box<PriceIndex>, String> },
     Found { market: bool, generation: u64, result: Result<Found, NetError> },
-    More { generation: u64, ids: Vec<String>, result: Result<Vec<Listing>, NetError> },
+    /// More listings of a search: how many ids were asked for, and what came back.
+    More { market: bool, generation: u64, asked: usize, result: FetchMany },
     Estimate { generation: u64, result: Result<PriceEstimate, String> },
     Leagues { game: Game, names: Vec<String> },
+    /// The trade site's filter list, and whether it is an old copy.
+    Filters { game: Game, result: Result<(Box<FilterSchema>, bool), String> },
+    /// The league a fresh install should use.
+    DefaultLeague { game: Game, result: Result<String, String> },
+    /// A travel or whisper request sent through the trade site came back.
+    Acted { market: bool, generation: u64, listing: String, seller: String, confirmed: bool, result: Result<Acted, NetError> },
+    /// A listing was fetched again because its token had expired; `act` is then repeated.
+    Refetched { market: bool, generation: u64, row: usize, act: ListingAct, listing: String, result: Result<Vec<Listing>, NetError> },
     /// Downloaded icons: registry key, PNG bytes.
     Icons(Vec<(String, Option<Vec<u8>>)>),
     Secrets(super::stash::Opened),
@@ -31,13 +45,30 @@ pub enum Done {
     AccountError(String),
     TelegramStored(Result<sextant_net::secrets::Secret, String>),
     StashProgress(String),
-    Stash { league: String, result: Result<Box<sextant_net::stash::StashFetch>, super::stash::StashError> },
+    /// An imported build, and the link it came from.
+    Build(Result<(Box<sextant_core::build::Build>, String), String>),
+    /// Other background work of the Build tab: update checks, character lists, planner folders, exports.
+    BuildJob(super::build::Job),
+    /// A decoded sheet of passive tree icons: registry key, then width, height and RGBA pixels.
+    TreeArt { key: String, result: Result<(u32, u32, Vec<u8>), String> },
+    Sales { game: Game, league: String, manual: bool, result: Result<Vec<sextant_net::merchant::Sale>, super::sales::SalesError> },
+    Tree { key: (Game, String), result: Result<(std::sync::Arc<sextant_core::tree::PassiveTree>, String), String> },
+    Reference { game: Game, result: Result<std::sync::Arc<super::reference::Reference>, String> },
+    Meta { game: Game, result: Result<Option<(Vec<crate::ui::model::MetaRow>, String)>, String> },
+    Stash { league: String, result: Result<Box<super::stash::Reading>, super::stash::StashError> },
+}
+
+/// What a request through the trade site did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Acted {
+    Travel(TravelOutcome),
+    Whispered,
 }
 
 /// Runs `job` on a short-lived worker thread.
 pub fn spawn(name: &str, job: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new().name(format!("sextant-{name}")).spawn(job) {
-        eprintln!("sextant: cannot start a worker thread: {e}");
+        crate::status::error("threads", "Background work", format!("A worker thread could not be started: {e}"), "");
     }
 }
 
@@ -47,15 +78,28 @@ pub enum Body {
     Exchange(Value),
 }
 
+impl Body {
+    /// How many the buyer asked for, for a bulk exchange body that says so.
+    fn wanted(&self) -> Option<u32> {
+        match self {
+            Body::Exchange(b) => b.pointer("/query/minimum").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0),
+            Body::Search(_) => None,
+        }
+    }
+}
+
 /// What a search worker brings back.
 pub struct Found {
-    pub id: String,
-    pub total: u64,
-    /// Result ids not fetched yet.
-    pub remaining: Vec<String>,
+    /// The search itself: id, total and every listing id it returned.
+    pub search: SearchResult,
+    /// How many of the ids have been asked for.
+    pub fetched: usize,
     pub listings: Vec<Listing>,
+    /// Why fetching stopped early, when it did.
+    pub fetch_error: Option<NetError>,
     pub exchange: Vec<ExchangeListing>,
     pub bulk: bool,
+    pub wanted: Option<u32>,
 }
 
 /// The result set behind a list in the panel.
@@ -64,12 +108,20 @@ pub struct Results {
     pub league: String,
     pub id: String,
     pub total: u64,
-    pub remaining: Vec<String>,
+    /// The item search behind the list (ids in order; `fetched` of them were asked for).
+    pub search: SearchResult,
+    pub fetched: usize,
     pub listings: Vec<Listing>,
-    /// For each displayed row, the listing a whisper should use.
+    /// For each displayed row, the listing its button acts on.
     pub row_index: Vec<usize>,
     pub exchange: Vec<ExchangeListing>,
     pub bulk: bool,
+    /// Bulk exchange: how many the buyer wants.
+    pub wanted: Option<u32>,
+    /// The listing the site asked a travel confirmation for.
+    pub confirm: Option<String>,
+    /// Why the last fetch stopped early.
+    pub fetch_note: Option<String>,
 }
 
 /// The item currently in the price panel.
@@ -81,32 +133,56 @@ pub struct Check {
     pub query: PriceQuery,
     pub view: QueryView,
     pub results: Option<Results>,
+    /// Filters the user added that hold no value yet (see [`translate::ViewCtx`]).
+    pub pinned: Vec<String>,
+}
+
+/// State of the price features that is not tied to one search.
+pub struct PriceState {
+    /// Price data has its own cache: half an hour, not the day reference documents get.
+    pub price_cache: Arc<DataCache>,
+    /// The trade site's filter list, per game.
+    pub schema: [Option<Arc<FilterSchema>>; 2],
+    schema_loading: [bool; 2],
+    /// The session the trade clients carry right now.
+    session_applied: Option<Secret>,
+    /// A session the trade site refused; it is not used again.
+    session_refused: Option<Secret>,
+    league_pick: [bool; 2],
+    /// Why prices could not be loaded, per game.
+    price_error: [Option<String>; 2],
+    footer_tick: u32,
+}
+
+impl PriceState {
+    pub fn new(cache_dir: std::path::PathBuf) -> PriceState {
+        PriceState {
+            price_cache: Arc::new(DataCache::for_prices(cache_dir)),
+            schema: [None, None],
+            schema_loading: [false; 2],
+            session_applied: None,
+            session_refused: None,
+            league_pick: [false; 2],
+            price_error: [None, None],
+            footer_tick: 0,
+        }
+    }
 }
 
 fn run_search(client: &TradeClient, league: &str, body: &Body, count: usize) -> Result<Found, NetError> {
     match body {
-        Body::Exchange(body) => {
-            let r = client.exchange(league, body)?;
-            Ok(Found { id: r.id, total: r.total, remaining: Vec::new(), listings: Vec::new(), exchange: r.listings, bulk: true })
+        Body::Exchange(b) => {
+            let r = client.exchange(league, b)?;
+            let search = SearchResult { id: r.id, total: r.total, ..SearchResult::default() };
+            Ok(Found { search, fetched: 0, listings: Vec::new(), fetch_error: None, exchange: r.listings, bulk: true, wanted: body.wanted() })
         }
-        Body::Search(body) => {
-            let r = client.search(league, body)?;
-            let mut remaining = r.result;
-            let mut listings = Vec::new();
-            while listings.len() < count && !remaining.is_empty() {
-                let batch: Vec<String> = remaining.drain(..remaining.len().min(sextant_net::trade::FETCH_BATCH)).collect();
-                match client.fetch(&batch, &r.id) {
-                    Ok(mut more) => listings.append(&mut more),
-                    // Keep what we have; the rest can be loaded once the limit clears.
-                    Err(e) if !listings.is_empty() => {
-                        eprintln!("sextant: fetching more listings: {e}");
-                        remaining.splice(0..0, batch);
-                        break;
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            Ok(Found { id: r.id, total: r.total, remaining, listings, exchange: Vec::new(), bulk: false })
+        Body::Search(b) => {
+            let search = client.search(league, b)?;
+            let page = search.page(0, count).to_vec();
+            // A fetch that stops early keeps what it has; the rest can be loaded once the limit clears.
+            let got = client.fetch_many(&page, &search.id);
+            let fetched = page.len() - got.remaining.len();
+            Ok(Found { search, fetched, listings: got.listings, fetch_error: got.error, exchange: Vec::new(), bulk: false, wanted: None })
         }
     }
 }
@@ -115,53 +191,91 @@ fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+/// Removes a secret from text that is about to be shown or logged. The network crate already
+/// does this for the session; this is the second lock on the same door.
+pub fn scrub_secret(text: String, secret: Option<&str>) -> String {
+    match secret {
+        Some(s) if !s.is_empty() && text.contains(s) => text.replace(s, "<redacted>"),
+        _ => text,
+    }
+}
+
+const SIGN_IN_HINT: &str = "Sign in under Settings → General";
+
 fn error_text(e: &NetError) -> String {
     match e {
         NetError::Offline(_) => "The trade site is unreachable. Check your connection.".into(),
         NetError::Api { message, .. } => message.clone(),
         NetError::Http { status: 400, message } => format!("The trade site rejected this search: {message}"),
         NetError::Http { status: 403, .. } => "The trade site refused the request (403). It may be down for maintenance.".into(),
+        NetError::SessionRequired => format!("This needs your pathofexile.com session. {SIGN_IN_HINT}."),
+        NetError::SessionExpired => format!("The trade site refused your session: it has expired. {SIGN_IN_HINT} again."),
+        NetError::RateLimited { retry_after, .. } => format!("Rate limited by the trade site: wait {}.", fmt_span(retry_after.as_secs().max(1) as i64)),
         other => other.to_string(),
     }
 }
 
-/// Rows, the price summary and the "more" flag for a result set.
-fn results_view(r: &mut Results, rates: Option<&Rates>) -> (SearchView, Option<Summary>) {
+fn site_url(r: &Results) -> String {
+    if r.bulk { sextant_core::trade_exchange_url(r.game, &r.league, &r.id) } else { sextant_core::trade_site_url(r.game, &r.league, &r.id) }
+}
+
+/// Rows, notes, the price summary and the "more" state for a result set.
+fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) -> (SearchView, Option<Summary>) {
     let now = unix_now();
+    let opts = RowOpts { direct_whisper, confirm: r.confirm.as_deref(), league: &r.league };
     let (rows, prices): (Vec<ListingRow>, Vec<Money>) = if r.bulk {
-        let rows = exchange_rows(&r.exchange, now);
+        let rows = exchange_rows(&r.exchange, now, r.wanted, opts);
         let prices = rows.iter().filter_map(|row| row.price.clone()).collect();
         (rows, prices)
     } else {
-        let (rows, index) = listing_rows(&r.listings, now);
+        let (rows, index) = listing_rows(&r.listings, now, opts);
         r.row_index = index;
-        let prices = r.listings.iter().filter_map(|l| l.price.as_ref()).map(|p| Money { amount: p.amount, currency: p.currency.clone() }).collect();
+        // A listing that is gone is no longer part of the market.
+        let prices = r.listings.iter().filter(|l| !l.gone).filter_map(|l| l.price.as_ref()).map(|p| Money { amount: p.amount, currency: p.currency.clone() }).collect();
         (rows, prices)
     };
     let summary = summarize(&prices, rates);
+    let mut notes: Vec<(String, Tone)> = Vec::new();
+    if r.search.inexact {
+        notes.push(("The trade site relaxed this search: not every listing matches every filter.".into(), Tone::Warn));
+    }
+    if let Some(n) = &r.fetch_note {
+        notes.push((n.clone(), Tone::Warn));
+    }
+    let gone = r.listings.iter().filter(|l| l.gone).count();
+    if gone > 0 {
+        notes.push((format!("{gone} listing{} sold or removed since the search; not counted in the estimate.", if gone == 1 { " was" } else { "s were" }), Tone::Neutral));
+    }
+    if let Some(n) = summary.as_ref().and_then(|s| s.note.clone()) {
+        notes.push((format!("Estimate: {n}."), Tone::Neutral));
+    }
+    if r.bulk && r.wanted.is_some() {
+        let short = rows.iter().filter(|row| row.offers.first().is_some_and(|o| !o.covers)).count();
+        if short > 0 {
+            notes.push((format!("{short} seller{} cannot fill the whole quantity; the lots shown are what their stock allows.", if short == 1 { "" } else { "s" }), Tone::Neutral));
+        }
+    }
+    let remaining = r.search.remaining_after(r.fetched);
     let view = SearchView {
         status: SearchStatus::Done,
         total: r.total.min(u32::MAX as u64) as u32,
         listings: rows,
         histogram: summary.as_ref().map(|s| s.histogram.clone()).unwrap_or_default(),
-        can_load_more: !r.remaining.is_empty(),
+        can_load_more: remaining > 0,
+        remaining: remaining as u32,
+        not_returned: if r.bulk { 0 } else { r.search.not_returned().min(u32::MAX as u64) as u32 },
+        notes,
     };
     (view, summary)
 }
 
-fn trade_estimate(s: &Summary, total: u64) -> Estimate {
+fn trade_estimate(s: &Summary, total: u64, stack: Option<u32>) -> Estimate {
     let cur = currency_short(&s.median.currency).to_owned();
-    Estimate {
-        source: "Trade".into(),
-        value: format!("≈ {} {cur}", fmt_amount(s.median.amount)),
-        detail: if s.low == s.high {
-            format!("{} of {total} listings", s.sample)
-        } else {
-            format!("{}–{} {cur} · {} of {total} listings", fmt_amount(s.low), fmt_amount(s.high), s.sample)
-        },
-        tone: Tone::Accent,
-        trend: Vec::new(),
+    let mut detail = if s.low == s.high { format!("{} of {total} listings", s.sample) } else { format!("{}–{} {cur} · {} of {total} listings", fmt_amount(s.low), fmt_amount(s.high), s.sample) };
+    if let Some(n) = stack.filter(|n| *n > 1) {
+        detail = format!("stack of {n} ≈ {} {cur} · {detail}", fmt_amount(s.median.amount * f64::from(n)));
     }
+    Estimate { source: "Trade".into(), value: format!("≈ {} {cur}", fmt_amount(s.median.amount)), detail, tone: Tone::Accent, trend: Vec::new(), notes: Vec::new() }
 }
 
 fn upsert(list: &mut Vec<Estimate>, e: Estimate) {
@@ -171,21 +285,53 @@ fn upsert(list: &mut Vec<Estimate>, e: Estimate) {
     }
 }
 
-/// What poe.ninja thinks the item is worth.
-fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Option<Estimate> {
-    let name = match item.rarity {
-        Rarity::Unique => item.name.as_deref()?,
-        Rarity::Rare | Rarity::Magic => return None,
-        _ => item.display_name(),
+/// The item as poe.ninja's index wants it described.
+fn priced_item(item: &ParsedItem) -> PricedItem<'_> {
+    let frame_type = match item.rarity {
+        Rarity::Normal => 0,
+        Rarity::Magic => 1,
+        Rarity::Rare => 2,
+        Rarity::Unique if item.flags.relic => 9,
+        Rarity::Unique => 3,
+        Rarity::Gem => 4,
+        Rarity::Currency => 5,
+        Rarity::DivinationCard => 6,
+        Rarity::Quest => 7,
+        Rarity::Other(_) => 0,
     };
-    let hints = LookupHints {
-        links: item.sockets.as_ref().map(|s| s.links).filter(|l| *l >= 5).map(|l| l as u8),
-        variant: None,
-        gem_level: item.gem.as_ref().and_then(|g| g.level),
-        gem_quality: item.gem.as_ref().and(item.quality).map(|q| q.max(0) as u32),
-        corrupted: Some(item.flags.corrupted),
+    let named = matches!(item.rarity, Rarity::Unique | Rarity::Rare);
+    PricedItem {
+        name: if named { item.name.as_deref().unwrap_or("") } else { "" },
+        type_line: if named { &item.base_type } else { item.display_name() },
+        base_type: &item.base_type,
+        frame_type,
+        identified: !item.flags.unidentified,
+        hints: LookupHints {
+            links: item.sockets.as_ref().map(|s| s.links).filter(|l| *l >= 5).map(|l| l as u8),
+            variant: None,
+            gem_level: item.gem.as_ref().and_then(|g| g.level),
+            gem_quality: item.gem.as_ref().and(item.quality).map(|q| q.max(0) as u32),
+            corrupted: Some(item.flags.corrupted),
+            map_tier: item.map.as_ref().and_then(|m| m.tier),
+            item_level: item.item_level,
+            relic: Some(item.flags.relic),
+            // Uniques that exist in several variants are told apart by their modifier lines.
+            mod_lines: item.modifiers.iter().flat_map(|m| m.text.lines().map(str::to_owned)).collect(),
+        },
+    }
+}
+
+/// What poe.ninja thinks the item is worth, or why it has no price for it.
+pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate, String> {
+    let found = match prices.price_item(&priced_item(item)) {
+        Ok(found) => found,
+        // poe.ninja's Path of Exile 2 economy pages cover exchange goods only.
+        Err(_) if item.game == Game::Poe2 && matches!(item.rarity, Rarity::Unique | Rarity::Gem) => {
+            return Err("poe.ninja has no Path of Exile 2 prices for uniques or gems. The trade search below is the price.".into());
+        }
+        Err(why) => return Err(format!("poe.ninja does not price this: {}.", why.label())),
     };
-    let entry = prices.lookup(name, Some(&item.base_type), &hints)?;
+    let entry = found.entry;
     let primary = if item.game == Game::Poe1 { "chaos" } else { "exalted" };
     let count = item.stack_size.as_ref().map(|s| s.count).filter(|c| *c > 1);
     let unit = |id: &str| entry.value.in_currency(id).filter(|v| *v > 0.0);
@@ -193,7 +339,7 @@ fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Option<Estimate> {
         (Some(d), _) if d >= 1.0 => (d, "divine"),
         (_, Some(p)) => (p, primary),
         (Some(d), None) => (d, "divine"),
-        (None, None) => (unit("chaos")?, "chaos"),
+        (None, None) => (unit("chaos").ok_or("poe.ninja lists this item without a price.")?, "chaos"),
     };
     let mut detail = Vec::new();
     if let Some(n) = count {
@@ -204,6 +350,9 @@ fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Option<Estimate> {
     {
         detail.push(format!("{} {}", fmt_amount(p), currency_short(primary)));
     }
+    if let Some(v) = entry.variant.as_deref().filter(|v| !v.is_empty()) {
+        detail.push(v.to_owned());
+    }
     if let Some(n) = entry.listing_count {
         detail.push(format!("{n} listed"));
     }
@@ -211,93 +360,375 @@ fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Option<Estimate> {
     if low {
         detail.push("low confidence".into());
     }
-    Some(Estimate {
+    let mut notes = Vec::new();
+    if found.ambiguous {
+        notes.push("poe.ninja lists several variants of this item at different prices and nothing here tells them apart: this is a guess.".to_owned());
+    }
+    if prices.stale {
+        notes.push(format!("These prices are {} old; refreshing them failed.", fmt_span(prices.age().as_secs() as i64)));
+    }
+    Ok(Estimate {
         source: "poe.ninja".into(),
         value: format!("≈ {} {}", fmt_amount(amount), currency_short(currency)),
         detail: detail.join(" · "),
-        tone: if low { Tone::Warn } else { Tone::Good },
+        tone: if low || found.ambiguous || prices.stale { Tone::Warn } else { Tone::Good },
         trend: entry.sparkline.iter().flatten().map(|v| *v as f32).collect(),
+        notes,
     })
+}
+
+/// The poeprices.info prediction as an estimate card, with what the service says about it.
+pub fn poeprices_estimate(e: &PriceEstimate) -> Option<Estimate> {
+    if e.max <= 0.0 {
+        return None;
+    }
+    let cur = currency_short(&e.currency).to_owned();
+    let low = e.is_low_confidence();
+    let mut notes: Vec<String> = Vec::new();
+    if let Some(w) = e.warning.as_deref().filter(|w| !w.trim().is_empty()) {
+        notes.push(format!("poeprices.info warns: {}", w.trim()));
+    }
+    let drivers: Vec<String> = e.explanation_percent().into_iter().filter(|(_, share)| *share >= 1.0).take(5).map(|(stat, share)| format!("{share:.0}% {stat}")).collect();
+    if !drivers.is_empty() {
+        notes.push(format!("Driven by: {}", drivers.join(" · ")));
+    }
+    Some(Estimate {
+        source: "poeprices.info".into(),
+        value: format!("{}–{} {cur}", fmt_amount(e.min), fmt_amount(e.max)),
+        detail: format!("confidence {:.0}%{}", e.confidence, if low { " · unreliable" } else { "" }),
+        tone: if low { Tone::Warn } else { Tone::Info },
+        trend: Vec::new(),
+        notes,
+    })
+}
+
+/// The line under the price panel: where the prices come from, how old they are, and what is
+/// missing from them.
+pub fn price_footer(index: &PriceIndex) -> (String, Tone) {
+    let age = index.age().as_secs() as i64;
+    let mut parts = vec![format!("poe.ninja · {} · prices {}", index.league, if age < 90 { "just updated".to_owned() } else { format!("{} old", fmt_span(age - age % 60)) })];
+    let mut tone = Tone::Neutral;
+    if index.stale {
+        tone = Tone::Warn;
+        parts.push(match &index.refresh_error {
+            Some(e) => format!("out of date: refreshing failed ({e})"),
+            None => "out of date: refreshing failed".to_owned(),
+        });
+    }
+    if !index.type_errors.is_empty() {
+        tone = Tone::Warn;
+        let names: Vec<&str> = index.type_errors.iter().map(|(t, _)| t.as_str()).collect();
+        parts.push(format!("failed to download: {} ({})", names.join(", "), index.type_errors[0].1));
+    }
+    let absent: Vec<&str> = index.missing_types.iter().map(String::as_str).filter(|t| !index.type_errors.iter().any(|(e, _)| e == t)).collect();
+    if !absent.is_empty() {
+        parts.push(format!("no data for: {}", absent.join(", ")));
+    }
+    (parts.join(" · "), tone)
 }
 
 impl Engine {
     pub(super) fn on_done(&mut self, done: Done) {
         match done {
-            Done::Data { game, result } => self.on_data(game, result),
+            Done::Data { game, result } => {
+                self.on_data(game, result);
+                self.ensure_filters(game);
+            }
             Done::Prices { game, league, result } => self.on_prices(game, league, result),
             Done::Icons(got) => self.on_icons(got),
-            Done::Secrets(opened) => self.on_secrets(opened),
-            Done::SignedIn(result) => self.on_signed_in(result),
+            Done::Secrets(opened) => {
+                self.on_secrets(opened);
+                self.sync_trade_session();
+            }
+            Done::SignedIn(result) => {
+                self.on_signed_in(result);
+                self.sync_trade_session();
+            }
             Done::AccountError(text) => self.on_account_error(text),
             Done::TelegramStored(result) => self.on_telegram_stored(result),
             Done::StashProgress(text) => self.on_stash_progress(text),
+            Done::Build(result) => self.on_build(result),
+            Done::BuildJob(job) => self.on_build_job(job),
+            Done::TreeArt { key, result } => self.on_tree_art(key, result),
+            Done::Reference { game, result } => self.on_reference(game, result),
+            Done::Tree { key, result } => self.on_tree(key, result),
+            Done::Sales { game, league, manual, result } => self.on_sales(game, league, manual, result),
+            Done::Meta { game, result } => self.on_meta(game, result),
             Done::Stash { league, result } => self.on_stash(league, result),
             Done::Leagues { game, names } => self.ui.update_settings(move |s| s.leagues[game as usize] = names),
+            Done::Filters { game, result } => self.on_filters(game, result),
+            Done::DefaultLeague { game, result } => self.on_default_league(game, result),
             Done::Found { market, generation, result } => self.on_found(market, generation, result),
-            Done::More { generation, ids, result } => self.on_more(generation, ids, result),
+            Done::More { market, generation, asked, result } => self.on_more(market, generation, asked, result),
+            Done::Acted { market, generation, listing, seller, confirmed, result } => self.on_acted(market, generation, listing, seller, confirmed, result),
+            Done::Refetched { market, generation, row, act, listing, result } => self.on_refetched(market, generation, row, act, listing, result),
             Done::Estimate { generation, result } => {
-                let Ok(e) = result.map_err(|e| eprintln!("sextant: poeprices.info: {e}")) else { return };
-                if e.max <= 0.0 {
-                    return;
-                }
-                let cur = currency_short(&e.currency).to_owned();
-                let est = Estimate {
-                    source: "poeprices.info".into(),
-                    value: format!("{}–{} {cur}", fmt_amount(e.min), fmt_amount(e.max)),
-                    detail: format!("confidence {:.0}%", e.confidence),
-                    tone: if e.confidence < 60.0 { Tone::Warn } else { Tone::Info },
-                    trend: Vec::new(),
+                let outcome = match result {
+                    Ok(e) => poeprices_estimate(&e).ok_or_else(|| "poeprices.info has no estimate for this item.".to_owned()),
+                    Err(e) => {
+                        crate::status::warn("poeprices", "poeprices.info", format!("No estimate: {e}"), "");
+                        Err(format!("poeprices.info gave no estimate: {e}"))
+                    }
                 };
+                if outcome.is_ok() {
+                    crate::status::ok("poeprices", "poeprices.info", "Answering.");
+                }
                 self.ui.update_panel(move |s| {
                     if s.generation == generation {
-                        upsert(&mut s.estimates, est);
+                        match outcome {
+                            Ok(est) => upsert(&mut s.estimates, est),
+                            Err(note) => s.set_note("poeprices", note, Tone::Neutral),
+                        }
                     }
                 });
             }
         }
     }
 
-    fn danger_rules(&self, game: Game) -> Vec<DangerRule> {
-        let mc = &self.cfg.map_check;
-        if !mc.enabled {
-            return Vec::new();
-        }
-        let ignored = |r: &DangerRule| mc.ignore.iter().any(|i| i.eq_ignore_ascii_case(&r.pattern) || i.eq_ignore_ascii_case(&r.label));
-        let mut rules: Vec<DangerRule> = mc
-            .rules
-            .iter()
-            .map(|r| {
-                let severity = match r.severity.to_ascii_lowercase().as_str() {
-                    "deadly" | "danger" => Severity::Deadly,
-                    "info" => Severity::Info,
-                    _ => Severity::Warning,
-                };
-                DangerRule::substring(&r.pattern, severity, &r.note)
-            })
-            .collect();
-        rules.extend(default_danger_rules(game).into_iter().filter(|r| !ignored(r)));
-        rules
+    /// The rules maps of `game` are checked with: the settings' own rules (plain text, or
+    /// `/…/` for a regular expression), the active build's map profile, then the built-in
+    /// catalogue. Empty when the check is switched off.
+    pub(super) fn danger_rules(&self, game: Game) -> Vec<DangerRule> {
+        self.map_rules(game).rules
     }
 
-    fn query_defaults(&self) -> QueryDefaults {
-        use sextant_core::ListingStatus;
+    // ---- session, leagues, filter list -------------------------------------------------------
+
+    /// Text of a network error, safe to show: the session never appears in it.
+    fn net_text(&self, e: &NetError) -> String {
+        scrub_secret(error_text(e), self.session.as_ref().map(Secret::expose))
+    }
+
+    /// Gives the trade clients the stored session (or takes it away after a sign-out), so that
+    /// listings carry travel and whisper tokens and private leagues can be searched.
+    pub(super) fn sync_trade_session(&mut self) {
+        let refused = |s: &Secret| self.px.session_refused.as_ref().is_some_and(|r| r.expose() == s.expose());
+        let want = self.session.clone().filter(|s| !refused(s));
+        let same = match (&want, &self.px.session_applied) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.expose() == b.expose(),
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        for game in Game::ALL {
+            let mut client = (*self.g(game).client).clone();
+            match client.set_session(want.clone()) {
+                Ok(()) => self.g_mut(game).client = Arc::new(client),
+                // The error text never holds the value.
+                Err(e) => crate::status::warn("trade.session", "Trade site session", format!("The stored session cannot be used for trade searches: {e}"), format!("{SIGN_IN_HINT} again.")),
+            }
+        }
+        if self.g(self.active).client.has_session() {
+            crate::status::ok("trade.session", "Trade site session", "Signed in: listings can be travelled to and whispered through the trade site, and private leagues can be searched.");
+        } else {
+            crate::status::clear("trade.session");
+        }
+        self.px.session_applied = want;
+        // With a session the league list also names the account's private leagues.
+        self.load_leagues();
+    }
+
+    /// The trade site refused the session: stop sending it, and say so once.
+    fn trade_session_refused(&mut self) {
+        self.drop_trade_session();
+        // The stash and merchant pages use the same cookie on the same site: it is gone there too.
+        self.session_refused("pathofexile.com no longer accepts the stored session (POESESSID). Sign in again.");
+        crate::status::warn("trade.session", "Trade site session", "The trade site refused the stored session (it has expired). Searches go on signed out.", format!("{SIGN_IN_HINT} again to travel to hideouts, whisper through the site, or search private leagues."));
+        self.toast(format!("The trade site refused your session. {SIGN_IN_HINT} again."), Tone::Warn, 6);
+    }
+
+    /// Stops sending a session the site has refused, without telling the player (the caller does).
+    pub(super) fn drop_trade_session(&mut self) {
+        if let Some(s) = self.px.session_applied.clone() {
+            self.px.session_refused = Some(s);
+            self.sync_trade_session();
+        }
+    }
+
+    /// Loads the trade site's filter list for `game` (cached on disk for a day).
+    pub(super) fn ensure_filters(&mut self, game: Game) {
+        let i = game as usize;
+        if self.px.schema[i].is_some() || self.px.schema_loading[i] {
+            return;
+        }
+        self.px.schema_loading[i] = true;
+        let (client, cache, bus) = (self.g(game).client.clone(), self.cache.clone(), self.bus.clone());
+        spawn("filters", move || {
+            let result = cache
+                .trade_data(&client, DataKind::Filters)
+                .map_err(|e| error_text(&e))
+                .and_then(|doc| FilterSchema::from_json(game, &doc.body).map(|s| (Box::new(s), doc.stale)).map_err(|e| e.to_string()));
+            bus.post(Msg::Done(Done::Filters { game, result }));
+        });
+    }
+
+    fn on_filters(&mut self, game: Game, result: Result<(Box<FilterSchema>, bool), String>) {
+        let i = game as usize;
+        self.px.schema_loading[i] = false;
+        let key = format!("filters.{}", game.label());
+        match result {
+            Ok((schema, stale)) => {
+                let count = schema.filters().count();
+                self.px.schema[i] = Some(Arc::new(*schema));
+                if stale {
+                    crate::status::warn(&key, "Trade filter list", format!("{}: using an old copy of the trade site's filter list ({count} filters); refreshing it failed.", game.label()), "It is fetched again on the next start.");
+                } else {
+                    crate::status::ok(&key, "Trade filter list", format!("{}: {count} filters.", game.label()));
+                }
+                if game == self.active {
+                    self.push_filter_catalog();
+                }
+                // An open search gains the site's option lists (currencies, categories).
+                self.rebuild_check_view(game, true);
+            }
+            Err(e) => {
+                let e = scrub_secret(e, self.session.as_ref().map(Secret::expose));
+                crate::status::warn(&key, "Trade filter list", format!("{}: the trade site's filter list could not be loaded: {e}", game.label()), "Searches still work; adding other filters to a search does not until this loads. It is retried on the next price check.");
+            }
+        }
+    }
+
+    /// Hands the panel the list of filters that can be added to a search.
+    pub(super) fn push_filter_catalog(&self) {
+        let catalog = self.px.schema[self.active as usize].as_deref().map(translate::filter_catalog).unwrap_or_default();
+        self.ui.update_panel(move |s| s.filter_catalog = catalog);
+    }
+
+    /// First run, or the league setting was emptied: find the current challenge league.
+    pub(super) fn ensure_league(&mut self, game: Game) {
+        let i = game as usize;
+        if !self.league(game).trim().is_empty() || self.px.league_pick[i] {
+            return;
+        }
+        self.px.league_pick[i] = true;
+        let (client, ninja, bus) = (self.g(game).client.clone(), self.ninja.clone(), self.bus.clone());
+        spawn("league", move || {
+            let from_trade = client.default_league().map_err(|e| error_text(&e)).and_then(|l| l.map(|l| l.id).ok_or_else(|| "the trade site lists no leagues".to_owned()));
+            let result = from_trade.or_else(|trade_error| match ninja.as_ref().map(|n| n.default_league(game)) {
+                Some(Ok(Some(l))) => Ok(l.name),
+                Some(Ok(None)) => Err(format!("{trade_error}; poe.ninja lists no league either")),
+                Some(Err(e)) => Err(format!("{trade_error}; poe.ninja: {e}")),
+                None => Err(trade_error),
+            });
+            bus.post(Msg::Done(Done::DefaultLeague { game, result }));
+        });
+    }
+
+    fn on_default_league(&mut self, game: Game, result: Result<String, String>) {
+        self.px.league_pick[game as usize] = false;
+        if !self.league(game).trim().is_empty() {
+            // Set by hand in the meantime.
+            return;
+        }
+        let key = format!("league.{}", game.label());
+        let name = match result {
+            Ok(name) => {
+                crate::status::ok(&key, &format!("{} league", game.label()), if name == "Standard" { "No challenge league is running: using Standard. Change it in Settings → General.".to_owned() } else { format!("Using {name}, the current challenge league. Change it in Settings → General.") });
+                self.toast(format!("{}: prices and searches use the {name} league. Change it in Settings.", game.label()), Tone::Info, 6);
+                name
+            }
+            Err(e) => {
+                crate::status::warn(&key, &format!("{} league", game.label()), format!("The current league could not be found ({e}); using Standard."), "Set your league in Settings → General.");
+                self.toast(format!("{}: could not find the current league, using Standard. Set yours in Settings → General.", game.label()), Tone::Warn, 8);
+                "Standard".to_owned()
+            }
+        };
+        match game {
+            Game::Poe1 => self.cfg.leagues.poe1 = name,
+            Game::Poe2 => self.cfg.leagues.poe2 = name,
+        }
+        self.save_config();
+        self.refresh_prices(game);
+        if game == self.active {
+            self.sync_game();
+        }
+    }
+
+    // ---- price data ----------------------------------------------------------------------------
+
+    /// Whether poe.ninja should be asked for this game's league right now. Says why not where
+    /// the user looks for prices.
+    pub(super) fn prices_wanted(&mut self, game: Game, league: &str) -> bool {
+        if league.trim().is_empty() {
+            self.ensure_league(game);
+            return false;
+        }
+        if is_private_league(league) {
+            self.px.price_error[game as usize] = Some(format!("poe.ninja has no prices for private leagues ({league}). Estimates come from the trade search only."));
+            self.g_mut(game).prices = None;
+            self.push_price_footer();
+            return false;
+        }
+        true
+    }
+
+    /// New prices arrived for `game`, or loading them failed.
+    pub(super) fn prices_changed(&mut self, game: Game, error: Option<String>) {
+        let key = format!("prices.{}", game.label());
+        let league = self.league(game);
+        let prices = self.g(game).prices.clone();
+        match (&error, &prices) {
+            (Some(e), _) => {
+                crate::status::warn(&key, "poe.ninja prices", format!("{} ({league}): {e}", game.label()), "Estimates, market history and stash values are missing until this works; it is retried every half hour.");
+                self.px.price_error[game as usize] = Some(format!("poe.ninja prices could not be loaded: {e}"));
+            }
+            (None, Some(index)) => {
+                self.px.price_error[game as usize] = None;
+                let (text, tone) = price_footer(index);
+                if tone == Tone::Warn {
+                    crate::status::warn(&key, "poe.ninja prices", format!("{}: {text}", game.label()), "Old prices are still shown, marked as such; refreshing is retried every half hour.");
+                } else {
+                    crate::status::ok(&key, "poe.ninja prices", format!("{}: {text}", game.label()));
+                }
+            }
+            (None, None) => {}
+        }
+        if game == self.active {
+            self.refresh_trends();
+            self.push_price_footer();
+        }
+    }
+
+    /// What the panel says about its price data, for the active game.
+    pub(super) fn price_note(&self, game: Game) -> (String, Tone) {
+        if !self.cfg.price_check.ninja {
+            return ("poe.ninja prices are turned off in Settings → Price check.".into(), Tone::Neutral);
+        }
+        match (&self.g(game).prices, &self.px.price_error[game as usize]) {
+            (Some(index), _) => price_footer(index),
+            (None, Some(e)) => (e.clone(), Tone::Warn),
+            (None, None) if self.ninja.is_none() => ("The network client could not be started, so there are no poe.ninja prices.".into(), Tone::Warn),
+            (None, None) => ("Loading prices from poe.ninja…".into(), Tone::Neutral),
+        }
+    }
+
+    pub(super) fn push_price_footer(&self) {
+        let note = self.price_note(self.active);
+        self.ui.update_panel(move |s| s.price_footer = note);
+    }
+
+    fn query_defaults(&self, game: Game) -> QueryDefaults {
         let pc = &self.cfg.price_check;
+        let (schema, data) = (self.px.schema[game as usize].clone(), self.g(game).data.clone());
+        let ctx = ViewCtx { schema: schema.as_deref(), data: data.as_deref(), pinned: &[] };
+        // A currency the game's trade site does not offer would make every search fail.
+        let currency = Some(pc.price_currency.trim().to_lowercase()).filter(|c| !c.is_empty() && translate::currency_choices(game, &ctx).iter().any(|(id, _)| id == c));
         QueryDefaults {
-            status: if pc.instant_buyout_only {
-                ListingStatus::Securable
-            } else if pc.online_only {
-                ListingStatus::Online
-            } else {
-                ListingStatus::Any
-            },
+            status: translate::status_from(&pc.status, pc.online_only, pc.instant_buyout_only),
             listed_within: translate::listed_within_from(&pc.listed_within),
+            price_currency: currency,
+            collapse_by_account: pc.collapse_by_account,
             quick_min_fraction: f64::from(pc.min_roll_percent) / 100.0,
-            ..QueryDefaults::default()
+            broad_min_fraction: f64::from(pc.broad_roll_percent) / 100.0,
+            exact_sets_max: pc.exact_sets_max,
+            exchange_have: pc.exchange_have.iter().map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect(),
         }
     }
 
     fn suggest(&self, item: &ParsedItem, profile: Profile) -> PriceQuery {
-        let mut q = PriceQuery::suggest(item, profile, &self.query_defaults());
+        let mut q = PriceQuery::suggest(item, profile, &self.query_defaults(item.game));
         let pc = &self.cfg.price_check;
         if pc.exclude_corrupted && !item.flags.corrupted && q.filters.corrupted.is_none() && item.rarity.is_gear() {
             q.filters.corrupted = Some(false);
@@ -311,6 +742,33 @@ impl Engine {
             q.filters.item_level.min = Some(f64::from(l));
         }
         q
+    }
+
+    /// The view of a query with the game's filter list and data at hand.
+    fn view_of(&self, game: Game, item: Option<&ParsedItem>, query: &PriceQuery, pinned: &[String]) -> QueryView {
+        let (schema, data) = (self.px.schema[game as usize].clone(), self.g(game).data.clone());
+        translate::query_view(item, query, &ViewCtx { schema: schema.as_deref(), data: data.as_deref(), pinned })
+    }
+
+    /// Rebuilds the open check's filter list (the site's filter list arrived, or its shape changed).
+    /// Derives the open search's view again. `same_search` says the query itself did not
+    /// change (only the lists it is shown with), so edits not yet sent are kept in the panel.
+    fn rebuild_check_view(&mut self, game: Game, same_search: bool) {
+        let Some(c) = self.check.as_ref().filter(|c| c.game == game) else { return };
+        let view = self.view_of(game, Some(&c.item), &c.query, &c.pinned);
+        let generation = c.generation;
+        if let Some(c) = self.check.as_mut() {
+            c.view = view.clone();
+        }
+        // The same search with longer option lists: what the user has typed and not sent stays.
+        self.ui.update_panel(move |s| {
+            if s.generation != generation {
+            } else if same_search {
+                s.refresh_query(view);
+            } else {
+                s.set_query(view);
+            }
+        });
     }
 
     /// Shows a one-line message in the panel instead of an item.
@@ -369,17 +827,28 @@ impl Engine {
         self.generation += 1;
         let generation = self.generation;
         let game = item.game;
+        self.ensure_filters(game);
         let league = self.league(game);
-        let item_view = translate::item_view(&item, &self.danger_rules(game));
+        let mut item_view = translate::item_view(&item, &self.danger_rules(game));
+        if let Some(map) = &mut item_view.map {
+            self.label_map_check(game, map);
+        }
         let query = self.suggest(&item, translate::profile_from(&self.cfg.price_check.default_profile));
-        let view = translate::query_view(&item, &query);
+        let view = self.view_of(game, Some(&item), &query, &[]);
         let mut estimates = Vec::new();
+        let mut notes: Vec<(String, String, Tone)> = Vec::new();
         if self.cfg.price_check.ninja
             && let Some(prices) = &self.g(game).prices
-            && let Some(e) = ninja_estimate(&item, prices)
         {
-            estimates.push(e);
+            match ninja_estimate(&item, prices) {
+                Ok(e) => estimates.push(e),
+                Err(why) => notes.push(("ninja".into(), why, Tone::Neutral)),
+            }
         }
+        if is_private_league(&league) && !self.g(game).client.has_session() {
+            notes.push(("league".into(), format!("{league} is a private league: the trade site only shows it to a signed-in member. {SIGN_IN_HINT}."), Tone::Warn));
+        }
+        let footer = self.price_note(game);
         // A map with deadly mods is what Inspect is for; open there even on a price check.
         let tab = if tab == Tab::Price && item.map.is_some() && item_view.warnings.iter().any(|w| w.tone == Tone::Bad) { Tab::Inspect } else { tab };
         {
@@ -387,6 +856,8 @@ impl Engine {
             self.ui.update_panel(move |s| {
                 s.set_item(generation, item_view, view);
                 s.estimates = estimates;
+                s.est_notes = notes;
+                s.price_footer = footer;
                 s.tab = tab;
                 s.league = league;
                 s.game = if game == Game::Poe1 { "PoE 1".into() } else { "PoE 2".into() };
@@ -395,6 +866,7 @@ impl Engine {
         if self.cfg.price_check.poeprices
             && game == Game::Poe1
             && item.rarity == Rarity::Rare
+            && !is_private_league(&league)
             && let Some(client) = self.poeprices.clone()
         {
             let (bus, league, text) = (self.bus.clone(), league.clone(), item.raw.clone());
@@ -403,7 +875,8 @@ impl Engine {
                 bus.post(Msg::Done(Done::Estimate { generation, result }));
             });
         }
-        self.check = Some(Check { generation, game, league, item, query, view, results: None });
+        self.check = Some(Check { generation, game, league, item, query, view, results: None, pinned: Vec::new() });
+        self.refresh_modref();
         self.show_panel(false);
         if self.cfg.price_check.auto_search {
             self.run_check_search();
@@ -420,8 +893,20 @@ impl Engine {
         });
     }
 
+    fn fetch_count(&self) -> usize {
+        usize::from(self.cfg.price_check.fetch_count).clamp(10, 100)
+    }
+
     /// Starts a search unless the trade site told us to wait.
     fn start_search(&mut self, market: bool, generation: u64, game: Game, league: String, body: Body) {
+        self.sync_trade_session();
+        if league.trim().is_empty() {
+            self.ensure_league(game);
+            return self.set_status(market, generation, SearchStatus::Error("Still finding the current league. Try again in a moment, or set your league in Settings → General.".into()));
+        }
+        if is_private_league(&league) && !self.g(game).client.has_session() {
+            return self.set_status(market, generation, SearchStatus::Error(format!("{league} is a private league: the trade site only shows it to a signed-in member. {SIGN_IN_HINT}.")));
+        }
         let slot = usize::from(market);
         if let Some(until) = self.retry[slot] {
             let secs = until.saturating_duration_since(Instant::now()).as_secs() as u32;
@@ -430,7 +915,7 @@ impl Engine {
             }
         }
         self.set_status(market, generation, SearchStatus::Loading);
-        let count = usize::from(self.cfg.price_check.fetch_count).clamp(10, 40);
+        let count = self.fetch_count();
         let (client, bus) = (self.g(game).client.clone(), self.bus.clone());
         spawn("search", move || {
             let result = run_search(&client, &league, &body, count);
@@ -448,28 +933,112 @@ impl Engine {
         }
     }
 
+    /// Applies what the user typed and ticked to the open check's query.
+    pub(super) fn apply_check_edits(&mut self, generation: u64, edits: &QueryEdits) -> Result<(), String> {
+        let Some(game) = self.check.as_ref().filter(|c| c.generation == generation).map(|c| c.game) else { return Err(String::new()) };
+        let (schema, data) = (self.px.schema[game as usize].clone(), self.g(game).data.clone());
+        let c = self.check.as_mut().expect("checked above");
+        let ctx = ViewCtx { schema: schema.as_deref(), data: data.as_deref(), pinned: &c.pinned };
+        translate::apply_edits(&mut c.query, &c.view, edits, &ctx)
+    }
+
     pub(super) fn search(&mut self, generation: u64, edits: QueryEdits) {
-        let Some(c) = self.check.as_mut().filter(|c| c.generation == generation) else { return };
-        translate::apply_edits(&mut c.query, &c.view, &edits);
-        self.run_check_search();
+        match self.apply_check_edits(generation, &edits) {
+            Ok(()) => self.run_check_search(),
+            Err(e) if e.is_empty() => {}
+            Err(e) => self.set_status(false, generation, SearchStatus::Error(e)),
+        }
+    }
+
+    /// Adds or removes a stat, a stat group or a filter, keeping what the user had typed.
+    pub(super) fn query_op(&mut self, generation: u64, edits: QueryEdits, op: QueryOp) {
+        match self.apply_check_edits(generation, &edits) {
+            Ok(()) => {}
+            Err(e) if e.is_empty() => return,
+            // A mistyped exchange currency must not block changing something else.
+            Err(e) => self.toast(e, Tone::Warn, 4),
+        }
+        let Some(game) = self.check.as_ref().map(|c| c.game) else { return };
+        if matches!(op, QueryOp::AddFilter { .. }) {
+            self.ensure_filters(game);
+        }
+        let (schema, data) = (self.px.schema[game as usize].clone(), self.g(game).data.clone());
+        let c = self.check.as_mut().expect("checked above");
+        let mut pinned = std::mem::take(&mut c.pinned);
+        let result = translate::apply_op(&mut c.query, &op, &ViewCtx { schema: schema.as_deref(), data: data.as_deref(), pinned: &[] }, &mut pinned);
+        c.pinned = pinned;
+        if let Err(e) = result {
+            self.toast(e, Tone::Warn, 4);
+        }
+        self.rebuild_check_view(game, false);
+        if matches!(op, QueryOp::AddStat(_)) {
+            self.ui.update_panel(move |s| {
+                if s.generation == generation {
+                    s.clear_stat_search();
+                }
+            });
+        }
+    }
+
+    /// The "add a stat" box: stats of the trade site whose text matches.
+    pub(super) fn stat_search(&mut self, generation: u64, text: String) {
+        let Some(c) = self.check.as_ref().filter(|c| c.generation == generation) else { return };
+        let hits: Vec<StatHit> = match (&self.g(c.game).data, text.trim()) {
+            (_, "") | (None, _) => Vec::new(),
+            (Some(data), text) => data.search_stats(text, 40).into_iter().map(|e| StatHit { id: e.id.clone(), text: e.text.replace('\n', " · "), kind: e.id.split('.').next().unwrap_or("").to_owned() }).collect(),
+        };
+        self.ui.update_panel(move |s| {
+            if s.generation == generation {
+                s.stat_hits = hits;
+            }
+        });
     }
 
     pub(super) fn set_profile(&mut self, generation: u64, profile: usize) {
         let Some(c) = self.check.as_ref().filter(|c| c.generation == generation) else { return };
         let Some(profile) = Profile::ALL.get(profile).copied() else { return };
         let query = self.suggest(&c.item, profile);
-        let view = translate::query_view(&c.item, &query);
+        let game = c.game;
         let c = self.check.as_mut().expect("checked above");
         c.query = query;
-        c.view = view.clone();
-        self.ui.update_panel(move |s| {
-            if s.generation == generation {
-                s.set_query(view);
-            }
-        });
+        c.pinned.clear();
+        self.rebuild_check_view(game, false);
         if self.cfg.price_check.auto_search {
             self.run_check_search();
         }
+    }
+
+    fn results_mut(&mut self, market: bool, generation: u64) -> Option<&mut Results> {
+        if market { self.market.as_mut() } else { self.check.as_mut().filter(|c| c.generation == generation).and_then(|c| c.results.as_mut()) }
+    }
+
+    fn results_ref(&self, market: bool, generation: u64) -> Option<&Results> {
+        if market { self.market.as_ref() } else { self.check.as_ref().filter(|c| c.generation == generation).and_then(|c| c.results.as_ref()) }
+    }
+
+    /// Redraws a result list from what the engine holds (new listings, a confirmation, a wait).
+    fn push_results(&mut self, market: bool, generation: u64, wait: Option<std::time::Duration>) {
+        let direct = self.cfg.price_check.direct_whisper;
+        let stack = if market { None } else { self.check.as_ref().and_then(|c| c.item.stack_size.as_ref()).map(|s| s.count) };
+        let Some(game) = self.results_ref(market, generation).map(|r| r.game) else { return };
+        let prices = self.g(game).prices.clone();
+        let Some(r) = self.results_mut(market, generation) else { return };
+        let (mut view, summary) = results_view(r, prices.as_ref().map(|p| &p.rates), direct);
+        let estimate = summary.map(|s| trade_estimate(&s, r.total, if r.bulk { stack } else { None }));
+        if let Some(wait) = wait {
+            self.retry[usize::from(market)] = Some(Instant::now() + wait);
+            view.status = SearchStatus::RateLimited(wait.as_secs().max(1) as u32);
+        }
+        self.ui.update_panel(move |s| {
+            if market {
+                s.market = view;
+            } else if s.generation == generation {
+                s.search = view;
+                if let Some(e) = estimate {
+                    upsert(&mut s.estimates, e);
+                }
+            }
+        });
     }
 
     fn on_found(&mut self, market: bool, generation: u64, result: Result<Found, NetError>) {
@@ -485,8 +1054,11 @@ impl Engine {
                         self.retry[usize::from(market)] = Some(Instant::now() + wait);
                         SearchStatus::RateLimited(wait.as_secs().max(1) as u32)
                     }
-                    None => SearchStatus::Error(error_text(&e)),
+                    None => SearchStatus::Error(self.net_text(&e)),
                 };
+                if matches!(e, NetError::SessionExpired) {
+                    self.trade_session_refused();
+                }
                 return self.set_status(market, generation, status);
             }
         };
@@ -494,90 +1066,81 @@ impl Engine {
             (Some(c), false) => (c.game, c.league.clone()),
             _ => (self.active, self.league(self.active)),
         };
-        let mut results = Results {
+        let wait = found.fetch_error.as_ref().and_then(NetError::retry_after);
+        let fetch_note = found.fetch_error.as_ref().map(|e| format!("Loading the listings stopped early: {} Use “Load more” for the rest.", self.net_text(e)));
+        if matches!(found.fetch_error, Some(NetError::SessionExpired)) {
+            self.trade_session_refused();
+        }
+        let results = Results {
             game,
             league,
-            id: found.id,
-            total: found.total,
-            remaining: if market { Vec::new() } else { found.remaining },
+            id: found.search.id.clone(),
+            total: found.search.total,
+            search: found.search,
+            fetched: found.fetched,
             listings: found.listings,
             row_index: Vec::new(),
             exchange: found.exchange,
             bulk: found.bulk,
+            wanted: found.wanted,
+            confirm: None,
+            fetch_note,
         };
-        let prices = self.g(game).prices.clone();
-        let (view, summary) = results_view(&mut results, prices.as_ref().map(|p| &p.rates));
-        let estimate = summary.map(|s| trade_estimate(&s, results.total));
         if market {
             self.market = Some(results);
-            self.ui.update_panel(move |s| s.market = view);
-        } else {
-            if let Some(c) = self.check.as_mut() {
-                c.results = Some(results);
-            }
-            self.ui.update_panel(move |s| {
-                if s.generation == generation {
-                    s.search = view;
-                    if let Some(e) = estimate {
-                        upsert(&mut s.estimates, e);
-                    }
-                }
-            });
+        } else if let Some(c) = self.check.as_mut() {
+            c.results = Some(results);
         }
+        self.push_results(market, generation, wait);
     }
 
+    /// Loads the next listings of a search; `generation` is `u64::MAX` for the Market tab.
     pub(super) fn load_more(&mut self, generation: u64) {
-        let Some(c) = self.check.as_mut().filter(|c| c.generation == generation) else { return };
-        let Some(r) = c.results.as_mut().filter(|r| !r.remaining.is_empty()) else { return };
-        let ids: Vec<String> = r.remaining.drain(..r.remaining.len().min(sextant_net::trade::FETCH_BATCH)).collect();
+        let market = generation == u64::MAX;
+        self.sync_trade_session();
+        let count = self.fetch_count();
+        let Some(r) = self.results_ref(market, generation).filter(|r| !r.bulk) else { return };
+        let ids = r.search.page(r.fetched, count).to_vec();
+        if ids.is_empty() {
+            return;
+        }
         let (game, id) = (r.game, r.id.clone());
         let (client, bus) = (self.g(game).client.clone(), self.bus.clone());
-        self.set_status(false, generation, SearchStatus::Loading);
+        let generation = if market { self.market_generation } else { generation };
+        self.set_status(market, generation, SearchStatus::Loading);
         spawn("fetch", move || {
-            let result = client.fetch(&ids, &id);
-            bus.post(Msg::Done(Done::More { generation, ids, result }));
+            let result = client.fetch_many(&ids, &id);
+            bus.post(Msg::Done(Done::More { market, generation, asked: ids.len(), result }));
         });
     }
 
-    fn on_more(&mut self, generation: u64, ids: Vec<String>, result: Result<Vec<Listing>, NetError>) {
-        let Some(c) = self.check.as_mut().filter(|c| c.generation == generation) else { return };
-        let Some(r) = c.results.as_mut() else { return };
-        let game = r.game;
-        let mut wait = None;
-        match result {
-            Ok(mut more) => r.listings.append(&mut more),
-            Err(e) => {
-                r.remaining.splice(0..0, ids);
-                wait = e.retry_after();
-                if wait.is_none() {
-                    eprintln!("sextant: loading more listings: {e}");
-                }
-            }
+    fn on_more(&mut self, market: bool, generation: u64, asked: usize, got: FetchMany) {
+        if market && self.market_generation != generation {
+            return;
         }
-        let prices = self.ctx_prices(game);
-        let Some(r) = self.check.as_mut().and_then(|c| c.results.as_mut()) else { return };
-        let (mut view, summary) = results_view(r, prices.as_ref().map(|p| &p.rates));
-        let estimate = summary.map(|s| trade_estimate(&s, r.total));
-        if let Some(wait) = wait {
-            self.retry[0] = Some(Instant::now() + wait);
-            view.status = SearchStatus::RateLimited(wait.as_secs().max(1) as u32);
+        let note = got.error.as_ref().map(|e| format!("Loading more listings stopped early: {} Use “Load more” for the rest.", self.net_text(e)));
+        let wait = got.error.as_ref().and_then(NetError::retry_after);
+        let expired = matches!(got.error, Some(NetError::SessionExpired));
+        let Some(r) = self.results_mut(market, generation) else { return };
+        r.fetched += asked - got.remaining.len().min(asked);
+        r.listings.extend(got.listings);
+        r.fetch_note = note;
+        if expired {
+            self.trade_session_refused();
         }
-        self.ui.update_panel(move |s| {
-            if s.generation == generation {
-                s.search = view;
-                if let Some(e) = estimate {
-                    upsert(&mut s.estimates, e);
-                }
-            }
-        });
+        self.push_results(market, generation, wait);
     }
 
-    fn ctx_prices(&self, game: Game) -> Option<Arc<PriceIndex>> {
-        self.g(game).prices.clone()
-    }
-
-    /// Counts the rate-limit notice down and clears it when searching is allowed again.
+    /// Counts the rate-limit notice down and clears it when searching is allowed again. Also
+    /// keeps the age of the price data on screen honest.
     pub(super) fn tick_retry(&mut self, now: Instant) {
+        self.px.footer_tick += 1;
+        if self.px.footer_tick >= 30 {
+            self.px.footer_tick = 0;
+            if self.ui.panel_shown() {
+                self.push_price_footer();
+            }
+        }
         for slot in 0..2 {
             let Some(until) = self.retry[slot] else { continue };
             let secs = until.saturating_duration_since(now).as_secs() as u32;
@@ -603,38 +1166,192 @@ impl Engine {
         }
     }
 
-    /// Sends the seller's whisper through game chat.
-    pub(super) fn whisper(&mut self, generation: u64, row: usize) {
+    // ---- listing actions ---------------------------------------------------------------------
+
+    /// Does something with a listing: the row's own button (`Best`), the answer to a travel
+    /// confirmation, the plain chat whisper, or the trade site. `generation` is `u64::MAX` for
+    /// the Market tab; `offer` picks an offer of a bulk exchange seller.
+    pub(super) fn listing_act(&mut self, generation: u64, row: usize, offer: usize, act: ListingAct) {
         let market = generation == u64::MAX;
-        let results = if market { self.market.as_ref() } else { self.check.as_ref().filter(|c| c.generation == generation).and_then(|c| c.results.as_ref()) };
-        let Some(r) = results else { return };
-        let (text, seller) = if r.bulk {
+        let generation = if market { self.market_generation } else { generation };
+        self.sync_trade_session();
+        self.act_on(market, generation, row, offer, act, false);
+    }
+
+    fn act_on(&mut self, market: bool, generation: u64, row: usize, offer: usize, act: ListingAct, refetched: bool) {
+        let direct_ok = self.cfg.price_check.direct_whisper;
+        let Some(r) = self.results_ref(market, generation) else { return };
+        if act == ListingAct::Site {
+            let url = site_url(r);
+            return self.ui.open_url(url);
+        }
+        let has_session = self.g(r.game).client.has_session();
+        if r.bulk {
             let Some(l) = r.exchange.get(row) else { return };
-            (l.whisper_text(0, 1.0), l.account.clone())
-        } else {
-            let Some(l) = r.row_index.get(row).and_then(|i| r.listings.get(*i)) else { return };
-            (l.whisper.clone(), l.character.clone().unwrap_or_else(|| l.account.clone()))
-        };
-        match text {
-            Some(text) => {
-                if self.chat(&text, true) {
-                    self.toast(format!("Whisper sent to {seller}"), Tone::Good, 2);
+            let Some(o) = l.offers.get(offer) else { return };
+            let seller = l.character.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| l.account.clone());
+            // The pasted whisper names the amounts; a token whisper cannot, so it is only used
+            // when the seller offers nothing else.
+            let wanted = r.wanted.map(f64::from).unwrap_or(o.get_amount).max(1.0);
+            match l.whisper_for_quantity(offer, wanted) {
+                Some((text, lots)) => {
+                    let (receive, pay) = o.totals(lots);
+                    let summary = format!("{} {} for {} {}", fmt_amount(receive), o.get_currency, fmt_amount(pay), currency_short(&o.pay_currency));
+                    if self.chat(&text, true) {
+                        self.toast(format!("Whisper sent to {seller}: {summary}"), Tone::Good, 3);
+                    }
                 }
+                None if l.whisper.is_some() => self.toast(format!("{seller}'s stock does not cover a single lot of that offer any more"), Tone::Warn, 4),
+                None => match l.whisper_token.clone().filter(|_| has_session && l.status != OnlineStatus::Offline) {
+                    Some(token) => self.send_token(market, generation, l.id.clone(), seller, token, None),
+                    None => {
+                        let url = site_url(r);
+                        self.toast("This offer is bought on the trade site; opening it", Tone::Info, 3);
+                        self.ui.open_url(url);
+                    }
+                },
             }
-            None => {
-                // Instant-buyout and token-only listings are bought on the site itself.
-                let url = if r.bulk { sextant_core::trade_exchange_url(r.game, &r.league, &r.id) } else { sextant_core::trade_site_url(r.game, &r.league, &r.id) };
-                self.toast("This listing is bought on the trade site; opening it", Tone::Info, 3);
+            return;
+        }
+        let Some(l) = r.row_index.get(row).and_then(|i| r.listings.get(*i)) else { return };
+        let seller = l.character.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| l.account.clone());
+        let id = l.id.clone();
+        if act == ListingAct::Cancel {
+            if let Some(r) = self.results_mut(market, generation) {
+                r.confirm = None;
+            }
+            return self.push_results(market, generation, None);
+        }
+        if l.gone {
+            return self.toast("That listing is gone: it was sold or removed", Tone::Warn, 3);
+        }
+        // What to do: the row's own choice, unless the user asked for the chat whisper.
+        let choice = match act {
+            ListingAct::Chat => RowAction::Whisper,
+            ListingAct::Confirm if r.confirm.as_deref() == Some(id.as_str()) => RowAction::Travel,
+            ListingAct::Confirm => return,
+            _ => row_action(l, direct_ok),
+        };
+        let token = match choice {
+            RowAction::Travel => l.hideout_token.clone(),
+            RowAction::DirectWhisper => l.whisper_token.clone(),
+            _ => None,
+        };
+        match (choice, token) {
+            (RowAction::Whisper, _) => match l.whisper.clone() {
+                Some(text) => {
+                    if self.chat(&text, true) {
+                        self.toast(format!("Whisper sent to {seller}"), Tone::Good, 2);
+                    }
+                }
+                None => self.toast("This listing has no whisper: it is bought by travelling to the seller's hideout", Tone::Warn, 4),
+            },
+            (RowAction::Site, _) | (_, None) => {
+                let url = site_url(r);
+                let why = if l.instant_buyout && !has_session { format!("Instant buyout needs your session to travel from here ({SIGN_IN_HINT}); opening the trade site") } else { "This listing is bought on the trade site; opening it".to_owned() };
+                self.toast(why, Tone::Info, 4);
                 self.ui.open_url(url);
             }
+            (_, Some(_)) if !has_session => self.toast(format!("This needs your pathofexile.com session. {SIGN_IN_HINT}."), Tone::Warn, 5),
+            (kind, Some(token)) => {
+                // Tokens live a few minutes; an expired one is refused, so get a fresh listing first.
+                let expired = l.token_expires_at().is_some_and(|exp| (exp as i64) <= unix_now() + 5);
+                if expired && refetched {
+                    return self.toast("The trade site keeps handing out an expired token for this listing. Search again.", Tone::Warn, 5);
+                }
+                if expired {
+                    let (client, bus, query) = (self.g(r.game).client.clone(), self.bus.clone(), r.id.clone());
+                    self.toast("Refreshing the listing…", Tone::Neutral, 2);
+                    return spawn("refetch", move || {
+                        let result = client.fetch(std::slice::from_ref(&id), &query);
+                        bus.post(Msg::Done(Done::Refetched { market, generation, row, act, listing: id, result }));
+                    });
+                }
+                let confirm = (kind == RowAction::Travel).then_some(act == ListingAct::Confirm);
+                self.send_token(market, generation, id, seller, token, confirm);
+            }
         }
+    }
+
+    /// Sends a travel (`confirm` is `Some`) or whisper token to the trade site, off this thread.
+    fn send_token(&mut self, market: bool, generation: u64, listing: String, seller: String, token: String, confirm: Option<bool>) {
+        let Some(game) = self.results_ref(market, generation).map(|r| r.game) else { return };
+        let (client, bus) = (self.g(game).client.clone(), self.bus.clone());
+        spawn("trade-site", move || {
+            let result = match confirm {
+                Some(confirm) => client.travel_to_hideout(&token, confirm).map(Acted::Travel),
+                None => client.whisper(&token).map(|()| Acted::Whispered),
+            };
+            bus.post(Msg::Done(Done::Acted { market, generation, listing, seller, confirmed: confirm == Some(true), result }));
+        });
+    }
+
+    fn on_acted(&mut self, market: bool, generation: u64, listing: String, seller: String, confirmed: bool, result: Result<Acted, NetError>) {
+        match result {
+            Ok(Acted::Whispered) => self.toast(format!("Whisper sent to {seller} through the trade site"), Tone::Good, 3),
+            Ok(Acted::Travel(TravelOutcome::Travelling)) => {
+                if let Some(r) = self.results_mut(market, generation) {
+                    r.confirm = None;
+                }
+                self.toast(format!("Travelling to {seller}'s hideout"), Tone::Good, 4);
+                self.push_results(market, generation, None);
+            }
+            Ok(Acted::Travel(TravelOutcome::NeedsConfirmation)) => {
+                let Some(r) = self.results_mut(market, generation) else { return };
+                if confirmed {
+                    // Asked twice and still no: the site has nothing to send us to.
+                    r.confirm = None;
+                    if let Some(l) = r.listings.iter_mut().find(|l| l.id == listing) {
+                        l.gone = true;
+                    }
+                    self.toast("The trade site did not start the travel: the listing is most likely gone", Tone::Warn, 5);
+                } else {
+                    r.confirm = Some(listing);
+                }
+                self.push_results(market, generation, None);
+            }
+            Err(e) => {
+                if matches!(e, NetError::SessionExpired) {
+                    return self.trade_session_refused();
+                }
+                let text = self.net_text(&e);
+                self.toast(text, Tone::Bad, 6);
+            }
+        }
+    }
+
+    fn on_refetched(&mut self, market: bool, generation: u64, row: usize, act: ListingAct, listing: String, result: Result<Vec<Listing>, NetError>) {
+        let fresh = match result {
+            Ok(list) => list.into_iter().find(|l| l.id == listing),
+            Err(e) => {
+                if matches!(e, NetError::SessionExpired) {
+                    return self.trade_session_refused();
+                }
+                let text = self.net_text(&e);
+                return self.toast(format!("The listing could not be refreshed: {text}"), Tone::Bad, 5);
+            }
+        };
+        let Some(r) = self.results_mut(market, generation) else { return };
+        let Some(slot) = r.listings.iter_mut().find(|l| l.id == listing) else { return };
+        match fresh {
+            Some(l) => *slot = l,
+            None => slot.gone = true,
+        }
+        let gone = slot.gone;
+        self.push_results(market, generation, None);
+        if gone {
+            return self.toast("That listing is gone: it was sold or removed", Tone::Warn, 4);
+        }
+        // Merging may have moved rows; act on the row that now holds this listing.
+        let row = self.results_ref(market, generation).and_then(|r| r.row_index.iter().position(|i| r.listings.get(*i).is_some_and(|l| l.id == listing))).unwrap_or(row);
+        self.act_on(market, generation, row, 0, act, true);
     }
 
     pub(super) fn open_trade_site(&mut self, generation: u64) {
         let Some(c) = self.check.as_ref().filter(|c| c.generation == generation) else { return };
         match &c.results {
             Some(r) => {
-                let url = if r.bulk { sextant_core::trade_exchange_url(r.game, &r.league, &r.id) } else { sextant_core::trade_site_url(r.game, &r.league, &r.id) };
+                let url = site_url(r);
                 self.ui.open_url(url);
             }
             None => self.toast("Search first, then open the results on the trade site", Tone::Neutral, 3),
@@ -660,6 +1377,7 @@ impl Engine {
         self.ui.update_panel(move |s| {
             s.market_title = title;
             s.market = SearchView::default();
+            s.clear_open_row(true);
         });
         self.start_search(true, generation, game, league, body);
     }
@@ -668,8 +1386,8 @@ impl Engine {
         self.ui.update_panel(move |s| s.market = SearchView { status: SearchStatus::Error(text), ..SearchView::default() });
     }
 
-    /// Free-text search: a currency name goes to the bulk exchange, an item name to an exact
-    /// search, and anything else is sent as a search term.
+    /// Free-text search: something the bulk exchange lists goes there, a unique is searched by
+    /// name, a base type by type, and anything else is sent as a search term.
     pub(super) fn market_search(&mut self, text: String) {
         let text = text.trim().to_owned();
         if text.is_empty() {
@@ -680,52 +1398,82 @@ impl Engine {
             self.ensure_data(game);
             return self.market_error(format!("Still loading {} trade data, try again in a moment.", game.label()));
         };
-        let online = self.cfg.price_check.online_only;
-        if let Some(entry) = data.static_by_name(&text) {
-            let pay = default_currencies(game, &entry.id);
-            let body = sextant_net::trade::exchange_body(&pay, &[entry.id.as_str()], online);
-            return self.market_start(entry.text.clone(), Body::Exchange(body));
-        }
-        let (title, body) = match data.item_by_text(&text) {
-            Some(entry) => (entry.text.clone().unwrap_or_else(|| text.clone()), sextant_net::trade::simple_search_body(entry.name.as_deref(), Some(&entry.base_type), online)),
-            None => {
-                let status = if online { "online" } else { "any" };
-                (text.clone(), json!({ "query": { "status": { "option": status }, "term": text }, "sort": { "price": "asc" } }))
-            }
-        };
-        self.market_start(title, Body::Search(body));
+        let defaults = self.query_defaults(game);
+        let (title, body) = market_body(&data, &text, &defaults);
+        self.market_start(title, body);
     }
 
-    /// Bulk exchange: what you pay with (`have`) for what you want, by name or exchange id.
-    pub(super) fn market_exchange(&mut self, have: String, want: String) {
+    /// Bulk exchange: what is wanted (name or exchange id), what it is paid with, how many.
+    pub(super) fn market_exchange(&mut self, want: String, options: ExchangeOptions) {
         let game = self.active;
         let Some(data) = self.g(game).data.clone() else {
             self.ensure_data(game);
             return self.market_error(format!("Still loading {} trade data, try again in a moment.", game.label()));
         };
-        let resolve = |name: &str| {
-            let name = name.trim();
-            data.static_by_id(&name.to_lowercase()).or_else(|| data.static_by_name(name)).map(|e| (e.id.clone(), e.text.clone()))
-        };
-        let Some((want_id, want_text)) = resolve(&want) else {
-            return self.market_error(format!("“{}” is not something the bulk exchange knows. Use the name shown in game.", want.trim()));
-        };
-        let (have_id, have_text) = if have.trim().is_empty() {
-            let id = default_currencies(game, &want_id)[0];
-            (id.to_owned(), data.static_by_id(id).map(|e| e.text.clone()).unwrap_or_else(|| id.to_owned()))
-        } else {
-            match resolve(&have) {
-                Some(found) => found,
-                None => return self.market_error(format!("“{}” is not something the bulk exchange knows. Use the name shown in game.", have.trim())),
-            }
-        };
-        let body = sextant_net::trade::exchange_body(&[have_id.as_str()], &[want_id.as_str()], self.cfg.price_check.online_only);
-        self.market_start(format!("{want_text} for {have_text}"), Body::Exchange(body));
+        let defaults = self.query_defaults(game);
+        match exchange_body(&data, &want, &options, &defaults) {
+            Ok((title, body)) => self.market_start(title, body),
+            Err(e) => self.market_error(e),
+        }
     }
 }
 
-/// The currencies prices are usually quoted in, most common first, without the wanted item.
-fn default_currencies(game: Game, want: &str) -> Vec<&'static str> {
-    let all: &[&str] = if game == Game::Poe1 { &["chaos", "divine"] } else { &["exalted", "divine", "chaos"] };
-    all.iter().copied().filter(|c| *c != want).collect()
+/// The title and request for a free-text market search.
+pub fn market_body(data: &GameData, text: &str, defaults: &QueryDefaults) -> (String, Body) {
+    use sextant_core::MarketTarget;
+    match data.market_target(text) {
+        Some(target) => {
+            let q = PriceQuery::for_market_target(data.game, &target, defaults);
+            let title = match &target {
+                MarketTarget::Exchange(e) => e.text.clone(),
+                MarketTarget::Unique(e) | MarketTarget::Item(e) => e.text.clone().unwrap_or_else(|| match &e.name {
+                    Some(n) => format!("{n} {}", e.base_type),
+                    None => e.base_type.clone(),
+                }),
+            };
+            match q.to_exchange_json() {
+                Some(body) => (title, Body::Exchange(body)),
+                None => (title, Body::Search(q.to_trade_json())),
+            }
+        }
+        None => {
+            // Not a name the game's lists know: let the trade site match the words.
+            let mut body = PriceQuery::empty(data.game, defaults).to_trade_json();
+            body["query"]["term"] = Value::String(text.to_owned());
+            (text.to_owned(), Body::Search(body))
+        }
+    }
 }
+
+/// The title and request for a bulk exchange search typed into the Market tab.
+pub fn exchange_body(data: &GameData, want: &str, options: &ExchangeOptions, defaults: &QueryDefaults) -> Result<(String, Body), String> {
+    let mut ex: ExchangeQuery = resolve_exchange(data, &options.have, want).map_err(|e| e.to_string())?;
+    if options.have.trim().is_empty() && !defaults.exchange_have.is_empty() {
+        // The user's usual currencies, minus anything that is being bought.
+        let have: Vec<String> = defaults.exchange_have.iter().filter(|h| !ex.want.contains(h) && data.static_by_id(h).is_some()).cloned().collect();
+        if !have.is_empty() {
+            ex.have = have;
+        }
+    }
+    if ex.have.is_empty() {
+        return Err("Enter what you pay with: the usual currencies are what you are buying.".into());
+    }
+    ex.want_quantity(options.quantity);
+    ex.include_unfulfillable = options.include_unfulfillable;
+    ex.collapse_by_account = options.collapse;
+    let name = |id: &String| data.static_by_id(id).map(|e| e.text.clone()).unwrap_or_else(|| id.clone());
+    let wants: Vec<String> = ex.want.iter().map(name).collect();
+    let haves: Vec<String> = ex.have.iter().map(name).collect();
+    let mut title = format!("{} for {}", wants.join(", "), haves.join(" or "));
+    if let Some(n) = ex.quantity {
+        title = format!("{n} × {title}");
+    }
+    let mut q = PriceQuery::empty(data.game, defaults);
+    q.exchange = Some(ex);
+    let body = q.to_exchange_json().ok_or("That cannot be searched on the bulk exchange.")?;
+    Ok((title, Body::Exchange(body)))
+}
+
+#[cfg(test)]
+#[path = "price_tests.rs"]
+mod tests;

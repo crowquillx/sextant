@@ -4,7 +4,7 @@ use rune::{Cx, El, col, el, row, spacer, text};
 use rune_kit::glyphs;
 
 use super::model::*;
-use super::theme::{self, pal};
+use super::theme::{self, Btn, pal};
 use crate::bus::{Bus, Cmd};
 
 pub const HUD_WIDTH: f32 = 300.0;
@@ -46,6 +46,8 @@ fn guide(s: &HudState) -> El {
         .child(super::panel_extra::game_badge(v.poe2))
         .child(text(v.act.clone()).font(theme::SMALL_STRONG).color(p.accent).truncate().shrink().min_w(0.0))
         .child(spacer())
+        .child(text(v.progress.clone()).font(theme::SMALL).color(p.faint).help("Step of the route"))
+        .child(theme::icon_button(&glyphs::CHEVRON_DOWN, "The whole route, rewards and route settings").key("guide-open").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::ShowTab("guide".into()))))
         .child(theme::icon_button(&glyphs::CHEVRON_LEFT, "Previous step").key("guide-prev").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::Guide(-1))))
         .child(theme::icon_button(&glyphs::CHEVRON_RIGHT, "Next step").key("guide-next").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::Guide(1))));
     let mut list = col().w_full().gap(5.0);
@@ -81,6 +83,17 @@ fn guide(s: &HudState) -> El {
             meta = meta.child(theme::tag(t));
         }
         body = body.child(meta);
+        if st.current && !v.step_level.is_empty() {
+            body = body.child(text(v.step_level.clone()).font(theme::SMALL).color(if v.step_level_tone == Tone::Neutral { p.faint } else { theme::tone_color(v.step_level_tone) }).wrap());
+        }
+        if st.current && !v.gems.is_empty() {
+            // The active build's gems that are within reach now.
+            let mut gems = col().w_full().gap(1.0).pt(2.0).child(theme::caption("Build: pick up"));
+            for g in &v.gems {
+                gems = gems.child(text(g.clone()).font(theme::SMALL).color(theme::rarity_color(Rarity::Gem)).wrap());
+            }
+            body = body.child(gems);
+        }
         list = list.child(row().key(format!("guide-step-{i}")).w_full().gap(8.0).items_start().child(marker.mt(5.0)).child(body));
     }
     theme::card().key("guide").w_full().opacity(s.opacity).padding(10.0).gap(8.0).child(head).child(list)
@@ -90,11 +103,59 @@ fn session(s: &HudState) -> El {
     let p = pal();
     let v = &s.view;
     let mut c = theme::card().key("session").w_full().opacity(s.opacity).padding(10.0).gap(6.0);
-    c = c.child(
-        row().w_full().gap(6.0).center_y()
-            .child(text(if v.area.is_empty() { "No area yet".to_owned() } else { v.area.clone() }).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0))
-            .child(text(v.area_time.clone()).font(theme::NUM).color(p.accent)),
-    );
+    let paused = v.paused;
+    let mut head = row().w_full().gap(6.0).center_y()
+        .child(text(if v.area.is_empty() { "Session".to_owned() } else { v.area.clone() }).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(v.area.clone()));
+    if !v.area_kind.is_empty() {
+        head = head.child(text(v.area_kind.clone()).font(theme::SMALL).color(p.faint));
+    }
+    head = head
+        .child(text(v.area_time.clone()).font(theme::NUM).color(if paused { p.muted } else { p.accent }))
+        .child(theme::icon_button(&glyphs::CHEVRON_DOWN, "Session totals, map history, levels and the session log").key("session-open").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::ShowTab("session".into()))));
+    c = c.child(head);
+    if paused || !v.away.is_empty() {
+        let mut state = row().w_full().gap(4.0).center_y().flex_wrap();
+        for t in &v.away {
+            state = state.child(theme::tag(t));
+        }
+        if paused {
+            state = state
+                .child(theme::tag(&Tag::new("paused", Tone::Warn)))
+                .child(spacer())
+                .child(theme::button("Resume", Btn::Ghost).key("session-resume").on_press(|s: &mut HudState| s.bus.send(Cmd::SessionPause(false))));
+        }
+        c = c.child(state);
+    }
+    if let Some((map, time)) = &v.map {
+        c = c.child(
+            row().w_full().gap(6.0).center_y()
+                .child(theme::caption("Map"))
+                .child(text(map.clone()).font(theme::SMALL_STRONG).color(p.text).truncate().grow(1.0).shrink().min_w(0.0))
+                .child(text(time.clone()).font(theme::NUM).color(p.accent)),
+        );
+    }
+    if !v.monsters.is_empty() {
+        c = c.child(text(v.monsters.clone()).font(theme::SMALL).color(p.info).truncate());
+    }
+    if !v.level.is_empty() {
+        c = c.child(text(v.level.clone()).font(theme::SMALL_STRONG).color(p.muted).truncate());
+    }
+    if !v.xp_note.is_empty() {
+        c = c.child(text(v.xp_note.clone()).font(theme::SMALL).color(if v.xp_penalty { p.warn } else { p.faint }).wrap());
+    }
+    if let Some((time, running)) = &v.timer {
+        c = c.child(
+            row().w_full().gap(6.0).center_y()
+                .child(theme::caption("Stopwatch"))
+                .child(text(time.clone()).font(theme::NUM).color(if *running { p.accent } else { p.muted }))
+                .child(spacer())
+                .child(theme::button(if *running { "Stop" } else { "Start" }, Btn::Ghost).key("timer-toggle").on_press(|s: &mut HudState| s.bus.send(Cmd::Action(crate::action::Action::TimerToggle))))
+                .child(theme::button("Reset", Btn::Ghost).key("timer-reset").on_press(|s: &mut HudState| s.bus.send(Cmd::Action(crate::action::Action::TimerReset)))),
+        );
+    }
+    for (label, time) in &v.splits {
+        c = c.child(row().w_full().gap(6.0).center_y().child(theme::caption(label)).child(spacer()).child(text(time.clone()).font(theme::NUM).color(p.text)));
+    }
     if !v.stats.is_empty() {
         let mut grid = row().w_full().gap(12.0).flex_wrap();
         for (k, val) in &v.stats {

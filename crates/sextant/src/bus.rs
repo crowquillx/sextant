@@ -10,6 +10,9 @@ use crate::ui::model::QueryEdits;
 pub enum Cmd {
     /// A hotkey, CLI trigger, tray item or compositor keybind fired.
     Action(Action),
+    /// An action delivered by the GlobalShortcuts portal (as opposed to the tray, IPC or the
+    /// input devices), so the engine can tell a portal that delivers from one that does not.
+    Portal(Action),
     /// Run the search for the item generation `generation` with the user's current edits.
     Search { generation: u64, edits: QueryEdits },
     /// Switch the query profile (rebuilds the suggested filters).
@@ -17,7 +20,6 @@ pub enum Cmd {
     /// Load ten more listings.
     LoadMore { generation: u64 },
     /// Paste the listing's whisper into game chat and send it.
-    Whisper { generation: u64, listing: usize },
     /// Open the current search on the trade site.
     OpenTradeSite { generation: u64 },
     /// Open an arbitrary link in the browser.
@@ -26,17 +28,79 @@ pub enum Cmd {
     SetGame(bool),
     /// Market history tab: show this category, filtered by name.
     Trends { category: usize, filter: String },
-    /// Save the current search of the price tab or the market tab.
-    SaveSearch { market: bool },
+    /// Save the current search of the price tab or the market tab. The price tab sends what
+    /// is in its editor (item generation, edits), so the search is saved as it reads on screen
+    /// and not as it was last sent.
+    SaveSearch { market: bool, edits: Option<(u64, QueryEdits)> },
     /// Run / delete a saved search by id.
     RunSaved(u64),
     DeleteSaved(u64),
+    /// Give a saved search another name.
+    RenameSaved { id: u64, name: String },
+    /// Move a saved search one place up (`-1`) or down (`1`) its list.
+    MoveSaved { id: u64, by: i32 },
+    /// Put back the saved search that was deleted last.
+    RestoreSaved,
+    /// Open a saved search on the trade site instead of running it here.
+    OpenSaved(u64),
+    /// Open the Market tab's current results on the trade site.
+    OpenMarketSite,
     /// Stash tab opened: show what is known. Refresh: read the stash again.
     StashOpen,
     StashRefresh,
     /// Settings: store the account name and, when given, a new session cookie.
     SignIn { account: String, session: Option<sextant_net::secrets::Secret> },
     SignOut,
+    /// Build tab: refresh it (library, popular builds).
+    BuildOpen,
+    /// Import a build from a link, a Path of Building code or a .build document.
+    BuildImport(String),
+    BuildSelect(u64),
+    BuildDelete(u64),
+    /// Show another gear set of the active build.
+    BuildSet(usize),
+    /// Write the active build into the game's BuildPlanner folder.
+    BuildExport,
+    /// Everything else the Build tab and the tree viewer ask for.
+    Build(BuildCmd),
+    ToolsOpen,
+    /// Regex builder: cycle a map mod through untouched, avoid, want.
+    RegexToggle(usize),
+    /// Clear the regex builder; `true` starts from the mods marked dangerous.
+    RegexReset(bool),
+    Sheet(usize),
+    /// Something was copied from a panel; say so.
+    Copied,
+    /// Type a search string into the game's open search box.
+    PasteSearch(String),
+    /// Sales tab: show a time window (0 today, 1 week, 2 month, 3 all) with a filter.
+    Sales { window: usize, filter: String },
+    SalesRefresh,
+    /// Write the sale log as CSV under this file name in the state directory.
+    SalesExport(String),
+    /// Stash tab: narrow the item list.
+    StashFilter(String),
+    /// Stash tab: compare the newest reading with the one taken at this time (0 = the previous one).
+    StashCompare(u64),
+    /// Tools: search every reference sheet.
+    SheetSearch(String),
+    /// Tools: open a sheet found by the search (`poe2`, sheet id) at a row.
+    SheetJump { poe2: bool, sheet: String, row: Option<usize> },
+    /// Map profile of the active build: rate a built-in rule (0 built-in rating, 1 ignore,
+    /// 2 wanted, 3 info, 4 warning, 5 cannot run).
+    ProfileRule { id: String, state: u8 },
+    /// Add a rule of the build's own: pattern (`/…/` for a regular expression), severity, label.
+    ProfileAddRule { pattern: String, severity: String, label: String },
+    ProfileRemoveRule(usize),
+    /// Take over what the build suggests.
+    ProfileApplySuggestion,
+    /// Drop the build's profile; the general settings apply again.
+    ProfileReset,
+    /// Open the passive tree viewer on the active build.
+    TreeOpen,
+    TreeClose,
+    /// Show another of the build's tree stages.
+    TreeSpec(usize),
     /// Open the panel on a tab: `price`, `inspect`, `market`, `history`, `stash`.
     ShowTab(String),
     /// Settings: remove the Telegram bot token from the keyring.
@@ -44,7 +108,15 @@ pub enum Cmd {
     /// Market tab: free-text search.
     MarketSearch { text: String },
     /// Market tab: bulk exchange, `have` → `want` by exchange id.
-    Exchange { have: String, want: String },
+    /// Market tab: bulk exchange with a wanted quantity and the exchange's other options.
+    ExchangeWith { want: String, options: crate::ui::model::ExchangeOptions },
+    /// Change the shape of the search being edited (add a stat, a group, a filter...).
+    QueryOp { generation: u64, edits: QueryEdits, op: crate::ui::model::QueryOp },
+    /// Look for stats to add to the search, by text.
+    StatSearch { generation: u64, text: String },
+    /// Act on a listing: travel, whisper, confirm, open on the site. `generation` is
+    /// `u64::MAX` for the Market tab; `offer` picks one offer of a bulk exchange seller.
+    Listing { generation: u64, row: usize, offer: usize, act: crate::ui::model::ListingAct },
     /// The panel wants the keyboard (a text field was focused) or gives it back to the game.
     PanelKeys(bool),
     /// The price panel was closed from its own UI.
@@ -57,6 +129,32 @@ pub enum Cmd {
     CheckText(String),
     /// Campaign guide step navigation.
     Guide(i32),
+    /// Guide: start at the first step of an act.
+    GuideAct(u8),
+    /// Guide: back to the very first step.
+    GuideReset,
+    /// Guide: the route variant (bandit choice by index into `Bandit::ALL`, league start).
+    GuideOptions { bandit: usize, league_start: bool },
+    /// Guide: move to the step of the area the character is standing in.
+    GuideHere,
+    /// Guide: follow the character when it enters an area out of order.
+    GuideAutoResync(bool),
+    /// Guide: make this step (position in the route) the current one.
+    GuideJump(usize),
+    /// Guide: forget the saved position of a character.
+    GuideForget(String),
+    /// Session: stop (`true`) or restart the session clock.
+    SessionPause(bool),
+    /// Session: start a new session now (totals, map history, log view).
+    SessionReset,
+    /// Campaign act splits: start over.
+    SplitsReset,
+    /// Follow this character of the active game (`None`: whoever the log shows playing).
+    SetCharacter(Option<String>),
+    /// Take a player off the trade ignore list.
+    Unignore(String),
+    /// The panel shows (or stopped showing) one of the Guide, Session and Trades sections.
+    LogPanel(bool),
     /// Stop the engine.
     Shutdown,
 }
@@ -76,15 +174,18 @@ pub enum TradeOp {
     Highlight(bool),
     Dismiss,
     Repeat,
+    /// Put the player on the ignore list and drop their requests.
+    Ignore,
 }
 
 /// Everything that wakes the engine thread.
 pub enum Msg {
     Cmd(Cmd),
-    /// A line of the game's Client.txt.
-    Log(sextant_log::LogEvent),
+    /// News from the threads that find and read the game logs: where each Client.txt is, what
+    /// was in it at start-up, and every line written since.
+    Logs(crate::engine::logwatch::LogMsg),
     /// The focused window changed.
-    Focus(sextant_platform::FocusEvent),
+    Focus(sextant_platform::TrackerEvent),
     /// The evdev hotkey listener saw a bound chord or wheel step.
     Hotkey(sextant_platform::HotkeyEvent),
     /// A background job finished.
@@ -109,4 +210,42 @@ impl Bus {
     pub fn dead() -> Bus {
         Bus(std::sync::mpsc::channel().0)
     }
+}
+
+/// Build library, import and tree viewer requests.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BuildCmd {
+    /// An import equals a saved build: replace that one, keep both, or drop the import.
+    Duplicate(DuplicateChoice),
+    Rename { id: u64, name: String },
+    /// File a build under a folder; an empty name takes it out of its folder.
+    Folder { id: u64, folder: String },
+    /// Move a build one place up (`-1`) or down (`1`) the list.
+    Move { id: u64, by: i32 },
+    /// Put back the build that was removed last.
+    Restore,
+    /// Download a build again from the link it came from.
+    Refresh(u64),
+    /// Show another skill set, configuration set, or tree stage in the Build tab.
+    SkillSet(usize),
+    ConfigSet(usize),
+    /// Go back to the sets that fit the character's level (or the author's).
+    FollowLevel,
+    /// List the signed-in account's characters; import one by name.
+    Characters,
+    CharactersClose,
+    ImportCharacter(String),
+    /// Look through the game's BuildPlanner folders again.
+    PlannerScan,
+    /// Tree viewer: compare the stage shown with another one, or stop comparing.
+    TreeCompare(Option<usize>),
+    /// Open the tree viewer centred on a passive.
+    TreeFocus(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DuplicateChoice {
+    Update,
+    KeepBoth,
+    Cancel,
 }

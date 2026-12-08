@@ -26,20 +26,53 @@ pub enum Action {
     Settings,
     /// Go to the other game's side of the overlay.
     SwitchGame,
-    /// Open the campaign guide / session widget.
+    /// Start or stop the stopwatch in the session widget.
+    TimerToggle,
+    /// Set the stopwatch back to zero.
+    TimerReset,
+    /// Open the Build tab.
+    Build,
+    /// Open the build's passive tree, full screen.
+    Tree,
+    /// Open the market history tab.
+    History,
+    /// Open the Tools tab.
+    Tools,
+    /// Open the stash value tab (Path of Exile).
+    Stash,
+    /// Open the merchant sales tab.
+    Sales,
+    /// Read the stash again and record its value.
+    StashRefresh,
+    /// Reopen the last price check.
+    RepeatCheck,
+
+    /// Hide or show the guide / session widget, keeping which of the two is turned on.
     ToggleHud,
     /// Advance or rewind the campaign guide by one step.
     GuideNext,
     GuidePrev,
+    /// Open the whole route with the current step in full (Tools → Guide).
+    Guide,
+    /// Open the session view: totals, map history, levels, the session log (Tools → Session).
+    Session,
+    /// Stop the session clock, or start it again.
+    SessionPause,
+    /// Start a new session now.
+    SessionReset,
     /// Stash tab navigation (sent as arrow keys while the stash is open).
     StashTabPrev,
     StashTabNext,
-    /// Act on the oldest incoming trade notification.
+    /// Act on the expanded trade notification, or the oldest incoming one.
     TradeInvite,
     TradeStart,
     TradeThanks,
     TradeStillInterested,
     TradeDismiss,
+    TradeBusy,
+    TradeSold,
+    TradeKick,
+    TradeHideout,
     /// Run a chat command from the config by its id (`hideout`, `dnd`, ...).
     Command(String),
     /// Exit the app.
@@ -59,9 +92,23 @@ impl Action {
         Action::ToggleOverlay,
         Action::Settings,
         Action::SwitchGame,
+        Action::Build,
+        Action::Tree,
+        Action::History,
+        Action::Tools,
+        Action::Stash,
+        Action::Sales,
+        Action::StashRefresh,
+        Action::RepeatCheck,
+        Action::TimerToggle,
+        Action::TimerReset,
         Action::ToggleHud,
         Action::GuideNext,
         Action::GuidePrev,
+        Action::Guide,
+        Action::Session,
+        Action::SessionPause,
+        Action::SessionReset,
         Action::StashTabPrev,
         Action::StashTabNext,
         Action::TradeInvite,
@@ -69,6 +116,10 @@ impl Action {
         Action::TradeThanks,
         Action::TradeStillInterested,
         Action::TradeDismiss,
+        Action::TradeBusy,
+        Action::TradeSold,
+        Action::TradeKick,
+        Action::TradeHideout,
     ];
 
     pub fn id(&self) -> String {
@@ -83,9 +134,27 @@ impl Action {
             Action::ToggleOverlay => "toggle-overlay".into(),
             Action::Settings => "settings".into(),
             Action::SwitchGame => "switch-game".into(),
+            Action::Build => "build".into(),
+            Action::Tree => "tree".into(),
+            Action::History => "history".into(),
+            Action::Tools => "tools".into(),
+            Action::Stash => "stash".into(),
+            Action::Sales => "sales".into(),
+            Action::StashRefresh => "stash-refresh".into(),
+            Action::RepeatCheck => "repeat-check".into(),
+            Action::TradeBusy => "trade-busy".into(),
+            Action::TradeSold => "trade-sold".into(),
+            Action::TradeKick => "trade-kick".into(),
+            Action::TradeHideout => "trade-hideout".into(),
+            Action::TimerToggle => "timer-toggle".into(),
+            Action::TimerReset => "timer-reset".into(),
             Action::ToggleHud => "toggle-hud".into(),
             Action::GuideNext => "guide-next".into(),
             Action::GuidePrev => "guide-prev".into(),
+            Action::Guide => "guide".into(),
+            Action::Session => "session".into(),
+            Action::SessionPause => "session-pause".into(),
+            Action::SessionReset => "session-reset".into(),
             Action::StashTabPrev => "stash-tab-prev".into(),
             Action::StashTabNext => "stash-tab-next".into(),
             Action::TradeInvite => "trade-invite".into(),
@@ -121,9 +190,27 @@ impl Action {
             Action::ToggleOverlay => "Show or hide all overlays".into(),
             Action::Settings => "Open settings".into(),
             Action::SwitchGame => "Switch between Path of Exile and Path of Exile 2".into(),
+            Action::Build => "Open your build".into(),
+            Action::Tree => "Open the passive tree viewer".into(),
+            Action::History => "Open market history".into(),
+            Action::Tools => "Open tools (search strings, sheets, timers)".into(),
+            Action::Stash => "Open the stash tracker".into(),
+            Action::Sales => "Open merchant sales".into(),
+            Action::StashRefresh => "Read the stash again".into(),
+            Action::RepeatCheck => "Reopen the last price check".into(),
+            Action::TradeBusy => "Trade: say you are busy".into(),
+            Action::TradeSold => "Trade: say the item is sold".into(),
+            Action::TradeKick => "Trade: kick the buyer from the party".into(),
+            Action::TradeHideout => "Trade: go to the seller’s hideout".into(),
+            Action::TimerToggle => "Start or stop the stopwatch".into(),
+            Action::TimerReset => "Reset the stopwatch".into(),
             Action::ToggleHud => "Show or hide the guide and session widget".into(),
             Action::GuideNext => "Campaign guide: next step".into(),
             Action::GuidePrev => "Campaign guide: previous step".into(),
+            Action::Guide => "Campaign guide: open the whole route".into(),
+            Action::Session => "Session: open totals, map history and the session log".into(),
+            Action::SessionPause => "Session: pause or resume the clock".into(),
+            Action::SessionReset => "Session: start a new one".into(),
             Action::StashTabPrev => "Previous stash tab".into(),
             Action::StashTabNext => "Next stash tab".into(),
             Action::TradeInvite => "Trade: invite the buyer".into(),
@@ -139,7 +226,32 @@ impl Action {
     /// Whether the action only makes sense while the game has keyboard focus. Hotkeys for these
     /// are ignored (and, with the evdev backend, never even considered) in other windows.
     pub fn needs_game_focus(&self) -> bool {
-        !matches!(self, Action::Settings | Action::ToggleOverlay | Action::Quit | Action::Dismiss | Action::Market)
+        !matches!(self, Action::Settings | Action::ToggleOverlay | Action::Quit | Action::Dismiss | Action::Market | Action::SwitchGame | Action::Build | Action::TimerToggle | Action::TimerReset | Action::Tree | Action::History | Action::Tools | Action::Stash | Action::Sales | Action::StashRefresh | Action::RepeatCheck | Action::Guide | Action::Session | Action::SessionPause | Action::SessionReset)
+    }
+}
+
+impl Action {
+    /// Whether running the action types into whatever window has the keyboard.
+    pub fn sends_keys(&self) -> bool {
+        matches!(
+            self,
+            Action::PriceCheck
+                | Action::Inspect
+                | Action::Wiki
+                | Action::PoeDb
+                | Action::StashSearch
+                | Action::StashTabPrev
+                | Action::StashTabNext
+                | Action::TradeInvite
+                | Action::TradeStart
+                | Action::TradeThanks
+                | Action::TradeStillInterested
+                | Action::TradeBusy
+                | Action::TradeSold
+                | Action::TradeKick
+                | Action::TradeHideout
+                | Action::Command(_)
+        )
     }
 }
 

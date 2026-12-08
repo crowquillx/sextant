@@ -1,6 +1,7 @@
 //! Turning fetched trade listings into display rows and a price summary.
 
-use sextant_net::{ExchangeListing, Listing, OnlineStatus, Rates};
+use sextant_core::exchange_lots;
+use sextant_net::{Conversion, ExchangeListing, ExchangeOffer, ListedItem, Listing, ListingAction, ModKind, OnlineStatus, Rates};
 
 use crate::ui::model::*;
 
@@ -63,31 +64,311 @@ fn age_of(indexed: Option<&str>, now: i64) -> String {
     indexed.and_then(parse_iso).map(|t| fmt_age(now - t)).unwrap_or_default()
 }
 
-/// One display row per listing, merging consecutive listings by the same account at the same
-/// price. Returns the rows and, for each row, the index of the listing a whisper should use.
-pub fn listing_rows(listings: &[Listing], now: i64) -> (Vec<ListingRow>, Vec<usize>) {
+/// How listing rows are built.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RowOpts<'a> {
+    /// Whispers may go through the trade site when the listing carries a token for it.
+    pub direct_whisper: bool,
+    /// Id of the listing the site asked a travel confirmation for.
+    pub confirm: Option<&'a str>,
+    /// The league being searched; a seller playing elsewhere is pointed out.
+    pub league: &'a str,
+}
+
+/// What the row's button does for this listing: the library's choice, except that a direct
+/// whisper is only used when the user allows it and falls back to pasting the whisper.
+pub fn row_action(l: &Listing, direct_whisper: bool) -> RowAction {
+    match l.action() {
+        ListingAction::TravelToHideout(_) => RowAction::Travel,
+        ListingAction::DirectWhisper(_) if direct_whisper || l.whisper.is_none() => RowAction::DirectWhisper,
+        ListingAction::DirectWhisper(_) | ListingAction::CopyWhisper(_) => RowAction::Whisper,
+        ListingAction::OpenOnSite => RowAction::Site,
+    }
+}
+
+fn item_rarity(item: &ListedItem) -> Rarity {
+    match (item.frame_type, item.rarity.as_deref().map(str::to_lowercase).as_deref()) {
+        (Some(3 | 9 | 10), _) | (_, Some("unique")) => Rarity::Unique,
+        (Some(2), _) | (_, Some("rare")) => Rarity::Rare,
+        (Some(1), _) | (_, Some("magic")) => Rarity::Magic,
+        (Some(4), _) | (_, Some("gem")) => Rarity::Gem,
+        (Some(5), _) | (_, Some("currency")) => Rarity::Currency,
+        (Some(6), _) => Rarity::Card,
+        _ => Rarity::Normal,
+    }
+}
+
+/// The short facts shown on the collapsed row.
+fn brief(item: &ListedItem) -> String {
+    let mut d = Vec::new();
+    if let Some(n) = item.stack_size.filter(|n| *n > 1) {
+        d.push(format!("×{n}"));
+    }
+    if let Some(t) = item.map_tier() {
+        d.push(format!("T{t}"));
+    }
+    if let Some(il) = item.ilvl.filter(|v| *v > 0) {
+        d.push(format!("ilvl {il}"));
+    }
+    if let Some(l) = item.level().filter(|_| item.frame_type == Some(4)) {
+        d.push(format!("lvl {l}"));
+    }
+    if let Some(q) = item.quality().filter(|q| *q > 0) {
+        d.push(format!("{q}%"));
+    }
+    if let Some(l) = item.links().filter(|l| *l >= 5) {
+        d.push(format!("{l}L"));
+    }
+    if !item.identified {
+        d.push("unid".into());
+    }
+    if item.flags.double_corrupted {
+        d.push("2× corrupted".into());
+    } else if item.corrupted {
+        d.push("corrupted".into());
+    }
+    d.join(" · ")
+}
+
+/// Everything a listing says beyond its collapsed row, as `(kind, text)` lines.
+pub fn listing_lines(l: &Listing, now: i64, league: &str) -> Vec<(String, String)> {
+    let item = &l.item;
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut info = |text: String| out.push(("info".into(), text));
+
+    info(item.full_name());
+    let mut seller = l.account.clone();
+    if let Some(c) = l.character.as_deref().filter(|c| !c.is_empty()) {
+        seller = format!("{c} ({seller})");
+    }
+    let state = match l.status {
+        OnlineStatus::Online => "online",
+        OnlineStatus::Afk => "AFK",
+        OnlineStatus::Offline => "offline",
+    };
+    let mut who = vec![format!("Seller {seller}"), state.to_owned()];
+    if let Some(lang) = l.account_language.as_deref().filter(|lang| !lang.is_empty() && !lang.starts_with("en")) {
+        who.push(format!("account language {lang}"));
+    }
+    if let Some(r) = l.account_realm.as_deref().filter(|r| !r.is_empty() && *r != "pc" && *r != "poe2") {
+        who.push(format!("realm {r}"));
+    }
+    match l.online_league.as_deref() {
+        Some(playing) if !league.is_empty() && playing != league => who.push(format!("playing in {playing}")),
+        _ => {}
+    }
+    info(who.join(" · "));
+
+    let mut listed = Vec::new();
+    if l.gone {
+        listed.push("No longer available (sold or removed)".to_owned());
+    }
+    if l.instant_buyout {
+        listed.push(match l.gold_fee {
+            Some(fee) => format!("Instant buyout · merchant fee {fee} gold"),
+            None => "Instant buyout".to_owned(),
+        });
+    } else if let Some(fee) = l.gold_fee {
+        listed.push(format!("Fee {fee} gold"));
+    }
+    if l.in_demand {
+        listed.push("In demand: travelling may ask for a confirmation".to_owned());
+    }
+    if let Some(p) = &l.price
+        && !p.kind.is_empty()
+    {
+        listed.push(format!("{} {} {}", p.kind, fmt_amount(p.amount), p.currency));
+    }
+    if let Some(t) = l.indexed.as_deref().and_then(parse_iso) {
+        listed.push(format!("listed {} ago", fmt_age(now - t)));
+    }
+    if let Some(m) = l.method.as_deref().filter(|m| !m.is_empty()) {
+        listed.push(format!("via {m}"));
+    }
+    if let Some(name) = l.stash_name.as_deref().filter(|n| !n.is_empty()) {
+        listed.push(match l.stash_pos {
+            Some((x, y)) => format!("stash “{name}” · left {}, top {}", x + 1, y + 1),
+            None => format!("stash “{name}”"),
+        });
+    }
+    if !listed.is_empty() {
+        info(listed.join(" · "));
+    }
+    if let Some(note) = item.note.as_deref().filter(|n| !n.is_empty()) {
+        info(format!("Note: {note}"));
+    }
+
+    let prop = |out: &mut Vec<(String, String)>, text: String| out.push(("prop".into(), text));
+    let mut facts = Vec::new();
+    if let Some(r) = item.rarity.as_deref().filter(|r| !r.is_empty()) {
+        facts.push(if item.is_relic() { format!("{r} (relic / foil)") } else { r.to_owned() });
+    } else if item.is_relic() {
+        facts.push("Relic / foil".to_owned());
+    }
+    if let Some(il) = item.ilvl.filter(|v| *v > 0) {
+        facts.push(format!("Item level {il}"));
+    }
+    if let Some(t) = item.map_tier() {
+        facts.push(format!("Tier {t}"));
+    }
+    if let Some(t) = item.talisman_tier {
+        facts.push(format!("Talisman tier {t}"));
+    }
+    if let Some(t) = item.unidentified_tier {
+        facts.push(format!("Unidentified tier {t}"));
+    }
+    if let Some(n) = item.stack_size {
+        facts.push(match item.max_stack_size {
+            Some(max) => format!("Stack {n} / {max}"),
+            None => format!("Stack {n}"),
+        });
+    }
+    if item.w > 0 && item.h > 0 {
+        facts.push(format!("{}×{} cells", item.w, item.h));
+    }
+    if !facts.is_empty() {
+        prop(&mut out, facts.join(" · "));
+    }
+    let f = &item.flags;
+    let flags: Vec<&str> = [
+        (!item.identified, "Unidentified"),
+        (item.corrupted && !f.double_corrupted, "Corrupted"),
+        (f.double_corrupted, "Twice corrupted"),
+        (f.duplicated, "Mirrored"),
+        (f.fractured, "Fractured"),
+        (f.synthesised, "Synthesised"),
+        (f.split, "Split"),
+        (f.replica, "Replica"),
+        (f.veiled, "Veiled"),
+        (f.searing, "Searing Exarch"),
+        (f.tangled, "Eater of Worlds"),
+        (f.unmodifiable, "Unmodifiable"),
+        (f.sanctified, "Sanctified"),
+        (f.desecrated, "Desecrated"),
+        (f.support, "Support gem"),
+        (f.abyss_jewel, "Abyss jewel"),
+        (f.delve, "Delve"),
+        (f.ruthless, "Ruthless"),
+        (f.memory_item, "Memory item"),
+        (f.locked_to_character, "Locked to character"),
+        (f.locked_to_account, "Locked to account"),
+        (!item.verified, "Not verified by the site"),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, label)| *label)
+    .collect();
+    if !flags.is_empty() || !item.influences.is_empty() {
+        let mut all: Vec<String> = item.influences.iter().map(|i| format!("{i} influence")).collect();
+        all.extend(flags.iter().map(|s| (*s).to_owned()));
+        prop(&mut out, all.join(" · "));
+    }
+    for p in item.properties.iter().chain(&item.notable_properties).chain(&item.additional_properties) {
+        let text = p.display();
+        if !text.is_empty() {
+            prop(&mut out, match p.progress {
+                Some(progress) if p.values.is_empty() => format!("{text} {:.0}%", progress * 100.0),
+                _ => text,
+            });
+        }
+    }
+    if !item.sockets.is_empty() {
+        let links = item.links().filter(|n| *n > 1).map(|n| format!(" ({n}-link)")).unwrap_or_default();
+        prop(&mut out, format!("Sockets: {}{links}", item.socket_string()));
+    }
+    if !item.gem_sockets.is_empty() {
+        prop(&mut out, format!("Gem sockets: {}", item.gem_sockets.join(" ")));
+    }
+    if !item.requirements.is_empty() {
+        let reqs: Vec<String> = item.requirements.iter().map(|r| format!("{} {}{}", r.name, r.value().unwrap_or(""), r.suffix.as_deref().map(|s| format!(" {s}")).unwrap_or_default())).collect();
+        prop(&mut out, format!("Requires {}", reqs.join(", ")));
+    }
+    if !item.next_level_requirements.is_empty() {
+        let reqs: Vec<String> = item.next_level_requirements.iter().map(|r| format!("{} {}", r.name, r.value().unwrap_or(""))).collect();
+        prop(&mut out, format!("Next level requires {}", reqs.join(", ")));
+    }
+    for s in &item.granted_skills {
+        prop(&mut out, format!("Grants {}", s.display()));
+    }
+    let x = &item.extended;
+    let mut ext = Vec::new();
+    for (label, v) in [("DPS", x.dps), ("pDPS", x.pdps), ("eDPS", x.edps), ("Armour", x.ar), ("Evasion", x.ev), ("ES", x.es), ("Ward", x.ward), ("Block", x.block)] {
+        if let Some(v) = v.filter(|v| *v > 0.0) {
+            ext.push(format!("{label} {}", fmt_amount(v)));
+        }
+    }
+    if let Some(p) = x.base_defence_percentile {
+        ext.push(format!("base defence percentile {p}%"));
+    }
+    match (x.prefixes, x.suffixes) {
+        (None, None) => {}
+        (p, s) => ext.push(format!("{} prefixes, {} suffixes", p.unwrap_or(0), s.unwrap_or(0))),
+    }
+    if !ext.is_empty() {
+        prop(&mut out, ext.join(" · "));
+    }
+
+    // Modifier lines in the order the game shows them; pseudo totals last.
+    let rank = |k: &ModKind| match k {
+        ModKind::Enchant => 0,
+        ModKind::Scourge => 1,
+        ModKind::Implicit => 2,
+        ModKind::Pseudo => 9,
+        _ => 3,
+    };
+    let mut mods: Vec<&sextant_net::ListedMod> = item.mods.iter().collect();
+    mods.sort_by_key(|m| rank(&m.kind));
+    for m in mods {
+        let tiers: Vec<String> = m
+            .tiers
+            .iter()
+            .map(|t| [t.tier.as_str(), t.name.as_str()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" "))
+            .filter(|t| !t.is_empty())
+            .collect();
+        let text = m.text.replace('\n', " · ");
+        out.push((m.kind.label().to_owned(), if tiers.is_empty() { text } else { format!("{text}  [{}]", tiers.join(", ")) }));
+    }
+    for (area, faction, mods) in &item.logbook_areas {
+        prop(&mut out, format!("{area} ({faction}){}", if mods.is_empty() { String::new() } else { format!(": {}", mods.join("; ")) }));
+    }
+    for (name, tier) in &item.ultimatum_mods {
+        prop(&mut out, format!("Ultimatum: {name} (tier {tier})"));
+    }
+    for s in &item.socketed_items {
+        prop(&mut out, format!("Socketed: {}", s.full_name()));
+    }
+    for d in [&item.descr_text, &item.sec_descr_text, &item.extended.text].into_iter().flatten() {
+        if !d.is_empty() && item.mods.is_empty() {
+            prop(&mut out, sextant_net::strip_markup(d));
+        }
+    }
+    out
+}
+
+/// One display row per listing, merging consecutive listings of the same item by the same
+/// account at the same price. Returns the rows and, for each row, the index of the listing its
+/// button acts on.
+pub fn listing_rows(listings: &[Listing], now: i64, opts: RowOpts) -> (Vec<ListingRow>, Vec<usize>) {
     let mut rows: Vec<ListingRow> = Vec::new();
     let mut index: Vec<usize> = Vec::new();
-    let mut last: Option<(&str, Option<(f64, &str)>)> = None;
+    let names: Vec<String> = listings.iter().map(|l| l.item.full_name()).collect();
+    let mixed = names.windows(2).any(|w| w[0] != w[1]);
+    /// Seller, price, item name and whether it is gone: equal on consecutive rows of one offer.
+    type RowKey<'a> = (&'a str, Option<(f64, &'a str)>, &'a str, bool);
+    let mut last: Option<RowKey> = None;
     for (i, l) in listings.iter().enumerate() {
-        let key = (l.account.as_str(), l.price.as_ref().map(|p| (p.amount, p.currency.as_str())));
+        let key = (l.account.as_str(), l.price.as_ref().map(|p| (p.amount, p.currency.as_str())), names[i].as_str(), l.gone);
         if last == Some(key)
             && let Some(row) = rows.last_mut()
+            && opts.confirm != Some(l.id.as_str())
+            // Only listings that are bought the same way share a row and its button.
+            && row.action == row_action(l, opts.direct_whisper)
         {
             row.count += 1;
             continue;
         }
         last = Some(key);
-        let mut detail = Vec::new();
-        if let Some(n) = l.item.stack_size.filter(|n| *n > 1) {
-            detail.push(format!("×{n}"));
-        }
-        if let Some(il) = l.item.ilvl.filter(|v| *v > 0) {
-            detail.push(format!("ilvl {il}"));
-        }
-        if l.item.corrupted {
-            detail.push("corrupted".into());
-        }
+        let action = row_action(l, opts.direct_whisper);
         rows.push(ListingRow {
             price: l.price.as_ref().map(|p| Money { amount: p.amount, currency: p.currency.clone() }),
             count: 1,
@@ -95,38 +376,117 @@ pub fn listing_rows(listings: &[Listing], now: i64) -> (Vec<ListingRow>, Vec<usi
             character: l.character.clone().unwrap_or_default(),
             presence: presence(l.status),
             age: age_of(l.indexed.as_deref(), now),
-            detail: detail.join(" · "),
+            detail: brief(&l.item),
             instant: l.instant_buyout,
-            can_whisper: l.whisper.is_some() || l.whisper_token.is_some(),
+            can_whisper: !l.gone,
+            name: if mixed { names[i].clone() } else { String::new() },
+            rarity: item_rarity(&l.item),
+            action,
+            gone: l.gone,
+            fee: l.gold_fee,
+            confirm: opts.confirm == Some(l.id.as_str()),
+            lines: listing_lines(l, now, opts.league),
+            offers: Vec::new(),
         });
         index.push(i);
     }
     (rows, index)
 }
 
-/// Rows for bulk exchange offers: the price is what you pay per one unit you get.
-pub fn exchange_rows(listings: &[ExchangeListing], now: i64) -> Vec<ListingRow> {
+fn ratio(pay: f64, get: f64) -> String {
+    if pay >= get { format!("{} : 1", fmt_amount(pay / get.max(f64::MIN_POSITIVE))) } else { format!("1 : {}", fmt_amount(get / pay.max(f64::MIN_POSITIVE))) }
+}
+
+/// One offer scaled to the wanted quantity (one lot when none was asked for). The lot count
+/// comes from the seller's stock when the site reported it; without a stock figure the offer is
+/// taken at its word.
+pub fn offer_row(index: usize, o: &ExchangeOffer, wanted: Option<u32>) -> OfferRow {
+    // Without a wanted quantity the question is what one lot costs.
+    let want = wanted.map(f64::from).filter(|w| *w > 0.0).unwrap_or(o.get_amount).max(1.0);
+    let (lots, receive, pay, covers) = match o.stock.and_then(|stock| exchange_lots(o.get_amount, o.pay_amount, stock as f64, want)) {
+        Some(l) => (l.lots, l.receive, l.pay, l.covers_wanted),
+        None => {
+            let lots = o.lots_for(want);
+            let (receive, pay) = o.totals(lots);
+            // Stock known but short of a single lot: nothing can be bought whole.
+            (lots.min(u64::from(u32::MAX)) as u32, receive, pay, lots > 0 && receive + 1e-9 >= want)
+        }
+    };
+    OfferRow {
+        index,
+        unit: Money { amount: o.unit_price(), currency: o.pay_currency.clone() },
+        ratio: ratio(o.pay_amount, o.get_amount),
+        stock: o.stock,
+        lots,
+        receive,
+        pay,
+        pay_currency: o.pay_currency.clone(),
+        get_currency: o.get_currency.clone(),
+        covers,
+    }
+}
+
+/// Rows for bulk exchange sellers: the price is what one wanted item costs in the seller's
+/// cheapest offer, and every offer is listed with the lots the wanted quantity takes.
+pub fn exchange_rows(listings: &[ExchangeListing], now: i64, wanted: Option<u32>, opts: RowOpts) -> Vec<ListingRow> {
     listings
         .iter()
         .filter_map(|l| {
-            let o = l.offers.first()?;
-            let per_unit = if o.get_amount > 0.0 { o.pay_amount / o.get_amount } else { o.pay_amount };
-            let ratio = if o.pay_amount >= o.get_amount {
-                format!("{} : 1", fmt_amount(o.pay_amount / o.get_amount.max(f64::MIN_POSITIVE)))
+            let best = l.best_offer(None)?;
+            let mut offers: Vec<OfferRow> = l.offers.iter().enumerate().map(|(i, o)| offer_row(i, o, wanted)).collect();
+            offers.sort_by(|a, b| (a.index != best).cmp(&(b.index != best)).then(a.unit.amount.total_cmp(&b.unit.amount)));
+            let o = &offers[0];
+            let mut detail = vec![o.ratio.clone()];
+            if let Some(s) = o.stock {
+                detail.push(format!("stock {s}"));
+            }
+            if wanted.is_some() && o.lots > 0 {
+                detail.push(format!("{} for {}", fmt_amount(o.receive), fmt_amount(o.pay)));
+            }
+            let offline = l.status == OnlineStatus::Offline;
+            let action = if l.whisper_token.is_some() && !offline && (opts.direct_whisper || l.whisper.is_none()) {
+                RowAction::DirectWhisper
+            } else if l.whisper.is_some() {
+                RowAction::Whisper
+            } else if l.whisper_token.is_some() && !offline {
+                RowAction::DirectWhisper
             } else {
-                format!("1 : {}", fmt_amount(o.get_amount / o.pay_amount.max(f64::MIN_POSITIVE)))
+                RowAction::Site
             };
-            let stock = o.stock.map(|s| format!("stock {s}")).unwrap_or_default();
+            let mut lines = Vec::new();
+            let mut who = vec![format!("Seller {}", match l.character.as_deref().filter(|c| !c.is_empty()) {
+                Some(c) => format!("{c} ({})", l.account),
+                None => l.account.clone(),
+            })];
+            if let Some(lang) = l.account_language.as_deref().filter(|lang| !lang.is_empty() && !lang.starts_with("en")) {
+                who.push(format!("account language {lang}"));
+            }
+            match l.online_league.as_deref() {
+                Some(playing) if !opts.league.is_empty() && playing != opts.league => who.push(format!("playing in {playing}")),
+                _ => {}
+            }
+            if let Some(t) = l.indexed.as_deref().and_then(parse_iso) {
+                who.push(format!("listed {} ago", fmt_age(now - t)));
+            }
+            lines.push(("info".to_owned(), who.join(" · ")));
             Some(ListingRow {
-                price: Some(Money { amount: per_unit, currency: o.pay_currency.clone() }),
+                price: Some(o.unit.clone()),
                 count: 1,
                 seller: l.account.clone(),
                 character: l.character.clone().unwrap_or_default(),
                 presence: presence(l.status),
                 age: age_of(l.indexed.as_deref(), now),
-                detail: [ratio, stock].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
+                detail: detail.join(" · "),
                 instant: false,
-                can_whisper: l.whisper.is_some() || o.pay_whisper.is_some() || l.whisper_token.is_some(),
+                can_whisper: true,
+                name: String::new(),
+                rarity: Rarity::Currency,
+                action,
+                gone: false,
+                fee: None,
+                confirm: false,
+                lines,
+                offers,
             })
         })
         .collect()
@@ -140,10 +500,13 @@ pub struct Summary {
     pub high: f64,
     pub sample: usize,
     pub histogram: Vec<(String, u32)>,
+    /// Prices that could not be compared and were left out, in words.
+    pub note: Option<String>,
 }
 
 /// Summarises prices in one currency. With exchange rates every price is converted into the
-/// most common currency of the set; without them only prices already in it count.
+/// most common currency of the set; without them only prices already in it count. What had to
+/// be left out is said in [`Summary::note`].
 pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
     if prices.is_empty() {
         return None;
@@ -158,11 +521,21 @@ pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
         }
     }
     let unit = counts.iter().max_by_key(|(_, n)| *n)?.0.to_owned();
-    let mut values: Vec<f64> = prices
-        .iter()
-        .filter_map(|p| if p.currency == unit { Some(p.amount) } else { rates.and_then(|r| r.convert(p.amount, &p.currency, &unit)) })
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .collect();
+    let mut values: Vec<f64> = prices.iter().filter(|p| p.currency == unit).map(|p| p.amount).collect();
+    let others = prices.iter().filter(|p| p.currency != unit).map(|p| (p.amount, p.currency.as_str()));
+    let converted = match rates {
+        Some(r) => r.convert_all(others, &unit),
+        None => {
+            let mut skipped: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+            for (_, c) in others {
+                *skipped.entry(c).or_default() += 1;
+            }
+            Conversion { values: Vec::new(), skipped: skipped.into_iter().map(|(c, n)| (c.to_owned(), n)).collect() }
+        }
+    };
+    let note = converted.note();
+    values.extend(converted.values);
+    values.retain(|v| v.is_finite() && *v > 0.0);
     if values.is_empty() {
         return None;
     }
@@ -203,7 +576,7 @@ pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
             histogram.push((label, *n));
         }
     }
-    Some(Summary { median: Money { amount: median, currency: unit }, low, high, sample: kept.len(), histogram })
+    Some(Summary { median: Money { amount: median, currency: unit }, low, high, sample: kept.len(), histogram, note })
 }
 
 #[cfg(test)]
