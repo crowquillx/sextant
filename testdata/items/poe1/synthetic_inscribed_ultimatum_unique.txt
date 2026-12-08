@@ -1,0 +1,18 @@
+Item Class: Inscribed Ultimatum
+Rarity: Currency
+Inscribed Ultimatum
+--------
+Challenge: Survive
+Area Level: 78
+Requires Sacrifice: Tabula Rasa
+Reward: Voidforge
+--------
+Item Level: 78
+--------
+Stalking Ruin II
+Choking Miasma
+--------
+Mortals spend their lives wondering which dream to chase.
+The Trialmaster chose for you.
+--------
+Take this item to the Trialmaster's Arena in the Vaal Outpost to attempt the challenge.

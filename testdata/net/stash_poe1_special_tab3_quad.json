@@ -1,0 +1,372 @@
+{
+ "numTabs": 5,
+ "quadLayout": true,
+ "items": [
+  {
+   "verified": false,
+   "w": 2,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "0000000000000000000000000000000000000000000000000000000000000001",
+   "name": "Mageblood",
+   "typeLine": "Heavy Belt",
+   "baseType": "Heavy Belt",
+   "identified": true,
+   "ilvl": 84,
+   "frameType": 3,
+   "x": 0,
+   "y": 0,
+   "inventoryId": "Stash4",
+   "implicitMods": [
+    "+31 to Strength"
+   ],
+   "explicitMods": [
+    "+47 to Dexterity",
+    "+22% to Fire Resistance",
+    "+19% to Cold Resistance",
+    "Magic Utility Flasks cannot be Used",
+    "Leftmost 4 Magic Utility Flasks constantly apply their Flask Effects to you",
+    "Magic Utility Flask Effects cannot be removed"
+   ],
+   "flavourText": [
+    "Rivers of power course through you."
+   ]
+  },
+  {
+   "verified": false,
+   "w": 2,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "0000000000000000000000000000000000000000000000000000000000000002",
+   "name": "Foulborn Headhunter",
+   "typeLine": "Leather Belt",
+   "baseType": "Leather Belt",
+   "identified": true,
+   "ilvl": 84,
+   "frameType": 3,
+   "x": 2,
+   "y": 0,
+   "inventoryId": "Stash4",
+   "implicitMods": [
+    "+33 to maximum Life"
+   ],
+   "explicitMods": [
+    "+55 to Strength",
+    "+50 to Dexterity",
+    "+60 to maximum Life",
+    "When you Kill a Rare monster, you gain its Modifiers for 60 seconds"
+   ],
+   "mutatedMods": [
+    "Culling Strike"
+   ],
+   "mutated": true
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "0000000000000000000000000000000000000000000000000000000000000003",
+   "name": "Blight Spark",
+   "typeLine": "Large Cluster Jewel",
+   "baseType": "Large Cluster Jewel",
+   "identified": true,
+   "ilvl": 84,
+   "frameType": 2,
+   "x": 4,
+   "y": 0,
+   "inventoryId": "Stash4",
+   "enchantMods": [
+    "Adds 8 Passive Skills",
+    "2 Added Passive Skills are Jewel Sockets",
+    "Added Small Passive Skills grant: 12% increased Damage with Bows\nAdded Small Passive Skills grant: 12% increased Damage Over Time with Bow Skills"
+   ],
+   "explicitMods": [
+    "1 Added Passive Skill is Feed the Fury",
+    "1 Added Passive Skill is Arcing Shot"
+   ]
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "0000000000000000000000000000000000000000000000000000000000000004",
+   "name": "",
+   "typeLine": "Map (Tier 16)",
+   "baseType": "Map (Tier 16)",
+   "identified": true,
+   "ilvl": 83,
+   "frameType": 0,
+   "x": 5,
+   "y": 0,
+   "inventoryId": "Stash4",
+   "properties": [
+    {
+     "name": "Map Tier",
+     "values": [
+      [
+       "16",
+       0
+      ]
+     ],
+     "displayMode": 0,
+     "type": 1
+    }
+   ]
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "0000000000000000000000000000000000000000000000000000000000000005",
+   "name": "",
+   "typeLine": "Map (Tier 16)",
+   "baseType": "Map (Tier 16)",
+   "identified": true,
+   "ilvl": 83,
+   "frameType": 0,
+   "x": 6,
+   "y": 0,
+   "inventoryId": "Stash4",
+   "properties": [
+    {
+     "name": "Map Tier",
+     "values": [
+      [
+       "16",
+       0
+      ]
+     ],
+     "displayMode": 0,
+     "type": 1
+    }
+   ]
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "0000000000000000000000000000000000000000000000000000000000000006",
+   "name": "",
+   "typeLine": "Blighted Map (Tier 16)",
+   "baseType": "Blighted Map (Tier 16)",
+   "identified": true,
+   "ilvl": 83,
+   "frameType": 0,
+   "x": 7,
+   "y": 0,
+   "inventoryId": "Stash4",
+   "properties": [
+    {
+     "name": "Map Tier",
+     "values": [
+      [
+       "16",
+       0
+      ]
+     ],
+     "displayMode": 0,
+     "type": 1
+    }
+   ]
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "0000000000000000000000000000000000000000000000000000000000000007",
+   "name": "Forbidden Flesh",
+   "typeLine": "Cobalt Jewel",
+   "baseType": "Cobalt Jewel",
+   "identified": true,
+   "ilvl": 84,
+   "frameType": 3,
+   "x": 8,
+   "y": 0,
+   "inventoryId": "Stash4",
+   "explicitMods": [
+    "Requires Class Duelist",
+    "Allocates More Than Skill if you have the matching modifier on Forbidden Flame"
+   ],
+   "corrupted": true
+  },
+  {
+   "verified": false,
+   "w": 2,
+   "h": 3,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "0000000000000000000000000000000000000000000000000000000000000008",
+   "name": "Doppelgänger Guise",
+   "typeLine": "Sadist Garb",
+   "baseType": "Sadist Garb",
+   "identified": true,
+   "ilvl": 84,
+   "frameType": 10,
+   "x": 0,
+   "y": 1,
+   "inventoryId": "Stash4",
+   "sockets": [
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    }
+   ],
+   "explicitMods": [
+    "(40-60)% more Critical Strike Chance while Insane"
+   ],
+   "influences": {
+    "shaper": true
+   }
+  },
+  {
+   "verified": false,
+   "w": 2,
+   "h": 3,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "0000000000000000000000000000000000000000000000000000000000000009",
+   "name": "Doppelgänger Guise",
+   "typeLine": "Sadist Garb",
+   "baseType": "Sadist Garb",
+   "identified": true,
+   "ilvl": 84,
+   "frameType": 3,
+   "x": 2,
+   "y": 1,
+   "inventoryId": "Stash4",
+   "sockets": [
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    },
+    {
+     "group": 0,
+     "attr": "D",
+     "sColour": "G"
+    }
+   ],
+   "explicitMods": [
+    "45% more Critical Strike Chance while Insane"
+   ]
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "000000000000000000000000000000000000000000000000000000000000000a",
+   "name": "Impresence",
+   "typeLine": "Onyx Amulet",
+   "baseType": "Onyx Amulet",
+   "identified": true,
+   "ilvl": 84,
+   "frameType": 3,
+   "x": 4,
+   "y": 1,
+   "inventoryId": "Stash4",
+   "implicitMods": [
+    "+14 to all Attributes"
+   ]
+  },
+  {
+   "verified": false,
+   "w": 2,
+   "h": 3,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "000000000000000000000000000000000000000000000000000000000000000b",
+   "name": "Dread Shell",
+   "typeLine": "Vaal Regalia",
+   "baseType": "Vaal Regalia",
+   "identified": true,
+   "ilvl": 84,
+   "frameType": 2,
+   "x": 5,
+   "y": 1,
+   "inventoryId": "Stash4",
+   "explicitMods": [
+    "+92 to maximum Life"
+   ],
+   "note": "~price 5 chaos"
+  },
+  {
+   "verified": false,
+   "w": 1,
+   "h": 1,
+   "icon": "https://web.poecdn.com/gen/image/placeholder/item.png",
+   "league": "Covens",
+   "id": "000000000000000000000000000000000000000000000000000000000000000c",
+   "name": "",
+   "typeLine": "Divine Orb",
+   "baseType": "Divine Orb",
+   "identified": true,
+   "ilvl": 0,
+   "frameType": 5,
+   "x": 23,
+   "y": 23,
+   "inventoryId": "Stash4",
+   "stackSize": 2,
+   "maxStackSize": 10
+  }
+ ]
+}

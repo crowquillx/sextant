@@ -30,10 +30,12 @@ pub enum Error {
     /// Underlying I/O failure.
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
-    /// Wayland connection or protocol failure.
+    /// Wayland connection or protocol failure (Linux only in practice; the
+    /// variant exists everywhere so that matches compile on every system).
     #[error("wayland error: {0}")]
     Wayland(String),
-    /// An IPC peer (Umbriel, Hyprland, niri, sway) answered with an error or nonsense.
+    /// An IPC peer (Umbriel, Hyprland, niri, sway) or a Win32 call answered
+    /// with an error or nonsense.
     #[error("ipc error: {0}")]
     Ipc(String),
     /// A chord, key name or config value could not be parsed.
@@ -65,11 +67,13 @@ impl Error {
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn wl(err: impl std::fmt::Display) -> Self {
         Error::Wayland(err.to_string())
     }
 }
 
+#[cfg(target_os = "linux")]
 impl From<rustix::io::Errno> for Error {
     fn from(err: rustix::io::Errno) -> Self {
         Error::Io(err.into())

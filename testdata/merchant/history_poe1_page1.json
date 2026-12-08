@@ -1,0 +1,832 @@
+{
+ "result": [
+  {
+   "time": "2026-12-06T21:14:03Z",
+   "item_id": "0badbd95c0755ec760015b03305a283229e805ae127c7c4d9dd47e9dea29a877",
+   "price": {
+    "amount": 3,
+    "currency": "divine"
+   },
+   "item": {
+    "verified": true,
+    "w": 2,
+    "h": 4,
+    "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9TdGF2ZXMvU3RhZmY3IiwidyI6MiwiaCI6NCwic2NhbGUiOjEsImZyYWN0dXJlZCI6dHJ1ZX1d/4e11e18045/Staff7.png",
+    "league": "Standard",
+    "id": "0badbd95c0755ec760015b03305a283229e805ae127c7c4d9dd47e9dea29a877",
+    "fractured": true,
+    "sockets": [
+     {
+      "group": 0,
+      "attr": "I",
+      "sColour": "B"
+     },
+     {
+      "group": 0,
+      "attr": "S",
+      "sColour": "R"
+     },
+     {
+      "group": 0,
+      "attr": "S",
+      "sColour": "R"
+     },
+     {
+      "group": 0,
+      "attr": "S",
+      "sColour": "R"
+     },
+     {
+      "group": 0,
+      "attr": "I",
+      "sColour": "B"
+     },
+     {
+      "group": 0,
+      "attr": "I",
+      "sColour": "B"
+     }
+    ],
+    "name": "Eagle Spell",
+    "typeLine": "Foul Staff",
+    "baseType": "Foul Staff",
+    "rarity": "Rare",
+    "ilvl": 86,
+    "identified": true,
+    "properties": [
+     {
+      "name": "Warstaff",
+      "values": [],
+      "displayMode": 0
+     },
+     {
+      "name": "Quality",
+      "values": [
+       [
+        "+20%",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 6
+     },
+     {
+      "name": "Physical Damage",
+      "values": [
+       [
+        "368-680",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 9
+     },
+     {
+      "name": "Critical Strike Chance",
+      "values": [
+       [
+        "7.50%",
+        0
+       ]
+      ],
+      "displayMode": 0,
+      "type": 12
+     },
+     {
+      "name": "Attacks per Second",
+      "values": [
+       [
+        "1.51",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 13
+     },
+     {
+      "name": "Weapon Range: {0} metres",
+      "values": [
+       [
+        "1.3",
+        0
+       ]
+      ],
+      "displayMode": 3,
+      "type": 14
+     }
+    ],
+    "requirements": [
+     {
+      "name": "Level",
+      "values": [
+       [
+        "60",
+        0
+       ]
+      ],
+      "displayMode": 0,
+      "type": 62
+     },
+     {
+      "name": "Str",
+      "values": [
+       [
+        "94",
+        0
+       ]
+      ],
+      "displayMode": 1,
+      "type": 63
+     },
+     {
+      "name": "Int",
+      "values": [
+       [
+        "94",
+        0
+       ]
+      ],
+      "displayMode": 1,
+      "type": 65
+     }
+    ],
+    "implicitMods": [
+     {
+      "description": "+22% Chance to Block Attack Damage",
+      "domain": "implicit",
+      "hash": "stat.implicit.stat_1702195217",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "22",
+          "max": "22"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "explicitMods": [
+     {
+      "description": "Adds 40 to 73 Physical Damage",
+      "flags": {
+       "fractured": true
+      },
+      "domain": "fractured",
+      "hash": "stat.fractured.stat_1940865751",
+      "mods": [
+       {
+        "name": "Tempered",
+        "tier": "P2",
+        "level": 65,
+        "magnitudes": [
+         {
+          "min": "30",
+          "max": "40"
+         },
+         {
+          "min": "63",
+          "max": "73"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "192% increased Physical Damage",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_1509134228",
+      "mods": [
+       {
+        "name": "Tyrannical",
+        "tier": "P2",
+        "level": 73,
+        "magnitudes": [
+         {
+          "min": "155",
+          "max": "169"
+         }
+        ]
+       },
+       {
+        "name": "Reaver's",
+        "tier": "P6",
+        "level": 23,
+        "magnitudes": [
+         {
+          "min": "25",
+          "max": "34"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+31% to Global Critical Strike Multiplier",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_3556824919",
+      "mods": [
+       {
+        "name": "of Ferocity",
+        "tier": "S2",
+        "level": 59,
+        "magnitudes": [
+         {
+          "min": "30",
+          "max": "34"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+53 to Accuracy Rating",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_691932474",
+      "mods": [
+       {
+        "name": "Reaver's",
+        "tier": "P6",
+        "level": 23,
+        "magnitudes": [
+         {
+          "min": "47",
+          "max": "72"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+23 to Dexterity and Intelligence",
+      "flags": {
+       "crafted": true
+      },
+      "domain": "crafted",
+      "hash": "stat.crafted.stat_2300185227",
+      "mods": [
+       {
+        "name": "of Craft",
+        "tier": "S0",
+        "level": 75,
+        "magnitudes": [
+         {
+          "min": "20",
+          "max": "24"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "16% increased Attack Speed",
+      "flags": {
+       "crafted": true
+      },
+      "domain": "crafted",
+      "hash": "stat.crafted.stat_210067635",
+      "mods": [
+       {
+        "name": "of Craft",
+        "tier": "S0",
+        "level": 75,
+        "magnitudes": [
+         {
+          "min": "13",
+          "max": "16"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "frameType": 2,
+    "frameTypeId": "Rare",
+    "extended": {
+     "dps": 791.24,
+     "pdps": 791.24,
+     "edps": 0,
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_1509134228",
+        [
+         0,
+         1
+        ]
+       ],
+       [
+        "explicit.stat_3556824919",
+        [
+         2
+        ]
+       ],
+       [
+        "explicit.stat_691932474",
+        [
+         1
+        ]
+       ]
+      ],
+      "implicit": [
+       [
+        "implicit.stat_1702195217",
+        [
+         0
+        ]
+       ]
+      ],
+      "fractured": [
+       [
+        "fractured.stat_1940865751",
+        [
+         0
+        ]
+       ]
+      ],
+      "crafted": [
+       [
+        "crafted.stat_2300185227",
+        [
+         0
+        ]
+       ],
+       [
+        "crafted.stat_210067635",
+        [
+         0
+        ]
+       ]
+      ]
+     },
+     "text": "SXRlbSBDbGFzczogV2Fyc3RhdmVzDQpSYXJpdHk6IFJhcmUNCkVhZ2xlIFNwZWxsDQpGb3VsIFN0YWZmDQotLS0tLS0tLQ0KV2Fyc3RhZmYNClF1YWxpdHk6ICsyMCUgKGF1Z21lbnRlZCkNClBoeXNpY2FsIERhbWFnZTogMzY4LTY4MCAoYXVnbWVudGVkKQ0KQ3JpdGljYWwgU3RyaWtlIENoYW5jZTogNy41MCUNCkF0dGFja3MgcGVyIFNlY29uZDogMS41MSAoYXVnbWVudGVkKQ0KV2VhcG9uIFJhbmdlOiAxLjMgbWV0cmVzDQotLS0tLS0tLQ0KUmVxdWlyZW1lbnRzOg0KTGV2ZWw6IDYwDQpTdHI6IDk0DQpJbnQ6IDk0DQotLS0tLS0tLQ0KU29ja2V0czogQi1SLVItUi1CLUIgDQotLS0tLS0tLQ0KSXRlbSBMZXZlbDogODYNCi0tLS0tLS0tDQorMjIlIENoYW5jZSB0byBCbG9jayBBdHRhY2sgRGFtYWdlDQotLS0tLS0tLQ0KQWRkcyA0MCB0byA3MyBQaHlzaWNhbCBEYW1hZ2UNCjE5MiUgaW5jcmVhc2VkIFBoeXNpY2FsIERhbWFnZQ0KKzMxJSB0byBHbG9iYWwgQ3JpdGljYWwgU3RyaWtlIE11bHRpcGxpZXINCis1MyB0byBBY2N1cmFjeSBSYXRpbmcNCisyMyB0byBEZXh0ZXJpdHkgYW5kIEludGVsbGlnZW5jZQ0KMTYlIGluY3JlYXNlZCBBdHRhY2sgU3BlZWQNCi0tLS0tLS0tDQpGcmFjdHVyZWQgSXRlbQ0K"
+    }
+   }
+  },
+  {
+   "time": "2026-12-06T09:02:41Z",
+   "item_id": "1a1352dd187ae5c5f49ea2b35b469c3f99e9d992fa74b1ff0b6b9198145070c7",
+   "price": {
+    "amount": 120,
+    "currency": "chaos"
+   },
+   "item": {
+    "verified": true,
+    "w": 2,
+    "h": 4,
+    "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9Ud29IYW5kQXhlcy9Ud29IYW5kQXhlMyIsInciOjIsImgiOjQsInNjYWxlIjoxLCJmcmFjdHVyZWQiOnRydWV9XQ/9b7cb9861e/TwoHandAxe3.png",
+    "league": "Standard",
+    "id": "1a1352dd187ae5c5f49ea2b35b469c3f99e9d992fa74b1ff0b6b9198145070c7",
+    "fractured": true,
+    "sockets": [
+     {
+      "group": 0,
+      "attr": "S",
+      "sColour": "R"
+     },
+     {
+      "group": 0,
+      "attr": "S",
+      "sColour": "R"
+     },
+     {
+      "group": 0,
+      "attr": "S",
+      "sColour": "R"
+     },
+     {
+      "group": 0,
+      "attr": "S",
+      "sColour": "R"
+     },
+     {
+      "group": 0,
+      "attr": "S",
+      "sColour": "R"
+     }
+    ],
+    "name": "Horror Bite",
+    "typeLine": "Sundering Axe",
+    "baseType": "Sundering Axe",
+    "rarity": "Rare",
+    "ilvl": 83,
+    "identified": true,
+    "properties": [
+     {
+      "name": "Two Handed Axe",
+      "values": [],
+      "displayMode": 0
+     },
+     {
+      "name": "Quality",
+      "values": [
+       [
+        "+20%",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 6
+     },
+     {
+      "name": "Physical Damage",
+      "values": [
+       [
+        "348-745",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 9
+     },
+     {
+      "name": "Critical Strike Chance",
+      "values": [
+       [
+        "6.10%",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 12
+     },
+     {
+      "name": "Attacks per Second",
+      "values": [
+       [
+        "1.45",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 13
+     },
+     {
+      "name": "Weapon Range: {0} metres",
+      "values": [
+       [
+        "1.3",
+        0
+       ]
+      ],
+      "displayMode": 3,
+      "type": 14
+     }
+    ],
+    "requirements": [
+     {
+      "name": "Level",
+      "values": [
+       [
+        "64",
+        0
+       ]
+      ],
+      "displayMode": 0,
+      "type": 62
+     },
+     {
+      "name": "Str",
+      "values": [
+       [
+        "149",
+        0
+       ]
+      ],
+      "displayMode": 1,
+      "type": 63
+     },
+     {
+      "name": "Dex",
+      "values": [
+       [
+        "76",
+        0
+       ]
+      ],
+      "displayMode": 1,
+      "type": 64
+     }
+    ],
+    "implicitMods": [
+     {
+      "description": "+20% to Damage over Time Multiplier for Bleeding",
+      "domain": "implicit",
+      "hash": "stat.implicit.stat_1423749435",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "20",
+          "max": "20"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "explicitMods": [
+     {
+      "description": "162% increased Physical Damage",
+      "flags": {
+       "fractured": true
+      },
+      "domain": "fractured",
+      "hash": "stat.fractured.stat_1509134228",
+      "mods": [
+       {
+        "name": "Tyrannical",
+        "tier": "P2",
+        "level": 73,
+        "magnitudes": [
+         {
+          "min": "155",
+          "max": "169"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "31% increased Physical Damage",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_1509134228",
+      "mods": [
+       {
+        "name": "Reaver's",
+        "tier": "P6",
+        "level": 23,
+        "magnitudes": [
+         {
+          "min": "25",
+          "max": "34"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Adds 25 to 57 Physical Damage",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_1940865751",
+      "mods": [
+       {
+        "name": "Razor-sharp",
+        "tier": "P3",
+        "level": 54,
+        "magnitudes": [
+         {
+          "min": "25",
+          "max": "33"
+         },
+         {
+          "min": "52",
+          "max": "61"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "11% increased Attack Speed",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_210067635",
+      "mods": [
+       {
+        "name": "of Mastery",
+        "tier": "S6",
+        "level": 22,
+        "magnitudes": [
+         {
+          "min": "11",
+          "max": "13"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "22% increased Critical Strike Chance",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_2375316951",
+      "mods": [
+       {
+        "name": "of Piercing",
+        "tier": "S4",
+        "level": 30,
+        "magnitudes": [
+         {
+          "min": "20",
+          "max": "24"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+52 to Accuracy Rating",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_691932474",
+      "mods": [
+       {
+        "name": "Reaver's",
+        "tier": "P6",
+        "level": 23,
+        "magnitudes": [
+         {
+          "min": "47",
+          "max": "72"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+32% to Physical Damage over Time Multiplier",
+      "flags": {
+       "crafted": true
+      },
+      "domain": "crafted",
+      "hash": "stat.crafted.stat_1314617696",
+      "mods": [
+       {
+        "name": "of Craft",
+        "tier": "S0",
+        "level": 81,
+        "magnitudes": [
+         {
+          "min": "31",
+          "max": "35"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "frameType": 2,
+    "frameTypeId": "Rare",
+    "extended": {
+     "dps": 792.43,
+     "pdps": 792.43,
+     "edps": 0,
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_1509134228",
+        [
+         1
+        ]
+       ],
+       [
+        "explicit.stat_1940865751",
+        [
+         0
+        ]
+       ],
+       [
+        "explicit.stat_210067635",
+        [
+         3
+        ]
+       ],
+       [
+        "explicit.stat_2375316951",
+        [
+         2
+        ]
+       ],
+       [
+        "explicit.stat_691932474",
+        [
+         1
+        ]
+       ]
+      ],
+      "implicit": [
+       [
+        "implicit.stat_1423749435",
+        [
+         0
+        ]
+       ]
+      ],
+      "fractured": [
+       [
+        "fractured.stat_1509134228",
+        [
+         0
+        ]
+       ]
+      ],
+      "crafted": [
+       [
+        "crafted.stat_1314617696",
+        [
+         0
+        ]
+       ]
+      ]
+     },
+     "text": "SXRlbSBDbGFzczogVHdvIEhhbmQgQXhlcw0KUmFyaXR5OiBSYXJlDQpIb3Jyb3IgQml0ZQ0KU3VuZGVyaW5nIEF4ZQ0KLS0tLS0tLS0NClR3byBIYW5kZWQgQXhlDQpRdWFsaXR5OiArMjAlIChhdWdtZW50ZWQpDQpQaHlzaWNhbCBEYW1hZ2U6IDM0OC03NDUgKGF1Z21lbnRlZCkNCkNyaXRpY2FsIFN0cmlrZSBDaGFuY2U6IDYuMTAlIChhdWdtZW50ZWQpDQpBdHRhY2tzIHBlciBTZWNvbmQ6IDEuNDUgKGF1Z21lbnRlZCkNCldlYXBvbiBSYW5nZTogMS4zIG1ldHJlcw0KLS0tLS0tLS0NClJlcXVpcmVtZW50czoNCkxldmVsOiA2NA0KU3RyOiAxNDkNCkRleDogNzYNCi0tLS0tLS0tDQpTb2NrZXRzOiBSLVItUi1SLVIgDQotLS0tLS0tLQ0KSXRlbSBMZXZlbDogODMNCi0tLS0tLS0tDQorMjAlIHRvIERhbWFnZSBvdmVyIFRpbWUgTXVsdGlwbGllciBmb3IgQmxlZWRpbmcNCi0tLS0tLS0tDQoxNjIlIGluY3JlYXNlZCBQaHlzaWNhbCBEYW1hZ2UNCjMxJSBpbmNyZWFzZWQgUGh5c2ljYWwgRGFtYWdlDQpBZGRzIDI1IHRvIDU3IFBoeXNpY2FsIERhbWFnZQ0KMTElIGluY3JlYXNlZCBBdHRhY2sgU3BlZWQNCjIyJSBpbmNyZWFzZWQgQ3JpdGljYWwgU3RyaWtlIENoYW5jZQ0KKzUyIHRvIEFjY3VyYWN5IFJhdGluZw0KKzMyJSB0byBQaHlzaWNhbCBEYW1hZ2Ugb3ZlciBUaW1lIE11bHRpcGxpZXINCi0tLS0tLS0tDQpGcmFjdHVyZWQgSXRlbQ0K"
+    }
+   }
+  },
+  {
+   "time": "2026-12-05T23:59:30Z",
+   "item_id": "9fe8e9f8d24913b505df970141d4c19aea46d04bd75703158e3b63617c95f0df",
+   "price": {
+    "amount": 1,
+    "currency": "ancient-token"
+   },
+   "item": {
+    "verified": true,
+    "w": 1,
+    "h": 1,
+    "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvSmV3ZWxzL05ld0dlbUJhc2UzIiwidyI6MSwiaCI6MSwic2NhbGUiOjF9XQ/db35e60885/NewGemBase3.png",
+    "league": "Standard",
+    "id": "9fe8e9f8d24913b505df970141d4c19aea46d04bd75703158e3b63617c95f0df",
+    "name": "",
+    "typeLine": "Large Cluster Jewel",
+    "baseType": "Large Cluster Jewel",
+    "rarity": "Normal",
+    "ilvl": 71,
+    "identified": true,
+    "note": "~price 1 chaos",
+    "enchantMods": [
+     {
+      "description": "Adds 10 Passive Skills",
+      "domain": "enchant",
+      "hash": "stat.enchant.stat_3086156145",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "8",
+          "max": "12"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "2 Added Passive Skills are Jewel Sockets",
+      "domain": "enchant",
+      "hash": "stat.enchant.stat_4079888060",
+      "mods": [
+       {
+        "name": "of Possibility",
+        "magnitudes": [
+         {
+          "min": "2",
+          "max": "2"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Added Small Passive Skills grant: 10% increased Spell Damage",
+      "domain": "enchant",
+      "hash": "stat.enchant.stat_3948993189|10"
+     }
+    ],
+    "descrText": "Place into an allocated Large Jewel Socket on the Passive Skill Tree. Added passives do not interact with jewel radiuses. Right click to remove from the Socket.",
+    "frameType": 0,
+    "frameTypeId": "Normal",
+    "extended": {
+     "hashes": {
+      "enchant": [
+       [
+        "enchant.stat_3086156145",
+        [
+         0
+        ]
+       ],
+       [
+        "enchant.stat_4079888060",
+        [
+         1
+        ]
+       ],
+       [
+        "enchant.stat_3948993189|10",
+        null
+       ]
+      ]
+     },
+     "text": "SXRlbSBDbGFzczogSmV3ZWxzDQpSYXJpdHk6IE5vcm1hbA0KTGFyZ2UgQ2x1c3RlciBKZXdlbA0KLS0tLS0tLS0NCkl0ZW0gTGV2ZWw6IDcxDQotLS0tLS0tLQ0KQWRkcyAxMCBQYXNzaXZlIFNraWxscyAoZW5jaGFudCkNCjIgQWRkZWQgUGFzc2l2ZSBTa2lsbHMgYXJlIEpld2VsIFNvY2tldHMgKGVuY2hhbnQpDQpBZGRlZCBTbWFsbCBQYXNzaXZlIFNraWxscyBncmFudDogMTAlIGluY3JlYXNlZCBTcGVsbCBEYW1hZ2UgKGVuY2hhbnQpDQotLS0tLS0tLQ0KUGxhY2UgaW50byBhbiBhbGxvY2F0ZWQgTGFyZ2UgSmV3ZWwgU29ja2V0IG9uIHRoZSBQYXNzaXZlIFNraWxsIFRyZWUuIEFkZGVkIHBhc3NpdmVzIGRvIG5vdCBpbnRlcmFjdCB3aXRoIGpld2VsIHJhZGl1c2VzLiBSaWdodCBjbGljayB0byByZW1vdmUgZnJvbSB0aGUgU29ja2V0Lg0KLS0tLS0tLS0NCk5vdGU6IH5wcmljZSAxIGNoYW9zDQo="
+    }
+   }
+  },
+  {
+   "time": "2026-12-05T08:00:00Z",
+   "item_id": "60f719a1a296413d6fae31b657fb565ced16c64e17e9beb92fe5c41baf9b9c4a",
+   "price": {
+    "amount": 2,
+    "currency": "unknown-coin"
+   },
+   "item": null
+  }
+ ]
+}

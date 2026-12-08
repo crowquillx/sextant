@@ -5,18 +5,35 @@ Usage (run with `python3 -I`, the clones are untrusted data and are only read):
 
     python3 -I tools/gen_campaign.py <exile-leveling clone> <Exile-UI clone> > src/campaign/data.rs
 
-Sources (both MIT, see NOTICE.md at the workspace root):
+Sources (both MIT, see NOTICE.md in this crate):
 
 * PoE1: github.com/HeartofPhos/exile-leveling
   `common/data/routes/act-*.txt`, `common/data/json/areas.json`, `common/data/json/quests.json`
 * PoE2: github.com/Lailloken/Exile-UI
   `data/english/[leveltracker] default guide 2.json`
 
-The PoE1 route is evaluated the way exile-leveling does for a fresh league start that kills all
-three bandits (`LEAGUE_START`, `LIBRARY` and `BANDIT_KILL` defined). The PoE2 guide is evaluated
-with its `leaguestart` lines and without its `twinkrun` lines.
+Every variant the sources offer is evaluated and the results are merged into one list of steps,
+each carrying a bit mask of the variants it belongs to (`CampaignStep::variants`):
+
+    variant index = bandit + 4 * twink
+    bandit: 0 kill all, 1 help Alira, 2 help Kraityn, 3 help Oak   (PoE1 only; PoE2 sets all four)
+    twink:  0 league start (`LEAGUE_START` / `leaguestart:` lines and league-start pages),
+            1 twinked rerun (`#ifndef LEAGUE_START` / `twinkrun:` lines)
+
+`LIBRARY` (the optional Act 3 library visit) is defined in every PoE1 variant and marked optional.
+
+Besides the route this emits: quest and vendor rewards per quest and class (quests.json), the gem
+table (gems.json), class starting gems (characters.json), crafting recipes per area and the
+boss-kill waypoints (areas.json, kill-waypoints.json), PoE2 recommended levels
+(`[leveltracker] areas 2.json`), and the *file names* of Exile UI's zone-layout and hint pictures
+(the pictures themselves are not copied).
+
+Not used from the sources: areas.json `map_name` (world-map label, equal to `name` for nearly all
+areas), gem-colours.json (UI colours), vaal-gem-lookup.json and awakened-gem-lookup.json (gem
+variants that no campaign vendor sells).
 """
 
+import difflib
 import json
 import re
 import sys
@@ -37,13 +54,13 @@ def tidy(text):
 
 
 def new_step(act, area_id, zone, town, level, optional):
-    return {"act": act, "id": area_id, "zone": zone, "town": town, "level": level, "optional": optional, "uncertain": False, "tasks": [], "flags": set(), "side": []}
+    return {"act": act, "id": area_id, "zone": zone, "town": town, "level": level, "optional": optional, "uncertain": False, "tasks": [], "flags": set(), "side": [], "quests": [], "recipes": [], "has_waypoint": False, "recommended": None}
 
 
 def add_task(step, text, optional=False):
     text = tidy(text)
     if text:
-        step["tasks"].append({"text": cap(text), "hints": [], "optional": optional})
+        step["tasks"].append({"text": cap(text), "hints": [], "optional": optional, "images": []})
 
 
 def add_hint(step, text):
@@ -59,17 +76,20 @@ def add_hint(step, text):
 # --------------------------------------------------------------------------- PoE1
 
 
-def poe1(root):
+def poe1(root, defs):
     areas = json.loads((root / "common/data/json/areas.json").read_text(encoding="utf-8"))
     quests = json.loads((root / "common/data/json/quests.json").read_text(encoding="utf-8"))
-    defs = {"LEAGUE_START", "LIBRARY", "BANDIT_KILL"}
     optional_defs = {"LEAGUE_START", "LIBRARY"}
 
     def area_step(act, area_id, optional):
         a = areas[area_id]
-        return new_step(act, area_id, a["name"], a["is_town_area"], a["level"], optional)
+        step = new_step(act, area_id, a["name"], a["is_town_area"], a["level"], optional)
+        step["has_waypoint"] = a["has_waypoint"]
+        return step
 
-    def render(text, flags):
+    def render(text, step):
+        flags = step["flags"]
+
         def frag(m):
             parts = m.group(1).split("|")
             kind = parts[0]
@@ -90,6 +110,11 @@ def poe1(root):
                 return "a portal" if parts[1] == "set" else "the portal"
             if kind == "quest":
                 flags.add("quest_reward")
+                offers = [parts[2]] if len(parts) > 2 else list(quests[parts[1]]["reward_offers"])
+                for offer in offers:
+                    assert offer in quests[parts[1]]["reward_offers"], (parts, offer)
+                    if (parts[1], offer) not in step["quests"]:
+                        step["quests"].append((parts[1], offer))
                 return quests[parts[1]]["name"]
             if kind == "trial":
                 flags.add("trial")
@@ -98,7 +123,12 @@ def poe1(root):
                 flags.add("lab")
                 return f"Run the Labyrinth and ascend ({parts[1]})"
             if kind == "crafting":
-                return "the crafting recipe"
+                source = parts[1] if len(parts) > 1 else step["id"]
+                found = areas[source]["crafting_recipes"]
+                for recipe in found:
+                    if recipe not in step["recipes"]:
+                        step["recipes"].append(recipe)
+                return f"the crafting recipe ({', '.join(found)})" if found else "the crafting recipe"
             if kind == "dir":
                 return DIRS[int(parts[1]) % 360 // 45]
             raise SystemExit(f"unknown fragment {m.group(0)}")
@@ -153,7 +183,7 @@ def poe1(root):
                 act = int(line.split()[-1])
                 continue
             if line.startswith("#sub "):
-                add_hint(hint_target, render(line[5:], set()))
+                add_hint(hint_target, render(line[5:], hint_target))
                 continue
             line = re.sub(r"\s+#[^{}]*$", "", line)
             if cur["optional"] and not optional() and cur["id"] == detour_from:
@@ -190,13 +220,13 @@ def poe1(root):
                 portal_area = cur["id"]
             m = re.search(r"\{enter\|([^{}|]+)\}", line)
             if m:
-                add_task(cur, render(line[: m.end()], cur["flags"]), optional())
+                add_task(cur, render(line[: m.end()], cur), optional())
                 move(m.group(1))
                 rest = line[m.end() :].lstrip(" ,")
                 if rest:
-                    add_task(cur, render(rest, cur["flags"]), optional())
+                    add_task(cur, render(rest, cur), optional())
                 continue
-            add_task(cur, render(line, cur["flags"]), optional())
+            add_task(cur, render(line, cur), optional())
     assert not stack
     for s in steps:
         if s["town"]:
@@ -239,20 +269,27 @@ def title(text):
     return " ".join(out)
 
 
-def poe2(root):
+def poe2(root, twink, table):
     guide = json.loads((root / "data/english/[leveltracker] default guide 2.json").read_text(encoding="utf-8"))
+    hint_dir = root / "img/GUI/leveling tracker/hints 2"
+    # Exile UI shows `<key>.jpg` when a guide line contains the key (underscores for spaces).
+    hint_keys = sorted(p.stem for p in hint_dir.glob("*.jpg"))
 
-    def pages():
+    def pages(everything=False):
         for ai, act in enumerate(guide):
             for page in act:
                 if isinstance(page, dict):
-                    if page.get("condition") != ["league-start", "yes"]:
+                    assert page.get("condition") == ["league-start", "yes"], page.get("condition")
+                    if twink and not everything:
                         continue
                     page = page["lines"]
                 yield ai + 1, page
 
+    def images(raw):
+        return [f"hints 2/{k}.jpg" for k in hint_keys if k in raw or k.replace("_", " ") in raw]
+
     variants = defaultdict(Counter)
-    for _, page in pages():
+    for _, page in pages(True):
         for line in page:
             ids = re.findall(r"areaid([a-z0-9_]+)", line)
             if ";;" in line and ids:
@@ -263,9 +300,15 @@ def poe2(root):
             conflicted.add(area_id)
         names[area_id] = title(sorted(c.items(), key=lambda kv: (-kv[1], not kv[0].startswith("the ")))[0][0])
     listed = set()
+    recommended = {}
     for act in json.loads((root / "data/english/[leveltracker] areas 2.json").read_text(encoding="utf-8")):
         for a in act:
             listed.add(a["id"])
+            if "recommendation" in a:
+                # "enter at | leave at", kept as written: values such as `15.5` and `13+` occur.
+                lo, hi = (x.strip() for x in a["recommendation"].split("|"))
+                assert re.fullmatch(r"\d+(\.5)?\+?", lo) and re.fullmatch(r"\d+(\.5)?\+?", hi), a
+                recommended[a["id"]] = (lo, hi)
             # This list abbreviates most names (drops articles); only used for zones the guide never names.
             names.setdefault(a["id"], title(a["name"]))
 
@@ -275,12 +318,19 @@ def poe2(root):
         optional = False
         while True:
             if line.startswith("leaguestart: "):
+                if twink:
+                    return "drop", optional, line
                 line = line[13:]
+            elif line.startswith("twinkrun: "):
+                if not twink:
+                    return "drop", optional, line
+                line = line[10:]
             elif line.startswith("optional: "):
                 line, optional = line[10:], True
             else:
                 break
-        if line.startswith("twinkrun:") or line.startswith("<the_act-tracker"):
+        assert not line.startswith(("twinkrun", "leaguestart")), line
+        if line.startswith("<the_act-tracker"):
             return "drop", optional, line
         m = re.match(r"\(hint\)_*\s*-?\s*", line)
         if m:
@@ -344,7 +394,10 @@ def poe2(root):
     steps = []
     zone = "g1_1"
     for act, page in pages():
-        step = new_step(act, zone, names[zone], zone.endswith("_town"), None, False)
+        row = table.get(zone)
+        step = new_step(act, zone, names[zone], zone.endswith("_town"), row["level"] if row else None, False)
+        step["has_waypoint"] = bool(row and "w" in row["flags"])
+        step["recommended"] = recommended.get(zone)
         step["uncertain"] = zone in conflicted or (zone not in variants and zone not in listed)
         steps.append(step)
         dest = dest_optional = None
@@ -359,6 +412,8 @@ def poe2(root):
                 if not skip_hints:
                     mentioned += re.findall(r"areaid([a-z0-9_]+)", body)
                     add_hint(step, render(body))
+                    if step["tasks"]:
+                        step["tasks"][-1]["images"] += [i for i in images(body) if i not in step["tasks"][-1]["images"]]
                     if "in-out2" not in body and "(img:waypoint)" in body:
                         step["flags"].add("waypoint")
                     if "arena:" in body or re.search(r"\b(kill|defeat) (\(img:checkpoint\) (\(color:[^)]*\))?|arena:)?[a-z]", body):
@@ -376,6 +431,7 @@ def poe2(root):
             if skip_hints:
                 continue
             add_task(step, render(body), optional)
+            step["tasks"][-1]["images"] += images(body)
             if optional:
                 continue
             if "in-out2" not in body and re.search(r"\(img:waypoint\)(?! (to )?areaid)", body):
@@ -430,6 +486,31 @@ def objective(step, with_optional):
     return out
 
 
+def step_key(s):
+    return json.dumps([s["act"], s["id"], s["zone"], s["optional"], s["uncertain"], s["level"], s["tasks"], sorted(s["flags"]), s["side"], s["quests"], s["recipes"]], sort_keys=True)
+
+
+def merge(variants):
+    """Merges `[(mask, steps)]` into one step list; every input is a subsequence of the result."""
+    merged = []
+    for mask, steps in variants:
+        new = [(step_key(s), s) for s in steps]
+        ops = difflib.SequenceMatcher(None, [k for k, _, _ in merged], [k for k, _ in new], autojunk=False).get_opcodes()
+        out = []
+        for tag, i1, i2, j1, j2 in ops:
+            if tag == "equal":
+                out += [(k, s, m | mask) for k, s, m in merged[i1:i2]]
+                continue
+            out += merged[i1:i2]
+            out += [(k, s, mask) for k, s in new[j1:j2]]
+        merged = out
+    for mask, steps in variants:
+        assert [k for k, _, m in merged if m & mask] == [step_key(s) for s in steps]
+    for _, s, m in merged:
+        s["variants"] = m
+    return [s for _, s, _ in merged]
+
+
 def emit(name, steps, titles, out):
     out.append("#[rustfmt::skip]")
     out.append(f"pub(super) const {name}: &[CampaignAct] = &[")
@@ -440,15 +521,105 @@ def emit(name, steps, titles, out):
                 continue
             assert s["tasks"], s
             level = f"Some({s['level']})" if s["level"] else "None"
-            flags = "".join(f", {f}: {'true' if (f in s['flags'] or s.get(f) is True) else 'false'}" for f in ("town", "optional", "waypoint", "trial", "lab", "quest_reward", "boss", "uncertain"))
-            out.append(f"        CampaignStep {{ zone: {rs(s['zone'])}, area_id: {rs(s['id'])}, level: {level}, objective: {rs(objective(s, name == "POE1"))}{flags}, side_zones: &[{", ".join(rs(z) for z in s["side"])}], tasks: &[")
+            rec = f"Some(({rs(s['recommended'][0])}, {rs(s['recommended'][1])}))" if s["recommended"] else "None"
+            flags = "".join(f", {f}: {'true' if (f in s['flags'] or s.get(f) is True) else 'false'}" for f in ("town", "optional", "waypoint", "trial", "lab", "quest_reward", "boss", "uncertain", "has_waypoint"))
+            quests = ", ".join(f"({rs(q)}, {rs(o)})" for q, o in s["quests"])
+            recipes = ", ".join(rs(r) for r in s["recipes"])
+            out.append(f"        CampaignStep {{ zone: {rs(s['zone'])}, area_id: {rs(s['id'])}, level: {level}, recommended: {rec}, variants: 0x{s['variants']:02X}, objective: {rs(objective(s, name == "POE1"))}{flags}, side_zones: &[{", ".join(rs(z) for z in s["side"])}], quests: &[{quests}], recipes: &[{recipes}], tasks: &[")
             for t in s["tasks"]:
                 hints = ", ".join(rs(h) for h in t["hints"])
-                out.append(f"            CampaignTask {{ text: {rs(t['text'])}, optional: {'true' if t['optional'] else 'false'}, hints: &[{hints}] }},")
+                imgs = ", ".join(rs(h) for h in t["images"])
+                out.append(f"            CampaignTask {{ text: {rs(t['text'])}, optional: {'true' if t['optional'] else 'false'}, hints: &[{hints}], images: &[{imgs}] }},")
             out.append("        ] },")
         out.append("    ] },")
     out.append("];")
     out.append("")
+
+
+CLASSES = ["Marauder", "Ranger", "Witch", "Duelist", "Templar", "Shadow", "Scion"]
+
+
+def emit_tables(leveling, exile_ui, out):
+    data = leveling / "common/data/json"
+    quests = json.loads((data / "quests.json").read_text(encoding="utf-8"))
+    gems = json.loads((data / "gems.json").read_text(encoding="utf-8"))
+    areas = json.loads((data / "areas.json").read_text(encoding="utf-8"))
+    chars = json.loads((data / "characters.json").read_text(encoding="utf-8"))
+    kills = json.loads((data / "kill-waypoints.json").read_text(encoding="utf-8"))
+
+    def item(full):
+        assert full.startswith("Metadata/Items/"), full
+        return full[len("Metadata/Items/") :]
+
+    def mask(classes):
+        assert all(c in CLASSES for c in classes), classes
+        return sum(1 << CLASSES.index(c) for c in classes) if classes else 0x7F
+
+    def name(full):
+        return f"Some({rs(gems[full]['name'])})" if full in gems else "None"
+
+    out.append("#[rustfmt::skip]")
+    out.append("pub(super) const GEMS: &[Gem] = &[")
+    for g in sorted(gems.values(), key=lambda g: item(g["id"])):
+        attr = {"strength": "Strength", "dexterity": "Dexterity", "intelligence": "Intelligence", "none": "None"}[g["primary_attribute"]]
+        out.append(f"    Gem {{ id: {rs(item(g['id']))}, name: {rs(g['name'])}, attribute: GemAttribute::{attr}, required_level: {g['required_level']}, support: {'true' if g['is_support'] else 'false'} }},")
+    out.append("];")
+    out.append("")
+    out.append("#[rustfmt::skip]")
+    out.append("pub(super) const QUESTS: &[Quest] = &[")
+    for q in quests.values():
+        out.append(f"    Quest {{ id: {rs(q['id'])}, name: {rs(q['name'])}, act: {int(q['act'])}, offers: &[")
+        for oid, o in q["reward_offers"].items():
+            out.append(f"        RewardOffer {{ id: {rs(oid)}, npc: {rs(o['quest_npc'])}, quest: &[")
+            for full, r in o["quest"].items():
+                out.append(f"            Reward {{ item: {rs(item(full))}, name: {name(full)}, classes: 0x{mask(r['classes']):02X}, npc: {rs(o['quest_npc'])} }},")
+            out.append("        ], vendor: &[")
+            for full, r in o["vendor"].items():
+                out.append(f"            Reward {{ item: {rs(item(full))}, name: {name(full)}, classes: 0x{mask(r['classes']):02X}, npc: {rs(r['npc'])} }},")
+            out.append("        ] },")
+        out.append("    ] },")
+    out.append("];")
+    out.append("")
+    out.append("/// `(class, starting skill gem, support gem from the first chest)`, item ids as in [`GEMS`].")
+    out.append("#[rustfmt::skip]")
+    out.append("pub(super) const CLASS_START_GEMS: &[(&str, &str, &str)] = &[")
+    for c in CLASSES:
+        out.append(f"    ({rs(c)}, {rs(item(chars[c]['start_gem_id']))}, {rs(item(chars[c]['chest_gem_id']))}),")
+    assert set(chars) == set(CLASSES)
+    out.append("];")
+    out.append("")
+    out.append("/// `(area id, crafting recipes found there)`.")
+    out.append("#[rustfmt::skip]")
+    out.append("pub(super) const AREA_RECIPES: &[(&str, &[&str])] = &[")
+    for a in areas.values():
+        if a["crafting_recipes"]:
+            out.append(f"    ({rs(a['id'])}, &[{', '.join(rs(r) for r in a['crafting_recipes'])}]),")
+    out.append("];")
+    out.append("")
+    out.append("/// `(boss, areas whose waypoint only appears once that boss is dead)`.")
+    out.append("#[rustfmt::skip]")
+    out.append("pub(super) const KILL_WAYPOINTS: &[(&str, &[&str])] = &[")
+    for boss, ids in kills.items():
+        out.append(f"    ({rs(boss)}, &[{', '.join(rs(i) for i in ids)}]),")
+    out.append("];")
+    out.append("")
+    for const, folder in (("POE1_LAYOUTS", "zones"), ("POE2_LAYOUTS", "zones 2")):
+        by_area = defaultdict(list)
+        for p in sorted((exile_ui / "img/GUI/act-decoder" / folder).glob("*.jpg")):
+            m = re.fullmatch(r"(\S+) (?:\d+|x)(?:_(?:\d+|x))*", p.stem)
+            if not m:
+                assert p.stem == "explanation", p.name
+                continue
+            by_area[m.group(1).lower()].append(p.name)
+        out.append(f"/// `(lower-case area id, picture file names in Exile UI's img/GUI/act-decoder/{folder}/)`, sorted by id.")
+        out.append("/// `<id> <layout>.jpg` is a layout, `<id> <layout>_<n>.jpg` a follow-up picture of the same layout.")
+        out.append("/// An `x` in place of a number marks a picture that applies whichever layout was picked at that level.")
+        out.append("#[rustfmt::skip]")
+        out.append(f"pub(super) const {const}: &[(&str, &[&str])] = &[")
+        for area_id in sorted(by_area):
+            out.append(f"    ({rs(area_id)}, &[{', '.join(rs(n) for n in by_area[area_id])}]),")
+        out.append("];")
+        out.append("")
 
 
 def town_titles(steps, prefix=None):
@@ -463,8 +634,15 @@ def town_titles(steps, prefix=None):
 
 
 def main():
-    one = poe1(Path(sys.argv[1]))
-    two = poe2(Path(sys.argv[2]))
+    leveling, exile_ui = Path(sys.argv[1]), Path(sys.argv[2])
+    bandits = ["BANDIT_KILL", "BANDIT_ALIRA", "BANDIT_KRAITYN", "BANDIT_OAK"]
+    one = merge([(1 << (b + 4 * twink), poe1(leveling, {"LIBRARY", bandits[b]} | (set() if twink else {"LEAGUE_START"}))) for twink in (0, 1) for b in range(4)])
+    table = {}
+    for line in (Path(__file__).resolve().parent.parent / "src/area/poe2_areas.tsv").read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            cols = line.split("\t")
+            table[cols[0].lower()] = {"level": int(cols[3]) if cols[3] else None, "flags": cols[4]}
+    two = merge([(0x0F, poe2(exile_ui, False, table)), (0xF0, poe2(exile_ui, True, table))])
     # Act titles are the act's own town, which is the only "title" the sources carry.
     own1 = {1: "Lioneye's Watch", 2: "The Forest Encampment", 3: "The Sarn Encampment", 4: "Highgate", 5: "Overseer's Tower", 6: "Lioneye's Watch", 7: "The Bridge Encampment", 8: "The Sarn Encampment", 9: "Highgate", 10: "Oriath Docks"}
     seen1 = town_titles(one)
@@ -481,13 +659,17 @@ def main():
         "// Copyright (c) 2025 HeartofPhos, MIT License.",
         "// PoE2 route: derived from Exile UI (https://github.com/Lailloken/Exile-UI),",
         "// Copyright (c) 2022 Lailloken, MIT License.",
-        "// See NOTICE.md at the workspace root for the full notices.",
+        "// See NOTICE.md in this crate for the full notices.",
         "",
-        "use super::{CampaignAct, CampaignStep, CampaignTask};",
+        "// The picture file names listed in POE1_LAYOUTS / POE2_LAYOUTS and in `CampaignTask::images`",
+        "// refer to files of Exile UI; the pictures are not part of this crate.",
+        "",
+        "use super::{CampaignAct, CampaignStep, CampaignTask, Gem, GemAttribute, Quest, Reward, RewardOffer};",
         "",
     ]
     emit("POE1", one, own1, out)
     emit("POE2", two, own2, out)
+    emit_tables(leveling, exile_ui, out)
     sys.stdout.write("\n".join(out))
 
 

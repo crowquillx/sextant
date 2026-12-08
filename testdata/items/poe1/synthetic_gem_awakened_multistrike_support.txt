@@ -1,0 +1,20 @@
+Item Class: Support Gems
+Rarity: Gem
+Awakened Multistrike Support
+--------
+Attack, Melee, Support
+Level: 4
+Cost & Reservation Multiplier: 160%
+Quality: +20% (augmented)
+Experience: 512,301,077/1,439,190,228
+--------
+Requirements:
+Level: 78
+Str: 124
+--------
+Supports melee attack skills, making them repeat three times when used, targeting a random enemy each time. Cannot support Vaal skills, totem skills, channelling skills, or triggered skills.
+--------
+Supported Skills Repeat 3 additional times
+47% more Melee Attack Speed
+--------
+This is a Support Gem. It does not grant a bonus to your character, but to skills in sockets connected to it. Place into an item socket connected to a socket containing the Skill Gem you wish to augment. Right click to remove from a socket.

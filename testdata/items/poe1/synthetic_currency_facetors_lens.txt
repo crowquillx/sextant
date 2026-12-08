@@ -1,0 +1,7 @@
+Item Class: Stackable Currency
+Rarity: Currency
+Facetor's Lens
+--------
+Stored Experience: 1,250,000,000
+--------
+Right click this item then left click a Skill Gem to apply the stored Experience to it.

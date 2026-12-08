@@ -134,6 +134,12 @@ impl WakerRead {
         self.0.as_fd()
     }
 
+    /// Waits until a wake-up is pending (true) or `timeout` passes (false).
+    /// Does not consume the wake-up; see [`drain`](Self::drain).
+    pub(crate) fn wait(&self, timeout: Option<Duration>) -> Result<bool> {
+        Ok(poll_readable(&[self.fd()], timeout)?[0])
+    }
+
     /// Discards pending wake-up bytes.
     pub(crate) fn drain(&self) {
         let mut buf = [0u8; 64];

@@ -115,6 +115,7 @@ pub(crate) fn focused_in_tree(node: &Value) -> Option<WindowInfo> {
             .and_then(Value::as_i64)
             .is_some_and(|mode| mode != 0),
         windowed_fullscreen: false,
+        dpi: None,
         xwayland: view
             .get("shell")
             .and_then(Value::as_str)
@@ -160,12 +161,12 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
             }
         }
     })?;
-    Ok(Running {
+    Ok(Running::new(
         thread,
-        stop: Box::new(move || {
+        Box::new(move || {
             let _ = stopper.shutdown(Shutdown::Both);
         }),
-    })
+    ))
 }
 
 #[cfg(test)]

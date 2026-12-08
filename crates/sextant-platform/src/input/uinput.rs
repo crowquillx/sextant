@@ -7,7 +7,9 @@ use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, InputEvent, KeyCode};
 
 use crate::error::{Error, Result};
+use crate::input::probe::{self, DEFAULT_RELEASE_TIMEOUT, ModifierProbe};
 use crate::input::{InputBackend, KeySender, KeymapSource, Timing, best_layout};
+use crate::status::BackendState;
 use crate::keys::{Chord, Modifiers};
 use crate::layout::{KeyPosition, Layout};
 
@@ -31,8 +33,12 @@ pub const UINPUT_HINT: &str = "allow your user to open /dev/uinput: create /etc/
 ///   looks keys up in the seat keymap when a Wayland compositor shares it and
 ///   falls back to assuming US QWERTY.
 /// * Only characters reachable with at most Shift can be typed.
-/// * Modifiers physically held by the user cannot be released; see
-///   [`KeySender::release_modifiers`].
+/// * Modifiers physically held by the user cannot be released, so
+///   [`KeySender::release_modifiers`] (and with it
+///   [`KeySender::tap_clean`]) waits until the user has let go, watching
+///   the physical state through a [`ModifierProbe`], and fails rather than
+///   send a chord with a stray modifier. [`KeySender::state`] is degraded
+///   when no probe could be had.
 pub struct UinputSender {
     device: VirtualDevice,
     layout: Layout,
@@ -40,6 +46,10 @@ pub struct UinputSender {
     created: Instant,
     held: Modifiers,
     timing: Timing,
+    probe: Option<Box<dyn ModifierProbe>>,
+    /// Why there is no probe, when there is none.
+    probe_error: Option<String>,
+    release_timeout: Duration,
 }
 
 impl std::fmt::Debug for UinputSender {
@@ -80,6 +90,10 @@ impl UinputSender {
             .with_keys(&keys)
             .and_then(|b| b.build())
             .map_err(map_open_error)?;
+        let (probe, probe_error) = match probe::modifier_probe() {
+            Ok(probe) => (Some(probe), None),
+            Err(err) => (None, Some(err.to_string())),
+        };
         Ok(UinputSender {
             device,
             layout,
@@ -87,7 +101,16 @@ impl UinputSender {
             created: Instant::now(),
             held: Modifiers::NONE,
             timing: Timing::default(),
+            probe,
+            probe_error,
+            release_timeout: DEFAULT_RELEASE_TIMEOUT,
         })
+    }
+
+    /// Which source of physical modifier state is in use (`evdev`,
+    /// `XWayland`), if any.
+    pub fn modifier_probe_name(&self) -> Option<&'static str> {
+        self.probe.as_ref().map(|probe| probe.name())
     }
 
     /// Where the layout used for key lookup came from.
@@ -193,16 +216,55 @@ impl KeySender for UinputSender {
     }
 
     fn release_modifiers(&mut self, mods: Modifiers) -> Result<()> {
-        // Only our own presses can be released; see the trait documentation.
+        // Our own presses can be released...
         for modifier in mods.iter() {
             self.set_modifier(modifier, false)?;
         }
-        Ok(())
+        // ...the user's cannot (see the trait documentation): wait for them.
+        probe::wait_released(self.probe.as_mut(), mods, self.release_timeout)
     }
 
     fn can_release_foreign_modifiers(&self) -> bool {
         false
     }
+
+    fn state(&self) -> BackendState {
+        uinput_state(self.probe_error.as_deref(), self.source)
+    }
+
+    fn set_modifier_probe(&mut self, probe: Option<Box<dyn ModifierProbe>>) {
+        self.probe_error = probe
+            .is_none()
+            .then(|| "the modifier probe was removed".to_string());
+        self.probe = probe;
+    }
+
+    fn set_release_timeout(&mut self, timeout: Duration) {
+        self.release_timeout = timeout;
+    }
+}
+
+/// The state of a connected kernel or libei keyboard, which depends on what
+/// it knows about the physical keyboard.
+pub(crate) fn uinput_state(probe_error: Option<&str>, source: KeymapSource) -> BackendState {
+    if let Some(why) = probe_error {
+        return BackendState::degraded_with(
+            format!(
+                "cannot see which modifier keys are physically held ({why}), so actions on hotkeys \
+                 with modifiers (Alt+D) are refused instead of reaching the game with the modifier still down"
+            ),
+            crate::hotkeys::input_access()
+                .remedy()
+                .map(str::to_string)
+                .unwrap_or_else(|| crate::hotkeys::INPUT_GROUP_HINT.to_string()),
+        );
+    }
+    if source == KeymapSource::GeneratedUs {
+        return BackendState::degraded(
+            "the seat's keyboard layout is unknown; keys are sent by US QWERTY position",
+        );
+    }
+    BackendState::Working
 }
 
 impl Drop for UinputSender {
@@ -232,9 +294,16 @@ mod tests {
             Err(Error::Unsupported { hint, .. }) => assert!(hint.contains("modprobe uinput")),
             other => panic!("expected a permission or availability error, got {other:?}"),
         }
-        assert!(matches!(
-            crate::input::LibeiSender::connect(),
-            Err(Error::Unsupported { .. })
-        ));
+    }
+
+    #[test]
+    fn state_reflects_what_the_sender_knows() {
+        assert!(uinput_state(None, KeymapSource::Seat).is_working());
+        let blind = uinput_state(Some("evdev: permission denied"), KeymapSource::Seat);
+        assert_eq!(blind.label(), "degraded");
+        assert!(blind.reason().unwrap().contains("physically held"));
+        assert!(blind.remedy().is_some());
+        let us = uinput_state(None, KeymapSource::GeneratedUs);
+        assert!(us.reason().unwrap().contains("US QWERTY"));
     }
 }

@@ -1,10 +1,12 @@
 //! [`TradeTracker`]: turns whisper/area/trade log events into a list of active
 //! trade requests plus a history of completed trades.
 
-use crate::event::{EventKind, LogEvent, LogTime};
+use crate::area::{AreaKind, classify_area, normalize_area_id};
+use crate::event::{EventKind, LogEvent, LogTime, ServerKind};
 use crate::whisper::{OfferKind, TradeOffer, parse_trade_whisper};
 use serde::{Deserialize, Serialize};
 use sextant_core::game::Game;
+use std::collections::HashMap;
 
 /// Who started the trade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -40,11 +42,59 @@ pub struct TradeRequest {
     pub partner_left: bool,
     /// Number of cancelled trade windows attributed to this request.
     pub cancelled_trades: u32,
-    /// Other whispers exchanged with this player after the request (most recent last).
+    /// Other whispers exchanged with this player after the request (most recent last),
+    /// formatted `who: text` with `me` for our own. See [`TradeRequest::chat`] for the
+    /// structured form.
     pub messages: Vec<String>,
+    /// The original whisper text exactly as logged (without `@From Name: `), so it can be
+    /// sent again. Updated when the same whisper arrives again.
+    #[serde(default)]
+    pub whisper: String,
+    /// Follow-up whispers exchanged with this player (most recent last).
+    #[serde(default)]
+    pub chat: Vec<TradeMessage>,
+    /// When the other player last joined our area.
+    #[serde(default)]
+    pub partner_joined_at: Option<LogTime>,
+    /// Id of the area we were in when the first whisper was seen.
+    #[serde(default)]
+    pub area_at_whisper: Option<String>,
+}
+
+/// A follow-up whisper belonging to a trade request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TradeMessage {
+    /// When it was logged.
+    pub time: LogTime,
+    /// We wrote it (`@To`), as opposed to the other player (`@From`).
+    pub from_me: bool,
+    /// Message text.
+    pub text: String,
 }
 
 impl TradeRequest {
+    /// League named in the whisper.
+    pub fn league(&self) -> Option<&str> {
+        self.offer.league.as_deref()
+    }
+
+    /// Whether the whisper names a league other than `configured` (ASCII case ignored).
+    /// `false` when the whisper names none.
+    pub fn league_mismatch(&self, configured: &str) -> bool {
+        self.league().is_some_and(|l| !l.eq_ignore_ascii_case(configured))
+    }
+
+    /// The chat command that sends the original whisper again: `@Player <original text>`.
+    /// `None` for requests restored from data saved before the text was kept.
+    pub fn resend_command(&self) -> Option<String> {
+        (!self.whisper.is_empty()).then(|| format!("@{} {}", self.player, self.whisper))
+    }
+
+    /// The most recent follow-up message.
+    pub fn last_message(&self) -> Option<&TradeMessage> {
+        self.chat.last()
+    }
+
     /// Seconds since the request was first received.
     pub fn age_secs(&self, now: LogTime) -> i64 {
         now.secs_since(self.received).max(0)
@@ -116,9 +166,9 @@ pub enum TradeChange {
     NewRequest(u64),
     /// The same whisper arrived again.
     Repeated(u64),
-    /// The other player joined our area.
+    /// The other player joined our area (or, for an outgoing request, we arrived in theirs).
     PartnerJoined(u64),
-    /// The other player left our area.
+    /// The other player left our area (or we left theirs).
     PartnerLeft(u64),
     /// A trade window was cancelled.
     TradeCancelled(u64),
@@ -126,16 +176,67 @@ pub enum TradeChange {
     Completed(CompletedTrade),
     /// A non-trade whisper from/to a player with an active request.
     Message(u64),
+    /// A trade window was accepted (`true`) or cancelled (`false`) while requests were open,
+    /// but none of them can be tied to it. Nothing was changed; a UI may ask the user.
+    Unattributed {
+        /// Accepted rather than cancelled.
+        accepted: bool,
+    },
+    /// The buyer left without trading and the request was removed
+    /// ([`TradeTracker::set_auto_dismiss_on_leave`]).
+    AutoDismissed(Box<TradeRequest>),
+    /// A trade whisper from a player on the ignore list was dropped.
+    Ignored {
+        /// The ignored player.
+        player: String,
+    },
+    /// Our AFK or DND state changed (see [`TradeTracker::away`]).
+    AwayChanged,
 }
 
+/// Our own availability as the log reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwayState {
+    /// AFK mode is on.
+    pub afk: bool,
+    /// AFK autoreply text.
+    pub afk_reply: Option<String>,
+    /// Do-not-disturb mode is on (whispers are not delivered).
+    pub dnd: bool,
+    /// DND autoreply text.
+    pub dnd_reply: Option<String>,
+}
+
+/// An outgoing whisper is tied to the next foreign hideout we enter for this long.
+const OUTGOING_VISIT_WINDOW_SECS: i64 = 15 * 60;
+
 /// Pure state machine tracking trade requests. Feed it every [`LogEvent`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TradeTracker {
     next_id: u64,
     requests: Vec<TradeRequest>,
     history: Vec<CompletedTrade>,
     /// Players currently in our area.
     present: Vec<String>,
+    #[serde(default)]
+    away: AwayState,
+    #[serde(default)]
+    ignored: Vec<String>,
+    #[serde(default)]
+    ignored_whispers: u32,
+    #[serde(default)]
+    auto_dismiss_on_leave: bool,
+    /// Id of the area we are in, when the log had a generation line.
+    #[serde(default)]
+    area_id: Option<String>,
+    /// The current area came from a generation line whose name line is still due.
+    #[serde(default)]
+    awaiting_name: bool,
+    /// How often each hideout id was entered; the most frequent one is taken to be ours.
+    #[serde(default)]
+    hideout_visits: HashMap<String, u32>,
+    #[serde(default)]
+    home_hideout: Option<String>,
 }
 
 fn same_offer(a: &TradeOffer, b: &TradeOffer) -> bool {
@@ -178,6 +279,67 @@ impl TradeTracker {
         &self.history
     }
 
+    /// Our AFK / DND state. While DND is on the game does not deliver whispers at all, and
+    /// while AFK is on buyers get the autoreply; a UI should say so.
+    pub fn away(&self) -> &AwayState {
+        &self.away
+    }
+
+    /// Players whose trade whispers are dropped (names compare without ASCII case).
+    pub fn ignored(&self) -> &[String] {
+        &self.ignored
+    }
+
+    /// Replaces the ignore list.
+    pub fn set_ignored(&mut self, players: Vec<String>) {
+        self.ignored = players;
+    }
+
+    /// Adds a player to the ignore list and removes their open requests, which are returned.
+    pub fn ignore(&mut self, player: &str) -> Vec<TradeRequest> {
+        if !self.is_ignored(player) {
+            self.ignored.push(player.to_string());
+        }
+        let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.requests).into_iter().partition(|r| r.player.eq_ignore_ascii_case(player));
+        self.requests = keep;
+        gone
+    }
+
+    /// Removes a player from the ignore list. Returns whether they were on it.
+    pub fn unignore(&mut self, player: &str) -> bool {
+        let before = self.ignored.len();
+        self.ignored.retain(|p| !p.eq_ignore_ascii_case(player));
+        self.ignored.len() != before
+    }
+
+    /// Whether a player is on the ignore list.
+    pub fn is_ignored(&self, player: &str) -> bool {
+        self.ignored.iter().any(|p| p.eq_ignore_ascii_case(player))
+    }
+
+    /// How many trade whispers the ignore list has dropped.
+    pub fn ignored_whispers(&self) -> u32 {
+        self.ignored_whispers
+    }
+
+    /// When on, an incoming request is removed as soon as its buyer leaves our area without
+    /// a completed trade ([`TradeChange::AutoDismissed`]). Off by default.
+    pub fn set_auto_dismiss_on_leave(&mut self, on: bool) {
+        self.auto_dismiss_on_leave = on;
+    }
+
+    /// Tells the tracker which hideout id is ours (`HideoutCelestial`). Without it the most
+    /// often entered hideout is assumed. Entering any *other* hideout shortly after an
+    /// outgoing whisper counts as visiting that seller.
+    pub fn set_home_hideout(&mut self, area_id: Option<String>) {
+        self.home_hideout = area_id;
+    }
+
+    /// The hideout taken to be ours.
+    pub fn home_hideout(&self) -> Option<&str> {
+        self.home_hideout.as_deref().or_else(|| self.hideout_visits.iter().filter(|(_, n)| **n >= 2).max_by_key(|(_, n)| **n).map(|(id, _)| id.as_str()))
+    }
+
     /// Removes a request (user dismissed it).
     pub fn dismiss(&mut self, id: u64) -> Option<TradeRequest> {
         let i = self.requests.iter().position(|r| r.id == id)?;
@@ -218,33 +380,49 @@ impl TradeTracker {
         done
     }
 
-    /// The request a trade-window event most likely belongs to: the most recent
-    /// incoming request whose buyer is in our area, else the most recent outgoing one
-    /// (we are in the seller's hideout and cannot see their name in the log).
+    /// The request a trade-window event belongs to.
+    ///
+    /// The log never names the trade partner, so this is evidence-based: an incoming
+    /// request whose buyer is in our area (the one who joined last when there are several),
+    /// otherwise an outgoing request whose seller we are with (see
+    /// [`TradeRequest::partner_in_area`]). A request with neither is never picked: trading
+    /// with a friend while old whispers are open records nothing.
     fn trade_partner_index(&self) -> Option<usize> {
-        self.requests
-            .iter()
-            .rposition(|r| r.direction == TradeDirection::Incoming && r.partner_in_area)
-            .or_else(|| self.requests.iter().rposition(|r| r.direction == TradeDirection::Outgoing))
+        let newest = |dir: TradeDirection| {
+            self.requests
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.direction == dir && r.partner_in_area)
+                .max_by_key(|(i, r)| (r.partner_joined_at.unwrap_or(r.last_seen), *i))
+                .map(|(i, _)| i)
+        };
+        newest(TradeDirection::Incoming).or_else(|| newest(TradeDirection::Outgoing))
     }
 
     fn on_whisper(&mut self, ev: &LogEvent, direction: TradeDirection, player: &str, guild: Option<&String>, text: &str) -> Option<TradeChange> {
         let Some(offer) = parse_trade_whisper(text, ev.game) else {
             // Plain chat with someone we are trading with.
             let r = self.requests.iter_mut().rev().find(|r| r.player == player)?;
-            let who = if direction == TradeDirection::Incoming { player } else { "me" };
-            r.messages.push(format!("{who}: {text}"));
+            let from_me = direction == TradeDirection::Outgoing;
+            r.messages.push(format!("{}: {text}", if from_me { "me" } else { player }));
+            r.chat.push(TradeMessage { time: ev.time, from_me, text: text.to_string() });
             return Some(TradeChange::Message(r.id));
         };
+        if direction == TradeDirection::Incoming && self.is_ignored(player) {
+            self.ignored_whispers += 1;
+            return Some(TradeChange::Ignored { player: player.to_string() });
+        }
         if let Some(r) = self.requests.iter_mut().find(|r| r.direction == direction && r.player == player && same_offer(&r.offer, &offer)) {
             r.repeats += 1;
             r.last_seen = ev.time;
             r.offer = offer; // keep the latest price / trailing text
+            r.whisper = text.to_string();
             return Some(TradeChange::Repeated(r.id));
         }
         self.next_id += 1;
         let id = self.next_id;
-        let in_area = direction == TradeDirection::Incoming && self.present.iter().any(|p| p == player);
+        // Either side may already stand in our area (a seller who came to us, a returning buyer).
+        let in_area = self.present.iter().any(|p| p == player);
         self.requests.push(TradeRequest {
             id,
             direction,
@@ -258,59 +436,153 @@ impl TradeTracker {
             partner_left: false,
             cancelled_trades: 0,
             messages: Vec::new(),
+            whisper: text.to_string(),
+            chat: Vec::new(),
+            partner_joined_at: in_area.then_some(ev.time),
+            area_at_whisper: self.area_id.clone(),
         });
         Some(TradeChange::NewRequest(id))
     }
 
-    /// Feeds one event. Returns what changed, if anything trade-related did.
+    /// We changed area: nobody we knew is "here" any more. `area` is the id and kind of the
+    /// new area when the log had a generation line.
+    fn on_area_change(&mut self, ev: &LogEvent, area: Option<(&str, AreaKind)>, out: &mut Vec<TradeChange>) {
+        self.present.clear();
+        for r in &mut self.requests {
+            if r.partner_in_area {
+                r.partner_in_area = false;
+                if r.direction == TradeDirection::Outgoing {
+                    r.partner_left = true;
+                    out.push(TradeChange::PartnerLeft(r.id));
+                }
+            }
+        }
+        self.area_id = area.map(|(id, _)| id.to_string());
+        let home = self.home_hideout().map(str::to_string);
+        if let Some((id, AreaKind::Hideout)) = area {
+            *self.hideout_visits.entry(id.to_string()).or_default() += 1;
+        }
+        // Arriving somewhere that can be a seller's place shortly after whispering them.
+        let visiting = match area {
+            Some((id, AreaKind::Hideout)) => home.as_deref().is_none_or(|h| !h.eq_ignore_ascii_case(id)),
+            Some(_) => false,
+            // Only a localised name line: the kind is unknown, so the timing decides.
+            None => true,
+        };
+        if !visiting {
+            return;
+        }
+        let candidate = self
+            .requests
+            .iter_mut()
+            .filter(|r| r.direction == TradeDirection::Outgoing && ev.time.secs_since(r.last_seen) <= OUTGOING_VISIT_WINDOW_SECS)
+            .filter(|r| match (area, &r.area_at_whisper) {
+                // Coming back to the hideout the whisper was sent from is not a visit.
+                (Some((id, _)), Some(from)) => !from.eq_ignore_ascii_case(id),
+                _ => true,
+            })
+            .max_by_key(|r| (r.last_seen, r.id));
+        if let Some(r) = candidate {
+            r.partner_in_area = true;
+            r.partner_left = false;
+            r.partner_joined_at = Some(ev.time);
+            out.push(TradeChange::PartnerJoined(r.id));
+        }
+    }
+
+    /// Feeds one event. Returns the first thing that changed, if anything trade-related
+    /// did; [`TradeTracker::feed_all`] returns every change.
     pub fn feed(&mut self, ev: &LogEvent) -> Option<TradeChange> {
+        self.feed_all(ev).into_iter().next()
+    }
+
+    /// Feeds one event and returns every change it caused (a player with two open
+    /// requests joining the area changes both).
+    pub fn feed_all(&mut self, ev: &LogEvent) -> Vec<TradeChange> {
+        let mut out = Vec::new();
         match &ev.kind {
-            EventKind::WhisperFrom { player, guild, text } => self.on_whisper(ev, TradeDirection::Incoming, player, guild.as_ref(), text),
-            EventKind::WhisperTo { player, text } => self.on_whisper(ev, TradeDirection::Outgoing, player, None, text),
+            EventKind::WhisperFrom { player, guild, text } => out.extend(self.on_whisper(ev, TradeDirection::Incoming, player, guild.as_ref(), text)),
+            EventKind::WhisperTo { player, text } => out.extend(self.on_whisper(ev, TradeDirection::Outgoing, player, None, text)),
             EventKind::PlayerJoined { player } => {
                 if !self.present.contains(player) {
                     self.present.push(player.clone());
                 }
-                let mut hit = None;
-                for r in self.requests.iter_mut().filter(|r| r.direction == TradeDirection::Incoming && &r.player == player) {
+                for r in self.requests.iter_mut().filter(|r| &r.player == player) {
                     r.partner_in_area = true;
                     r.partner_left = false;
-                    hit.get_or_insert(r.id);
+                    r.partner_joined_at = Some(ev.time);
+                    out.push(TradeChange::PartnerJoined(r.id));
                 }
-                hit.map(TradeChange::PartnerJoined)
             }
             EventKind::PlayerLeft { player } => {
                 self.present.retain(|p| p != player);
-                let mut hit = None;
-                for r in self.requests.iter_mut().filter(|r| r.direction == TradeDirection::Incoming && &r.player == player) {
-                    if r.partner_in_area {
-                        r.partner_in_area = false;
-                        r.partner_left = true;
-                        hit.get_or_insert(r.id);
+                let mut dismissed = Vec::new();
+                for r in self.requests.iter_mut().filter(|r| &r.player == player && r.partner_in_area) {
+                    r.partner_in_area = false;
+                    r.partner_left = true;
+                    if self.auto_dismiss_on_leave && r.direction == TradeDirection::Incoming {
+                        dismissed.push(r.id);
+                    } else {
+                        out.push(TradeChange::PartnerLeft(r.id));
                     }
                 }
-                hit.map(TradeChange::PartnerLeft)
+                for id in dismissed {
+                    if let Some(r) = self.dismiss(id) {
+                        out.push(TradeChange::AutoDismissed(Box::new(r)));
+                    }
+                }
+            }
+            EventKind::AreaGenerated { area_id, .. } => {
+                let id = normalize_area_id(area_id);
+                self.awaiting_name = true;
+                self.on_area_change(ev, Some((id, classify_area(id, ev.game))), &mut out);
             }
             EventKind::AreaEntered { .. } => {
-                // We changed area: nobody we knew is "here" any more.
+                // The name line of the area just generated, or (no generation line) an area change.
+                if !std::mem::take(&mut self.awaiting_name) {
+                    self.on_area_change(ev, None, &mut out);
+                }
+            }
+            EventKind::Connecting { server: ServerKind::Login, .. } | EventKind::ClientExit => {
+                // Logging out resets both modes in game.
+                self.awaiting_name = false;
                 self.present.clear();
+                self.area_id = None;
                 for r in &mut self.requests {
                     r.partner_in_area = false;
                 }
-                None
+                if self.away.afk || self.away.dnd {
+                    self.away = AwayState::default();
+                    out.push(TradeChange::AwayChanged);
+                }
             }
-            EventKind::TradeAccepted => {
-                let i = self.trade_partner_index()?;
-                Some(TradeChange::Completed(self.finish(i, ev.time)))
+            EventKind::AfkMode { on, autoreply } => {
+                self.away.afk = *on;
+                self.away.afk_reply = autoreply.clone().filter(|_| *on);
+                out.push(TradeChange::AwayChanged);
             }
-            EventKind::TradeCancelled => {
-                let i = self.trade_partner_index()?;
-                let r = &mut self.requests[i];
-                r.cancelled_trades += 1;
-                Some(TradeChange::TradeCancelled(r.id))
+            EventKind::DndMode { on, autoreply } => {
+                self.away.dnd = *on;
+                self.away.dnd_reply = autoreply.clone().filter(|_| *on);
+                out.push(TradeChange::AwayChanged);
             }
-            _ => None,
+            EventKind::TradeAccepted => match self.trade_partner_index() {
+                Some(i) => out.push(TradeChange::Completed(self.finish(i, ev.time))),
+                None if !self.requests.is_empty() => out.push(TradeChange::Unattributed { accepted: true }),
+                None => {}
+            },
+            EventKind::TradeCancelled => match self.trade_partner_index() {
+                Some(i) => {
+                    let r = &mut self.requests[i];
+                    r.cancelled_trades += 1;
+                    out.push(TradeChange::TradeCancelled(r.id));
+                }
+                None if !self.requests.is_empty() => out.push(TradeChange::Unattributed { accepted: false }),
+                None => {}
+            },
+            _ => {}
         }
+        out
     }
 
     /// `true` when the offer is a bulk exchange (helper for UI icons).
@@ -401,7 +673,8 @@ mod tests {
         assert_eq!(t.requests().len(), 1);
         assert!(TradeTracker::is_bulk(&t.requests()[0]));
         // Nobody present and no outgoing request: an accept cannot be attributed.
-        assert_eq!(t.feed(&ev("12:00:40", ": Trade accepted.")), None);
+        assert_eq!(t.feed(&ev("12:00:40", ": Trade accepted.")), Some(TradeChange::Unattributed { accepted: true }));
+        assert_eq!(t.requests().len(), 1);
     }
 
     #[test]

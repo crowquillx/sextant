@@ -90,19 +90,27 @@ impl Layout {
 
     /// Compiles the system's plain US layout (used when the seat keymap is unknown).
     pub fn us() -> Result<Layout> {
+        Self::named("us", "")
+    }
+
+    /// Compiles a layout from the system's XKB database by name, e.g.
+    /// `("fr", "")` or `("us", "dvorak")`. For users whose seat layout cannot
+    /// be read (X11 sessions) and who do not type on US QWERTY.
+    pub fn named(layout: &str, variant: &str) -> Result<Layout> {
         let keymap = xkb::Keymap::new_from_names(
             &context(),
             "evdev",
             "pc105",
-            "us",
-            "",
+            layout,
+            variant,
             None,
             xkb::KEYMAP_COMPILE_NO_FLAGS,
         )
         .ok_or_else(|| {
             Error::unsupported(
-                "US keymap",
-                "libxkbcommon could not compile it; install xkeyboard-config",
+                format!("XKB layout `{layout}` `{variant}`"),
+                "libxkbcommon could not compile it; check the name against \
+                 `localectl list-x11-keymap-layouts` and install xkeyboard-config",
             )
         })?;
         let text = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
@@ -238,8 +246,19 @@ impl Layout {
     }
 
     /// Finds the key for a chord key. Letters are matched case-insensitively.
+    ///
+    /// Numpad keys resolve to their fixed physical position without level
+    /// modifiers: their keysyms sit behind Num Lock, and pressing Shift to
+    /// reach `KP_1` would turn the key into `KP_End`. Mouse buttons are not
+    /// keyboard keys and are never found.
     pub fn find_key(&self, key: Key) -> Option<KeyPosition> {
         match key {
+            Key::Mouse(_) => None,
+            Key::Named(named) if named.is_numpad() => Some(KeyPosition {
+                keycode: u32::from(named.evdev_code()) + 8,
+                group: 0,
+                level_mods: 0,
+            }),
             Key::Named(named) => self.find_keysym_name(&named.keysym_name()),
             Key::Char(c) => self
                 .find_char(c)
@@ -253,6 +272,9 @@ impl Layout {
     /// Cyrillic-only layout). Games and Wine identify shortcut keys by
     /// position, so the physical key is the right substitute.
     pub fn find_key_or_us_position(&self, key: Key) -> Option<KeyPosition> {
+        if key.is_mouse() {
+            return None;
+        }
         self.find_key(key).or_else(|| {
             let (code, shift) = key.evdev_us()?;
             (!shift).then_some(KeyPosition {
@@ -370,6 +392,13 @@ mod tests {
             46
         );
         assert_eq!(layout.find_key_or_us_position(Key::Char('?')), None);
+        // Numpad keys are positional on every layout; mouse buttons are not keys.
+        let kp1 = layout.find_key(Key::Named(NamedKey::Numpad(1))).unwrap();
+        assert_eq!((kp1.evdev(), kp1.level_mods), (79, 0));
+        assert_eq!(
+            layout.find_key_or_us_position(Key::Mouse(crate::keys::MouseButton::Back)),
+            None
+        );
     }
 
     #[test]

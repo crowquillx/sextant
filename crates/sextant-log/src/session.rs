@@ -1,60 +1,21 @@
 //! [`SessionTracker`]: play-session statistics derived from log events.
+//!
+//! Area changes are committed on the language-independent `Generating level …` line (see
+//! [`crate::area`]). Play time is *active* time: AFK periods, the time the client was
+//! closed and long silent gaps are kept out of it.
 
+pub use crate::area::{AreaKind, classify_area};
+use crate::area::{AreaTracker, AreaUpdate};
+use crate::character::{CharacterIdentity, KnownCharacter};
 use crate::event::{EventKind, LogEvent, LogTime, ServerKind};
 use serde::{Deserialize, Serialize};
 use sextant_core::game::Game;
-use std::collections::{HashMap, HashSet};
-
-/// Broad category of an area, guessed from its internal id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum AreaKind {
-    /// Towns and league hubs.
-    Town,
-    /// A hideout.
-    Hideout,
-    /// An endgame map.
-    Map,
-    /// A campaign (story) zone.
-    Campaign,
-    /// Anything else with a known id (labyrinth, heist, delve, trials, …).
-    Other,
-    /// No generation line was seen for the area.
-    Unknown,
-}
-
-/// League hubs whose ids do not follow the `*_town` convention.
-const TOWN_IDS: &[&str] = &["heisthub", "kalguuransettlersleague", "delve_main"];
-
-/// Classifies an internal area id such as `MapWorldsBeach`, `HideoutCelestial`,
-/// `1_1_town`, `2_6_4`, `G1_town` or `G2_3`.
-pub fn classify_area(area_id: &str, game: Game) -> AreaKind {
-    let id = area_id.to_ascii_lowercase();
-    if id.contains("hideout") {
-        return AreaKind::Hideout;
-    }
-    if id.ends_with("_town") || id.contains("_town_") || TOWN_IDS.contains(&id.as_str()) {
-        return AreaKind::Town;
-    }
-    if id.starts_with("map") {
-        return AreaKind::Map;
-    }
-    let b = id.as_bytes();
-    let campaign = match game {
-        // `{part}_{act}_{zone}`
-        Game::Poe1 => b.len() >= 3 && b[0].is_ascii_digit() && b[1] == b'_' && b[2].is_ascii_digit(),
-        // `G{act}_{zone}`, optionally prefixed (`C_G1_1` in the old Cruel difficulty) or `P{n}_…` interludes.
-        Game::Poe2 => {
-            let core = id.strip_prefix("c_").unwrap_or(&id).as_bytes();
-            core.len() >= 2 && (core[0] == b'g' || core[0] == b'p') && core[1].is_ascii_digit()
-        }
-    };
-    if campaign { AreaKind::Campaign } else { AreaKind::Other }
-}
+use std::collections::{BTreeMap, HashSet};
 
 /// The area the player is in right now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CurrentArea {
-    /// Display name.
+    /// Display name (as the client logged it, else the English name of the id).
     pub name: String,
     /// Internal id from the generation line.
     pub area_id: Option<String>,
@@ -64,11 +25,18 @@ pub struct CurrentArea {
     pub kind: AreaKind,
     /// When the area was entered.
     pub entered: LogTime,
-    /// Seconds spent in it during this visit.
+    /// Active seconds spent in it during this visit (AFK time excluded).
     pub secs: i64,
+    /// Instance seed.
+    #[serde(default)]
+    pub seed: Option<u64>,
+    /// Seconds of this visit spent in AFK mode.
+    #[serde(default)]
+    pub afk_secs: i64,
 }
 
-/// One map instance (re-entering the same instance continues the same run).
+/// One map instance (re-entering the same instance continues the same run, and Vaal side
+/// areas entered from it belong to it).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapRun {
     /// Display name.
@@ -81,10 +49,53 @@ pub struct MapRun {
     pub seed: u64,
     /// When the map was first entered.
     pub started: LogTime,
-    /// Total seconds spent inside.
+    /// Total active seconds spent inside, side areas included.
     pub secs: i64,
-    /// Deaths inside.
+    /// Deaths of the player's character inside.
     pub deaths: u32,
+    /// Map tier derived from the monster level (PoE1: level − 67, PoE2: level − 64), when
+    /// that is at least 1.
+    #[serde(default)]
+    pub tier: Option<u32>,
+    /// How many times the instance was entered (1 + portals taken back in).
+    #[serde(default)]
+    pub entries: u32,
+    /// Vaal side areas entered from this map.
+    #[serde(default)]
+    pub side_areas: u32,
+    /// Seconds of `secs` spent in those side areas.
+    #[serde(default)]
+    pub side_secs: i64,
+    /// Last time the player was seen inside.
+    #[serde(default)]
+    pub last_seen: Option<LogTime>,
+    /// NPCs and bosses that spoke inside (league mechanics announce themselves this way:
+    /// `Einhar, Beastmaster`, `Alva, Master Explorer`, `Strange Voice`, …), in order of
+    /// first appearance.
+    #[serde(default)]
+    pub speakers: Vec<String>,
+    /// Monsters killed inside, from two `/kills` replies (one before, one after), when both
+    /// were seen.
+    #[serde(default)]
+    pub kills: Option<u64>,
+    /// The map has a discoverable hideout.
+    #[serde(default)]
+    pub hideout_discoverable: bool,
+}
+
+/// A level-up of the player's character during the session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionLevel {
+    /// Character name.
+    pub character: String,
+    /// Class or ascendancy.
+    pub class: String,
+    /// Level reached.
+    pub level: u32,
+    /// When.
+    pub time: LogTime,
+    /// Area id it happened in.
+    pub area_id: Option<String>,
 }
 
 /// Snapshot of the session statistics.
@@ -92,7 +103,8 @@ pub struct MapRun {
 pub struct SessionSummary {
     /// First event of the session.
     pub started: Option<LogTime>,
-    /// Seconds spent in areas (all kinds), excluding time the client was closed.
+    /// Active seconds spent in areas (all kinds): AFK time, time with the client closed and
+    /// silent gaps longer than the idle limit are not in it.
     pub duration_secs: i64,
     /// Current area, if known.
     pub current_area: Option<CurrentArea>,
@@ -100,53 +112,147 @@ pub struct SessionSummary {
     pub secs_in_town: i64,
     /// Seconds in hideouts.
     pub secs_in_hideout: i64,
-    /// Seconds in maps.
+    /// Seconds in maps (Vaal side areas not included).
     pub secs_in_maps: i64,
     /// Seconds in campaign zones.
     pub secs_in_campaign: i64,
-    /// Seconds in other/unknown areas.
+    /// Seconds in other/unknown areas (everything not listed separately).
     pub secs_elsewhere: i64,
     /// Distinct non-town, non-hideout instances entered.
     pub areas_entered: u32,
-    /// Distinct map instances entered.
+    /// Distinct map instances entered (Vaal side areas are not maps).
     pub maps_entered: u32,
-    /// Average seconds per map instance.
+    /// Average seconds per map instance, side areas included.
     pub avg_map_secs: Option<f64>,
     /// Map instances per hour of session time.
     pub maps_per_hour: Option<f64>,
     /// Non-town instances per hour of session time.
     pub areas_per_hour: Option<f64>,
-    /// Deaths.
+    /// Deaths of the player's character.
     pub deaths: u32,
-    /// Levels gained.
+    /// Levels gained by the player's character.
     pub levels_gained: u32,
     /// Latest known character level.
     pub character_level: Option<u32>,
-    /// Seconds spent in AFK mode.
+    /// Seconds spent in AFK mode (not part of `duration_secs`).
     pub afk_secs: i64,
     /// Whether AFK mode is currently on.
     pub afk: bool,
+    /// Seconds in Vaal side areas.
+    #[serde(default)]
+    pub secs_in_side_areas: i64,
+    /// Seconds in other endgame content: Labyrinth, Heist, Delve, Sanctum, boss arenas and
+    /// league instances.
+    #[serde(default)]
+    pub secs_in_endgame_content: i64,
+    /// Seconds for every area kind that has any, largest first.
+    #[serde(default)]
+    pub secs_by_kind: Vec<(AreaKind, i64)>,
+    /// `duration_secs + afk_secs`.
+    #[serde(default)]
+    pub wall_secs: i64,
+    /// The player's character, as far as known.
+    #[serde(default)]
+    pub character: Option<KnownCharacter>,
+    /// Deaths of other players (party members) seen in the log.
+    #[serde(default)]
+    pub party_deaths: u32,
+    /// Total play time of the character from the last `/played` reply.
+    #[serde(default)]
+    pub played_secs: Option<u64>,
+    /// Total deaths of the character from the last `/deaths` reply.
+    #[serde(default)]
+    pub total_deaths: Option<u32>,
+    /// Total kills of the character from the last `/kills` reply.
+    #[serde(default)]
+    pub total_kills: Option<u64>,
+    /// Monsters left in the area from the last `/remaining` reply there (`true`: "more than").
+    #[serde(default)]
+    pub monsters_remaining: Option<(u32, bool)>,
+    /// The client is closed (an exit line was the last thing logged) or nothing was logged
+    /// for longer than the stale limit, so the clock is not running.
+    #[serde(default)]
+    pub paused: bool,
+    /// Seconds since the last log event at the time of the snapshot.
+    #[serde(default)]
+    pub secs_since_last_event: Option<i64>,
 }
 
-/// Pure state machine tracking areas, time and character progress. Feed it every [`LogEvent`].
-#[derive(Clone, Debug)]
+/// Which part of a list of events a session is rebuilt from ([`SessionTracker::replay`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayScope {
+    /// Every event.
+    All,
+    /// Events after the last login-server connection (the current client run).
+    SinceLastLogin,
+    /// Events of the calendar day of the given time (the log's local time).
+    Day(LogTime),
+    /// Events after the last silent gap of at least this many seconds ("this sitting").
+    AfterGap(i64),
+}
+
+impl ReplayScope {
+    /// Index of the first event in scope.
+    pub fn start_index(self, events: &[LogEvent]) -> usize {
+        match self {
+            ReplayScope::All => 0,
+            ReplayScope::SinceLastLogin => {
+                // A login is two or three lines (`Async connecting`, `Connected to`); start at the first.
+                let mut i = match events.iter().rposition(|e| matches!(e.kind, EventKind::Connecting { server: ServerKind::Login, .. })) {
+                    Some(i) => i,
+                    None => return 0,
+                };
+                while i > 0 && matches!(events[i - 1].kind, EventKind::Connecting { server: ServerKind::Login, .. }) {
+                    i -= 1;
+                }
+                i
+            }
+            ReplayScope::Day(day) => events.iter().position(|e| (e.time.year, e.time.month, e.time.day) == (day.year, day.month, day.day)).unwrap_or(events.len()),
+            ReplayScope::AfterGap(secs) => (1..events.len()).rev().find(|&i| events[i].time.secs_since(events[i - 1].time) >= secs).unwrap_or(0),
+        }
+    }
+}
+
+/// Silent gaps between two log events longer than this are not counted as play.
+pub const DEFAULT_IDLE_GAP_SECS: i64 = 3600;
+/// [`SessionTracker::summary`] stops extending the open area after this long without events.
+pub const DEFAULT_STALE_SECS: i64 = 600;
+
+/// Pure state machine tracking areas, time and character progress. Feed it every
+/// [`LogEvent`]. Serialisable, so a session survives a restart; [`SessionTracker::replay`]
+/// rebuilds one from the log instead.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionTracker {
     game: Game,
-    character: Option<String>,
+    identity: CharacterIdentity,
     started: Option<LogTime>,
     last: Option<LogTime>,
-    pending: Option<(u32, String, u64)>,
+    /// Up to when time has been booked; `None` while the client is closed.
+    clock: Option<LogTime>,
+    areas: AreaTracker,
     current: Option<CurrentArea>,
     current_run: Option<usize>,
-    secs: HashMap<AreaKind, i64>,
+    /// The run a side area belongs to, kept while the player is away from the map itself.
+    parent_run: Option<usize>,
+    secs: BTreeMap<AreaKind, i64>,
     seen: HashSet<(String, u64)>,
     runs: Vec<MapRun>,
     areas_entered: u32,
     deaths: u32,
-    levels_gained: u32,
+    party_deaths: u32,
+    levels: Vec<SessionLevel>,
     level: Option<u32>,
-    afk_since: Option<LogTime>,
+    afk: bool,
     afk_secs: i64,
+    idle_gap_secs: i64,
+    stale_secs: i64,
+    played_secs: Option<u64>,
+    total_deaths: Option<u32>,
+    total_kills: Option<u64>,
+    /// `/kills` total seen first while in the current run.
+    run_kills_base: Option<(usize, u64)>,
+    monsters_remaining: Option<(u32, bool)>,
+    exited: bool,
 }
 
 impl SessionTracker {
@@ -154,28 +260,83 @@ impl SessionTracker {
     pub fn new(game: Game) -> Self {
         Self {
             game,
-            character: None,
+            identity: CharacterIdentity::new(),
             started: None,
             last: None,
-            pending: None,
+            clock: None,
+            areas: AreaTracker::new(game),
             current: None,
             current_run: None,
-            secs: HashMap::new(),
+            parent_run: None,
+            secs: BTreeMap::new(),
             seen: HashSet::new(),
             runs: Vec::new(),
             areas_entered: 0,
             deaths: 0,
-            levels_gained: 0,
+            party_deaths: 0,
+            levels: Vec::new(),
             level: None,
-            afk_since: None,
+            afk: false,
             afk_secs: 0,
+            idle_gap_secs: DEFAULT_IDLE_GAP_SECS,
+            stale_secs: DEFAULT_STALE_SECS,
+            played_secs: None,
+            total_deaths: None,
+            total_kills: None,
+            run_kills_base: None,
+            monsters_remaining: None,
+            exited: false,
         }
     }
 
-    /// Restricts death and level-up counting to this character (party members'
-    /// messages are logged too). Without it every such message counts.
+    /// Builds a session by feeding the events in `scope` (see [`ReplayScope`]). The
+    /// configuration of `self` (game, character, limits) is kept; its statistics are replaced.
+    pub fn replay(&mut self, events: &[LogEvent], scope: ReplayScope) {
+        let mut fresh = Self::new(self.game);
+        fresh.identity.set_character(self.identity.configured().map(str::to_string));
+        fresh.idle_gap_secs = self.idle_gap_secs;
+        fresh.stale_secs = self.stale_secs;
+        for ev in &events[scope.start_index(events).min(events.len())..] {
+            fresh.feed(ev);
+        }
+        *self = fresh;
+    }
+
+    /// Game of the session.
+    pub fn game(&self) -> Game {
+        self.game
+    }
+
+    /// Names the player's character, so that party members' deaths and level-ups are not
+    /// counted. Without it the character is worked out from the log
+    /// (see [`CharacterIdentity`]).
     pub fn set_character(&mut self, name: Option<String>) {
-        self.character = name;
+        self.identity.set_character(name);
+    }
+
+    /// The player's character as far as known (configured or worked out).
+    pub fn character(&self) -> Option<&KnownCharacter> {
+        self.identity.character()
+    }
+
+    /// Silent gaps between two events longer than this are not play time
+    /// (default [`DEFAULT_IDLE_GAP_SECS`]; `i64::MAX` counts everything).
+    pub fn set_idle_gap_secs(&mut self, secs: i64) {
+        self.idle_gap_secs = secs.max(1);
+    }
+
+    /// How long after the last event [`SessionTracker::summary`] keeps the clock running
+    /// (default [`DEFAULT_STALE_SECS`]).
+    pub fn set_stale_secs(&mut self, secs: i64) {
+        self.stale_secs = secs.max(0);
+    }
+
+    /// Stops the clock at `at`: the game window is gone or the game was closed without
+    /// writing an exit line. The next event starts it again.
+    pub fn pause(&mut self, at: LogTime) {
+        self.advance(at);
+        self.clock = None;
+        self.exited = true;
     }
 
     /// Map instances of this session, oldest first.
@@ -183,28 +344,117 @@ impl SessionTracker {
         &self.runs
     }
 
+    /// Level-ups of the player's character during the session, oldest first.
+    pub fn level_history(&self) -> &[SessionLevel] {
+        &self.levels
+    }
+
     /// The current area, with `secs` as of the last event.
     pub fn current_area(&self) -> Option<&CurrentArea> {
         self.current.as_ref()
     }
 
-    fn is_me(&self, name: &str) -> bool {
-        self.character.as_deref().is_none_or(|c| c == name)
+    /// Time of the last event fed.
+    pub fn last_event(&self) -> Option<LogTime> {
+        self.last
     }
 
-    /// Books the time since the current area's last checkpoint up to `until`.
-    fn settle(&mut self, until: LogTime) {
-        let Some(cur) = &mut self.current else { return };
-        let checkpoint_secs = until.secs_since(cur.entered).max(0);
-        let delta = checkpoint_secs - cur.secs;
+    /// Books the time since the last checkpoint up to `until`.
+    fn advance(&mut self, until: LogTime) {
+        let Some(from) = self.clock else { return };
+        let delta = until.secs_since(from);
         if delta <= 0 {
             return;
         }
-        cur.secs = checkpoint_secs;
+        self.clock = Some(until);
+        if delta > self.idle_gap_secs {
+            return; // nobody was playing
+        }
+        let Some(cur) = &mut self.current else { return };
+        if self.afk {
+            self.afk_secs += delta;
+            cur.afk_secs += delta;
+            return;
+        }
+        cur.secs += delta;
         *self.secs.entry(cur.kind).or_default() += delta;
         if let Some(i) = self.current_run {
-            self.runs[i].secs += delta;
+            let run = &mut self.runs[i];
+            run.secs += delta;
+            run.last_seen = Some(until);
+            if cur.kind == AreaKind::SideArea {
+                run.side_secs += delta;
+            }
         }
+    }
+
+    fn enter_area(&mut self, time: LogTime) {
+        let Some(visit) = self.areas.current().cloned() else { return };
+        let kind = visit.kind;
+        let was_run = self.current_run.or(self.parent_run);
+        self.current_run = None;
+        self.monsters_remaining = None;
+        if let (Some(id), Some(seed)) = (&visit.area_id, visit.seed) {
+            let first_visit = self.seen.insert((id.to_ascii_lowercase(), seed));
+            if kind.is_combat() && first_visit {
+                self.areas_entered += 1;
+            }
+            match kind {
+                AreaKind::Map => {
+                    let idx = match self.runs.iter().position(|r| r.area_id.eq_ignore_ascii_case(id) && r.seed == seed) {
+                        Some(i) => i,
+                        None => {
+                            let level = visit.level.unwrap_or(0);
+                            let base = match self.game {
+                                Game::Poe1 => 67,
+                                Game::Poe2 => 64,
+                            };
+                            self.runs.push(MapRun {
+                                name: visit.name.clone(),
+                                area_id: id.clone(),
+                                level,
+                                seed,
+                                started: time,
+                                secs: 0,
+                                deaths: 0,
+                                tier: level.checked_sub(base).filter(|t| *t >= 1),
+                                entries: 0,
+                                side_areas: 0,
+                                side_secs: 0,
+                                last_seen: Some(time),
+                                speakers: Vec::new(),
+                                kills: None,
+                                hideout_discoverable: false,
+                            });
+                            self.runs.len() - 1
+                        }
+                    };
+                    self.runs[idx].entries += 1;
+                    self.current_run = Some(idx);
+                    self.parent_run = Some(idx);
+                }
+                // A Vaal side area belongs to the map it was entered from.
+                AreaKind::SideArea => {
+                    if let Some(i) = was_run {
+                        if first_visit {
+                            self.runs[i].side_areas += 1;
+                        }
+                        self.current_run = Some(i);
+                        self.parent_run = Some(i);
+                    }
+                }
+                // Selling in the hideout keeps the run open for the way back through the portal.
+                AreaKind::Hideout | AreaKind::Town => {}
+                _ => self.parent_run = None,
+            }
+        } else {
+            self.parent_run = None;
+        }
+        // The kill count taken in a map stays valid in the hideout it was left for.
+        if self.run_kills_base.is_some_and(|(i, _)| Some(i) != self.current_run.or(self.parent_run)) {
+            self.run_kills_base = None;
+        }
+        self.current = Some(CurrentArea { name: visit.name, area_id: visit.area_id, level: visit.level, kind, entered: time, secs: 0, seed: visit.seed, afk_secs: 0 });
     }
 
     /// Feeds one event.
@@ -213,102 +463,120 @@ impl SessionTracker {
             return;
         }
         self.started.get_or_insert(ev.time);
-        match &ev.kind {
-            EventKind::Connecting { server: ServerKind::Login, .. } => {
-                // Client (re)started: time since the last line was not play time.
-                if let Some(last) = self.last {
-                    self.settle(last);
-                    if let Some(since) = self.afk_since.take() {
-                        self.afk_secs += last.secs_since(since).max(0);
+        let login = matches!(ev.kind, EventKind::Connecting { server: ServerKind::Login, .. });
+        if login {
+            // Client (re)started: the time since the last line was not play time.
+            self.clock = None;
+            self.afk = false;
+        } else {
+            self.advance(ev.time);
+        }
+        self.exited = false;
+        let about_me = self.identity.feed(ev);
+        match self.areas.feed(ev) {
+            AreaUpdate::Entered => self.enter_area(ev.time),
+            AreaUpdate::Named => {
+                if let (Some(cur), Some(visit)) = (&mut self.current, self.areas.current()) {
+                    cur.name = visit.name.clone();
+                    if let Some(i) = self.current_run
+                        && cur.kind == AreaKind::Map
+                        && self.runs[i].entries == 1
+                    {
+                        self.runs[i].name = visit.name.clone();
                     }
                 }
+            }
+            AreaUpdate::Left => {
                 self.current = None;
                 self.current_run = None;
-                self.pending = None;
+                self.parent_run = None;
             }
-            EventKind::AreaGenerated { level, area_id, seed } => {
-                self.pending = Some((*level, area_id.clone(), *seed));
-            }
-            EventKind::AreaEntered { area } => {
-                self.settle(ev.time);
-                let pending = self.pending.take();
-                let kind = pending.as_ref().map_or(AreaKind::Unknown, |(_, id, _)| classify_area(id, self.game));
-                self.current_run = None;
-                if let Some((level, id, seed)) = &pending {
-                    let counts = !matches!(kind, AreaKind::Town | AreaKind::Hideout);
-                    let first_visit = self.seen.insert((id.clone(), *seed));
-                    if counts && first_visit {
-                        self.areas_entered += 1;
+            AreaUpdate::None => {}
+        }
+        match &ev.kind {
+            EventKind::Death { .. } | EventKind::Suicide { .. } => {
+                if about_me {
+                    self.deaths += 1;
+                    if let Some(i) = self.current_run {
+                        self.runs[i].deaths += 1;
                     }
-                    if kind == AreaKind::Map {
-                        let idx = match self.runs.iter().position(|r| &r.area_id == id && r.seed == *seed) {
-                            Some(i) => i,
-                            None => {
-                                self.runs.push(MapRun {
-                                    name: area.clone(),
-                                    area_id: id.clone(),
-                                    level: *level,
-                                    seed: *seed,
-                                    started: ev.time,
-                                    secs: 0,
-                                    deaths: 0,
-                                });
-                                self.runs.len() - 1
-                            }
-                        };
-                        self.current_run = Some(idx);
-                    }
+                } else {
+                    self.party_deaths += 1;
                 }
-                self.current = Some(CurrentArea {
-                    name: area.clone(),
-                    area_id: pending.as_ref().map(|p| p.1.clone()),
-                    level: pending.as_ref().map(|p| p.0),
-                    kind,
-                    entered: ev.time,
-                    secs: 0,
+            }
+            EventKind::LevelUp { character, class, level } if about_me => {
+                self.level = Some(*level);
+                self.levels.push(SessionLevel {
+                    character: character.clone(),
+                    class: class.clone(),
+                    level: *level,
+                    time: ev.time,
+                    area_id: self.current.as_ref().and_then(|c| c.area_id.clone()),
                 });
             }
-            EventKind::Death { character } if self.is_me(character) => {
-                self.deaths += 1;
+            EventKind::Whois { level, .. } if about_me => self.level = Some(*level),
+            EventKind::AfkMode { on, .. } => self.afk = *on,
+            EventKind::PlayedTime { secs } => self.played_secs = Some(*secs),
+            EventKind::DeathCount { deaths } => self.total_deaths = Some(*deaths),
+            EventKind::MonstersRemaining { count, more_than } => self.monsters_remaining = Some((*count, *more_than)),
+            EventKind::KillCount { kills } => {
+                self.total_kills = Some(*kills);
                 if let Some(i) = self.current_run {
-                    self.runs[i].deaths += 1;
+                    match self.run_kills_base {
+                        Some((run, base)) if run == i => self.runs[i].kills = Some(kills.saturating_sub(base)),
+                        _ => self.run_kills_base = Some((i, *kills)),
+                    }
+                } else if let Some((run, base)) = self.run_kills_base.take() {
+                    // Asked again back in the hideout: the difference is the map's kills.
+                    self.runs[run].kills = Some(kills.saturating_sub(base));
                 }
             }
-            EventKind::LevelUp { character, level, .. } if self.is_me(character) => {
-                self.levels_gained += 1;
-                self.level = Some(*level);
-            }
-            EventKind::AfkMode { on: true, .. } => {
-                self.afk_since.get_or_insert(ev.time);
-            }
-            EventKind::AfkMode { on: false, .. } => {
-                if let Some(since) = self.afk_since.take() {
-                    self.afk_secs += ev.time.secs_since(since).max(0);
+            EventKind::NpcDialogue { speaker, .. } => {
+                if let Some(i) = self.current_run
+                    && !self.runs[i].speakers.iter().any(|s| s == speaker)
+                {
+                    self.runs[i].speakers.push(speaker.clone());
                 }
+            }
+            EventKind::HideoutDiscoverable => {
+                if let Some(i) = self.current_run {
+                    self.runs[i].hideout_discoverable = true;
+                }
+            }
+            EventKind::ClientExit => {
+                self.afk = false;
+                self.exited = true;
             }
             _ => {}
         }
-        self.settle(ev.time);
+        self.clock = if matches!(ev.kind, EventKind::ClientExit) { None } else { Some(ev.time) };
         self.last = Some(ev.time);
     }
 
-    /// Statistics as of `now` (pass the current local time to include the time since
-    /// the last log line; `None` uses the last event's time).
+    /// Statistics as of `now` (pass the current local time to include the time since the
+    /// last log line; `None` uses the last event's time). When the last event is older than
+    /// the stale limit, or the client was closed, the clock stays at the last event.
     pub fn summary(&self, now: Option<LogTime>) -> SessionSummary {
         let mut snapshot = self.clone();
-        let now = now.or(self.last);
-        if let Some(now) = now {
-            snapshot.settle(now);
+        let since_last = match (now, self.last) {
+            (Some(now), Some(last)) => Some(now.secs_since(last).max(0)),
+            _ => None,
+        };
+        let stale = since_last.is_some_and(|s| s > self.stale_secs);
+        if let Some(now) = now
+            && !stale
+        {
+            snapshot.advance(now);
         }
         let get = |k: AreaKind| snapshot.secs.get(&k).copied().unwrap_or(0);
         let duration_secs: i64 = snapshot.secs.values().sum();
         let hours = duration_secs as f64 / 3600.0;
         let maps = snapshot.runs.len() as u32;
         let secs_in_maps = get(AreaKind::Map);
-        let afk_open = match (snapshot.afk_since, now) {
-            (Some(since), Some(now)) => now.secs_since(since).max(0),
-            _ => 0,
-        };
+        let run_secs: i64 = snapshot.runs.iter().map(|r| r.secs).sum();
+        let endgame = [AreaKind::Labyrinth, AreaKind::Heist, AreaKind::Delve, AreaKind::Sanctum, AreaKind::Boss, AreaKind::League].into_iter().map(get).sum();
+        let mut secs_by_kind: Vec<(AreaKind, i64)> = snapshot.secs.iter().map(|(k, v)| (*k, *v)).filter(|(_, v)| *v > 0).collect();
+        secs_by_kind.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         SessionSummary {
             started: snapshot.started,
             duration_secs,
@@ -317,17 +585,29 @@ impl SessionTracker {
             secs_in_hideout: get(AreaKind::Hideout),
             secs_in_maps,
             secs_in_campaign: get(AreaKind::Campaign),
-            secs_elsewhere: get(AreaKind::Other) + get(AreaKind::Unknown),
+            secs_elsewhere: get(AreaKind::Other) + get(AreaKind::Unknown) + get(AreaKind::Pvp),
             areas_entered: snapshot.areas_entered,
             maps_entered: maps,
-            avg_map_secs: (maps > 0).then(|| secs_in_maps as f64 / f64::from(maps)),
+            avg_map_secs: (maps > 0).then(|| run_secs as f64 / f64::from(maps)),
             maps_per_hour: (maps > 0 && hours > 0.0).then(|| f64::from(maps) / hours),
             areas_per_hour: (snapshot.areas_entered > 0 && hours > 0.0).then(|| f64::from(snapshot.areas_entered) / hours),
             deaths: snapshot.deaths,
-            levels_gained: snapshot.levels_gained,
-            character_level: snapshot.level,
-            afk_secs: snapshot.afk_secs + afk_open,
-            afk: snapshot.afk_since.is_some(),
+            levels_gained: snapshot.levels.len() as u32,
+            character_level: snapshot.level.or_else(|| snapshot.identity.character().and_then(|c| c.level)),
+            afk_secs: snapshot.afk_secs,
+            afk: snapshot.afk,
+            secs_in_side_areas: get(AreaKind::SideArea),
+            secs_in_endgame_content: endgame,
+            secs_by_kind,
+            wall_secs: duration_secs + snapshot.afk_secs,
+            character: snapshot.identity.character().cloned(),
+            party_deaths: snapshot.party_deaths,
+            played_secs: snapshot.played_secs,
+            total_deaths: snapshot.total_deaths,
+            total_kills: snapshot.total_kills,
+            monsters_remaining: snapshot.monsters_remaining,
+            paused: snapshot.exited || stale || (snapshot.clock.is_none() && snapshot.last.is_some()),
+            secs_since_last_event: since_last,
         }
     }
 }
@@ -345,35 +625,6 @@ mod tests {
     fn enter(t: &mut SessionTracker, clock: &str, level: u32, id: &str, seed: u64, name: &str) {
         feed(t, clock, &format!("Generating level {level} area \"{id}\" with seed {seed}"));
         feed(t, clock, &format!(": You have entered {name}."));
-    }
-
-    #[test]
-    fn classifies_area_ids() {
-        use AreaKind::*;
-        for (id, game, kind) in [
-            ("MapWorldsBeach", Game::Poe1, Map),
-            ("MapAtlasFortress", Game::Poe1, Map),
-            ("HideoutCelestial", Game::Poe1, Hideout),
-            ("1_1_town", Game::Poe1, Town),
-            ("2_6_town", Game::Poe1, Town),
-            ("2_11_endgame_town", Game::Poe1, Town),
-            ("HeistHub", Game::Poe1, Town),
-            ("KalguuranSettlersLeague", Game::Poe1, Town),
-            ("1_1_2", Game::Poe1, Campaign),
-            ("2_10_9", Game::Poe1, Campaign),
-            ("Labyrinth_Airlock", Game::Poe1, Other),
-            ("SanctumFoyer_1_1", Game::Poe1, Other),
-            ("G1_town", Game::Poe2, Town),
-            ("G1_1", Game::Poe2, Campaign),
-            ("G3_12", Game::Poe2, Campaign),
-            ("C_G2_town", Game::Poe2, Town),
-            ("C_G2_3_1", Game::Poe2, Campaign),
-            ("MapDecay", Game::Poe2, Map),
-            ("HideoutFelled", Game::Poe2, Hideout),
-            ("Sanctum_1_Foyer", Game::Poe2, Other),
-        ] {
-            assert_eq!(classify_area(id, game), kind, "{id}");
-        }
     }
 
     #[test]
@@ -400,28 +651,35 @@ mod tests {
         assert_eq!(s.started, Some(LogTime::new(2024, 12, 7, 12, 0, 0)));
         assert_eq!(s.maps_entered, 2);
         assert_eq!(s.areas_entered, 2);
-        assert_eq!(s.secs_in_maps, 180 + 120 + 180);
+        // The 90 seconds of AFK in the second map are not play time.
+        assert_eq!(s.secs_in_maps, 180 + 120 + 90);
         assert_eq!(s.secs_in_hideout, 120 + 60 + 60);
-        assert_eq!(s.duration_secs, 720);
-        assert_eq!(s.avg_map_secs, Some(240.0));
-        assert_eq!(s.maps_per_hour, Some(10.0));
+        assert_eq!(s.duration_secs, 630);
+        assert_eq!(s.wall_secs, 720);
+        assert_eq!(s.avg_map_secs, Some(195.0));
+        assert_eq!(s.maps_per_hour, Some(2.0 / (630.0 / 3600.0)));
+        assert_eq!(s.party_deaths, 1);
+        assert_eq!(s.secs_by_kind, vec![(AreaKind::Map, 390), (AreaKind::Hideout, 240)]);
         assert_eq!(s.deaths, 1);
         assert_eq!(s.levels_gained, 1);
         assert_eq!(s.character_level, Some(91));
         assert_eq!(s.afk_secs, 90);
         assert!(!s.afk);
         let cur = s.current_area.clone().unwrap();
-        assert_eq!((cur.name.as_str(), cur.kind, cur.level, cur.secs), ("Beach", AreaKind::Map, Some(83), 180));
+        assert_eq!((cur.name.as_str(), cur.kind, cur.level, cur.secs), ("Beach", AreaKind::Map, Some(83), 90));
+        assert_eq!(cur.afk_secs, 90);
 
         let runs = t.map_runs();
         assert_eq!(runs.len(), 2);
-        assert_eq!((runs[0].secs, runs[0].deaths, runs[0].seed), (300, 1, 111));
-        assert_eq!(runs[1].secs, 180);
+        assert_eq!((runs[0].secs, runs[0].deaths, runs[0].seed, runs[0].entries, runs[0].tier), (300, 1, 111, 2, Some(16)));
+        assert_eq!(runs[1].secs, 90);
+        assert_eq!(t.level_history().len(), 1);
+        assert_eq!(t.level_history()[0].area_id.as_deref(), Some("MapWorldsBeach"));
 
         // Asking with a later "now" extends the open area and nothing else.
         let later = t.summary(Some(LogTime::new(2024, 12, 7, 12, 13, 0)));
         assert_eq!(later.secs_in_maps, s.secs_in_maps + 60);
-        assert_eq!(later.current_area.unwrap().secs, 240);
+        assert_eq!(later.current_area.unwrap().secs, 150);
         assert_eq!(t.summary(None), s, "summary must not mutate the tracker");
     }
 
@@ -457,7 +715,8 @@ mod tests {
         enter(&mut t, "18:01:00", 60, "HideoutCelestial", 1, "Celestial Hideout");
         feed(&mut t, "18:02:00", ": Trade cancelled.");
         let s = t.summary(None);
-        assert_eq!(s.secs_in_hideout, 600 + 60);
+        // 5 minutes played, 5 minutes AFK, nothing while the client was closed.
+        assert_eq!(s.secs_in_hideout, 300 + 60);
         assert_eq!(s.afk_secs, 300);
         assert!(!s.afk);
     }

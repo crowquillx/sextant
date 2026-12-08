@@ -9,6 +9,10 @@ use std::time::{Duration, SystemTime};
 /// Default maximum age of the trade reference documents.
 pub const DEFAULT_DATA_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Default maximum age of cached prices. Prices move far faster than the trade
+/// reference documents, so they get their own, much shorter age.
+pub const DEFAULT_PRICE_MAX_AGE: Duration = Duration::from_secs(30 * 60);
+
 /// A document returned by [`DataCache`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cached {
@@ -34,6 +38,12 @@ impl DataCache {
     /// Cache in `dir` (created on first write) with the default 24 h maximum age.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into(), max_age: DEFAULT_DATA_MAX_AGE }
+    }
+
+    /// Cache for price data: same as [`DataCache::new`] but with [`DEFAULT_PRICE_MAX_AGE`]
+    /// (30 minutes) instead of the 24 hours used for reference documents.
+    pub fn for_prices(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into(), max_age: DEFAULT_PRICE_MAX_AGE }
     }
 
     /// Same directory, different maximum age.
@@ -73,8 +83,13 @@ impl DataCache {
         fs::create_dir_all(&self.dir)?;
         let path = self.path(key);
         let tmp = tmp_path(&path);
-        fs::write(&tmp, body)?;
-        fs::rename(&tmp, &path)?;
+        // `fs::rename` replaces an existing entry on every platform (`MoveFileExW` with
+        // `MOVEFILE_REPLACE_EXISTING` on Windows). Readers in this process open files with
+        // `FILE_SHARE_DELETE` (std's default), so they do not block the replacement there.
+        if let Err(e) = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, &path)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -118,7 +133,11 @@ impl DataCache {
 
 fn tmp_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-    name.push(format!(".tmp{}", std::process::id()));
+    // Unique per write, not only per process: two threads storing the same key must not
+    // write into each other's temporary file (on Windows the second create would also fail
+    // while the first rename holds the file).
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    name.push(format!(".tmp{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     path.with_file_name(name)
 }
 
@@ -157,6 +176,14 @@ mod tests {
         let fresh = cache.get_or_fetch("k", || Ok("new".into())).unwrap();
         assert!(!fresh.stale && !fresh.from_cache);
         assert_eq!(cache.read("k").unwrap().body, "new");
+    }
+
+    #[test]
+    fn price_cache_has_its_own_short_age() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(DataCache::for_prices(dir.path()).max_age(), Duration::from_secs(30 * 60));
+        assert_eq!(DataCache::new(dir.path()).max_age(), DEFAULT_DATA_MAX_AGE);
+        assert!(DEFAULT_PRICE_MAX_AGE < DEFAULT_DATA_MAX_AGE);
     }
 
     #[test]

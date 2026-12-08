@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::error::{Error, Result};
 use crate::windows::{Emitter, Rect, Running, WindowInfo, spawn_thread};
 
-fn socket_dir() -> Result<PathBuf> {
+pub(crate) fn socket_dir() -> Result<PathBuf> {
     let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE")
         .ok()
         .filter(|v| !v.is_empty())
@@ -32,7 +32,7 @@ fn socket_dir() -> Result<PathBuf> {
     Ok(PathBuf::from("/tmp/hypr").join(signature))
 }
 
-fn request(dir: &std::path::Path, command: &str) -> Result<Value> {
+pub(crate) fn request(dir: &std::path::Path, command: &str) -> Result<Value> {
     let mut stream = UnixStream::connect(dir.join(".socket.sock"))?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.write_all(command.as_bytes())?;
@@ -40,6 +40,10 @@ fn request(dir: &std::path::Path, command: &str) -> Result<Value> {
     stream.read_to_string(&mut reply)?;
     Ok(serde_json::from_str(&reply)?)
 }
+
+/// How often a failed `activewindow` query is repeated before the backend gives up.
+const QUERY_RETRIES: usize = 3;
+const QUERY_RETRY_PAUSE: Duration = Duration::from_millis(150);
 
 fn pair(value: &Value) -> Option<(i32, i32)> {
     let list = value.as_array()?;
@@ -127,6 +131,7 @@ pub(crate) fn parse_active(window: &Value, monitors: &Value) -> Option<WindowInf
         output_geometry,
         fullscreen,
         windowed_fullscreen: false,
+        dpi: None,
         xwayland: window.get("xwayland").and_then(Value::as_bool),
     })
 }
@@ -174,19 +179,29 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
             if !is_relevant(&line) {
                 continue;
             }
-            match query() {
+            // One slow answer (the compositor busy for a moment) is not the
+            // end of the session: ask again before giving up.
+            let mut answer = query();
+            for _ in 0..QUERY_RETRIES {
+                if answer.is_ok() {
+                    break;
+                }
+                std::thread::sleep(QUERY_RETRY_PAUSE);
+                answer = query();
+            }
+            match answer {
                 Ok(window) => emitter.focus(window),
-                Err(err) => return emitter.lost(err.to_string()),
+                Err(err) => return emitter.lost(format!("Hyprland stopped answering: {err}")),
             }
         }
         emitter.lost("Hyprland closed the event socket");
     })?;
-    Ok(Running {
+    Ok(Running::new(
         thread,
-        stop: Box::new(move || {
+        Box::new(move || {
             let _ = stopper.shutdown(Shutdown::Both);
         }),
-    })
+    ))
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@
 //! probe tap CHORD...             tap chords (`ctrl+c`, `enter`)
 //! probe clean HELD CHORD         tap CHORD after releasing HELD modifiers (`alt`)
 //! probe focus [SECONDS]          print focus events for SECONDS (default 5)
-//! probe hotkeys [SECONDS]        print alt+d / ctrl+wheel events from evdev
+//! probe hotkeys [SECONDS]        print alt+d / ctrl+wheel events (evdev; hooks on Windows)
 //! probe umbriel                  print the recommended Umbriel config and live IPC state
 //! probe all                      env, clipboard round trip, focus snapshot
 //! ```
@@ -81,10 +81,65 @@ fn print_focus(event: &FocusEvent) {
 fn run(args: &[&str]) -> Result<()> {
     match args {
         ["env"] => print!("{}", Capabilities::detect().report()),
+        // Every backend's observable state, as a settings page would show it.
+        ["status"] => {
+            let tracker = sextant_platform::FocusTracker::spawn()?;
+            let focus = tracker.status();
+            println!("focus:     {}: {}", focus.backend.name(), focus.state);
+            println!("           assumed={} ({})", focus.assumed, focus.detail);
+            let clipboard = Clipboard::resilient()?;
+            println!("clipboard: {}", clipboard.status());
+            let mut keys = sextant_platform::ResilientSender::new();
+            if let Err(err) = keys.connect_now() {
+                println!("keys:      (connect failed: {err})");
+            }
+            println!("keys:      {}", keys.status());
+            let access = sextant_platform::input_access();
+            println!("evdev:     {}", access.state());
+            match HotkeyListener::spawn(Vec::new()) {
+                Ok(listener) => println!(
+                    "hotkeys:   evdev: {} (layout: {:?})",
+                    listener.state(),
+                    listener.keymap_source()
+                ),
+                Err(err) => println!("hotkeys:   evdev: {err}"),
+            }
+            match sextant_platform::env::remote_desktop_portal() {
+                Ok(version) => println!("libei:     RemoteDesktop portal v{version}"),
+                Err(err) => println!("libei:     {err}"),
+            }
+            if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+                let ids = vec!["price-check".to_string()];
+                match sextant_platform::keybinds::hyprland_missing_binds("dev.sextant.Sextant", &ids) {
+                    Ok(missing) => println!("hyprland:  shortcuts without a bind: {missing:?}"),
+                    Err(err) => println!("hyprland:  {err}"),
+                }
+            }
+        }
+        // Bind snippets for compositors whose portal does not fire shortcuts by itself.
+        ["binds", compositor] => {
+            let request = sextant_platform::keybinds::BindRequest::new(vec![
+                ("price-check".into(), "alt+d".parse()?),
+                ("hideout".into(), "f5".parse()?),
+                ("stash-next".into(), "ctrl+mouse5".parse()?),
+            ]);
+            match *compositor {
+                "hyprland" => print!("{}", sextant_platform::keybinds::hyprland_snippet(&request, None)),
+                "sway" => print!("{}", sextant_platform::keybinds::sway_snippet(&request)),
+                "niri" => print!("{}", sextant_platform::keybinds::niri_snippet(&request)),
+                other => return Err(Error::Parse(format!("unknown compositor `{other}`"))),
+            }
+        }
+        #[cfg(target_os = "linux")]
         ["keymap"] => match input::seat_keymap()? {
             Some(text) => println!("seat keymap: {} bytes", text.len()),
             None => println!("seat has no keyboard; a generated US keymap would be used"),
         },
+        #[cfg(windows)]
+        ["keymap"] => {
+            let layout = sextant_platform::Layout::foreground()?;
+            println!("foreground keyboard layout: language {:04x?}", layout.language_id());
+        }
         ["clip-get"] => match Clipboard::connect()?.get_text()? {
             Some(text) => println!("{text}"),
             None => eprintln!("(no text on the clipboard)"),

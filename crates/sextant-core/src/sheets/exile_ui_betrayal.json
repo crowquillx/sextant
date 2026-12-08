@@ -1,0 +1,343 @@
+{
+  "_timestamp": "2026-11-18, 10:30 (utc)",
+  "aisling": {
+    "rewards": {
+      "transportation": [
+        "double-veiled items",
+        "boots"
+      ],
+      "fortification": [
+        "crafting bench:\nveiled exalt",
+        "trapped chest:\nboots"
+      ],
+      "research": [
+        "crafting bench:\nveiled chaos",
+        "timed crafting:\nboots"
+      ],
+      "intervention": [
+        "trapped chest:\nunique gloves",
+        "trapped chest:\ngloves"
+      ]
+    }
+  },
+  "cameria": {
+    "rewards": {
+      "transportation": [
+        "allflame embers:\ntoads",
+        "ring"
+      ],
+      "fortification": [
+        "trapped chest:\njewels",
+        "trapped chest:\nrings"
+      ],
+      "research": [
+        "crafting bench:\njewels",
+        "timed crafting:\nring"
+      ],
+      "intervention": [
+        "trapped chest:\nunique axes",
+        "trapped chest:\naxes"
+      ]
+    }
+  },
+  "elreon": {
+    "rewards": {
+      "transportation": [
+        "allflame embers:\ndivine",
+        "shield"
+      ],
+      "fortification": [
+        "trapped chest:\nvaaled gear",
+        "trapped chest:\nshields"
+      ],
+      "research": [
+        "crafting bench:\ntainted orbs",
+        "timed crafting:\nshield"
+      ],
+      "intervention": [
+        "trapped chest:\nunique staves",
+        "trapped chest:\nstaves"
+      ]
+    }
+  },
+  "gravicius": {
+    "rewards": {
+      "transportation": [
+        "div card stack",
+        "body armor"
+      ],
+      "fortification": [
+        "trapped chest:\ndiv cards",
+        "trapped chest:\nbody armors"
+      ],
+      "research": [
+        "trade 1 div card\nfor a random one",
+        "timed crafting:\nbody armors"
+      ],
+      "intervention": [
+        "trapped chest:\nunique sceptres/wands",
+        "trapped chest:\nsceptres/wands"
+      ]
+    }
+  },
+  "guff": {
+    "rewards": {
+      "transportation": [
+        "random currency",
+        "gloves"
+      ],
+      "fortification": [
+        "trapped chest:\nrare gear",
+        "trapped chest:\ngloves"
+      ],
+      "research": [
+        "crafting bench:\nreflecting mist",
+        "timed crafting:\ngloves"
+      ],
+      "intervention": [
+        "trapped chest:\nunique shields",
+        "trapped chest:\nshields"
+      ]
+    }
+  },
+  "haku": {
+    "rewards": {
+      "transportation": [
+        "unique strongbox",
+        "higher-rarity items"
+      ],
+      "fortification": [
+        "allflame embers:\nflesh",
+        "mixed items"
+      ],
+      "research": [
+        "crafting bench:\ninfluence exalts",
+        "allflame embers"
+      ],
+      "intervention": [
+        "trapped chest:\nunique maces",
+        "trapped chest:\nmaces"
+      ]
+    }
+  },
+  "hillock": {
+    "rewards": {
+      "transportation": [
+        "trapped chest:\ninfluenced gear",
+        "belt"
+      ],
+      "fortification": [
+        "crafting bench:\ninfluence exalts",
+        "trapped chest:\nbelts"
+      ],
+      "research": [
+        "crafting bench:\neldritch implicit",
+        "timed crafting:\nbelts"
+      ],
+      "intervention": [
+        "trapped chest:\nunique body armor",
+        "trapped chest:\nbody armor"
+      ]
+    }
+  },
+  "it": {
+    "rewards": {
+      "transportation": [
+        "trapped chest:\nfoulborn uniques",
+        "jewel"
+      ],
+      "fortification": [
+        "crafting bench:\nbreach ring",
+        "trapped chest:\njewels"
+      ],
+      "research": [
+        "crafting bench:\ntainted sockets",
+        "timed crafting:\njewels"
+      ],
+      "intervention": [
+        "trapped chest:\nunique amulets",
+        "trapped chest:\namulets"
+      ]
+    }
+  },
+  "janus": {
+    "rewards": {
+      "transportation": [
+        "gold piles",
+        "basic currency"
+      ],
+      "fortification": [
+        "allflame embers:\ngilded",
+        "quality currency"
+      ],
+      "research": [
+        "unique vendor\n(gold prices)",
+        "allflame embers"
+      ],
+      "intervention": [
+        "trapped chest:\nunique rings",
+        "trapped chest:\nrings"
+      ]
+    }
+  },
+  "jorgin": {
+    "rewards": {
+      "transportation": [
+        "allflame embers:\nresplendence",
+        "amulet"
+      ],
+      "fortification": [
+        "trapped chest:\ndelve gear",
+        "trapped chest:\namulets"
+      ],
+      "research": [
+        "crafting bench:\ntalisman",
+        "timed crafting:\namulet"
+      ],
+      "intervention": [
+        "trapped chest:\nunique belts",
+        "trapped chest:\nbelts"
+      ]
+    }
+  },
+  "korell": {
+    "rewards": {
+      "transportation": [
+        "allflame embers:\ncloister",
+        "helmet"
+      ],
+      "fortification": [
+        "trapped chest:\nessence gear",
+        "trapped chest:\nhelmets"
+      ],
+      "research": [
+        "crafting bench:\nessences",
+        "timed crafting\nhelmets"
+      ],
+      "intervention": [
+        "trapped chest:\nunique boots",
+        "trapped chest:\nboots"
+      ]
+    }
+  },
+  "leo": {
+    "rewards": {
+      "transportation": [
+        "allflame embers:\nmultitude",
+        "flask"
+      ],
+      "fortification": [
+        "trapped chest:\nvaaled uniques",
+        "trapped chest:\nflasks"
+      ],
+      "research": [
+        "crafting bench:\ndjinn vaal orb",
+        "allflame embers"
+      ],
+      "intervention": [
+        "trapped chest:\nunique helmets",
+        "trapped chest:\nhelmets"
+      ]
+    }
+  },
+  "riker": {
+    "rewards": {
+      "transportation": [
+        "unique items",
+        "quiver"
+      ],
+      "fortification": [
+        "ancient orbs",
+        "trapped chest:\nquivers"
+      ],
+      "research": [
+        "crafting bench:\nancient orb",
+        "fractured item"
+      ],
+      "intervention": [
+        "trapped chest:\nunique items",
+        "trapped chest:\nitems (random class)"
+      ]
+    }
+  },
+  "rin": {
+    "rewards": {
+      "transportation": [
+        "originator maps",
+        "map"
+      ],
+      "fortification": [
+        "threads",
+        "trapped chest:\nmaps"
+      ],
+      "research": [
+        "trapped chest:\nthreads",
+        "allflame embers"
+      ],
+      "intervention": [
+        "trapped chest:\nunique maps",
+        "trapped chest:\nmaps"
+      ]
+    }
+  },
+  "tora": {
+    "rewards": {
+      "transportation": [
+        "qual. gems /\nfacetor's lens",
+        "skill/support gems"
+      ],
+      "fortification": [
+        "trapped chest:\ngems",
+        "trapped chest:\ngems"
+      ],
+      "research": [
+        "crafting bench:\ngems",
+        "allflame embers"
+      ],
+      "intervention": [
+        "trapped chest:\nunique bows",
+        "trapped chest:\nbows"
+      ]
+    }
+  },
+  "vagan": {
+    "rewards": {
+      "transportation": [
+        "allflame embers:\nwildwood",
+        "allflame embers"
+      ],
+      "fortification": [
+        "trapped chest:\nenshrouded uniques",
+        "trapped chest:\nweapons"
+      ],
+      "research": [
+        "crafting bench:\nchaos orb + fracture",
+        "timed crafting:\nweapon"
+      ],
+      "intervention": [
+        "trapped chest:\nunique swords",
+        "trapped chest:\nswords"
+      ]
+    }
+  },
+  "vorici": {
+    "rewards": {
+      "transportation": [
+        "currency stacks",
+        "apply chromatics:\n10 / 15 / 20 / 30"
+      ],
+      "fortification": [
+        "apply jeweller's / chromes /\nfusings to your item",
+        "apply jeweller's:\n10 / 15 / 20 / 30"
+      ],
+      "research": [
+        "trapped chest:\nsoul core'd qual gems",
+        "apply fusings:\n10 / 15 / 20 / 30"
+      ],
+      "intervention": [
+        "trapped chest:\nunique daggers + claws",
+        "trapped chest:\ndaggers + claws"
+      ]
+    }
+  }
+}

@@ -1,32 +1,12 @@
-//! Clipboard access that does not need keyboard focus.
-//!
-//! Regular Wayland clients may only touch the clipboard while focused, which
-//! an overlay never is while the game has focus. The data-control protocols
-//! (`ext-data-control-v1`, with `wlr-data-control-unstable-v1` as fallback)
-//! lift that restriction. A background thread owns the Wayland connection,
-//! follows every selection change and reads its text, so waiting for "the
-//! game answered Ctrl+C" is event driven:
-//!
-//! ```no_run
-//! use std::time::Duration;
-//! use sextant_platform::clipboard::Clipboard;
-//!
-//! let clipboard = Clipboard::connect()?;
-//! let item = clipboard.with_restored(|cb| {
-//!     let mark = cb.mark();
-//!     // ... send Ctrl+C to the game here ...
-//!     cb.wait_for_change_since(mark, Duration::from_millis(250), |text| text.contains("Rarity:"))
-//! });
-//! # Ok::<(), sextant_platform::Error>(())
-//! ```
+//! The Wayland data-control clipboard (`ext-data-control-v1`, then
+//! `wlr-data-control-unstable-v1`).
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread::JoinHandle;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use wayland_client::backend::ObjectId;
@@ -48,8 +28,11 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
 };
 
+use super::{
+    ClipboardContent, ClipboardProtocol, Command, Exit, MAX_TEXT, READ_TIMEOUT, Session, Shared,
+};
 use crate::error::{Error, Result};
-use crate::wl::{self, WakerRead, WakerWrite};
+use crate::wl::{self, WakerRead};
 
 /// MIME types we accept as text, best first.
 const TEXT_MIMES: &[&str] = &[
@@ -59,73 +42,6 @@ const TEXT_MIMES: &[&str] = &[
     "STRING",
     "TEXT",
 ];
-/// Upper bound on how much clipboard text is read.
-const MAX_TEXT: usize = 4 * 1024 * 1024;
-/// How long `set_text` waits for the compositor to confirm the new selection.
-const SET_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// Which data-control protocol a [`Clipboard`] uses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClipboardProtocol {
-    /// `ext-data-control-v1`
-    Ext,
-    /// `wlr-data-control-unstable-v1`
-    Wlr,
-}
-
-/// A point in the clipboard's history, from [`Clipboard::mark`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ClipboardMark(u64);
-
-/// What the clipboard held at some moment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ClipboardContent {
-    /// Nothing is selected.
-    Empty,
-    /// Text.
-    Text(String),
-    /// Something that offers no text format (an image, files...).
-    NonText,
-}
-
-#[derive(Default)]
-struct Snapshot {
-    /// Bumped once per selection change, after its text has been read.
-    generation: u64,
-    content: Option<ClipboardContent>,
-    failure: Option<String>,
-}
-
-struct Shared {
-    snapshot: Mutex<Snapshot>,
-    changed: Condvar,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, Snapshot> {
-        self.snapshot
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn publish(&self, content: ClipboardContent) {
-        let mut snapshot = self.lock();
-        snapshot.generation += 1;
-        snapshot.content = Some(content);
-        self.changed.notify_all();
-    }
-
-    fn fail(&self, message: String) {
-        self.lock().failure = Some(message);
-        self.changed.notify_all();
-    }
-}
-
-enum Command {
-    SetText(String),
-    Clear,
-    Stop,
-}
 
 enum Device {
     Ext(ExtDataControlDeviceV1),
@@ -185,9 +101,6 @@ struct PendingRead {
     started: Instant,
 }
 
-/// A selection owner that has not finished writing after this long is given up on.
-const READ_TIMEOUT: Duration = Duration::from_secs(2);
-
 struct Worker {
     shared: Arc<Shared>,
     manager: Manager,
@@ -245,7 +158,7 @@ impl Worker {
                     drop(write);
                     let _ = rustix::fs::fcntl_setfl(&read, rustix::fs::OFlags::NONBLOCK);
                     // Until the text has arrived the content is unknown; readers wait for it.
-                    self.shared.lock().content = None;
+                    self.shared.pending();
                     self.reading = Some(PendingRead {
                         pipe: File::from(read),
                         data: Vec::new(),
@@ -456,294 +369,112 @@ data_control_dispatch!(
     ZwlrDataControlSourceV1
 );
 
-/// Handle to the clipboard. Cheap to share by reference between threads.
-///
-/// Text set through this handle is served by its background thread, so (as
-/// with every Wayland client) it disappears from the clipboard when the
-/// handle is dropped unless a clipboard manager has copied it.
-pub struct Clipboard {
-    shared: Arc<Shared>,
-    commands: Sender<Command>,
-    waker: WakerWrite,
+struct WaylandSession {
+    conn: Connection,
+    queue: wayland_client::EventQueue<Worker>,
+    worker: Worker,
     protocol: ClipboardProtocol,
-    thread: Option<JoinHandle<()>>,
 }
 
-impl std::fmt::Debug for Clipboard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Clipboard")
-            .field("protocol", &self.protocol)
-            .finish()
-    }
-}
-
-impl Clipboard {
-    /// Connects to the compositor and starts following the clipboard,
-    /// preferring `ext-data-control-v1` over the wlr protocol.
-    ///
-    /// Fails with [`Error::Unsupported`] when the compositor offers neither
-    /// data-control protocol (GNOME).
-    pub fn connect() -> Result<Clipboard> {
-        Self::connect_with(None)
-    }
-
-    /// Like [`connect`](Self::connect), optionally insisting on one protocol.
-    pub fn connect_with(protocol: Option<ClipboardProtocol>) -> Result<Clipboard> {
-        let conn = wl::connect()?;
-        let (globals, mut queue) = registry_queue_init::<Worker>(&conn).map_err(Error::wl)?;
-        let qh = queue.handle();
-        let seat: wl_seat::WlSeat = globals
-            .bind(&qh, 1..=1, ())
-            .map_err(|_| Error::unsupported("wl_seat", "the compositor has no seat"))?;
-        let ext = (protocol != Some(ClipboardProtocol::Wlr))
-            .then(|| {
-                globals
-                    .bind::<ExtDataControlManagerV1, _, _>(&qh, 1..=1, ())
-                    .ok()
-            })
-            .flatten();
-        let wlr = (ext.is_none() && protocol != Some(ClipboardProtocol::Ext))
-            .then(|| {
-                globals
-                    .bind::<ZwlrDataControlManagerV1, _, _>(&qh, 1..=2, ())
-                    .ok()
-            })
-            .flatten();
-        let (manager, device, protocol) = if let Some(manager) = ext {
-            let device = manager.get_data_device(&seat, &qh, ());
-            (
-                Manager::Ext(manager),
-                Device::Ext(device),
-                ClipboardProtocol::Ext,
-            )
-        } else if let Some(manager) = wlr {
-            let device = manager.get_data_device(&seat, &qh, ());
-            (
-                Manager::Wlr(manager),
-                Device::Wlr(device),
-                ClipboardProtocol::Wlr,
-            )
-        } else {
-            return Err(Error::unsupported(
-                "data-control protocol",
-                "the compositor does not offer ext-data-control-v1 or wlr-data-control-unstable-v1 \
-                 (GNOME offers neither); the clipboard cannot be used without keyboard focus",
-            ));
-        };
-
-        let shared = Arc::new(Shared {
-            snapshot: Mutex::new(Snapshot::default()),
-            changed: Condvar::new(),
-        });
-        let mut worker = Worker {
-            shared: Arc::clone(&shared),
-            manager,
-            device,
-            offers: HashMap::new(),
-            reading: None,
-            own: None,
-            finished: false,
-        };
-        // The compositor announces the current selection right after the
-        // device is created; a round-trip guarantees we have seen it. With an
-        // empty clipboard no selection event is sent at all.
-        queue.roundtrip(&mut worker).map_err(Error::wl)?;
-        if worker.reading.is_none() && shared.lock().content.is_none() {
-            shared.lock().content = Some(ClipboardContent::Empty);
-        }
-
-        let (commands, inbox) = channel();
-        let (wake_read, waker) = wl::waker()?;
-        let thread = std::thread::Builder::new()
-            .name("sextant-clipboard".into())
-            .spawn(move || run(conn, queue, worker, inbox, wake_read))?;
-        Ok(Clipboard {
-            shared,
-            commands,
-            waker,
-            protocol,
-            thread: Some(thread),
-        })
-    }
-
-    /// The protocol in use.
-    pub fn protocol(&self) -> ClipboardProtocol {
+impl Session for WaylandSession {
+    fn protocol(&self) -> ClipboardProtocol {
         self.protocol
     }
 
-    fn send(&self, command: Command) -> Result<()> {
-        self.commands.send(command).map_err(|_| self.stopped())?;
-        self.waker.wake();
-        Ok(())
-    }
-
-    fn stopped(&self) -> Error {
-        let reason = self.shared.lock().failure.clone();
-        Error::Disconnected(reason.unwrap_or_else(|| "clipboard thread exited".into()))
-    }
-
-    /// Waits until `done` holds, the deadline passes (`Ok(None)`) or the worker dies.
-    fn wait<T>(
-        &self,
-        deadline: Instant,
-        mut done: impl FnMut(&Snapshot) -> Option<T>,
-    ) -> Result<Option<T>> {
-        let mut snapshot = self.shared.lock();
-        loop {
-            if let Some(value) = done(&snapshot) {
-                return Ok(Some(value));
-            }
-            if let Some(failure) = &snapshot.failure {
-                return Err(Error::Disconnected(failure.clone()));
-            }
-            let Some(remaining) = deadline
-                .checked_duration_since(Instant::now())
-                .filter(|d| !d.is_zero())
-            else {
-                return Ok(None);
-            };
-            snapshot = self
-                .shared
-                .changed
-                .wait_timeout(snapshot, remaining)
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .0;
-        }
-    }
-
-    /// The current clipboard content. Waits briefly if a change is still being read.
-    pub fn content(&self) -> Result<ClipboardContent> {
-        let deadline = Instant::now() + SET_TIMEOUT;
-        self.wait(deadline, |snapshot| snapshot.content.clone())?
-            .ok_or_else(|| Error::Timeout("reading the clipboard".into()))
-    }
-
-    /// The current clipboard text, or `None` when it is empty or not text.
-    pub fn get_text(&self) -> Result<Option<String>> {
-        Ok(match self.content()? {
-            ClipboardContent::Text(text) => Some(text),
-            _ => None,
-        })
-    }
-
-    /// Replaces the clipboard with `text` and waits until the compositor has
-    /// made it the selection.
-    pub fn set_text(&self, text: &str) -> Result<()> {
-        let mark = self.mark();
-        self.send(Command::SetText(text.to_string()))?;
-        let confirmed = self.wait(Instant::now() + SET_TIMEOUT, |snapshot| {
-            (snapshot.generation > mark.0
-                && snapshot.content == Some(ClipboardContent::Text(text.to_string())))
-            .then_some(())
-        })?;
-        confirmed.ok_or_else(|| {
-            Error::Timeout("the compositor did not confirm the new clipboard selection".into())
-        })
-    }
-
-    /// Empties the clipboard.
-    pub fn clear(&self) -> Result<()> {
-        if self.content()? == ClipboardContent::Empty {
-            return Ok(());
-        }
-        let mark = self.mark();
-        self.send(Command::Clear)?;
-        let confirmed = self.wait(Instant::now() + SET_TIMEOUT, |snapshot| {
-            (snapshot.generation > mark.0 && snapshot.content == Some(ClipboardContent::Empty))
-                .then_some(())
-        })?;
-        confirmed.ok_or_else(|| {
-            Error::Timeout("the compositor did not confirm clearing the clipboard".into())
-        })
-    }
-
-    /// Remembers the present moment for [`wait_for_change_since`](Self::wait_for_change_since).
-    pub fn mark(&self) -> ClipboardMark {
-        ClipboardMark(self.shared.lock().generation)
-    }
-
-    /// Waits up to `timeout` for a clipboard change made after `mark` whose
-    /// text satisfies `predicate`, and returns that text.
-    ///
-    /// Every new selection counts as a change, even when its text equals the
-    /// previous one (copying the same item twice). Take the mark *before*
-    /// triggering the copy so that a fast answer is not missed. Returns
-    /// `None` on timeout or if the worker stopped.
-    pub fn wait_for_change_since(
-        &self,
-        mark: ClipboardMark,
-        timeout: Duration,
-        mut predicate: impl FnMut(&str) -> bool,
-    ) -> Option<String> {
-        let mut seen = mark.0;
-        self.wait(Instant::now() + timeout, |snapshot| {
-            if snapshot.generation <= seen {
-                return None;
-            }
-            seen = snapshot.generation;
-            match &snapshot.content {
-                Some(ClipboardContent::Text(text)) if predicate(text) => Some(text.clone()),
-                _ => None,
-            }
-        })
-        .ok()
-        .flatten()
-    }
-
-    /// Like [`wait_for_change_since`](Self::wait_for_change_since) with a mark taken now.
-    pub fn wait_for_change(
-        &self,
-        timeout: Duration,
-        predicate: impl FnMut(&str) -> bool,
-    ) -> Option<String> {
-        self.wait_for_change_since(self.mark(), timeout, predicate)
-    }
-
-    /// Runs `operation`, then puts the clipboard back the way it was.
-    ///
-    /// Text and emptiness are restored. Non-text content (an image) cannot be
-    /// re-created and is left as `operation` left it. Restoration is skipped
-    /// when `operation` did not change the clipboard.
-    pub fn with_restored<T>(&self, operation: impl FnOnce(&Clipboard) -> T) -> T {
-        let saved = self.content().ok();
-        let mark = self.mark();
-        let result = operation(self);
-        if self.mark() != mark {
-            let _ = match saved {
-                Some(ClipboardContent::Text(text)) => self.set_text(&text),
-                Some(ClipboardContent::Empty) => self.clear(),
-                Some(ClipboardContent::NonText) | None => Ok(()),
-            };
-        }
-        result
+    fn run(self: Box<Self>, inbox: &Receiver<Command>, wake: &WakerRead) -> Exit {
+        let this = *self;
+        run(this.conn, this.queue, this.worker, inbox, wake)
     }
 }
 
-impl Drop for Clipboard {
-    fn drop(&mut self) {
-        let _ = self.send(Command::Stop);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+/// Connects through a data-control protocol.
+pub(super) fn connect_wayland(
+    protocol: Option<ClipboardProtocol>,
+    shared: &Arc<Shared>,
+) -> Result<Box<dyn Session>> {
+    let conn = wl::connect()?;
+    let (globals, mut queue) = registry_queue_init::<Worker>(&conn).map_err(Error::wl)?;
+    let qh = queue.handle();
+    let seat: wl_seat::WlSeat = globals
+        .bind(&qh, 1..=1, ())
+        .map_err(|_| Error::unsupported("wl_seat", "the compositor has no seat"))?;
+    let ext = (protocol != Some(ClipboardProtocol::Wlr))
+        .then(|| {
+            globals
+                .bind::<ExtDataControlManagerV1, _, _>(&qh, 1..=1, ())
+                .ok()
+        })
+        .flatten();
+    let wlr = (ext.is_none() && protocol != Some(ClipboardProtocol::Ext))
+        .then(|| {
+            globals
+                .bind::<ZwlrDataControlManagerV1, _, _>(&qh, 1..=2, ())
+                .ok()
+        })
+        .flatten();
+    let (manager, device, protocol) = if let Some(manager) = ext {
+        let device = manager.get_data_device(&seat, &qh, ());
+        (
+            Manager::Ext(manager),
+            Device::Ext(device),
+            ClipboardProtocol::Ext,
+        )
+    } else if let Some(manager) = wlr {
+        let device = manager.get_data_device(&seat, &qh, ());
+        (
+            Manager::Wlr(manager),
+            Device::Wlr(device),
+            ClipboardProtocol::Wlr,
+        )
+    } else {
+        return Err(Error::unsupported(
+            "data-control protocol",
+            "the compositor does not offer ext-data-control-v1 or wlr-data-control-unstable-v1 \
+             (GNOME offers neither)",
+        ));
+    };
+    let mut worker = Worker {
+        shared: Arc::clone(shared),
+        manager,
+        device,
+        offers: HashMap::new(),
+        reading: None,
+        own: None,
+        finished: false,
+    };
+    shared.pending();
+    // The compositor announces the current selection right after the
+    // device is created; a round-trip guarantees we have seen it. With an
+    // empty clipboard no selection event is sent at all.
+    queue.roundtrip(&mut worker).map_err(Error::wl)?;
+    if worker.reading.is_none() && shared.lock().content.is_none() {
+        shared.publish(ClipboardContent::Empty);
     }
+    Ok(Box::new(WaylandSession {
+        conn,
+        queue,
+        worker,
+        protocol,
+    }))
 }
 
 fn run(
     conn: Connection,
     mut queue: wayland_client::EventQueue<Worker>,
     mut worker: Worker,
-    inbox: Receiver<Command>,
-    wake: WakerRead,
-) {
+    inbox: &Receiver<Command>,
+    wake: &WakerRead,
+) -> Exit {
     let qh = queue.handle();
-    let shared = Arc::clone(&worker.shared);
     let failure = loop {
         wake.drain();
         loop {
             match inbox.try_recv() {
                 Ok(Command::SetText(text)) => worker.set_text(&qh, text),
                 Ok(Command::Clear) => worker.clear(),
-                Ok(Command::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+                Ok(Command::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Exit::Stop;
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
             }
         }
@@ -769,5 +500,5 @@ fn run(
             break "the compositor revoked the data-control device".to_string();
         }
     };
-    shared.fail(failure);
+    Exit::Failed(failure)
 }

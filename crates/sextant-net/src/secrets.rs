@@ -1,9 +1,13 @@
 //! Safe handling of the user's login: a redacting, self-wiping [`Secret`] and a
-//! [`SecretStore`] backed by the desktop keyring.
+//! [`SecretStore`] backed by the platform's credential store.
 //!
-//! Secrets are stored through the freedesktop Secret Service (GNOME Keyring, KWallet,
-//! KeePassXC). When no such service is reachable the store keeps secrets in memory for
-//! this process only; it never writes a secret to a plain file.
+//! - Linux: the freedesktop Secret Service (GNOME Keyring, KWallet, KeePassXC).
+//! - Windows: Windows Credential Manager, as per-user generic credentials (encrypted with
+//!   the user's DPAPI key and readable only by processes running as that user).
+//! - Elsewhere, or when the platform store is unreachable: memory of this process only.
+//!
+//! The store never writes a secret to a plain file, and no error text it produces contains
+//! the secret.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -11,6 +15,7 @@ use std::sync::Mutex;
 use zeroize::Zeroize;
 
 /// `application` attribute (and label prefix) of every item this crate stores in the keyring.
+/// On Windows it is the prefix of the credential's target name (`dev.sextant.Sextant/<name>`).
 pub const SECRET_APPLICATION: &str = "dev.sextant.Sextant";
 
 /// Name under which the Path of Exile session cookie is stored.
@@ -71,7 +76,8 @@ pub fn valid_poesessid(s: &str) -> bool {
 /// Where a [`SecretStore`] keeps its secrets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SecretBackend {
-    /// The desktop keyring (freedesktop Secret Service): secrets survive a restart.
+    /// The platform credential store (freedesktop Secret Service on Linux, Credential
+    /// Manager on Windows): secrets survive a restart.
     Keyring,
     /// Memory of this process only: secrets are forgotten on exit.
     Memory {
@@ -80,7 +86,7 @@ pub enum SecretBackend {
     },
 }
 
-/// Named secrets in the desktop keyring, with an in-memory fallback.
+/// Named secrets in the platform credential store, with an in-memory fallback.
 ///
 /// All methods block (a locked keyring shows its unlock prompt and waits), so call
 /// them from a worker thread. The store is `Send + Sync`.
@@ -96,8 +102,9 @@ impl fmt::Debug for SecretStore {
 }
 
 impl SecretStore {
-    /// Opens the desktop keyring. Never fails: when no Secret Service is reachable the
-    /// store falls back to memory and [`SecretStore::backend`] says why.
+    /// Opens the platform credential store. Never fails: when it is not reachable (no
+    /// Secret Service on Linux, no logon session on Windows, other platforms) the store
+    /// falls back to memory and [`SecretStore::backend`] says why.
     pub fn open() -> SecretStore {
         let backend = match keyring::probe() {
             Ok(()) => SecretBackend::Keyring,
@@ -158,7 +165,7 @@ impl SecretStore {
     }
 }
 
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+#[cfg(target_os = "linux")]
 mod keyring {
     //! One short-lived D-Bus connection per call: these calls are rare (login, start-up)
     //! and it keeps [`super::SecretStore`] free of connection state.
@@ -227,11 +234,136 @@ mod keyring {
     }
 }
 
-#[cfg(not(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
+#[cfg(windows)]
+mod keyring {
+    //! Windows Credential Manager. Each secret is a `CRED_TYPE_GENERIC` credential with the
+    //! target name `dev.sextant.Sextant/<name>`, persisted `CRED_PERSIST_LOCAL_MACHINE`:
+    //! it belongs to the current user, survives logoff and reboot, and does not roam to
+    //! other machines with a roaming profile (`CRED_PERSIST_ENTERPRISE` would). Windows
+    //! encrypts the blob with the user's DPAPI key. The blob holds the UTF-8 bytes of
+    //! the value (this crate is the only reader).
+    //!
+    //! Every buffer that held the secret on our side is overwritten before it is freed,
+    //! including the copy Windows allocates in `CredReadW`. Error texts carry only the
+    //! Windows error code and its system message, never the value.
+
+    use super::{SECRET_APPLICATION, Secret};
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
+    use windows_sys::Win32::Security::Credentials::{
+        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
+    };
+    use zeroize::{Zeroize, Zeroizing};
+
+    /// Target name of a secret, NUL-terminated UTF-16.
+    fn target(name: &str) -> Result<Vec<u16>, String> {
+        if name.contains('\0') {
+            return Err("the secret name contains a NUL character".into());
+        }
+        Ok(wide(&format!("{SECRET_APPLICATION}/{name}")))
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Describes a Win32 error code: the code and the system's message for it.
+    fn describe(what: &str, code: u32) -> String {
+        format!("{what} (Windows error {code}: {})", std::io::Error::from_raw_os_error(code as i32))
+    }
+
+    /// Reads the credential; `Ok(None)` when it does not exist.
+    fn read(name: &str) -> Result<Option<Secret>, String> {
+        let target = target(name)?;
+        let mut cred: *mut CREDENTIALW = ptr::null_mut();
+        // SAFETY: `target` is NUL-terminated and outlives the call; `cred` receives a
+        // buffer allocated by Windows that we release with `CredFree` below.
+        let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) };
+        if ok == 0 {
+            // SAFETY: plain FFI call, no arguments.
+            let code = unsafe { GetLastError() };
+            return if code == ERROR_NOT_FOUND { Ok(None) } else { Err(describe("Windows Credential Manager read failed", code)) };
+        }
+        // SAFETY: on success `cred` points to a valid CREDENTIALW whose blob is
+        // `CredentialBlobSize` bytes at `CredentialBlob` (or null when the size is 0).
+        // The memory is writable (it is ours until `CredFree`), so we wipe it in place.
+        let bytes = unsafe {
+            let c = &*cred;
+            let len = c.CredentialBlobSize as usize;
+            let mut copy = Zeroizing::new(Vec::with_capacity(len));
+            if len > 0 && !c.CredentialBlob.is_null() {
+                let blob = std::slice::from_raw_parts_mut(c.CredentialBlob, len);
+                copy.extend_from_slice(blob);
+                blob.zeroize();
+            }
+            CredFree(cred as *const core::ffi::c_void);
+            copy
+        };
+        match std::str::from_utf8(&bytes) {
+            Ok(s) => Ok(Some(Secret::new(s))),
+            Err(_) => Err("the stored secret is not text".into()),
+        }
+    }
+
+    pub fn probe() -> Result<(), String> {
+        // Reading a name that is normally absent tells whether this logon session has a
+        // credential store at all (`ERROR_NO_SUCH_LOGON_SESSION` for some service or
+        // network logons) without touching a real secret.
+        read("probe").map(drop).map_err(|e| format!("Windows Credential Manager is not available: {e}"))
+    }
+
+    pub fn get(name: &str) -> Result<Option<Secret>, String> {
+        read(name)
+    }
+
+    pub fn set(name: &str, value: &str) -> Result<(), String> {
+        let target = target(name)?;
+        if value.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
+            return Err(format!("the secret is longer than the {CRED_MAX_CREDENTIAL_BLOB_SIZE} bytes Windows Credential Manager can hold"));
+        }
+        // `CredWriteW` wants a mutable blob pointer: give it a private copy that is wiped on drop.
+        let mut blob = Zeroizing::new(value.as_bytes().to_vec());
+        let mut user = wide(name);
+        let mut comment = wide("Sextant: Path of Exile session");
+        let cred = CREDENTIALW {
+            Flags: 0,
+            Type: CRED_TYPE_GENERIC,
+            TargetName: target.as_ptr() as *mut u16,
+            Comment: comment.as_mut_ptr(),
+            CredentialBlobSize: blob.len() as u32,
+            CredentialBlob: if blob.is_empty() { ptr::null_mut() } else { blob.as_mut_ptr() },
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            UserName: user.as_mut_ptr(),
+            ..CREDENTIALW::default()
+        };
+        // SAFETY: every pointer in `cred` points into a live, NUL-terminated (strings) or
+        // correctly sized (blob) buffer owned by this frame; Windows copies them.
+        let ok = unsafe { CredWriteW(&cred, 0) };
+        // SAFETY: plain FFI call, no arguments.
+        let code = if ok == 0 { unsafe { GetLastError() } } else { 0 };
+        blob.zeroize();
+        if ok == 0 { Err(describe("Windows Credential Manager write failed", code)) } else { Ok(()) }
+    }
+
+    pub fn delete(name: &str) -> Result<(), String> {
+        let target = target(name)?;
+        // SAFETY: `target` is NUL-terminated and outlives the call.
+        if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } != 0 {
+            return Ok(());
+        }
+        // SAFETY: plain FFI call, no arguments.
+        match unsafe { GetLastError() } {
+            ERROR_NOT_FOUND => Ok(()),
+            code => Err(describe("Windows Credential Manager delete failed", code)),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 mod keyring {
     use super::Secret;
 
-    const UNSUPPORTED: &str = "the desktop keyring is only supported on Linux";
+    const UNSUPPORTED: &str = "a system keyring is only supported on Linux and Windows";
 
     pub fn probe() -> Result<(), String> {
         Err(UNSUPPORTED.into())

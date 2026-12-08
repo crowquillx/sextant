@@ -26,6 +26,7 @@
 mod config;
 
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -36,6 +37,46 @@ use serde_json::{Map, Value, json};
 pub use config::{ConfigRequest, FallbackKeybind, ShortcutOverride, generate_config};
 
 use crate::error::{Error, Result};
+
+/// The IPC connection: a Unix socket. Umbriel is a Linux compositor, so on
+/// Windows there is no connection type and every request fails with
+/// [`Error::Unsupported`] before anything is sent.
+#[cfg(unix)]
+type Stream = UnixStream;
+#[cfg(windows)]
+type Stream = NoSocket;
+
+/// Stands in for the Unix socket on Windows; it has no values.
+#[cfg(windows)]
+#[derive(Debug)]
+enum NoSocket {}
+
+#[cfg(windows)]
+impl NoSocket {
+    fn set_read_timeout(&self, _: Option<Duration>) -> std::io::Result<()> {
+        match *self {}
+    }
+    fn set_write_timeout(&self, _: Option<Duration>) -> std::io::Result<()> {
+        match *self {}
+    }
+}
+
+#[cfg(windows)]
+impl std::io::Read for NoSocket {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        match *self {}
+    }
+}
+
+#[cfg(windows)]
+impl Write for NoSocket {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        match *self {}
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match *self {}
+    }
+}
 
 /// The socket path Umbriel's documentation prescribes, whether or not it exists.
 pub fn socket_path() -> Option<PathBuf> {
@@ -330,7 +371,7 @@ impl UmbrielEvent {
 /// A live event subscription.
 #[derive(Debug)]
 pub struct Subscription {
-    reader: BufReader<UnixStream>,
+    reader: BufReader<Stream>,
 }
 
 impl Subscription {
@@ -363,7 +404,8 @@ impl Subscription {
     }
 
     /// A second handle to the socket; shutting it down unblocks `next_event`
-    /// from another thread.
+    /// from another thread. (Unix only: there is no Umbriel on Windows.)
+    #[cfg(unix)]
     pub fn try_clone_stream(&self) -> Result<UnixStream> {
         Ok(self.reader.get_ref().try_clone()?)
     }
@@ -378,7 +420,11 @@ pub struct UmbrielClient {
 
 impl UmbrielClient {
     /// Returns a client when the session's Umbriel socket exists.
+    /// Always `None` on Windows.
     pub fn detect() -> Option<UmbrielClient> {
+        if cfg!(windows) {
+            return None;
+        }
         let socket = socket_path()?;
         socket.exists().then(|| UmbrielClient::with_socket(socket))
     }
@@ -401,7 +447,16 @@ impl UmbrielClient {
         self.timeout = timeout;
     }
 
-    fn open(&self) -> Result<UnixStream> {
+    #[cfg(windows)]
+    fn open(&self) -> Result<Stream> {
+        Err(Error::unsupported(
+            "Umbriel IPC",
+            "Umbriel is a Linux (Wayland) compositor; there is nothing to connect to on Windows",
+        ))
+    }
+
+    #[cfg(unix)]
+    fn open(&self) -> Result<Stream> {
         UnixStream::connect(&self.socket).map_err(|err| {
             Error::unsupported(
                 "Umbriel IPC socket",
@@ -526,7 +581,7 @@ impl UmbrielClient {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) mod testing {
     //! A fake Umbriel speaking the documented protocol, for unit tests.
 
@@ -661,7 +716,7 @@ pub(crate) mod testing {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::testing::FakeUmbriel;
     use super::*;

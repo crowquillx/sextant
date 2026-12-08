@@ -1,0 +1,27 @@
+{
+ "numTabs": 5,
+ "mapLayout": {
+  "sections": [
+   "Atlas",
+   "Special",
+   "Unique"
+  ],
+  "layout": {
+   "0": {
+    "x": 36,
+    "y": 40,
+    "w": 1,
+    "h": 1,
+    "section": "Atlas"
+   },
+   "1": {
+    "x": 84,
+    "y": 40,
+    "w": 1,
+    "h": 1,
+    "section": "Atlas"
+   }
+  }
+ },
+ "items": []
+}

@@ -1,0 +1,3632 @@
+{
+ "tree": "Default",
+ "classes": [
+  {
+   "name": "Ranger",
+   "integerId": 2,
+   "ascendancies": [
+    {
+     "id": "Deadeye",
+     "internalId": "Ranger1",
+     "name": "Deadeye"
+    },
+    {
+     "id": "Pathfinder",
+     "internalId": "Ranger3",
+     "name": "Pathfinder"
+    }
+   ]
+  },
+  {
+   "name": "Huntress",
+   "integerId": 8,
+   "ascendancies": [
+    {
+     "id": "Amazon",
+     "internalId": "Huntress1",
+     "name": "Amazon"
+    },
+    {
+     "id": "Spirit Walker",
+     "internalId": "Huntress2",
+     "name": "Spirit Walker"
+    },
+    {
+     "id": "Ritualist",
+     "internalId": "Huntress3",
+     "name": "Ritualist"
+    }
+   ]
+  },
+  {
+   "name": "Warrior",
+   "integerId": 6,
+   "ascendancies": [
+    {
+     "id": "Titan",
+     "internalId": "Warrior1",
+     "name": "Titan"
+    },
+    {
+     "id": "Warbringer",
+     "internalId": "Warrior2",
+     "name": "Warbringer"
+    },
+    {
+     "id": "Smith of Kitava",
+     "internalId": "Warrior3",
+     "name": "Smith of Kitava"
+    }
+   ]
+  },
+  {
+   "name": "Mercenary",
+   "integerId": 9,
+   "ascendancies": [
+    {
+     "id": "Tactician",
+     "internalId": "Mercenary1",
+     "name": "Tactician"
+    },
+    {
+     "id": "Witchhunter",
+     "internalId": "Mercenary2",
+     "name": "Witchhunter"
+    },
+    {
+     "id": "Gemling Legionnaire",
+     "internalId": "Mercenary3",
+     "name": "Gemling Legionnaire"
+    }
+   ]
+  },
+  {
+   "name": "Druid",
+   "integerId": 11,
+   "ascendancies": [
+    {
+     "id": "Oracle",
+     "internalId": "Druid1",
+     "name": "Oracle"
+    },
+    {
+     "id": "Shaman",
+     "internalId": "Druid2",
+     "name": "Shaman"
+    }
+   ]
+  },
+  {
+   "name": "Witch",
+   "integerId": 1,
+   "ascendancies": [
+    {
+     "id": "Infernalist",
+     "internalId": "Witch1",
+     "name": "Infernalist"
+    },
+    {
+     "id": "Blood Mage",
+     "internalId": "Witch2",
+     "name": "Blood Mage"
+    },
+    {
+     "id": "Lich",
+     "internalId": "Witch3",
+     "name": "Lich"
+    },
+    {
+     "id": "Abyssal Lich",
+     "internalId": "Witch3b",
+     "name": "Abyssal Lich"
+    }
+   ]
+  },
+  {
+   "name": "Sorceress",
+   "integerId": 7,
+   "ascendancies": [
+    {
+     "id": "Stormweaver",
+     "internalId": "Sorceress1",
+     "name": "Stormweaver"
+    },
+    {
+     "id": "Chronomancer",
+     "internalId": "Sorceress2",
+     "name": "Chronomancer"
+    },
+    {
+     "id": "Disciple of Varashta",
+     "internalId": "Sorceress3",
+     "name": "Disciple of Varashta"
+    }
+   ]
+  },
+  {
+   "name": "Monk",
+   "integerId": 10,
+   "ascendancies": [
+    {
+     "id": "Martial Artist",
+     "internalId": "Monk1",
+     "name": "Martial Artist"
+    },
+    {
+     "id": "Invoker",
+     "internalId": "Monk2",
+     "name": "Invoker"
+    },
+    {
+     "id": "Acolyte of Chayula",
+     "internalId": "Monk3",
+     "name": "Acolyte of Chayula"
+    }
+   ]
+  }
+ ],
+ "constants": {
+  "orbitAnglesByOrbit": [
+   [
+    0,
+    6.2831853071796
+   ],
+   [
+    0,
+    0.5235987755983,
+    1.0471975511966,
+    1.5707963267949,
+    2.0943951023932,
+    2.6179938779915,
+    3.1415926535898,
+    3.6651914291881,
+    4.1887902047864,
+    4.7123889803847,
+    5.235987755983,
+    5.7595865315813,
+    6.2831853071796
+   ],
+   [
+    0,
+    0.26179938779915,
+    0.5235987755983,
+    0.78539816339745,
+    1.0471975511966,
+    1.3089969389957,
+    1.5707963267949,
+    1.832595714594,
+    2.0943951023932,
+    2.3561944901923,
+    2.6179938779915,
+    2.8797932657906,
+    3.1415926535898,
+    3.4033920413889,
+    3.6651914291881,
+    3.9269908169872,
+    4.1887902047864,
+    4.4505895925855,
+    4.7123889803847,
+    4.9741883681838,
+    5.235987755983,
+    5.4977871437821,
+    5.7595865315813,
+    6.0213859193804,
+    6.2831853071796
+   ],
+   [
+    0,
+    0.26179938779915,
+    0.5235987755983,
+    0.78539816339745,
+    1.0471975511966,
+    1.3089969389957,
+    1.5707963267949,
+    1.832595714594,
+    2.0943951023932,
+    2.3561944901923,
+    2.6179938779915,
+    2.8797932657906,
+    3.1415926535898,
+    3.4033920413889,
+    3.6651914291881,
+    3.9269908169872,
+    4.1887902047864,
+    4.4505895925855,
+    4.7123889803847,
+    4.9741883681838,
+    5.235987755983,
+    5.4977871437821,
+    5.7595865315813,
+    6.0213859193804,
+    6.2831853071796
+   ],
+   [
+    0,
+    0.087266462599716,
+    0.17453292519943,
+    0.26179938779915,
+    0.34906585039887,
+    0.43633231299858,
+    0.5235987755983,
+    0.61086523819802,
+    0.69813170079773,
+    0.78539816339745,
+    0.87266462599716,
+    0.95993108859688,
+    1.0471975511966,
+    1.1344640137963,
+    1.221730476396,
+    1.3089969389957,
+    1.3962634015955,
+    1.4835298641952,
+    1.5707963267949,
+    1.6580627893946,
+    1.7453292519943,
+    1.832595714594,
+    1.9198621771938,
+    2.0071286397935,
+    2.0943951023932,
+    2.1816615649929,
+    2.2689280275926,
+    2.3561944901923,
+    2.4434609527921,
+    2.5307274153918,
+    2.6179938779915,
+    2.7052603405912,
+    2.7925268031909,
+    2.8797932657906,
+    2.9670597283904,
+    3.0543261909901,
+    3.1415926535898,
+    3.2288591161895,
+    3.3161255787892,
+    3.4033920413889,
+    3.4906585039887,
+    3.5779249665884,
+    3.6651914291881,
+    3.7524578917878,
+    3.8397243543875,
+    3.9269908169872,
+    4.014257279587,
+    4.1015237421867,
+    4.1887902047864,
+    4.2760566673861,
+    4.3633231299858,
+    4.4505895925855,
+    4.5378560551853,
+    4.625122517785,
+    4.7123889803847,
+    4.7996554429844,
+    4.8869219055841,
+    4.9741883681838,
+    5.0614548307836,
+    5.1487212933833,
+    5.235987755983,
+    5.3232542185827,
+    5.4105206811824,
+    5.4977871437821,
+    5.5850536063819,
+    5.6723200689816,
+    5.7595865315813,
+    5.846852994181,
+    5.9341194567807,
+    6.0213859193804,
+    6.1086523819802,
+    6.1959188445799,
+    6.2831853071796
+   ],
+   [
+    0,
+    0.087266462599716,
+    0.17453292519943,
+    0.26179938779915,
+    0.34906585039887,
+    0.43633231299858,
+    0.5235987755983,
+    0.61086523819802,
+    0.69813170079773,
+    0.78539816339745,
+    0.87266462599716,
+    0.95993108859688,
+    1.0471975511966,
+    1.1344640137963,
+    1.221730476396,
+    1.3089969389957,
+    1.3962634015955,
+    1.4835298641952,
+    1.5707963267949,
+    1.6580627893946,
+    1.7453292519943,
+    1.832595714594,
+    1.9198621771938,
+    2.0071286397935,
+    2.0943951023932,
+    2.1816615649929,
+    2.2689280275926,
+    2.3561944901923,
+    2.4434609527921,
+    2.5307274153918,
+    2.6179938779915,
+    2.7052603405912,
+    2.7925268031909,
+    2.8797932657906,
+    2.9670597283904,
+    3.0543261909901,
+    3.1415926535898,
+    3.2288591161895,
+    3.3161255787892,
+    3.4033920413889,
+    3.4906585039887,
+    3.5779249665884,
+    3.6651914291881,
+    3.7524578917878,
+    3.8397243543875,
+    3.9269908169872,
+    4.014257279587,
+    4.1015237421867,
+    4.1887902047864,
+    4.2760566673861,
+    4.3633231299858,
+    4.4505895925855,
+    4.5378560551853,
+    4.625122517785,
+    4.7123889803847,
+    4.7996554429844,
+    4.8869219055841,
+    4.9741883681838,
+    5.0614548307836,
+    5.1487212933833,
+    5.235987755983,
+    5.3232542185827,
+    5.4105206811824,
+    5.4977871437821,
+    5.5850536063819,
+    5.6723200689816,
+    5.7595865315813,
+    5.846852994181,
+    5.9341194567807,
+    6.0213859193804,
+    6.1086523819802,
+    6.1959188445799,
+    6.2831853071796
+   ],
+   [
+    0,
+    0.087266462599716,
+    0.17453292519943,
+    0.26179938779915,
+    0.34906585039887,
+    0.43633231299858,
+    0.5235987755983,
+    0.61086523819802,
+    0.69813170079773,
+    0.78539816339745,
+    0.87266462599716,
+    0.95993108859688,
+    1.0471975511966,
+    1.1344640137963,
+    1.221730476396,
+    1.3089969389957,
+    1.3962634015955,
+    1.4835298641952,
+    1.5707963267949,
+    1.6580627893946,
+    1.7453292519943,
+    1.832595714594,
+    1.9198621771938,
+    2.0071286397935,
+    2.0943951023932,
+    2.1816615649929,
+    2.2689280275926,
+    2.3561944901923,
+    2.4434609527921,
+    2.5307274153918,
+    2.6179938779915,
+    2.7052603405912,
+    2.7925268031909,
+    2.8797932657906,
+    2.9670597283904,
+    3.0543261909901,
+    3.1415926535898,
+    3.2288591161895,
+    3.3161255787892,
+    3.4033920413889,
+    3.4906585039887,
+    3.5779249665884,
+    3.6651914291881,
+    3.7524578917878,
+    3.8397243543875,
+    3.9269908169872,
+    4.014257279587,
+    4.1015237421867,
+    4.1887902047864,
+    4.2760566673861,
+    4.3633231299858,
+    4.4505895925855,
+    4.5378560551853,
+    4.625122517785,
+    4.7123889803847,
+    4.7996554429844,
+    4.8869219055841,
+    4.9741883681838,
+    5.0614548307836,
+    5.1487212933833,
+    5.235987755983,
+    5.3232542185827,
+    5.4105206811824,
+    5.4977871437821,
+    5.5850536063819,
+    5.6723200689816,
+    5.7595865315813,
+    5.846852994181,
+    5.9341194567807,
+    6.0213859193804,
+    6.1086523819802,
+    6.1959188445799,
+    6.2831853071796
+   ],
+   [
+    0,
+    0.26179938779915,
+    0.5235987755983,
+    0.78539816339745,
+    1.0471975511966,
+    1.3089969389957,
+    1.5707963267949,
+    1.832595714594,
+    2.0943951023932,
+    2.3561944901923,
+    2.6179938779915,
+    2.8797932657906,
+    3.1415926535898,
+    3.4033920413889,
+    3.6651914291881,
+    3.9269908169872,
+    4.1887902047864,
+    4.4505895925855,
+    4.7123889803847,
+    4.9741883681838,
+    5.235987755983,
+    5.4977871437821,
+    5.7595865315813,
+    6.0213859193804,
+    6.2831853071796
+   ],
+   [
+    0,
+    0.087266462599716,
+    0.17453292519943,
+    0.26179938779915,
+    0.34906585039887,
+    0.43633231299858,
+    0.5235987755983,
+    0.61086523819802,
+    0.69813170079773,
+    0.78539816339745,
+    0.87266462599716,
+    0.95993108859688,
+    1.0471975511966,
+    1.1344640137963,
+    1.221730476396,
+    1.3089969389957,
+    1.3962634015955,
+    1.4835298641952,
+    1.5707963267949,
+    1.6580627893946,
+    1.7453292519943,
+    1.832595714594,
+    1.9198621771938,
+    2.0071286397935,
+    2.0943951023932,
+    2.1816615649929,
+    2.2689280275926,
+    2.3561944901923,
+    2.4434609527921,
+    2.5307274153918,
+    2.6179938779915,
+    2.7052603405912,
+    2.7925268031909,
+    2.8797932657906,
+    2.9670597283904,
+    3.0543261909901,
+    3.1415926535898,
+    3.2288591161895,
+    3.3161255787892,
+    3.4033920413889,
+    3.4906585039887,
+    3.5779249665884,
+    3.6651914291881,
+    3.7524578917878,
+    3.8397243543875,
+    3.9269908169872,
+    4.014257279587,
+    4.1015237421867,
+    4.1887902047864,
+    4.2760566673861,
+    4.3633231299858,
+    4.4505895925855,
+    4.5378560551853,
+    4.625122517785,
+    4.7123889803847,
+    4.7996554429844,
+    4.8869219055841,
+    4.9741883681838,
+    5.0614548307836,
+    5.1487212933833,
+    5.235987755983,
+    5.3232542185827,
+    5.4105206811824,
+    5.4977871437821,
+    5.5850536063819,
+    5.6723200689816,
+    5.7595865315813,
+    5.846852994181,
+    5.9341194567807,
+    6.0213859193804,
+    6.1086523819802,
+    6.1959188445799,
+    6.2831853071796
+   ],
+   [
+    0,
+    0.043633231299858,
+    0.087266462599716,
+    0.13089969389957,
+    0.17453292519943,
+    0.21816615649929,
+    0.26179938779915,
+    0.30543261909901,
+    0.34906585039887,
+    0.39269908169872,
+    0.43633231299858,
+    0.47996554429844,
+    0.5235987755983,
+    0.56723200689816,
+    0.61086523819802,
+    0.65449846949787,
+    0.69813170079773,
+    0.74176493209759,
+    0.78539816339745,
+    0.82903139469731,
+    0.87266462599716,
+    0.91629785729702,
+    0.95993108859688,
+    1.0035643198967,
+    1.0471975511966,
+    1.0908307824965,
+    1.1344640137963,
+    1.1780972450962,
+    1.221730476396,
+    1.2653637076959,
+    1.3089969389957,
+    1.3526301702956,
+    1.3962634015955,
+    1.4398966328953,
+    1.4835298641952,
+    1.527163095495,
+    1.5707963267949,
+    1.6144295580948,
+    1.6580627893946,
+    1.7016960206945,
+    1.7453292519943,
+    1.7889624832942,
+    1.832595714594,
+    1.8762289458939,
+    1.9198621771938,
+    1.9634954084936,
+    2.0071286397935,
+    2.0507618710933,
+    2.0943951023932,
+    2.1380283336931,
+    2.1816615649929,
+    2.2252947962928,
+    2.2689280275926,
+    2.3125612588925,
+    2.3561944901923,
+    2.3998277214922,
+    2.4434609527921,
+    2.4870941840919,
+    2.5307274153918,
+    2.5743606466916,
+    2.6179938779915,
+    2.6616271092914,
+    2.7052603405912,
+    2.7488935718911,
+    2.7925268031909,
+    2.8361600344908,
+    2.8797932657906,
+    2.9234264970905,
+    2.9670597283904,
+    3.0106929596902,
+    3.0543261909901,
+    3.0979594222899,
+    3.1415926535898,
+    3.1852258848897,
+    3.2288591161895,
+    3.2724923474894,
+    3.3161255787892,
+    3.3597588100891,
+    3.4033920413889,
+    3.4470252726888,
+    3.4906585039887,
+    3.5342917352885,
+    3.5779249665884,
+    3.6215581978882,
+    3.6651914291881,
+    3.708824660488,
+    3.7524578917878,
+    3.7960911230877,
+    3.8397243543875,
+    3.8833575856874,
+    3.9269908169872,
+    3.9706240482871,
+    4.014257279587,
+    4.0578905108868,
+    4.1015237421867,
+    4.1451569734865,
+    4.1887902047864,
+    4.2324234360862,
+    4.2760566673861,
+    4.319689898686,
+    4.3633231299858,
+    4.4069563612857,
+    4.4505895925855,
+    4.4942228238854,
+    4.5378560551853,
+    4.5814892864851,
+    4.625122517785,
+    4.6687557490848,
+    4.7123889803847,
+    4.7560222116845,
+    4.7996554429844,
+    4.8432886742843,
+    4.8869219055841,
+    4.930555136884,
+    4.9741883681838,
+    5.0178215994837,
+    5.0614548307836,
+    5.1050880620834,
+    5.1487212933833,
+    5.1923545246831,
+    5.235987755983,
+    5.2796209872828,
+    5.3232542185827,
+    5.3668874498826,
+    5.4105206811824,
+    5.4541539124823,
+    5.4977871437821,
+    5.541420375082,
+    5.5850536063819,
+    5.6286868376817,
+    5.6723200689816,
+    5.7159533002814,
+    5.7595865315813,
+    5.8032197628811,
+    5.846852994181,
+    5.8904862254809,
+    5.9341194567807,
+    5.9777526880806,
+    6.0213859193804,
+    6.0650191506803,
+    6.1086523819802,
+    6.15228561328,
+    6.1959188445799,
+    6.2395520758797,
+    6.2831853071796
+   ]
+  ],
+  "orbitRadii": [
+   0,
+   82,
+   162,
+   335,
+   493,
+   662,
+   846,
+   251,
+   1080,
+   1322
+  ],
+  "skillsPerOrbit": [
+   1,
+   12,
+   24,
+   24,
+   72,
+   72,
+   72,
+   24,
+   72,
+   144
+  ],
+  "PSSCentreInnerRadius": 130
+ },
+ "groups": [
+  {
+   "nodes": [
+    52
+   ],
+   "orbits": [
+    0
+   ],
+   "x": -8682.17,
+   "y": -4609.87
+  },
+  null,
+  {
+   "nodes": [
+    39131
+   ],
+   "orbits": [
+    0
+   ],
+   "x": -8680.79,
+   "y": -5014.13
+  },
+  {
+   "nodes": [
+    29126,
+    479
+   ],
+   "orbits": [
+    0,
+    7
+   ],
+   "x": -6036.75,
+   "y": -1514.07
+  },
+  {
+   "nodes": [
+    35745,
+    12601,
+    483
+   ],
+   "orbits": [
+    0,
+    2
+   ],
+   "x": -2431.32,
+   "y": -2692.66
+  },
+  {
+   "nodes": [
+    1143
+   ],
+   "orbits": [
+    2
+   ],
+   "x": -2188.85,
+   "y": -968.66
+  },
+  {
+   "nodes": [
+    47175
+   ],
+   "orbits": [
+    0
+   ],
+   "x": -1271.19,
+   "y": 733.1
+  },
+  {
+   "nodes": [
+    61525
+   ],
+   "orbits": [
+    0
+   ],
+   "x": -1245.18,
+   "y": -728.9
+  },
+  {
+   "nodes": [
+    49512
+   ],
+   "orbits": [
+    0
+   ],
+   "x": -613.84,
+   "y": -7995.13
+  },
+  {
+   "nodes": [
+    46819
+   ],
+   "orbits": [
+    0
+   ],
+   "x": -0.88,
+   "y": -7031.82
+  },
+  {
+   "nodes": [
+    5314
+   ],
+   "orbits": [
+    4
+   ],
+   "x": 0,
+   "y": -9671.2
+  },
+  {
+   "nodes": [
+    61419
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 0,
+   "y": -7995.13
+  },
+  {
+   "nodes": [
+    54447
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 0,
+   "y": -1490.58
+  },
+  {
+   "nodes": [
+    50986
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 1.95,
+   "y": 1469.82
+  },
+  {
+   "nodes": [
+    52442,
+    97
+   ],
+   "orbits": [
+    2
+   ],
+   "x": 1.95,
+   "y": 2418.36
+  },
+  {
+   "nodes": [
+    3025
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 497.14,
+   "y": -7995.13
+  },
+  {
+   "nodes": [
+    35653
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 940.85,
+   "y": 11379.02
+  },
+  {
+   "nodes": [
+    55802
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 1168.66,
+   "y": 10828.42
+  },
+  {
+   "nodes": [
+    3717
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 1168.66,
+   "y": 11146.25
+  },
+  {
+   "nodes": [
+    44683
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 1270.43,
+   "y": -728.84
+  },
+  {
+   "nodes": [
+    50459
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 1274.68,
+   "y": 735.85
+  },
+  {
+   "nodes": [
+    13828
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 1402.97,
+   "y": 958.27
+  },
+  {
+   "nodes": [
+    10909,
+    16489
+   ],
+   "orbits": [
+    6,
+    3
+   ],
+   "x": 1516.21,
+   "y": 2614.41
+  },
+  {
+   "nodes": [
+    56651
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 1535.77,
+   "y": 727.98
+  },
+  {
+   "nodes": [
+    19998
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 1559.69,
+   "y": 11253.56
+  },
+  {
+   "nodes": [
+    48401,
+    15507,
+    1140
+   ],
+   "orbits": [
+    2,
+    3,
+    6
+   ],
+   "x": 1574.14,
+   "y": 1708.94
+  },
+  {
+   "nodes": [
+    49691,
+    31409,
+    50437,
+    32274,
+    61106,
+    59653,
+    35987
+   ],
+   "orbits": [
+    0,
+    2,
+    4,
+    7
+   ],
+   "x": 1759.97,
+   "y": 1320.44
+  },
+  {
+   "nodes": [
+    35660,
+    18548,
+    62628,
+    4313,
+    35234,
+    6789,
+    28992
+   ],
+   "orbits": [
+    0,
+    2,
+    4,
+    7
+   ],
+   "x": 2012.88,
+   "y": 865.02
+  },
+  {
+   "nodes": [
+    16460,
+    43746,
+    38143
+   ],
+   "orbits": [
+    2,
+    3,
+    6
+   ],
+   "x": 2235.52,
+   "y": 536.07
+  },
+  {
+   "nodes": [
+    33053
+   ],
+   "orbits": [
+    1,
+    7
+   ],
+   "x": 2377.83,
+   "y": 2986.75
+  },
+  {
+   "nodes": [
+    29582,
+    43923,
+    19470,
+    50328
+   ],
+   "orbits": [
+    0,
+    2,
+    3
+   ],
+   "x": 2573.06,
+   "y": 1485.46
+  },
+  {
+   "nodes": [
+    61312,
+    29843,
+    55397
+   ],
+   "orbits": [
+    0,
+    2,
+    4,
+    7
+   ],
+   "x": 2727.45,
+   "y": 2024.66
+  },
+  {
+   "nodes": [
+    56841
+   ],
+   "orbits": [
+    0,
+    2
+   ],
+   "x": 2899.54,
+   "y": 2850.56
+  },
+  {
+   "nodes": [
+    6772,
+    13783,
+    22795
+   ],
+   "orbits": [
+    0,
+    2,
+    4,
+    7
+   ],
+   "x": 3109.38,
+   "y": 1336.95
+  },
+  {
+   "nodes": [
+    24825
+   ],
+   "orbits": [
+    5,
+    3
+   ],
+   "x": 3203.92,
+   "y": 0.42
+  },
+  {
+   "nodes": [
+    21280
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 3498.09,
+   "y": 2467.05
+  },
+  {
+   "nodes": [
+    11578
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 3512.67,
+   "y": 4752.05
+  },
+  {
+   "nodes": [
+    60505
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 3888.73,
+   "y": 1790.7
+  },
+  {
+   "nodes": [
+    59,
+    23710
+   ],
+   "orbits": [
+    6,
+    9,
+    8
+   ],
+   "x": -3230.2751094136,
+   "y": -15207.249541646
+  },
+  {
+   "nodes": [
+    50498
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 5279.03,
+   "y": -9458.27
+  },
+  {
+   "nodes": [
+    240
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 5280.67,
+   "y": -9450.66
+  },
+  {
+   "nodes": [
+    722
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 9755.52,
+   "y": -4566.29
+  },
+  {
+   "nodes": [
+    24226
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 15371.480358698,
+   "y": 2616.7256992497
+  },
+  {
+   "nodes": [
+    12033,
+    42416,
+    46854,
+    61461,
+    3987,
+    24295,
+    49165,
+    39723,
+    46990
+   ],
+   "orbits": [
+    2,
+    3,
+    5,
+    6,
+    8,
+    9
+   ],
+   "x": 15460.430358698,
+   "y": 1628.1856992497
+  },
+  {
+   "nodes": [
+    30
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 15552.250358698,
+   "y": 2167.0456992497
+  },
+  {
+   "nodes": [
+    29871
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 15654.500358698,
+   "y": 2540.8956992497
+  },
+  {
+   "nodes": [
+    59542
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 15918.770358698,
+   "y": 1995.6856992497
+  },
+  {
+   "nodes": [
+    59913
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 15937.520358698,
+   "y": 2465.0556992497
+  },
+  {
+   "nodes": [
+    5817
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 15971.490358698,
+   "y": 1439.8456992497
+  },
+  {
+   "nodes": [
+    41875
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 16012.290358698,
+   "y": 1832.6856992497
+  },
+  {
+   "nodes": [
+    23508
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 16364.270358698,
+   "y": 949.95569924971
+  },
+  {
+   "nodes": [
+    35801
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 16416.160358698,
+   "y": 1238.3156992497
+  },
+  {
+   "nodes": [
+    1583
+   ],
+   "orbits": [
+    9,
+    8
+   ],
+   "x": 14785.281314235,
+   "y": 4805.3104826906
+  },
+  {
+   "nodes": [
+    37336
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 16469.230358698,
+   "y": 1526.4756992497
+  },
+  {
+   "nodes": [
+    16433
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 15928.431314235,
+   "y": 4904.0004826906
+  },
+  {
+   "nodes": [
+    40
+   ],
+   "orbits": [
+    0
+   ],
+   "x": 16117.601314235,
+   "y": 4671.3404826906
+  }
+ ],
+ "nodes": {
+  "30": {
+   "skill": 30,
+   "name": "Gathering Winds",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeTailwind.dds",
+   "stats": [
+    "Gain Tailwind on Skill use",
+    "Lose all Tailwind when Hit"
+   ],
+   "group": 45,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Notable3",
+   "connections": []
+  },
+  "40": {
+   "skill": 40,
+   "name": "Sustainable Practices",
+   "icon": "Art/2DArt/SkillIcons/passives/PathFinder/PathfinderEvasionDmgReducVsElementalDmg.dds",
+   "stats": [
+    "50% of Evasion Rating also grants Elemental Damage reduction"
+   ],
+   "group": 56,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "ascendancyName": "Pathfinder",
+   "stringId": "AscendancyRanger3Notable5",
+   "connections": []
+  },
+  "52": {
+   "skill": 52,
+   "name": "Zealot's Oath",
+   "icon": "Art/2DArt/SkillIcons/passives/liferegentoenergyshield.dds",
+   "stats": [
+    "Excess Life Recovery from Regeneration is applied to Energy Shield",
+    "Energy Shield does not Recharge"
+   ],
+   "group": 1,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isKeystone": true,
+   "stringId": "passive_keystone_zealots_oath",
+   "connections": [
+    {
+     "id": 39131,
+     "orbit": 0
+    }
+   ]
+  },
+  "59": {
+   "skill": 59,
+   "name": "Incessant Cacophony",
+   "icon": "Art/2DArt/SkillIcons/passives/Lich/LichApplyAdditionalCurses.dds",
+   "stats": [
+    "Curses you inflict have infinite Duration",
+    "You can apply an additional Curse"
+   ],
+   "group": 39,
+   "orbit": 8,
+   "orbitIndex": 50,
+   "isNotable": true,
+   "ascendancyName": "Lich",
+   "isSwitchable": true,
+   "stringId": "AscendancyWitch3Notable9",
+   "connections": [],
+   "options": {
+    "Abyssal Lich": {
+     "ascendancyName": "Abyssal Lich"
+    }
+   }
+  },
+  "97": {
+   "skill": 97,
+   "name": "Attack Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/attackspeed.dds",
+   "stats": [
+    "3% increased Attack Speed"
+   ],
+   "group": 15,
+   "orbit": 2,
+   "orbitIndex": 0,
+   "stringId": "attack_speed2_",
+   "connections": [
+    {
+     "id": 52442,
+     "orbit": 0
+    }
+   ]
+  },
+  "240": {
+   "skill": 240,
+   "name": "Lightning Mastery",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupLightning.dds",
+   "stats": [],
+   "group": 41,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isOnlyImage": true,
+   "stringId": "mastery_lightning150",
+   "connections": [
+    {
+     "id": 50498,
+     "orbit": 0
+    }
+   ]
+  },
+  "479": {
+   "skill": 479,
+   "name": "Hidden Forms",
+   "icon": "Art/2DArt/SkillIcons/passives/DruidGenericShapeshiftNotable.dds",
+   "stats": [
+    "Gain 8% of Damage as Extra Damage of a random Element while Shapeshifted"
+   ],
+   "group": 4,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "unlockConstraint": {
+    "ascendancy": "Oracle",
+    "nodes": [
+     5571
+    ]
+   },
+   "stringId": "oracle_shapeshifting_path3",
+   "connections": [
+    {
+     "id": 29126,
+     "orbit": 2
+    }
+   ]
+  },
+  "483": {
+   "skill": 483,
+   "name": "Gain Maximum Endurance Charges on Gaining Endurance Charge",
+   "icon": "Art/2DArt/SkillIcons/passives/chargestr.dds",
+   "stats": [
+    "2% chance that if you would gain Endurance Charges, you instead gain up to maximum Endurance Charges"
+   ],
+   "group": 5,
+   "orbit": 2,
+   "orbitIndex": 18,
+   "unlockConstraint": {
+    "ascendancy": "Oracle",
+    "nodes": [
+     5571
+    ]
+   },
+   "stringId": "oracle_endurance_charge3",
+   "connections": [
+    {
+     "id": 12601,
+     "orbit": 2147483647
+    },
+    {
+     "id": 35745,
+     "orbit": 2147483647
+    }
+   ]
+  },
+  "722": {
+   "skill": 722,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 42,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAttribute": true,
+   "stringId": "dexterity46",
+   "connections": [],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "1140": {
+   "skill": 1140,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 26,
+   "orbit": 2,
+   "orbitIndex": 22,
+   "isAttribute": true,
+   "stringId": "dexterity25",
+   "connections": [
+    {
+     "id": 15507,
+     "orbit": 0
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "1143": {
+   "skill": 1143,
+   "name": "Spell Critical Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/SpellMultiplyer2.dds",
+   "stats": [
+    "15% increased Critical Spell Damage Bonus"
+   ],
+   "group": 6,
+   "orbit": 2,
+   "orbitIndex": 5,
+   "isSwitchable": true,
+   "stringId": "spell_criticals7",
+   "connections": [],
+   "options": {
+    "Druid": {
+     "id": 57726,
+     "name": "Life Regeneration",
+     "stats": [
+      "Regenerate 0.2% of maximum Life per second"
+     ]
+    }
+   }
+  },
+  "1583": {
+   "skill": 1583,
+   "name": "Pathfinder",
+   "icon": "Art/2DArt/SkillIcons/passives/damage.dds",
+   "stats": [],
+   "group": 53,
+   "orbit": 9,
+   "orbitIndex": 48,
+   "isAscendancyStart": true,
+   "ascendancyName": "Pathfinder",
+   "stringId": "AscendancyRanger3Start",
+   "connections": []
+  },
+  "3025": {
+   "skill": 3025,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 16,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAttribute": true,
+   "stringId": "intelligence43",
+   "connections": [],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "3717": {
+   "skill": 3717,
+   "name": "Crossbow Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/BowDamage.dds",
+   "stats": [
+    "12% increased Damage with Crossbows"
+   ],
+   "group": 19,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "stringId": "crossbow1",
+   "connections": [
+    {
+     "id": 19998,
+     "orbit": 0
+    },
+    {
+     "id": 35653,
+     "orbit": 0
+    }
+   ]
+  },
+  "3987": {
+   "skill": 3987,
+   "name": "Skill Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeNode.dds",
+   "stats": [
+    "4% increased Skill Speed"
+   ],
+   "group": 44,
+   "orbit": 6,
+   "orbitIndex": 27,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Small3",
+   "connections": [
+    {
+     "id": 30,
+     "orbit": 0
+    }
+   ]
+  },
+  "4313": {
+   "skill": 4313,
+   "name": "Projectile Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/projectilespeed.dds",
+   "stats": [
+    "8% increased Projectile Damage"
+   ],
+   "group": 28,
+   "orbit": 7,
+   "orbitIndex": 6,
+   "isSwitchable": true,
+   "stringId": "projectiles14",
+   "connections": [
+    {
+     "id": 28992,
+     "orbit": 0
+    }
+   ],
+   "options": {
+    "Huntress": {
+     "id": 55896,
+     "name": "Attack Damage",
+     "stats": [
+      "8% increased Attack Damage"
+     ]
+    }
+   }
+  },
+  "5314": {
+   "skill": 5314,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 11,
+   "orbit": 4,
+   "orbitIndex": 36,
+   "isAttribute": true,
+   "stringId": "intelligence57",
+   "connections": [],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "5817": {
+   "skill": 5817,
+   "name": "Mirage Deadeye",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeLingeringMirage.dds",
+   "stats": [
+    "Grants Skill: Mirage Deadeye"
+   ],
+   "group": 49,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Notable4",
+   "connections": []
+  },
+  "6772": {
+   "skill": 6772,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 34,
+   "orbit": 4,
+   "orbitIndex": 6,
+   "isAttribute": true,
+   "stringId": "dexterity18",
+   "connections": [
+    {
+     "id": 60505,
+     "orbit": 0
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "6789": {
+   "skill": 6789,
+   "name": "Projectile Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/projectilespeed.dds",
+   "stats": [
+    "8% increased Projectile Damage"
+   ],
+   "group": 28,
+   "orbit": 2,
+   "orbitIndex": 1,
+   "isSwitchable": true,
+   "stringId": "projectiles8",
+   "connections": [
+    {
+     "id": 4313,
+     "orbit": 0
+    }
+   ],
+   "options": {
+    "Huntress": {
+     "id": 22193,
+     "name": "Attack Damage",
+     "stats": [
+      "8% increased Attack Damage"
+     ]
+    }
+   }
+  },
+  "10909": {
+   "skill": 10909,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 23,
+   "orbit": 3,
+   "orbitIndex": 8,
+   "isAttribute": true,
+   "stringId": "dexterity31",
+   "connections": [
+    {
+     "id": 16489,
+     "orbit": 9
+    },
+    {
+     "id": 33053,
+     "orbit": 3
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "11578": {
+   "skill": 11578,
+   "name": "Spreading Shocks",
+   "icon": "Art/2DArt/SkillIcons/passives/LightningDamagenode.dds",
+   "stats": [
+    "Shocking Hits have a 50% chance to also Shock enemies in a 1.5 metre radius"
+   ],
+   "group": 37,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "stringId": "lightning37",
+   "connections": []
+  },
+  "12033": {
+   "skill": 12033,
+   "name": "Endless Munitions",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeGrantsTwoAdditionalProjectiles.dds",
+   "stats": [
+    "Skills fire an additional Projectile"
+   ],
+   "group": 44,
+   "orbit": 2,
+   "orbitIndex": 8,
+   "isNotable": true,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Notable1",
+   "connections": []
+  },
+  "12601": {
+   "skill": 12601,
+   "name": "Gain Maximum Endurance Charges on Gaining Endurance Charge",
+   "icon": "Art/2DArt/SkillIcons/passives/chargestr.dds",
+   "stats": [
+    "2% chance that if you would gain Endurance Charges, you instead gain up to maximum Endurance Charges"
+   ],
+   "group": 5,
+   "orbit": 2,
+   "orbitIndex": 2,
+   "unlockConstraint": {
+    "ascendancy": "Oracle",
+    "nodes": [
+     5571
+    ]
+   },
+   "stringId": "oracle_endurance_charge2",
+   "connections": [
+    {
+     "id": 35745,
+     "orbit": 2147483647
+    }
+   ]
+  },
+  "13783": {
+   "skill": 13783,
+   "name": "Ailment Chance",
+   "icon": "Art/2DArt/SkillIcons/passives/SpellSupressionNotable1.dds",
+   "stats": [
+    "10% increased chance to inflict Ailments"
+   ],
+   "group": 34,
+   "orbit": 7,
+   "orbitIndex": 19,
+   "isSwitchable": true,
+   "stringId": "exploiting_elemental_ailments8",
+   "connections": [
+    {
+     "id": 28992,
+     "orbit": 0
+    }
+   ],
+   "options": {
+    "Huntress": {
+     "id": 53191,
+     "name": "Accuracy",
+     "stats": [
+      "8% increased Accuracy Rating"
+     ]
+    }
+   }
+  },
+  "13828": {
+   "skill": 13828,
+   "name": "Evasion",
+   "icon": "Art/2DArt/SkillIcons/passives/evade.dds",
+   "stats": [
+    "+16 to Evasion Rating"
+   ],
+   "group": 22,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "stringId": "evasion11",
+   "connections": [
+    {
+     "id": 1140,
+     "orbit": 0
+    }
+   ]
+  },
+  "15507": {
+   "skill": 15507,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 26,
+   "orbit": 3,
+   "orbitIndex": 10,
+   "isAttribute": true,
+   "stringId": "dexterity24_",
+   "connections": [
+    {
+     "id": 48401,
+     "orbit": 0
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "16433": {
+   "skill": 16433,
+   "name": "Path Seeker",
+   "icon": "Art/2DArt/SkillIcons/passives/PathFinder/PathfinderMultichoicePath.dds",
+   "stats": [],
+   "group": 55,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "ascendancyName": "Pathfinder",
+   "isMultipleChoice": true,
+   "stringId": "AscendancyRanger3Notable8_Choice_",
+   "connections": []
+  },
+  "16460": {
+   "skill": 16460,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 29,
+   "orbit": 6,
+   "orbitIndex": 18,
+   "isAttribute": true,
+   "stringId": "dexterity15",
+   "connections": [
+    {
+     "id": 28992,
+     "orbit": 0
+    },
+    {
+     "id": 6772,
+     "orbit": 0
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "16489": {
+   "skill": 16489,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 23,
+   "orbit": 6,
+   "orbitIndex": 30,
+   "isAttribute": true,
+   "stringId": "dexterity33",
+   "connections": [],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "18548": {
+   "skill": 18548,
+   "name": "Attack Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/attackspeed.dds",
+   "stats": [
+    "3% increased Attack Speed"
+   ],
+   "group": 28,
+   "orbit": 7,
+   "orbitIndex": 8,
+   "stringId": "attack_speed7",
+   "connections": [
+    {
+     "id": 28992,
+     "orbit": 0
+    }
+   ]
+  },
+  "19470": {
+   "skill": 19470,
+   "name": "Life and Mana Flask Recovery",
+   "icon": "Art/2DArt/SkillIcons/passives/flaskdex.dds",
+   "stats": [
+    "10% increased Life and Mana Recovery from Flasks"
+   ],
+   "group": 31,
+   "orbit": 3,
+   "orbitIndex": 17,
+   "stringId": "flasks19_",
+   "connections": []
+  },
+  "19998": {
+   "skill": 19998,
+   "name": "Crossbow Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/BowDamage.dds",
+   "stats": [
+    "12% increased Damage with Crossbows"
+   ],
+   "group": 25,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "stringId": "crossbow2",
+   "connections": []
+  },
+  "21280": {
+   "skill": 21280,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 36,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAttribute": true,
+   "stringId": "dexterity21",
+   "connections": [
+    {
+     "id": 61312,
+     "orbit": 0
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "22795": {
+   "skill": 22795,
+   "name": "Projectile Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/projectilespeed.dds",
+   "stats": [
+    "10% increased Projectile Damage"
+   ],
+   "group": 34,
+   "orbit": 7,
+   "orbitIndex": 21,
+   "isSwitchable": true,
+   "stringId": "projectiles16",
+   "connections": [
+    {
+     "id": 28992,
+     "orbit": 0
+    }
+   ],
+   "options": {
+    "Huntress": {
+     "id": 29915,
+     "name": "Melee and Projectile Damage",
+     "stats": [
+      "10% increased Melee Damage",
+      "10% increased Projectile Damage"
+     ]
+    }
+   }
+  },
+  "23508": {
+   "skill": 23508,
+   "name": "Thrilling Chase",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeFrenzyChargesHaveMoreEffect.dds",
+   "stats": [
+    "Benefits from consuming Frenzy Charges for your Skills have 50% chance to be doubled"
+   ],
+   "group": 51,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Notable6",
+   "connections": []
+  },
+  "23710": {
+   "skill": 23710,
+   "name": "Lich",
+   "icon": "Art/2DArt/SkillIcons/passives/damage.dds",
+   "stats": [],
+   "group": 39,
+   "orbit": 9,
+   "orbitIndex": 0,
+   "isAscendancyStart": true,
+   "ascendancyName": "Lich",
+   "isSwitchable": true,
+   "stringId": "AscendancyWitch3Start_",
+   "connections": [],
+   "options": {
+    "Abyssal Lich": {
+     "ascendancyName": "Abyssal Lich"
+    }
+   }
+  },
+  "24226": {
+   "skill": 24226,
+   "name": "Bullseye",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeMoreAccuracy.dds",
+   "stats": [
+    "Apply 10 Critical Weakness to Enemies when Consuming a Mark on them"
+   ],
+   "group": 43,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Notable8",
+   "connections": []
+  },
+  "24295": {
+   "skill": 24295,
+   "name": "Frenzy Charge Duration",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeNode.dds",
+   "stats": [
+    "25% increased Frenzy Charge Duration"
+   ],
+   "group": 44,
+   "orbit": 8,
+   "orbitIndex": 20,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Small5",
+   "connections": [
+    {
+     "id": 37336,
+     "orbit": 2147483647
+    }
+   ]
+  },
+  "24825": {
+   "skill": 24825,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 35,
+   "orbit": 3,
+   "orbitIndex": 10,
+   "isAttribute": true,
+   "stringId": "dexterity14",
+   "connections": [
+    {
+     "id": 16460,
+     "orbit": -3
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "28992": {
+   "skill": 28992,
+   "name": "Honed Instincts",
+   "icon": "Art/2DArt/SkillIcons/passives/Hunter.dds",
+   "stats": [
+    "8% increased Projectile Speed",
+    "8% increased Attack Speed",
+    "+10 to Dexterity"
+   ],
+   "group": 28,
+   "orbit": 4,
+   "orbitIndex": 21,
+   "isNotable": true,
+   "isSwitchable": true,
+   "stringId": "ranger_huntress_notable2",
+   "connections": [
+    {
+     "id": 62628,
+     "orbit": 0
+    },
+    {
+     "id": 43923,
+     "orbit": 0
+    }
+   ],
+   "options": {
+    "Huntress": {
+     "id": 32062,
+     "name": "Primal Instinct",
+     "stats": [
+      "8% increased Attack Speed",
+      "6% increased Area of Effect",
+      "+10 to Dexterity"
+     ]
+    }
+   }
+  },
+  "29126": {
+   "skill": 29126,
+   "name": "Shapeshifted Elemental Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/DruidGenericShapeshiftNode.dds",
+   "stats": [
+    "12% increased Elemental Damage while Shapeshifted"
+   ],
+   "group": 4,
+   "orbit": 7,
+   "orbitIndex": 14,
+   "unlockConstraint": {
+    "ascendancy": "Oracle",
+    "nodes": [
+     5571
+    ]
+   },
+   "stringId": "oracle_shapeshifting_path1",
+   "connections": []
+  },
+  "29582": {
+   "skill": 29582,
+   "name": "Accuracy",
+   "icon": "Art/2DArt/SkillIcons/passives/accuracydex.dds",
+   "stats": [
+    "8% increased Accuracy Rating"
+   ],
+   "group": 31,
+   "orbit": 2,
+   "orbitIndex": 14,
+   "isSwitchable": true,
+   "stringId": "accuracy8",
+   "connections": [
+    {
+     "id": 35987,
+     "orbit": 0
+    }
+   ],
+   "options": {
+    "Huntress": {
+     "id": 5083,
+     "name": "Stun Threshold during Parry",
+     "stats": [
+      "20% increased Stun Threshold while Parrying"
+     ]
+    }
+   }
+  },
+  "29843": {
+   "skill": 29843,
+   "name": "Evasion and Reduced Movement Penalty",
+   "icon": "Art/2DArt/SkillIcons/passives/evade.dds",
+   "stats": [
+    "10% increased Evasion Rating",
+    "2% reduced Movement Speed Penalty from using Skills while moving"
+   ],
+   "group": 32,
+   "orbit": 7,
+   "orbitIndex": 19,
+   "stringId": "evasion4",
+   "connections": [
+    {
+     "id": 35987,
+     "orbit": 0
+    }
+   ]
+  },
+  "29871": {
+   "skill": 29871,
+   "name": "Mark Effect",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeNode.dds",
+   "stats": [
+    "12% increased Effect of your Mark Skills"
+   ],
+   "group": 46,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Small4",
+   "connections": [
+    {
+     "id": 24226,
+     "orbit": 0
+    }
+   ]
+  },
+  "31409": {
+   "skill": 31409,
+   "name": "Evasion",
+   "icon": "Art/2DArt/SkillIcons/passives/evade.dds",
+   "stats": [
+    "15% increased Evasion Rating"
+   ],
+   "group": 27,
+   "orbit": 2,
+   "orbitIndex": 3,
+   "stringId": "evasion13",
+   "connections": [
+    {
+     "id": 50437,
+     "orbit": 0
+    }
+   ]
+  },
+  "32274": {
+   "skill": 32274,
+   "name": "Evasion Mastery",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupEvasion.dds",
+   "stats": [],
+   "group": 27,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isOnlyImage": true,
+   "stringId": "mastery_evasion_6502",
+   "connections": []
+  },
+  "33053": {
+   "skill": 33053,
+   "name": "Projectile Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/projectilespeed.dds",
+   "stats": [
+    "10% increased Projectile Damage"
+   ],
+   "group": 30,
+   "orbit": 7,
+   "orbitIndex": 22,
+   "stringId": "ranged1",
+   "connections": []
+  },
+  "35234": {
+   "skill": 35234,
+   "name": "Projectile Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/projectilespeed.dds",
+   "stats": [
+    "10% increased Projectile Damage"
+   ],
+   "group": 28,
+   "orbit": 7,
+   "orbitIndex": 19,
+   "isSwitchable": true,
+   "stringId": "projectiles22",
+   "connections": [
+    {
+     "id": 35660,
+     "orbit": 0
+    },
+    {
+     "id": 6789,
+     "orbit": 0
+    },
+    {
+     "id": 56651,
+     "orbit": 0
+    }
+   ],
+   "options": {
+    "Huntress": {
+     "id": 14623,
+     "name": "Attack Damage",
+     "stats": [
+      "10% increased Attack Damage"
+     ]
+    }
+   }
+  },
+  "35653": {
+   "skill": 35653,
+   "name": "Grenade Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/MineAreaOfEffectNode.dds",
+   "stats": [
+    "12% increased Grenade Damage"
+   ],
+   "group": 17,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "stringId": "crossbow9",
+   "connections": [
+    {
+     "id": 35653,
+     "orbit": 0
+    }
+   ]
+  },
+  "35660": {
+   "skill": 35660,
+   "name": "Attack Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/attackspeed.dds",
+   "stats": [
+    "3% increased Attack Speed"
+   ],
+   "group": 28,
+   "orbit": 2,
+   "orbitIndex": 13,
+   "stringId": "attack_speed3",
+   "connections": [
+    {
+     "id": 18548,
+     "orbit": 0
+    }
+   ]
+  },
+  "35745": {
+   "skill": 35745,
+   "name": "Gain Maximum Endurance Charges on Gaining Endurance Charge",
+   "icon": "Art/2DArt/SkillIcons/passives/chargestr.dds",
+   "stats": [
+    "2% chance that if you would gain Endurance Charges, you instead gain up to maximum Endurance Charges"
+   ],
+   "group": 5,
+   "orbit": 2,
+   "orbitIndex": 10,
+   "unlockConstraint": {
+    "ascendancy": "Oracle",
+    "nodes": [
+     5571
+    ]
+   },
+   "stringId": "oracle_endurance_charge1",
+   "connections": []
+  },
+  "35801": {
+   "skill": 35801,
+   "name": "Frenzy Charge Duration",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeNode.dds",
+   "stats": [
+    "25% increased Frenzy Charge Duration"
+   ],
+   "group": 52,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Small6",
+   "connections": [
+    {
+     "id": 23508,
+     "orbit": 0
+    }
+   ]
+  },
+  "35987": {
+   "skill": 35987,
+   "name": "Blur",
+   "icon": "Art/2DArt/SkillIcons/passives/finesse.dds",
+   "stats": [
+    "4% increased Movement Speed",
+    "20% increased Evasion Rating",
+    "+10 to Dexterity"
+   ],
+   "group": 27,
+   "orbit": 4,
+   "orbitIndex": 27,
+   "isNotable": true,
+   "stringId": "ranger_huntress_notable1",
+   "connections": [
+    {
+     "id": 32274,
+     "orbit": 0
+    },
+    {
+     "id": 19470,
+     "orbit": 0
+    },
+    {
+     "id": 55397,
+     "orbit": 0
+    }
+   ]
+  },
+  "37336": {
+   "skill": 37336,
+   "name": "Avidity",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeFrenzyChargesGeneration.dds",
+   "stats": [
+    "50% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge"
+   ],
+   "group": 54,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Notable5_",
+   "connections": [
+    {
+     "id": 35801,
+     "orbit": 0
+    }
+   ]
+  },
+  "38143": {
+   "skill": 38143,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 29,
+   "orbit": 2,
+   "orbitIndex": 18,
+   "isAttribute": true,
+   "stringId": "dexterity17",
+   "connections": [],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "39131": {
+   "skill": 39131,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 3,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAttribute": true,
+   "stringId": "strength44",
+   "connections": [],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "39723": {
+   "skill": 39723,
+   "name": "Projectile Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeNode.dds",
+   "stats": [
+    "12% increased Projectile Damage"
+   ],
+   "group": 44,
+   "orbit": 6,
+   "orbitIndex": 21,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Small8",
+   "connections": [
+    {
+     "id": 5817,
+     "orbit": 0
+    }
+   ]
+  },
+  "41875": {
+   "skill": 41875,
+   "name": "Point Blank",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeDealMoreProjectileDamageClose.dds",
+   "stats": [
+    "Projectiles deal 20% more Hit damage to targets in the first 3.5 metres of their movement, scaling down with distance travelled to reach 0% after 7 metres"
+   ],
+   "group": 50,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "ascendancyName": "Deadeye",
+   "isMultipleChoiceOption": true,
+   "stringId": "AscendancyRanger1Notable2_2",
+   "connections": [
+    {
+     "id": 42416,
+     "orbit": 0
+    }
+   ]
+  },
+  "42416": {
+   "skill": 42416,
+   "name": "Projectile Proximity Specialisation",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeProjectileDamageChoose.dds",
+   "stats": [],
+   "group": 44,
+   "orbit": 5,
+   "orbitIndex": 24,
+   "isNotable": true,
+   "ascendancyName": "Deadeye",
+   "isMultipleChoice": true,
+   "stringId": "AscendancyRanger1Notable2_Choice",
+   "connections": []
+  },
+  "43746": {
+   "skill": 43746,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 29,
+   "orbit": 3,
+   "orbitIndex": 6,
+   "isAttribute": true,
+   "stringId": "dexterity16",
+   "connections": [
+    {
+     "id": 16460,
+     "orbit": 0
+    },
+    {
+     "id": 38143,
+     "orbit": 0
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "43923": {
+   "skill": 43923,
+   "name": "Accuracy",
+   "icon": "Art/2DArt/SkillIcons/passives/accuracydex.dds",
+   "stats": [
+    "8% increased Accuracy Rating"
+   ],
+   "group": 31,
+   "orbit": 2,
+   "orbitIndex": 2,
+   "isSwitchable": true,
+   "stringId": "accuracy9",
+   "connections": [],
+   "options": {
+    "Huntress": {
+     "id": 34062,
+     "name": "Stun Threshold during Parry",
+     "stats": [
+      "20% increased Stun Threshold while Parrying"
+     ]
+    }
+   }
+  },
+  "44683": {
+   "skill": 44683,
+   "name": "SIX",
+   "icon": "Art/2DArt/SkillIcons/passives/tempint.dds",
+   "stats": [],
+   "group": 20,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classesStart": [
+    "Shadow",
+    "Monk"
+   ],
+   "stringId": "six704",
+   "connections": []
+  },
+  "46819": {
+   "skill": 46819,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 10,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAttribute": true,
+   "stringId": "attributes21",
+   "connections": [],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "46854": {
+   "skill": 46854,
+   "name": "Projectile Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeNode.dds",
+   "stats": [
+    "10% increased Projectile Speed"
+   ],
+   "group": 44,
+   "orbit": 3,
+   "orbitIndex": 8,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Small1__",
+   "connections": [
+    {
+     "id": 12033,
+     "orbit": 0
+    },
+    {
+     "id": 42416,
+     "orbit": 0
+    }
+   ]
+  },
+  "46990": {
+   "skill": 46990,
+   "name": "Deadeye",
+   "icon": "Art/2DArt/SkillIcons/passives/damage.dds",
+   "stats": [],
+   "group": 44,
+   "orbit": 9,
+   "orbitIndex": 48,
+   "isAscendancyStart": true,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Start",
+   "connections": [
+    {
+     "id": 3987,
+     "orbit": 0
+    },
+    {
+     "id": 39723,
+     "orbit": 0
+    },
+    {
+     "id": 49165,
+     "orbit": 0
+    },
+    {
+     "id": 24295,
+     "orbit": 0
+    },
+    {
+     "id": 61461,
+     "orbit": 0
+    }
+   ]
+  },
+  "47175": {
+   "skill": 47175,
+   "name": "MARAUDER",
+   "icon": "Art/2DArt/SkillIcons/passives/blankStr.dds",
+   "stats": [],
+   "group": 7,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classesStart": [
+    "Marauder",
+    "Warrior"
+   ],
+   "stringId": "marauder594",
+   "connections": []
+  },
+  "48401": {
+   "skill": 48401,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 26,
+   "orbit": 6,
+   "orbitIndex": 30,
+   "isAttribute": true,
+   "stringId": "dexterity23_",
+   "connections": [
+    {
+     "id": 35987,
+     "orbit": 0
+    },
+    {
+     "id": 61312,
+     "orbit": 0
+    },
+    {
+     "id": 10909,
+     "orbit": 5
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "49165": {
+   "skill": 49165,
+   "name": "Mark Effect",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeNode.dds",
+   "stats": [
+    "12% increased Effect of your Mark Skills"
+   ],
+   "group": 44,
+   "orbit": 8,
+   "orbitIndex": 27,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Small7",
+   "connections": [
+    {
+     "id": 59913,
+     "orbit": 0
+    }
+   ]
+  },
+  "49512": {
+   "skill": 49512,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 9,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAttribute": true,
+   "stringId": "intelligence46",
+   "connections": [
+    {
+     "id": 61419,
+     "orbit": 0
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "49691": {
+   "skill": 49691,
+   "name": "Evasion",
+   "icon": "Art/2DArt/SkillIcons/passives/evade.dds",
+   "stats": [
+    "+16 to Evasion Rating"
+   ],
+   "group": 27,
+   "orbit": 7,
+   "orbitIndex": 21,
+   "stringId": "evasion12",
+   "connections": [
+    {
+     "id": 13828,
+     "orbit": 0
+    },
+    {
+     "id": 31409,
+     "orbit": 0
+    },
+    {
+     "id": 61106,
+     "orbit": 0
+    }
+   ]
+  },
+  "50328": {
+   "skill": 50328,
+   "name": "Life and Mana Flask Recovery",
+   "icon": "Art/2DArt/SkillIcons/passives/flaskdex.dds",
+   "stats": [
+    "10% increased Life and Mana Recovery from Flasks"
+   ],
+   "group": 31,
+   "orbit": 3,
+   "orbitIndex": 23,
+   "stringId": "flasks20_",
+   "connections": [
+    {
+     "id": 28992,
+     "orbit": 0
+    }
+   ]
+  },
+  "50437": {
+   "skill": 50437,
+   "name": "Evasion",
+   "icon": "Art/2DArt/SkillIcons/passives/evade.dds",
+   "stats": [
+    "15% increased Evasion Rating"
+   ],
+   "group": 27,
+   "orbit": 7,
+   "orbitIndex": 8,
+   "stringId": "evasion14",
+   "connections": [
+    {
+     "id": 35987,
+     "orbit": 0
+    }
+   ]
+  },
+  "50459": {
+   "skill": 50459,
+   "name": "RANGER",
+   "icon": "Art/2DArt/SkillIcons/passives/blankDex.dds",
+   "stats": [],
+   "group": 21,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classesStart": [
+    "Ranger",
+    "Huntress"
+   ],
+   "stringId": "ranger596",
+   "connections": [
+    {
+     "id": 46990,
+     "orbit": 0
+    },
+    {
+     "id": 1583,
+     "orbit": 0
+    },
+    {
+     "id": 13828,
+     "orbit": 0
+    },
+    {
+     "id": 56651,
+     "orbit": 0
+    }
+   ]
+  },
+  "50498": {
+   "skill": 50498,
+   "name": "Brain Storm",
+   "icon": "Art/2DArt/SkillIcons/passives/LightningDamagenode.dds",
+   "stats": [
+    "20% increased Lightning Damage",
+    "15% increased Mana Cost Efficiency"
+   ],
+   "group": 40,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "stringId": "lightning70",
+   "connections": []
+  },
+  "50986": {
+   "skill": 50986,
+   "name": "DUELIST",
+   "icon": "Art/2DArt/SkillIcons/passives/damagedualwield.dds",
+   "stats": [],
+   "group": 14,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classesStart": [
+    "Duelist",
+    "Mercenary"
+   ],
+   "stringId": "duelist597",
+   "connections": []
+  },
+  "52442": {
+   "skill": 52442,
+   "name": "Attack Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/attackspeed.dds",
+   "stats": [
+    "3% increased Attack Speed"
+   ],
+   "group": 15,
+   "orbit": 2,
+   "orbitIndex": 20,
+   "stringId": "attack_speed1",
+   "connections": []
+  },
+  "54447": {
+   "skill": 54447,
+   "name": "WITCH",
+   "icon": "Art/2DArt/SkillIcons/passives/blankInt.dds",
+   "stats": [],
+   "group": 13,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classesStart": [
+    "Witch",
+    "Sorceress"
+   ],
+   "stringId": "witch595",
+   "connections": [
+    {
+     "id": 23710,
+     "orbit": 0
+    }
+   ]
+  },
+  "55397": {
+   "skill": 55397,
+   "name": "Flask Charges Gained",
+   "icon": "Art/2DArt/SkillIcons/passives/flaskdex.dds",
+   "stats": [
+    "15% increased Flask Charges gained"
+   ],
+   "group": 32,
+   "orbit": 7,
+   "orbitIndex": 21,
+   "isSwitchable": true,
+   "stringId": "flasks22",
+   "connections": [],
+   "options": {
+    "Huntress": {
+     "id": 1247,
+     "name": "Ailment Threshold",
+     "stats": [
+      "15% increased Elemental Ailment Threshold"
+     ]
+    }
+   }
+  },
+  "55802": {
+   "skill": 55802,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 18,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAttribute": true,
+   "stringId": "dexterity77",
+   "connections": [
+    {
+     "id": 3717,
+     "orbit": 0
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "56651": {
+   "skill": 56651,
+   "name": "Projectile Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/projectilespeed.dds",
+   "stats": [
+    "10% increased Projectile Damage"
+   ],
+   "group": 24,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isSwitchable": true,
+   "stringId": "projectiles15",
+   "connections": [
+    {
+     "id": 38143,
+     "orbit": 0
+    }
+   ],
+   "options": {
+    "Huntress": {
+     "id": 39263,
+     "name": "Attack Damage",
+     "stats": [
+      "10% increased Attack Damage"
+     ]
+    }
+   }
+  },
+  "56841": {
+   "skill": 56841,
+   "name": "Frenzy Charge Duration",
+   "icon": "Art/2DArt/SkillIcons/passives/chargedex.dds",
+   "stats": [
+    "20% increased Frenzy Charge Duration"
+   ],
+   "group": 33,
+   "orbit": 2,
+   "orbitIndex": 20,
+   "stringId": "frenzy_charges11",
+   "connections": []
+  },
+  "59542": {
+   "skill": 59542,
+   "name": "Far Shot",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeDealMoreProjectileDamageFarAway.dds",
+   "stats": [
+    "Projectiles deal 0% more Hit damage to targets in the first 3.5 metres of their movement, scaling up with distance travelled to reach 20% after 7 metres"
+   ],
+   "group": 47,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "ascendancyName": "Deadeye",
+   "isMultipleChoiceOption": true,
+   "stringId": "AscendancyRanger1Notable2_1",
+   "connections": [
+    {
+     "id": 42416,
+     "orbit": 0
+    }
+   ]
+  },
+  "59653": {
+   "skill": 59653,
+   "name": "Movement Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/increasedrunspeeddex.dds",
+   "stats": [
+    "2% increased Movement Speed"
+   ],
+   "group": 27,
+   "orbit": 7,
+   "orbitIndex": 10,
+   "stringId": "movement_speed3",
+   "connections": [
+    {
+     "id": 35987,
+     "orbit": 0
+    }
+   ]
+  },
+  "59913": {
+   "skill": 59913,
+   "name": "Called Shots",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeMarkEnemiesSpread.dds",
+   "stats": [
+    "Grants Skill: Called Shots"
+   ],
+   "group": 48,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Notable7",
+   "connections": [
+    {
+     "id": 29871,
+     "orbit": 0
+    }
+   ]
+  },
+  "60505": {
+   "skill": 60505,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 38,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAttribute": true,
+   "stringId": "dexterity19",
+   "connections": [],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "61106": {
+   "skill": 61106,
+   "name": "Movement Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/increasedrunspeeddex.dds",
+   "stats": [
+    "2% increased Movement Speed"
+   ],
+   "group": 27,
+   "orbit": 2,
+   "orbitIndex": 15,
+   "stringId": "movement_speed1",
+   "connections": [
+    {
+     "id": 59653,
+     "orbit": 0
+    }
+   ]
+  },
+  "61312": {
+   "skill": 61312,
+   "name": "Attribute",
+   "icon": "Art/2DArt/SkillIcons/passives/plusattribute.dds",
+   "stats": [
+    "+5 to any Attribute"
+   ],
+   "group": 32,
+   "orbit": 4,
+   "orbitIndex": 42,
+   "isAttribute": true,
+   "stringId": "dexterity22",
+   "connections": [
+    {
+     "id": 56841,
+     "orbit": 0
+    }
+   ],
+   "options": [
+    {
+     "id": 26297,
+     "name": "Strength",
+     "stats": [
+      "+5 to Strength"
+     ]
+    },
+    {
+     "id": 14927,
+     "name": "Dexterity",
+     "stats": [
+      "+5 to Dexterity"
+     ]
+    },
+    {
+     "id": 57022,
+     "name": "Intelligence",
+     "stats": [
+      "+5 to Intelligence"
+     ]
+    }
+   ]
+  },
+  "61419": {
+   "skill": 61419,
+   "name": "Jewel Socket",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.dds",
+   "stats": [],
+   "group": 12,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isJewelSocket": true,
+   "stringId": "jewel_slot1972",
+   "connections": [
+    {
+     "id": 3025,
+     "orbit": 0
+    },
+    {
+     "id": 5314,
+     "orbit": 0
+    },
+    {
+     "id": 46819,
+     "orbit": 0
+    }
+   ]
+  },
+  "61461": {
+   "skill": 61461,
+   "name": "Projectile Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/DeadEye/DeadeyeNode.dds",
+   "stats": [
+    "10% increased Projectile Speed"
+   ],
+   "group": 44,
+   "orbit": 6,
+   "orbitIndex": 24,
+   "ascendancyName": "Deadeye",
+   "stringId": "AscendancyRanger1Small2",
+   "connections": [
+    {
+     "id": 42416,
+     "orbit": 2147483647
+    }
+   ]
+  },
+  "61525": {
+   "skill": 61525,
+   "name": "TEMPLAR",
+   "icon": "Art/2DArt/SkillIcons/passives/axedmgspeed.dds",
+   "stats": [],
+   "group": 8,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classesStart": [
+    "Templar",
+    "Druid"
+   ],
+   "stringId": "templar598",
+   "connections": []
+  },
+  "62628": {
+   "skill": 62628,
+   "name": "Projectile Mastery",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryProjectiles.dds",
+   "stats": [],
+   "group": 28,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isOnlyImage": true,
+   "stringId": "mastery_projectile_6648",
+   "connections": []
+  }
+ },
+ "jewelSlots": [
+  61419
+ ],
+ "min_x": -23887.484495557,
+ "min_y": -24295.632110005,
+ "max_x": 24237.612927058,
+ "max_y": 24475.572859619
+}

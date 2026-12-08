@@ -1,0 +1,11 @@
+Item Class: Incubators
+Rarity: Currency
+Diviner's Incubator
+--------
+Stack Size: 3/10
+Item Level: 84
+--------
+Adds an incubated Divination Card item to an equippable item
+Item drops after killing 16904 monsters
+--------
+Right click this item then left click an item to apply it. The Incubated item drops after killing a specific number of monsters.

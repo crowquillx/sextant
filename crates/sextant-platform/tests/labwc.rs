@@ -14,6 +14,8 @@
 //! Needs `labwc`, `foot`, `wl-copy`/`wl-paste`; the XWayland test also needs
 //! `Xwayland`, `xev` and `xclip` and is skipped without them.
 
+#![cfg(target_os = "linux")]
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -21,8 +23,10 @@ use std::time::{Duration, Instant};
 use sextant_platform::Chord;
 use sextant_platform::clipboard::{Clipboard, ClipboardContent, ClipboardProtocol};
 use sextant_platform::env::Capabilities;
-use sextant_platform::input::{KeySender, VirtualKeyboard};
-use sextant_platform::windows::{FocusBackend, FocusEvent, FocusWatcher, WindowInfo};
+use sextant_platform::input::{KeySender, ModifierProbe, ResilientSender, VirtualKeyboard, X11Probe};
+use sextant_platform::windows::{
+    FocusBackend, FocusEvent, FocusTracker, FocusWatcher, WindowInfo,
+};
 
 const INNER: &str = "SEXTANT_LABWC_INNER";
 
@@ -348,7 +352,7 @@ fn inner_clipboard_round_trip() {
     // The older wlr protocol behaves the same when the compositor still has it.
     match Clipboard::connect_with(Some(ClipboardProtocol::Wlr)) {
         Ok(legacy) => {
-            assert_eq!(legacy.protocol(), ClipboardProtocol::Wlr);
+            assert_eq!(legacy.protocol(), Some(ClipboardProtocol::Wlr));
             assert_eq!(
                 legacy.get_text().unwrap().as_deref(),
                 Some("Rarity: Rare\nfrom wl-copy")
@@ -493,4 +497,292 @@ fn inner_xwayland_client_clipboard_and_keys() {
 
     drop(xev);
     wait_focus(&watcher, "focus gone after xev exits", |w| w.is_none());
+}
+
+fn x11_tools() -> bool {
+    let present = ["Xwayland", "xev", "xclip"]
+        .iter()
+        .all(|program| installed(program));
+    if !present {
+        eprintln!("skipping: Xwayland, xev and xclip are needed");
+    }
+    present
+}
+
+/// Starts xev (an X11 window that takes keyboard focus) titled `title`.
+fn spawn_xev(title: &str, log: Stdio) -> Helper {
+    Helper(
+        Command::new("xev")
+            .args(["-name", title])
+            .stdout(log)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    )
+}
+
+fn xclip_copy(args: &[&str], data: &[u8]) {
+    let mut xclip = Command::new("xclip")
+        .args(["-selection", "clipboard", "-i"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(xclip.stdin.as_mut().unwrap(), data).unwrap();
+    drop(xclip.stdin.take());
+    assert!(xclip.wait().unwrap().success());
+}
+
+/// The X11 CLIPBOARD backend (the GNOME path), with xclip as the other client.
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_x11_clipboard_backend() {
+    if !inside() || !x11_tools() {
+        return;
+    }
+    // As in play, an X11 window (the game) has focus.
+    let watcher = FocusWatcher::spawn().unwrap();
+    let _xev = spawn_xev("Path of Exile", Stdio::null());
+    wait_focus(&watcher, "xev focused", |w| {
+        w.is_some_and(|w| w.title == "Path of Exile")
+    });
+
+    let clipboard = Clipboard::connect_with(Some(ClipboardProtocol::X11)).unwrap();
+    assert_eq!(clipboard.protocol(), Some(ClipboardProtocol::X11));
+    let state = clipboard.state();
+    assert_eq!(state.label(), "degraded", "{state}");
+    println!("x11 clipboard: {}", clipboard.status());
+
+    // Another X11 client (the game on Ctrl+C) takes the selection.
+    let mark = clipboard.mark();
+    xclip_copy(&[], "Item Class: Rings\nRarity: Unique\nÆther ✓".as_bytes());
+    let seen = clipboard.wait_for_change_since(mark, Duration::from_secs(5), |text| {
+        text.contains("Rarity:")
+    });
+    assert_eq!(
+        seen.as_deref(),
+        Some("Item Class: Rings\nRarity: Unique\nÆther ✓")
+    );
+
+    // The same text copied again is still a change.
+    let mark = clipboard.mark();
+    xclip_copy(&[], "Item Class: Rings\nRarity: Unique\nÆther ✓".as_bytes());
+    assert!(
+        clipboard
+            .wait_for_change_since(mark, Duration::from_secs(5), |_| true)
+            .is_some()
+    );
+
+    // We take the selection; another X11 client (the game on Ctrl+V) reads it.
+    clipboard.set_text("/hideout ✓").unwrap();
+    assert_eq!(clipboard.get_text().unwrap().as_deref(), Some("/hideout ✓"));
+    assert_eq!(
+        output_of("xclip", &["-selection", "clipboard", "-o"]),
+        "/hideout ✓"
+    );
+    let targets = output_of("xclip", &["-selection", "clipboard", "-o", "-t", "TARGETS"]);
+    assert!(targets.contains("UTF8_STRING") && targets.contains("TARGETS"), "{targets}");
+    // Latin-1 STRING requests get the text with unrepresentable characters replaced.
+    let latin1 = Command::new("xclip")
+        .args(["-selection", "clipboard", "-o", "-t", "STRING"])
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(latin1, b"/hideout ?");
+
+    // A megabyte arrives through INCR and is served back in one piece.
+    let big: String = (0..40_000)
+        .map(|n| format!("line {n:05} of a big copy\n"))
+        .collect();
+    assert!(big.len() > 900_000);
+    let mark = clipboard.mark();
+    xclip_copy(&[], big.as_bytes());
+    let seen = clipboard.wait_for_change_since(mark, Duration::from_secs(10), |_| true);
+    assert_eq!(seen.map(|text| text.len()), Some(big.len()));
+    assert_eq!(clipboard.get_text().unwrap().as_deref(), Some(big.as_str()));
+    clipboard.set_text(&big).unwrap();
+    assert!(output_of("xclip", &["-selection", "clipboard", "-o"]) == big);
+
+    // with_restored puts the previous content back.
+    clipboard.set_text("the user's own copy").unwrap();
+    let during = clipboard.with_restored(|cb| {
+        cb.set_text("temporary").unwrap();
+        output_of("xclip", &["-selection", "clipboard", "-o"])
+    });
+    assert_eq!(during, "temporary");
+    assert_eq!(
+        output_of("xclip", &["-selection", "clipboard", "-o"]),
+        "the user's own copy"
+    );
+
+    // A selection without text is reported as such, not as empty or stale text.
+    let mark = clipboard.mark();
+    xclip_copy(&["-t", "image/png"], b"\x89PNG\r\n\x1a\nnot really");
+    wait_for("the image selection to be noticed", || clipboard.mark() != mark);
+    wait_for("non-text content", || {
+        clipboard.content().unwrap() == ClipboardContent::NonText
+    });
+    assert_eq!(clipboard.get_text().unwrap(), None);
+
+    clipboard.clear().unwrap();
+    wait_for("an empty clipboard", || {
+        clipboard.content().unwrap() == ClipboardContent::Empty
+    });
+}
+
+/// The XWayland focus backend (KDE, GNOME, COSMIC) and X11 geometry.
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_xwayland_focus_backend() {
+    if !inside() || !x11_tools() {
+        return;
+    }
+    let watcher = FocusWatcher::spawn_with(FocusBackend::XWayland).unwrap();
+    assert_eq!(watcher.backend(), FocusBackend::XWayland);
+    assert!(!watcher.is_assumed());
+    assert_eq!(watcher.state().label(), "degraded");
+    // The wlr backend running next to it joins X11 geometry in.
+    let merged = FocusWatcher::spawn().unwrap();
+    assert_eq!(merged.backend(), FocusBackend::WlrForeignToplevel);
+    println!("merged watcher: {} ({})", merged.state(), merged.reason());
+
+    let xev = spawn_xev("Path of Exile 2", Stdio::null());
+    let window = wait_focus(&watcher, "xev focused (XWayland backend)", |w| {
+        w.is_some_and(|w| w.title == "Path of Exile 2")
+    })
+    .unwrap();
+    println!("XWayland backend: {window:?}");
+    assert_eq!(window.xwayland, Some(true));
+    assert!(window.id.is_some());
+    // xev sets neither WM_CLASS nor _NET_WM_PID; the title alone identifies it.
+    assert_eq!(window.game(), Some(sextant_platform::Game::Poe2), "{window:?}");
+    let geometry = window.geometry.expect("X11 windows have a geometry");
+    assert!(geometry.width > 0 && geometry.height > 0, "{geometry:?}");
+    assert_eq!(window.output.as_deref(), Some("HEADLESS-1"), "{window:?}");
+    let output = window.output_geometry.expect("output box");
+    assert!(output.width >= geometry.width && output.height >= geometry.height);
+    assert!(!window.fullscreen);
+
+    // wlr-foreign-toplevel alone knows no geometry for a windowed client;
+    // with the X11 side joined in it does, and the two agree.
+    let via_wlr = wait_focus(&merged, "xev focused (merged)", |w| {
+        w.is_some_and(|w| w.title == "Path of Exile 2" && w.geometry.is_some())
+    })
+    .unwrap();
+    println!("merged: {via_wlr:?}");
+    assert_eq!(via_wlr.geometry, window.geometry);
+    assert_eq!(via_wlr.xwayland, Some(true));
+
+    // A native Wayland window takes focus: to the X11 backend nothing is focused.
+    let foot = Helper(
+        Command::new("foot")
+            .args(["-a", "sextant-test-foot", "sh", "-c", "sleep 30"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_focus(&merged, "foot focused", |w| {
+        w.is_some_and(|w| w.app_id == "sextant-test-foot")
+    });
+    wait_focus(&watcher, "no X11 focus while foot is focused", |w| w.is_none());
+    drop(foot);
+    wait_focus(&watcher, "xev focused again", |w| {
+        w.is_some_and(|w| w.title == "Path of Exile 2")
+    });
+    drop(xev);
+    wait_focus(&watcher, "focus gone after xev exits", |w| w.is_none());
+    wait_focus(&merged, "focus gone after xev exits (merged)", |w| w.is_none());
+
+    // A client that sets WM_CLASS (an Xt program: instance from -name, class
+    // fixed): the class is what compositors report as the app id.
+    if installed("xmessage") {
+        let _xmessage = Helper(
+            Command::new("xmessage")
+                .args(["-name", "sextant-instance", "-title", "class test", "hello"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let window = wait_focus(&watcher, "xmessage focused", |w| {
+            w.is_some_and(|w| w.title == "class test")
+        })
+        .unwrap();
+        println!("XWayland backend: {window:?}");
+        assert_eq!(window.app_id, "Xmessage");
+        let via_wlr = wait_focus(&merged, "xmessage focused (merged)", |w| {
+            w.is_some_and(|w| w.title == "class test" && w.geometry.is_some())
+        })
+        .unwrap();
+        // labwc names an X11 window by its WM_CLASS instance, the X11
+        // backend by its class; the join does not depend on either.
+        println!("merged: {via_wlr:?}");
+        assert!(
+            ["Xmessage", "sextant-instance"].contains(&via_wlr.app_id.as_str()),
+            "{via_wlr:?}"
+        );
+        assert_eq!(via_wlr.geometry, window.geometry);
+    }
+}
+
+/// XWayland's view of held modifiers, the uinput/libei fallback probe.
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_x11_modifier_probe() {
+    if !inside() || !x11_tools() {
+        return;
+    }
+    let watcher = FocusWatcher::spawn().unwrap();
+    let _xev = spawn_xev("Path of Exile", Stdio::null());
+    wait_focus(&watcher, "xev focused", |w| {
+        w.is_some_and(|w| w.title == "Path of Exile")
+    });
+    let mut probe = X11Probe::connect().unwrap();
+    assert_eq!(probe.name(), "XWayland");
+    wait_for("no modifiers held", || {
+        probe.held().unwrap() == sextant_platform::Modifiers::NONE
+    });
+    // A keyboard holds Alt (as the user does after an Alt+D hotkey).
+    let mut keyboard = VirtualKeyboard::connect().unwrap();
+    let chord: Chord = "alt+d".parse().unwrap();
+    keyboard.press(&chord).unwrap();
+    wait_for("Alt to be seen as held", || {
+        probe.held().unwrap() == sextant_platform::Modifiers::ALT
+    });
+    keyboard.release(&chord).unwrap();
+    wait_for("Alt to be seen as released", || {
+        probe.held().unwrap() == sextant_platform::Modifiers::NONE
+    });
+}
+
+/// The self-healing handles on a live session.
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_tracker_and_resilient_sender() {
+    if !inside() {
+        return;
+    }
+    let tracker = FocusTracker::spawn().unwrap();
+    let status = tracker.status();
+    println!("focus tracker: {} / {}", status.backend.name(), status.state);
+    assert_eq!(status.backend, FocusBackend::WlrForeignToplevel);
+    assert!(!status.assumed && !tracker.is_assumed());
+
+    let mut keys = ResilientSender::new();
+    assert_eq!(keys.status().backend, "none");
+    keys.connect_now().unwrap();
+    assert_eq!(keys.status().to_string(), "virtual keyboard: working");
+    assert_eq!(
+        keys.current_backend(),
+        Some(sextant_platform::InputBackend::VirtualKeyboard)
+    );
+
+    let clipboard = Clipboard::resilient().unwrap();
+    wait_for("the clipboard to connect", || clipboard.protocol().is_some());
+    assert!(clipboard.state().is_working(), "{}", clipboard.state());
+    println!("clipboard: {}", clipboard.status());
+    println!("evdev access: {:?}", sextant_platform::input_access());
 }

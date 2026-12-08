@@ -1,0 +1,20 @@
+Item Class: Inscribed Ultimatum
+Rarity: Currency
+Inscribed Ultimatum
+--------
+Challenge: Stand in the Stone Circles
+Area Level: 83
+Requires Sacrifice: Divine Orb x2
+Reward: Doubles sacrificed Currency
+--------
+Item Level: 83
+--------
+Lessened Reach
+Choking Miasma III
+Stormcaller Runes II
+Stalking Ruin III
+--------
+Mortals spend their lives wondering which dream to chase.
+The Trialmaster chose for you.
+--------
+Take this item to the Trialmaster's Arena in the Vaal Outpost to attempt the challenge.

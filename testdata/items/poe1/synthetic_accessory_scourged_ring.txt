@@ -1,0 +1,21 @@
+Item Class: Rings
+Rarity: Rare
+Dread Loop
+Two-Stone Ring
+--------
+Requirements:
+Level: 49
+--------
+Item Level: 84
+--------
++14% to Fire and Cold Resistances (implicit)
+--------
++25% to Fire Resistance (scourge)
++18 Strength Requirement (scourge)
+--------
++72 to maximum Life
++31% to Lightning Resistance
++44 to Strength
+Adds 4 to 9 Fire Damage to Attacks
+--------
+Scourged

@@ -1,0 +1,24 @@
+[
+ {
+  "name": "Wander_Arrow",
+  "realm": "pc",
+  "class": "Deadeye",
+  "classId": 2,
+  "ascendancyClass": 2,
+  "league": "Covens",
+  "level": 96,
+  "experience": 3190575767,
+  "lastActive": true,
+  "pinnable": true
+ },
+ {
+  "name": "OldStandardGuy",
+  "realm": "pc",
+  "class": "Marauder",
+  "classId": 1,
+  "ascendancyClass": 0,
+  "league": "Standard",
+  "level": 71,
+  "experience": 611392119
+ }
+]

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+	<Build level="88" targetVersion="0_1" className="Ranger" ascendClassName="Deadeye" characterLevelAutoMode="false" mainSocketGroup="1" viewMode="TREE">
+		<PlayerStat stat="TotalDPS" value="84211.6"/>
+		<PlayerStat stat="FullDPS" value="251873.4"/>
+		<PlayerStat stat="Life" value="2412"/>
+		<PlayerStat stat="Mana" value="388"/>
+		<PlayerStat stat="Spirit" value="130"/>
+		<PlayerStat stat="EnergyShield" value="612"/>
+		<PlayerStat stat="TotalEHP" value="14980"/>
+		<PlayerStat stat="FireResist" value="75"/>
+		<PlayerStat stat="ColdResist" value="75"/>
+		<PlayerStat stat="LightningResist" value="75"/>
+		<PlayerStat stat="ChaosResist" value="31"/>
+	</Build>
+	<Skills sortGemsByDPSField="CombinedDPS" activeSkillSet="1" sortGemsByDPS="true" defaultGemQuality="0" defaultGemLevel="normalMaximum" showSupportGemTypes="ALL">
+		<SkillSet id="1" title="Endgame">
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" slot="Weapon 1" mainActiveSkill="1">
+				<Gem enableGlobal2="true" level="19" gemId="Metadata/Items/Gems/SkillGemLightningArrow" variantId="LightningArrow" skillId="LightningArrowPlayer" quality="20" enabled="true" enableGlobal1="true" count="1" nameSpec="Lightning Arrow"/>
+				<Gem enableGlobal2="true" level="1" gemId="Metadata/Items/Gems/SupportGemMartialTempo" variantId="MartialTempo" skillId="SupportMartialTempoPlayer" quality="0" enabled="true" enableGlobal1="true" count="1" nameSpec="Martial Tempo"/>
+				<Gem enableGlobal2="true" level="1" gemId="Metadata/Items/Gems/SupportGemPrimalArmament" variantId="PrimalArmament" skillId="SupportPrimalArmamentPlayer" quality="0" enabled="true" enableGlobal1="true" count="1" nameSpec="Primal Armament"/>
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="nil" label="Clear" enabled="true" mainActiveSkill="1">
+				<Gem enableGlobal2="true" level="19" gemId="Metadata/Items/Gems/SkillGemLightningRod" variantId="LightningRod" skillId="LightningRodPlayer" quality="0" enabled="true" enableGlobal1="true" count="1" nameSpec="Lightning Rod"/>
+				<Gem enableGlobal2="true" level="1" variantId="Scattershot" skillId="SupportScattershotPlayer" quality="0" enabled="true" enableGlobal1="true" count="1" nameSpec=""/>
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="nil" label="" enabled="true" source="Item:4:Widowhail" mainActiveSkill="1">
+				<Gem enableGlobal2="true" level="14" skillId="HeraldOfThunderPlayer" quality="0" enabled="true" enableGlobal1="true" count="1" nameSpec="Herald of Thunder"/>
+			</Skill>
+		</SkillSet>
+		<SkillSet id="2" title="">
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="nil" label="" enabled="true" mainActiveSkill="1">
+				<Gem enableGlobal2="true" level="5" gemId="Metadata/Items/Gems/SkillGemLightningArrow" variantId="LightningArrow" skillId="LightningArrowPlayer" quality="0" enabled="true" enableGlobal1="true" count="1" nameSpec="Lightning Arrow"/>
+			</Skill>
+		</SkillSet>
+	</Skills>
+	<Items activeItemSet="2" useSecondWeaponSet="nil" showStatDifferences="true">
+		<Item id="1">
+			Rarity: RARE
+Storm Thirst
+Gemini Bow
+Unique ID: 9f8e7d6c5b4a
+Item Level: 81
+Quality: 20
+Sockets: S S
+Rune: Iron Rune
+Rune: Iron Rune
+LevelReq: 78
+Implicits: 0
+{rune}40% increased Physical Damage
+{range:0.5}Adds (10-20) to (30-50) Lightning Damage
++5 to Level of all Projectile Skills
+{fractured}14% increased Attack Speed
+		</Item>
+		<Item id="2">
+			Rarity: UNIQUE
+Kalandra's Touch
+Ring
+Variant: Pre 0.2.0
+Variant: Current
+Unique ID: 0a1b2c3d4e5f
+Item Level: 80
+LevelReq: 0
+Implicits: 0
+Reflects opposite Ring
+		</Item>
+		<Item id="3">
+			Rarity: RARE
+Grim Loop
+Sapphire Ring
+Item Level: 79
+LevelReq: 45
+Implicits: 1
+{range:0.5}+(20-30)% to Cold Resistance
++88 to maximum Life
++31% to Lightning Resistance
+		</Item>
+		<ItemSet useSecondWeaponSet="nil" id="1" title="Leveling">
+			<Slot itemPbURL="" name="Ring 1" itemId="3"/>
+		</ItemSet>
+		<ItemSet useSecondWeaponSet="nil" id="2" title="">
+			<Slot itemPbURL="" name="Weapon 1" itemId="1"/>
+			<Slot itemPbURL="" name="Ring 1" itemId="3"/>
+			<Slot itemPbURL="" name="Ring 2" itemId="2"/>
+			<Slot itemPbURL="" name="Flask 1" itemId="0"/>
+		</ItemSet>
+	</Items>
+	<Tree activeSpec="1">
+		<Spec title="" treeVersion="0_1" classId="2" ascendClassId="1" nodes="50459,11578,61419,3717">
+			<URL>https://example.invalid/tree</URL>
+		</Spec>
+	</Tree>
+	<Notes>^x7FB0FFLightning Arrow Deadeye^7
+
+^8Swap to Lightning Rod for bosses.</Notes>
+</PathOfBuilding2>

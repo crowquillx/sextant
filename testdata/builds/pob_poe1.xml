@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+	<Build level="94" targetVersion="3_0" pantheonMajorGod="None" bandit="None" className="Marauder" ascendClassName="Chieftain" characterLevelAutoMode="false" mainSocketGroup="2" viewMode="ITEMS" pantheonMinorGod="None">
+		<PlayerStat stat="AverageHit" value="18234.5"/>
+		<PlayerStat stat="TotalDPS" value="0"/>
+		<PlayerStat stat="TotalDotDPS" value="1834120.25"/>
+		<PlayerStat stat="CombinedDPS" value="1834120.25"/>
+		<PlayerStat stat="Life" value="5873"/>
+		<PlayerStat stat="Mana" value="412"/>
+		<PlayerStat stat="EnergyShield" value="0"/>
+		<PlayerStat stat="TotalEHP" value="68412.7"/>
+		<PlayerStat stat="FireResist" value="90"/>
+		<PlayerStat stat="ColdResist" value="75"/>
+		<PlayerStat stat="LightningResist" value="76"/>
+		<PlayerStat stat="ChaosResist" value="-12"/>
+		<PlayerStat stat="Str" value="412"/>
+	</Build>
+	<Skills sortGemsByDPSField="CombinedDPS" activeSkillSet="2" sortGemsByDPS="true" defaultGemQuality="0" defaultGemLevel="normalMaximum" showSupportGemTypes="ALL">
+		<SkillSet id="1" title="Leveling">
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="nil" label="" enabled="true" slot="Body Armour" mainActiveSkill="1">
+				<Gem enableGlobal2="true" level="12" gemId="Metadata/Items/Gems/SkillGemSunder" variantId="Sunder" skillId="Sunder" quality="0" enabled="true" enableGlobal1="true" count="1" nameSpec="Sunder"/>
+				<Gem enableGlobal2="true" level="10" gemId="Metadata/Items/Gems/SupportGemMeleePhysicalDamage" variantId="MeleePhysicalDamage" skillId="SupportMeleePhysicalDamage" quality="0" enabled="true" enableGlobal1="true" count="1" nameSpec="Melee Physical Damage"/>
+			</Skill>
+		</SkillSet>
+		<SkillSet id="2" title="Endgame">
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="nil" label="Auras" enabled="true" slot="Helmet" mainActiveSkill="1">
+				<Gem enableGlobal2="true" level="20" gemId="Metadata/Items/Gems/SkillGemVitality" variantId="Vitality" skillId="Vitality" quality="0" enabled="true" enableGlobal1="true" count="1" nameSpec="Vitality"/>
+				<Gem enableGlobal2="true" level="21" gemId="Metadata/Items/Gems/SkillGemPurityOfFire" variantId="PurityOfFire" skillId="FireResistAura" quality="20" enabled="false" enableGlobal1="true" count="1" nameSpec="Purity of Fire"/>
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" slot="Body Armour" mainActiveSkill="1">
+				<Gem enableGlobal2="true" level="21" gemId="Metadata/Items/Gems/SkillGemRighteousFire" variantId="RighteousFire" skillId="RighteousFire" quality="20" enabled="true" enableGlobal1="true" count="1" nameSpec="Righteous Fire"/>
+				<Gem enableGlobal2="true" level="20" gemId="Metadata/Items/Gems/SupportGemElementalFocus" variantId="ElementalFocus" skillId="SupportElementalFocus" quality="20" enabled="true" enableGlobal1="true" count="1" nameSpec="Elemental Focus"/>
+				<Gem enableGlobal2="true" level="20" gemId="Metadata/Items/Gems/SupportGemBurningDamage" variantId="BurningDamage" skillId="SupportBurningDamage" quality="20" enabled="true" enableGlobal1="true" count="1" nameSpec="Burning Damage"/>
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" label="" enabled="false" mainActiveSkill="1"/>
+		</SkillSet>
+	</Skills>
+	<Items activeItemSet="1" useSecondWeaponSet="nil" showStatDifferences="true">
+		<Item id="1">
+			Rarity: UNIQUE
+Kaom's Heart
+Glorious Plate
+Variant: Pre 2.0.0
+Variant: Pre 3.25.0
+Variant: Current
+Selected Variant: 3
+Unique ID: 1f2e3d4c5b6a
+Item Level: 84
+Quality: 20
+Sockets: 
+LevelReq: 68
+Implicits: 0
+Has no Sockets
+{variant:1}+1000 to maximum Life
+{variant:2,3}+500 to maximum Life
+{variant:2}(20-40)% increased Fire Damage
+{variant:3}{range:0.5}(20-40)% increased Fire Damage
+{variant:3}{tags:life}{range:1}(10-15)% increased maximum Life
+		</Item>
+		<Item id="2">
+			Rarity: RARE
+Dread Crown
+Royal Burgonet
+Unique ID: aabbccddeeff
+Crusader Item
+Item Level: 86
+Quality: 20
+Sockets: R-R-R-G
+LevelReq: 65
+Implicits: 1
+{crafted}{range:0.25}+(9-12)% to Fire Resistance
++92 to maximum Life
+{tags:elemental,fire,resistance}+45% to Fire Resistance
+{range:0.333}(1.5-2.4)% of Life Regenerated per second
+{crafted}+(25-30)% to Cold Resistance
+Prefix: {range:0.5}IncreasedLife9
+Suffix: None
+		</Item>
+		<Item id="3">
+			Rarity: MAGIC
+Seething Divine Life Flask of Sealing
+Unique ID: 001122334455
+Item Level: 80
+LevelReq: 60
+Implicits: 0
+(60-65)% reduced Amount Recovered
+Instant Recovery
+		</Item>
+		<ItemSet useSecondWeaponSet="nil" id="1" title="Mapping">
+			<Slot itemPbURL="" name="Body Armour" itemId="1"/>
+			<Slot itemPbURL="" name="Helmet" itemId="2"/>
+			<Slot itemPbURL="" name="Flask 1" itemId="3"/>
+			<Slot itemPbURL="" name="Gloves" itemId="0"/>
+		</ItemSet>
+	</Items>
+	<Tree activeSpec="2">
+		<Spec title="Act 5" treeVersion="3_25" classId="1" ascendClassId="0" nodes="47175,31628,50904">
+			<URL>https://www.pathofexile.com/passive-skill-tree/AAAABgEA</URL>
+		</Spec>
+		<Spec title="Endgame" treeVersion="3_25" classId="1" ascendClassId="3" masteryEffects="{12345,54321}" nodes="47175,31628,50904,5823,10763,27929">
+			<URL>https://www.pathofexile.com/passive-skill-tree/AAAABgEB</URL>
+			<Sockets>
+				<Socket nodeId="26725" itemId="0"/>
+			</Sockets>
+		</Spec>
+	</Tree>
+	<Notes>^xE05030Righteous Fire Chieftain^7
+Cap ^1fire res^7 at 90% before turning RF on.
+Costs 5^3 gold? No: plain text with a caret ^ stays.</Notes>
+</PathOfBuilding>

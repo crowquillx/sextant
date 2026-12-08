@@ -123,6 +123,16 @@ pub fn global_shortcuts_section(app_id: &str, shortcuts: &[ShortcutOverride]) ->
     );
     out.push_str(&format!("[global_shortcuts.{}]\n", toml_string(app_id)));
     for shortcut in shortcuts {
+        if let Some(chord) = shortcut.chord.filter(|c| c.key.is_mouse()) {
+            // Umbriel rejects mouse buttons here, and one invalid entry
+            // rejects the whole configuration load.
+            out.push_str(&format!(
+                "# {}: `{chord}` is a mouse button, which Umbriel does not accept as a portal \
+                 shortcut; bind it under [keybinds] instead.\n",
+                shortcut.id
+            ));
+            continue;
+        }
         let chord = shortcut.chord.map(|c| c.to_umbriel()).unwrap_or_default();
         out.push_str(&format!(
             "{} = {}\n",
@@ -158,6 +168,13 @@ pub fn keybinds_section(cli: &str, keybinds: &[FallbackKeybind], active: bool) -
     );
     out.push_str(&format!("{prefix}[keybinds]\n"));
     for keybind in keybinds {
+        if keybind.chord.key.is_mouse() && keybind.chord.mods.is_empty() {
+            out.push_str(&format!(
+                "# {}: `{}` needs a modifier; Umbriel refuses bare mouse-button binds.\n",
+                keybind.action, keybind.chord
+            ));
+            continue;
+        }
         let action = format!("spawn {cli} trigger {}", keybind.action);
         out.push_str(&format!(
             "{prefix}{} = {{ action = {}, repeat = false }}\n",
@@ -255,6 +272,26 @@ mod tests {
         let snippet = generate_config(&request);
         assert!(snippet.contains("\n[keybinds]\n\"Alt+D\" = {"));
         assert!(!snippet.contains("[[window_rule]]"));
+    }
+
+    #[test]
+    fn mouse_chords_never_produce_an_invalid_config() {
+        let section = global_shortcuts_section(
+            "dev.sextant.Sextant",
+            &[ShortcutOverride::new("stash", "mouse4".parse().unwrap())],
+        );
+        assert!(!section.contains("\"stash\" ="), "{section}");
+        assert!(section.contains("# stash: `mouse4` is a mouse button"));
+        let binds = keybinds_section(
+            "sextant",
+            &[
+                FallbackKeybind::new("mouse4".parse().unwrap(), "stash"),
+                FallbackKeybind::new("alt+mouse4".parse().unwrap(), "wiki"),
+            ],
+            true,
+        );
+        assert!(binds.contains("# stash: `mouse4` needs a modifier"));
+        assert!(binds.contains("\"Alt+MouseBack\" = { action = \"spawn sextant trigger wiki\""));
     }
 
     #[test]

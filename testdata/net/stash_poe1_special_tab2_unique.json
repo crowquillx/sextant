@@ -1,0 +1,18 @@
+{
+ "numTabs": 5,
+ "uniqueLayout": {
+  "sections": {
+   "flask": {
+    "layout": {
+     "0": {
+      "x": 10,
+      "y": 10,
+      "w": 1,
+      "h": 2
+     }
+    }
+   }
+  }
+ },
+ "items": []
+}

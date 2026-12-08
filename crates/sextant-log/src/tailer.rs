@@ -1,16 +1,24 @@
 //! Following `Client.txt` as the game appends to it.
+//!
+//! On Unix the reader keeps the file open between polls and recognises a replaced file by
+//! its inode. On Windows it opens the file for each poll with full sharing
+//! (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`) and closes it again, so the
+//! game can always keep writing, rename or delete its log while Sextant follows it (an
+//! open handle would otherwise keep a deleted file "delete pending" and stop the game
+//! from creating a new one under the same name). A replaced file is recognised by its
+//! volume serial number and 128-bit file id, which, unlike the creation time, are not
+//! inherited through NTFS file-name tunnelling.
 
-use crate::event::{LogEvent, parse_line};
+use crate::event::{LogEvent, LogTime, line_time, parse_line};
 use sextant_core::game::Game;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Where to start reading an existing file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +27,11 @@ pub enum StartAt {
     End,
     /// The whole file (useful to rebuild session statistics).
     Beginning,
+    /// The last so many bytes of the file, from the first complete line in that range, and
+    /// everything appended afterwards. This is how the trackers are rebuilt at start-up
+    /// (`replay`) without reading a log of several hundred megabytes: 4 MiB cover many
+    /// hours of play.
+    LastBytes(u64),
 }
 
 /// Longest line kept in memory; longer garbage is dropped up to the next newline.
@@ -31,21 +44,29 @@ const CHUNK: usize = 64 * 1024;
 #[derive(Debug)]
 pub struct TailReader {
     path: PathBuf,
+    /// The open file between polls (Unix only; on Windows the file is opened per poll).
     file: Option<File>,
-    inode: u64,
+    /// Whether a file is being followed (it existed at the last poll).
+    open: bool,
+    id: FileId,
     pos: u64,
     partial: Vec<u8>,
     overflow: bool,
     start: StartAt,
+    rotated: bool,
 }
 
 impl TailReader {
     /// Creates a reader. A missing file is fine: it is picked up (from its beginning)
     /// once it appears.
     pub fn new(path: impl Into<PathBuf>, start: StartAt) -> Self {
-        let mut r = Self { path: path.into(), file: None, inode: 0, pos: 0, partial: Vec::new(), overflow: false, start };
+        let mut r = Self { path: path.into(), file: None, open: false, id: FileId::default(), pos: 0, partial: Vec::new(), overflow: false, start, rotated: false };
         // Position now, so lines appended after construction are never missed.
-        if r.open(start == StartAt::End).is_err() {
+        let positioned = match probe(&r.path) {
+            Ok(Some(found)) => r.open(start, found).is_ok(),
+            _ => false,
+        };
+        if !positioned {
             // Not there yet: whatever gets created later is new in its entirety.
             r.start = StartAt::Beginning;
         }
@@ -62,14 +83,38 @@ impl TailReader {
         self.pos
     }
 
-    fn open(&mut self, at_end: bool) -> io::Result<()> {
-        let file = File::open(&self.path)?;
-        let meta = file.metadata()?;
-        self.inode = meta.ino();
-        self.pos = if at_end { meta.len() } else { 0 };
-        self.file = Some(file);
+    /// Whether the file is currently open (it exists and could be read).
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// `true` once after the file was replaced, truncated or deleted (the reader started
+    /// over from the beginning of the new content).
+    pub fn take_rotated(&mut self) -> bool {
+        std::mem::take(&mut self.rotated)
+    }
+
+    fn open(&mut self, start: StartAt, found: Probe) -> io::Result<()> {
+        // Unix: keep a handle; the identity comes from the path's metadata, as before.
+        #[cfg(not(windows))]
+        let file = Some(File::open(&self.path)?);
+        #[cfg(windows)]
+        let file = None;
+        self.id = found.id;
         self.partial.clear();
         self.overflow = false;
+        self.pos = match start {
+            StartAt::End => found.len,
+            StartAt::Beginning => 0,
+            StartAt::LastBytes(n) => {
+                let pos = found.len.saturating_sub(n);
+                // Mid-file the first bytes are the rest of a line: drop up to the newline.
+                self.overflow = pos > 0;
+                pos
+            }
+        };
+        self.file = file;
+        self.open = true;
         Ok(())
     }
 
@@ -79,28 +124,35 @@ impl TailReader {
     /// (path now points to another inode: reopen from 0) and a file that does not
     /// exist yet. Invalid UTF-8 is replaced lossily. Line endings are stripped.
     pub fn read_new(&mut self) -> io::Result<Vec<String>> {
-        let on_disk = match std::fs::metadata(&self.path) {
-            Ok(m) => Some(m),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        };
-        let Some(on_disk) = on_disk else {
+        let Some(mut on_disk) = probe(&self.path)? else {
             // Deleted (or not created yet): whatever appears next is read from its start.
             self.file = None;
+            if std::mem::take(&mut self.open) {
+                self.rotated = true;
+            }
             self.start = StartAt::Beginning;
             return Ok(Vec::new());
         };
-        if self.file.is_none() {
-            self.open(self.start == StartAt::End)?;
+        let len = on_disk.len;
+        let id = on_disk.id;
+        if !self.open {
+            self.open(self.start, on_disk.take())?;
             self.start = StartAt::Beginning;
-        } else if on_disk.ino() != self.inode {
-            self.open(false)?;
-        } else if on_disk.len() < self.pos {
+        } else if id != self.id {
+            self.open(StartAt::Beginning, on_disk.take())?;
+            self.rotated = true;
+        } else if len < self.pos {
+            self.rotated = true;
             self.pos = 0;
             self.partial.clear();
             self.overflow = false;
         }
-        let file = self.file.as_mut().expect("file is open");
+        // Windows: read through the handle of this poll (closed when `on_disk` drops).
+        let file = match (self.file.as_mut(), on_disk.file.as_mut()) {
+            (Some(kept), _) => kept,
+            (None, Some(polled)) => polled,
+            (None, None) => return Err(io::Error::other("the log file is not open")),
+        };
         file.seek(SeekFrom::Start(self.pos))?;
         let mut lines = Vec::new();
         let mut buf = vec![0u8; CHUNK];
@@ -141,7 +193,9 @@ pub struct TailerOptions {
     pub start: StartAt,
     /// Polling interval; also the fallback when file notifications are unavailable.
     pub poll_interval: Duration,
-    /// Use inotify (via `notify`) to wake up immediately on writes.
+    /// Use file notifications (via `notify`: inotify on Linux, `ReadDirectoryChangesW` on
+    /// Windows) to wake up immediately on writes. On Windows NTFS may report the size change
+    /// of a file that another process keeps open late, so polling stays the safety net there.
     pub use_notify: bool,
 }
 
@@ -149,6 +203,50 @@ impl Default for TailerOptions {
     fn default() -> Self {
         Self { start: StartAt::End, poll_interval: Duration::from_millis(500), use_notify: true }
     }
+}
+
+/// What the background tailer reports ([`LogTailer::spawn_with`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TailMessage {
+    /// A parsed log line.
+    Event(LogEvent),
+    /// Everything that was in the file when the tailer started has been delivered; events
+    /// from here on are live. Sent once (also when the file does not exist yet).
+    CaughtUp,
+    /// Reading failed (permissions, I/O error). Sent when the error text changes, not on
+    /// every poll; [`LogTailer::status`] has the current state.
+    Error(String),
+    /// The file was replaced, truncated or deleted and is read from its start again.
+    Rotated,
+}
+
+/// Health of a tailer, for a settings page or tray tooltip ([`LogTailer::status`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TailStatus {
+    /// The file being followed.
+    pub path: PathBuf,
+    /// The file exists and is open.
+    pub open: bool,
+    /// Byte offset read up to.
+    pub position: u64,
+    /// The last read error; `None` after a successful read.
+    pub last_error: Option<String>,
+    /// When the file was last read successfully.
+    pub last_read: Option<SystemTime>,
+    /// When new lines were last found.
+    pub last_new_data: Option<SystemTime>,
+    /// Timestamp of the newest log line seen (parsed or not).
+    pub last_line_time: Option<LogTime>,
+    /// Complete lines read.
+    pub lines: u64,
+    /// Lines that became events.
+    pub events: u64,
+    /// The initial backlog has been delivered.
+    pub caught_up: bool,
+    /// File-change notifications are active (otherwise the file is polled).
+    pub notify: bool,
+    /// Times the file was replaced or truncated.
+    pub rotations: u32,
 }
 
 /// Background thread that follows a log file and sends parsed events over a channel.
@@ -159,34 +257,98 @@ pub struct LogTailer {
     thread: Option<JoinHandle<()>>,
     path: PathBuf,
     game: Game,
+    status: Arc<Mutex<TailStatus>>,
 }
 
 impl LogTailer {
     /// Starts following `path`. Parsed events arrive on the returned receiver; the
-    /// channel closes when the tailer is dropped.
+    /// channel closes when the tailer is dropped. Read errors are not sent on this
+    /// channel: see [`LogTailer::status`], or use [`LogTailer::spawn_with`].
     pub fn spawn(path: impl Into<PathBuf>, game: Game, options: TailerOptions) -> io::Result<(LogTailer, Receiver<LogEvent>)> {
-        let path: PathBuf = path.into();
         let (tx, rx) = mpsc::channel();
+        let tailer = Self::start(path.into(), game, options, move |msg| match msg {
+            TailMessage::Event(ev) => tx.send(ev).is_ok(),
+            _ => true,
+        })?;
+        Ok((tailer, rx))
+    }
+
+    /// Like [`LogTailer::spawn`], but the channel also carries read errors, rotations and
+    /// the end of the initial backlog ([`TailMessage`]).
+    pub fn spawn_with(path: impl Into<PathBuf>, game: Game, options: TailerOptions) -> io::Result<(LogTailer, Receiver<TailMessage>)> {
+        let (tx, rx) = mpsc::channel();
+        let tailer = Self::start(path.into(), game, options, move |msg| tx.send(msg).is_ok())?;
+        Ok((tailer, rx))
+    }
+
+    fn start(path: PathBuf, game: Game, options: TailerOptions, mut emit: impl FnMut(TailMessage) -> bool + Send + 'static) -> io::Result<LogTailer> {
         let (wake_tx, wake_rx) = mpsc::channel::<()>();
         let stop = Arc::new(AtomicBool::new(false));
+        let status = Arc::new(Mutex::new(TailStatus { path: path.clone(), ..TailStatus::default() }));
         // Open before returning so nothing written after `spawn` is missed.
         let mut reader = TailReader::new(&path, options.start);
         let thread = {
             let stop = stop.clone();
             let wake_tx = wake_tx.clone();
             let watch_path = path.clone();
+            let status = status.clone();
             std::thread::Builder::new().name(format!("sextant-log-{}", game.short())).spawn(move || {
                 // Keep the watcher alive for the lifetime of the thread. Failure to
                 // set it up (no inotify, too many watches) just means pure polling.
                 let _watcher = if options.use_notify { start_watcher(&watch_path, wake_tx) } else { None };
+                status.lock().unwrap_or_else(|e| e.into_inner()).notify = _watcher.is_some();
+                let mut caught_up = false;
+                let mut last_error: Option<String> = None;
                 while !stop.load(Ordering::Relaxed) {
-                    if let Ok(lines) = reader.read_new() {
-                        for line in lines {
-                            if let Some(ev) = parse_line(&line, game)
-                                && tx.send(ev).is_err()
-                            {
-                                return; // receiver gone
+                    let result = reader.read_new();
+                    let rotated = reader.take_rotated();
+                    let mut out = Vec::new();
+                    {
+                        let mut st = status.lock().unwrap_or_else(|e| e.into_inner());
+                        st.open = reader.is_open();
+                        st.position = reader.position();
+                        if rotated {
+                            st.rotations += 1;
+                            out.push(TailMessage::Rotated);
+                        }
+                        match result {
+                            Ok(lines) => {
+                                let now = SystemTime::now();
+                                st.last_read = Some(now);
+                                st.last_error = None;
+                                last_error = None;
+                                if !lines.is_empty() {
+                                    st.last_new_data = Some(now);
+                                }
+                                for line in lines {
+                                    st.lines += 1;
+                                    if let Some(time) = line_time(&line) {
+                                        st.last_line_time = Some(time);
+                                    }
+                                    if let Some(ev) = parse_line(&line, game) {
+                                        st.events += 1;
+                                        out.push(TailMessage::Event(ev));
+                                    }
+                                }
+                                if !caught_up {
+                                    caught_up = true;
+                                    st.caught_up = true;
+                                    out.push(TailMessage::CaughtUp);
+                                }
                             }
+                            Err(e) => {
+                                let text = e.to_string();
+                                st.last_error = Some(text.clone());
+                                if last_error.as_deref() != Some(text.as_str()) {
+                                    last_error = Some(text.clone());
+                                    out.push(TailMessage::Error(text));
+                                }
+                            }
+                        }
+                    }
+                    for msg in out {
+                        if !emit(msg) {
+                            return; // receiver gone
                         }
                     }
                     match wake_rx.recv_timeout(options.poll_interval) {
@@ -197,7 +359,7 @@ impl LogTailer {
                 }
             })?
         };
-        Ok((LogTailer { stop, wake: wake_tx, thread: Some(thread), path, game }, rx))
+        Ok(LogTailer { stop, wake: wake_tx, thread: Some(thread), path, game, status })
     }
 
     /// The file being followed.
@@ -209,6 +371,20 @@ impl LogTailer {
     pub fn game(&self) -> Game {
         self.game
     }
+
+    /// Current health: whether the file is open, the last read error, how far it has read.
+    pub fn status(&self) -> TailStatus {
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// Reads and parses a log file once, from `start` to its current end: the events to hand
+/// to the trackers' `replay` functions at start-up. Use [`StartAt::LastBytes`] for a big log.
+pub fn read_events(path: impl AsRef<Path>, game: Game, start: StartAt) -> io::Result<Vec<LogEvent>> {
+    // Unlike the tailer, a missing file is an error here: there is nothing to replay.
+    std::fs::metadata(path.as_ref())?;
+    let mut reader = TailReader::new(path.as_ref(), start);
+    Ok(reader.read_new()?.iter().filter_map(|line| parse_line(line, game)).collect())
 }
 
 impl Drop for LogTailer {
@@ -236,6 +412,82 @@ fn start_watcher(path: &Path, wake: Sender<()>) -> Option<notify::RecommendedWat
     .ok()?;
     watcher.watch(dir, notify::RecursiveMode::NonRecursive).ok()?;
     Some(watcher)
+}
+
+/// Identity of a file on its volume: the inode on Unix; the volume serial number and the
+/// 128-bit file id on Windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FileId(u64, u128);
+
+/// What one poll found at the log path.
+struct Probe {
+    id: FileId,
+    len: u64,
+    /// Windows: the handle this poll reads through; dropped (closed) after the poll.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    file: Option<File>,
+}
+
+impl Probe {
+    /// The identity and length only (the handle stays with the caller for reading).
+    fn take(&mut self) -> Probe {
+        Probe { id: self.id, len: self.len, file: None }
+    }
+}
+
+/// Looks at the path: `Ok(None)` when nothing is there.
+#[cfg(not(windows))]
+fn probe(path: &Path) -> io::Result<Option<Probe>> {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(path) {
+        Ok(m) => Ok(Some(Probe { id: FileId(0, u128::from(m.ino())), len: m.len(), file: None })),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Looks at the path: `Ok(None)` when nothing is there. Opens the file with full sharing so
+/// the game's own handle (which writes) is never refused and it can rename or delete the
+/// file while we hold ours; the handle is returned for this poll's read only.
+#[cfg(windows)]
+fn probe(path: &Path) -> io::Result<Option<Probe>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdInfo, GetFileInformationByHandle,
+        GetFileInformationByHandleEx,
+    };
+    let file = match std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).open(path) {
+        Ok(f) => f,
+        // ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND (no `logs` folder yet) map to NotFound.
+        // A file the game is deleting ("delete pending") gives ERROR_ACCESS_DENIED for a
+        // moment: that surfaces as one transient read error, then the new file is picked up.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::other("the log path is not a regular file"));
+    }
+    let handle = file.as_raw_handle() as HANDLE;
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: `handle` is a live file handle owned by `file`; `info` is a correctly sized
+    // FILE_ID_INFO buffer for the FileIdInfo class.
+    let ok = unsafe { GetFileInformationByHandleEx(handle, FileIdInfo, (&raw mut info).cast(), std::mem::size_of::<FILE_ID_INFO>() as u32) };
+    let id = if ok != 0 {
+        FileId(info.VolumeSerialNumber, u128::from_le_bytes(info.FileId.Identifier))
+    } else {
+        // FileIdInfo is missing on some file systems (FAT, some network redirectors):
+        // fall back to the 64-bit index.
+        let mut bh = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: as above, with a BY_HANDLE_FILE_INFORMATION buffer.
+        if unsafe { GetFileInformationByHandle(handle, &mut bh) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        FileId(u64::from(bh.dwVolumeSerialNumber), (u128::from(bh.nFileIndexHigh) << 32) | u128::from(bh.nFileIndexLow))
+    };
+    Ok(Some(Probe { id, len: meta.len(), file: Some(file) }))
 }
 
 #[cfg(test)]
@@ -381,5 +633,78 @@ mod tests {
     #[test]
     fn background_tailer_with_notify() {
         tailer_delivers(true);
+    }
+
+    #[test]
+    fn last_bytes_starts_at_a_line_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        append(&path, b"first line\r\nsecond line\r\nthird line\r\n");
+        // 15 bytes back lands inside "second line": only the complete third line is read.
+        let mut r = TailReader::new(&path, StartAt::LastBytes(15));
+        assert_eq!(r.read_new().unwrap(), vec!["third line"]);
+        append(&path, b"fourth\n");
+        assert_eq!(r.read_new().unwrap(), vec!["fourth"]);
+        // More than the file holds: everything.
+        let mut r = TailReader::new(&path, StartAt::LastBytes(1 << 20));
+        assert_eq!(r.read_new().unwrap().len(), 4);
+        assert!(!r.take_rotated());
+        // Truncation is reported once.
+        std::fs::write(&path, b"new\n").unwrap();
+        assert_eq!(r.read_new().unwrap(), vec!["new"]);
+        assert!(r.take_rotated() && !r.take_rotated());
+    }
+
+    #[test]
+    fn tailer_reports_backlog_errors_and_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        append(&path, line(1, ": You have entered The Coast.").as_bytes());
+        append(&path, b"not a log line\r\n");
+        let options = TailerOptions { start: StartAt::Beginning, poll_interval: Duration::from_millis(10), use_notify: false };
+        let (tailer, rx) = LogTailer::spawn_with(&path, Game::Poe1, options).unwrap();
+        let wait = Duration::from_secs(10);
+        assert!(matches!(rx.recv_timeout(wait).unwrap(), TailMessage::Event(ev) if matches!(ev.kind, EventKind::AreaEntered { .. })));
+        assert_eq!(rx.recv_timeout(wait).unwrap(), TailMessage::CaughtUp);
+        let st = tailer.status();
+        assert!(st.open && st.caught_up && !st.notify && st.last_error.is_none() && st.last_read.is_some());
+        assert_eq!((st.lines, st.events, st.path.clone()), (2, 1, path.clone()));
+        assert_eq!(st.last_line_time, Some(LogTime::new(2024, 12, 7, 12, 0, 1)));
+        assert_eq!(st.position, std::fs::metadata(&path).unwrap().len());
+
+        // A directory in place of the file cannot be read: the error is surfaced once.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let mut saw_rotation = false;
+        let error = loop {
+            match rx.recv_timeout(wait).unwrap() {
+                TailMessage::Rotated => saw_rotation = true,
+                TailMessage::Error(e) => break e,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(!error.is_empty());
+        assert_eq!(tailer.status().last_error.as_deref(), Some(error.as_str()));
+        // Once the file is back it is read from the start and the error clears.
+        std::fs::remove_dir(&path).unwrap();
+        append(&path, line(2, ": Trade accepted.").as_bytes());
+        loop {
+            match rx.recv_timeout(wait).unwrap() {
+                TailMessage::Event(ev) => {
+                    assert_eq!(ev.kind, EventKind::TradeAccepted);
+                    break;
+                }
+                TailMessage::Rotated => saw_rotation = true,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(saw_rotation);
+        let st = tailer.status();
+        assert!(st.last_error.is_none() && st.rotations >= 1);
+
+        // One-shot reading for replay.
+        let events = read_events(&path, Game::Poe1, StartAt::Beginning).unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(read_events(dir.path().join("missing.txt"), Game::Poe1, StartAt::Beginning).is_err());
     }
 }

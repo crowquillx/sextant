@@ -51,7 +51,7 @@ fn quick_price_rare_armour_uses_pseudos_and_category() {
     assert!(on.contains(&"pseudo.pseudo_total_chaos_resistance"));
     assert!(on.contains(&"pseudo.pseudo_total_life"));
     assert!(!on.contains(&"explicit.stat_3299347043"), "life is absorbed by the pseudo");
-    assert!(!on.contains(&"fractured.stat_2923486259"), "chaos resistance is absorbed by the pseudo");
+    assert!(on.contains(&"fractured.stat_2923486259"), "a fractured modifier stays searched as fractured even when a pseudo total counts it");
     assert!(!on.contains(&"explicit.stat_1050105434"), "untiered explicits on equipment are offered but off");
     assert!(q.stats.iter().any(|s| s.id == "explicit.stat_1050105434" && !s.enabled && s.min == Some(66.0)));
     let jewel = suggest(Game::Poe1, "jewel_blight_cut", Profile::QuickPrice);
@@ -69,7 +69,7 @@ fn quick_price_rare_armour_uses_pseudos_and_category() {
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["fractured_item"], json!({ "option": "true" }));
     assert_eq!(body["query"]["stats"][0]["type"], "and");
     let life = and_filters(&body).iter().find(|f| f["id"] == "pseudo.pseudo_total_life").unwrap();
-    assert_eq!(*life, json!({ "id": "pseudo.pseudo_total_life", "value": { "min": 136 }, "disabled": false }));
+    assert_eq!(*life, json!({ "id": "pseudo.pseudo_total_life", "value": { "min": 148 }, "disabled": false }));
     assert_eq!(and_filters(&body).len(), enabled(&q).len());
 }
 

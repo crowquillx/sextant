@@ -8,3 +8,12 @@ license.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 regex = "1"
+base64 = "0.22"
+flate2 = "1"
+roxmltree = "0.21"
+
+[features]
+default = ["wiki-sheets"]
+# Embeds the reference sheets written from the Path of Exile wikis (`src/sheets/wiki_cc_by_nc_sa.json`).
+# That file is CC BY-NC-SA 3.0, not MIT; turn the feature off to build without it.
+wiki-sheets = []

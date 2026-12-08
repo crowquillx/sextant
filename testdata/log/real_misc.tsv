@@ -1,0 +1,9 @@
+# Real Client.txt lines quoted verbatim in other MIT-licensed projects (see README.md in this folder for commits and notices).
+# Columns: game, source project, raw line.
+poe2	exile-toolbelt-2	2025/04/04 21:47:06 1056111625 3ef23365 [DEBUG Client 12032] Generating level 4 area "G1_4" with seed 2913
+poe2	exile-toolbelt-2	2025/04/04 21:54:08 1056533828 3ef23365 [INFO Client 12032] : Kiwi (Huntress) is now level 3
+poe2	exile-toolbelt-2	2025/04/04 21:54:08 1056533828 3ef23365 [INFO Client 12032] : HuntingForTheCleet (Huntress) is now level 2
+poe2	exile-toolbelt-2	2026/06/07 17:42:21 1226542984 2caa233f [DEBUG Client 36884] Generating level 73 area "MapSinkhole" with seed 348342956
+poe2	poe2campaigntracker	2026/04/10 22:32:44 2461429000 3ef232c2 [INFO Client 43800] : PETE_CAMPAIGN_PRAC is a level 1 Sorceress in the Fate of the Vaal league and is currently playing in The Riverbank.
+poe2	poe2campaigntracker	2026/04/10 23:51:02 2466126781 3ef232c2 [INFO Client 43800] : PETE_CAMPAIGN_PRAC (Sorceress) is now level 2
+poe1	TraXile	2026/11/07 20:46:04 1745922015 f9532a49 [INFO Client 41416] Closing game gracefully

@@ -1,0 +1,14 @@
+Item Class: Misc Map Items
+Rarity: Normal
+Mirrored Tablet
+--------
+Area Level: 83
+--------
+Item Level: 84
+--------
+Reflection of Kalandra (Difficulty 9)
+Reflection of Paradise (Difficulty 7)
+Reflection of the Dream (Difficulty 5)
+Reflection of Delirium (Difficulty 4)
+--------
+Take this item to the Mirror of Kalandra's reflection to enter.

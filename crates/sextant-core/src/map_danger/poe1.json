@@ -1,0 +1,1717 @@
+{
+ "_comment": "Built-in map modifier catalogue of Sextant. `pattern` is a case-insensitive regular expression matched against one modifier line; `#` stands for a number. `severity` absent means the line is recognised but not reported. `examples` are lines in the game's wording that the rule must own (checked by the tests; the tests also run the catalogue over the RePoE modifier pool, the item fixtures and Exile UI's list).",
+ "rules": [
+  {
+   "id": "heist-alert",
+   "label": "Alert level penalty",
+   "group": "heist",
+   "severity": "info",
+   "pattern": "per #%? alert level|alert level increases by|lockdown occurs immediately",
+   "examples": [
+    "Players have 3% less Life Recovery Rate per 25% Alert Level",
+    "Players have 3% less Energy Shield Recovery Rate per 25% Alert Level",
+    "Players have 3% less Mana Recovery Rate per 25% Alert Level",
+    "-2% maximum Player Resistances per 25% Alert Level",
+    "Players gain 10% reduced Flask Charges per 25% Alert Level",
+    "Players have 5% less Armour per 25% Alert Level",
+    "Players have 5% less Evasion per 25% Alert Level",
+    "Alert Level increases by 1% per second",
+    "Lockdown occurs immediately when Alert Level is full",
+    "-10% Player Fire Resistance per 25% Alert Level",
+    "-10% Player Cold Resistance per 25% Alert Level",
+    "-10% Player Lightning Resistance per 25% Alert Level"
+   ]
+  },
+  {
+   "id": "heist-guards",
+   "label": "Stronger guards",
+   "group": "heist",
+   "severity": "info",
+   "pattern": "patrol packs|patrolling monsters|reward room monsters|guards (deal|take)|reinforcements have",
+   "examples": [
+    "Patrol Packs have 20% increased chance to be replaced by an Elite Patrol Pack",
+    "Patrolling Monsters deal 20% increased Damage",
+    "Patrol Packs take 20% reduced Damage",
+    "Reward Room Monsters deal 20% increased Damage",
+    "Reward Room Monsters take 20% reduced Damage",
+    "Guards deal 20% increased Damage",
+    "Guards take 20% reduced Damage",
+    "Reinforcements have 20% increased Attack Speed",
+    "Reinforcements have 20% increased Cast Speed",
+    "Reinforcements have 20% increased Movement Speed"
+   ]
+  },
+  {
+   "id": "heist-job-speed",
+   "label": "Slower jobs",
+   "group": "heist",
+   "severity": "info",
+   "pattern": "reduced job speed",
+   "examples": [
+    "20% reduced Job Speed"
+   ]
+  },
+  {
+   "id": "heist-fee",
+   "label": "Heist fee",
+   "group": "heist",
+   "pattern": "total heist fee|the ring takes no cut|no travel cost",
+   "examples": [
+    "20% increased Total Heist Fee",
+    "The Ring takes no Cut",
+    "No Travel Cost"
+   ]
+  },
+  {
+   "id": "heist-reward-monsters",
+   "label": "More reward room monsters",
+   "group": "heist",
+   "severity": "good",
+   "pattern": "reward rooms have #% increased monsters",
+   "examples": [
+    "Reward Rooms have 20% increased Monsters"
+   ]
+  },
+  {
+   "id": "reflect-physical",
+   "label": "Physical reflect",
+   "group": "monsters",
+   "severity": "deadly",
+   "pattern": "reflect #% of physical damage|physical thorns reflecting",
+   "note": "Physical hit damage is reflected back at the attacker.",
+   "examples": [
+    "Monsters reflect 18% of Physical Damage",
+    "Rare Monsters have Physical Thorns reflecting 1500 Physical Damage"
+   ]
+  },
+  {
+   "id": "reflect-elemental",
+   "label": "Elemental reflect",
+   "group": "monsters",
+   "severity": "deadly",
+   "pattern": "reflect #% of elemental damage|elemental thorns reflecting",
+   "note": "Elemental hit damage is reflected back at the attacker.",
+   "examples": [
+    "Monsters reflect 18% of Elemental Damage",
+    "Rare Monsters have Elemental Thorns reflecting 1500 Elemental Damage"
+   ]
+  },
+  {
+   "id": "no-regen",
+   "label": "No regen",
+   "group": "player",
+   "severity": "deadly",
+   "pattern": "cannot regenerate life, mana or energy shield|have no life or mana regeneration|cannot regenerate (life|mana)",
+   "note": "No life, mana or energy shield regeneration.",
+   "examples": [
+    "Players cannot Regenerate Life, Mana or Energy Shield",
+    "Players have no Life or Mana Regeneration"
+   ]
+  },
+  {
+   "id": "no-es-recharge",
+   "label": "No ES recharge",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "cannot recharge energy shield",
+   "note": "Energy shield never starts recharging.",
+   "examples": [
+    "Players cannot Recharge Energy Shield"
+   ]
+  },
+  {
+   "id": "no-leech",
+   "label": "No leech",
+   "group": "player",
+   "severity": "deadly",
+   "pattern": "cannot be leeched from|cannot leech",
+   "note": "Life, mana and energy shield leech do nothing.",
+   "examples": [
+    "Monsters cannot be Leeched from"
+   ]
+  },
+  {
+   "id": "less-leech",
+   "label": "Less leech",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "reduced maximum total life, mana and energy shield recovery per second from leech",
+   "note": "Lower cap on recovery from leech.",
+   "examples": [
+    "Players have 60% reduced Maximum total Life, Mana and Energy Shield Recovery per second from Leech"
+   ]
+  },
+  {
+   "id": "less-recovery",
+   "label": "Less recovery",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "less recovery rate of life and energy shield",
+   "note": "Less life and energy shield recovery from every source.",
+   "examples": [
+    "Players have 60% less Recovery Rate of Life and Energy Shield"
+   ]
+  },
+  {
+   "id": "curse-temporal-chains",
+   "label": "Temporal Chains",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "cursed with temporal chains",
+   "note": "Slower actions; buffs and debuffs on you last longer.",
+   "examples": [
+    "Players are Cursed with Temporal Chains"
+   ]
+  },
+  {
+   "id": "curse-vulnerability",
+   "label": "Vulnerability",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "cursed with vulnerability",
+   "note": "More physical damage taken, bleeding and maim.",
+   "examples": [
+    "Players are Cursed with Vulnerability"
+   ]
+  },
+  {
+   "id": "curse-elemental-weakness",
+   "label": "Elemental Weakness",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "cursed with elemental weakness",
+   "note": "Lower elemental resistances.",
+   "examples": [
+    "Players are Cursed with Elemental Weakness"
+   ]
+  },
+  {
+   "id": "curse-enfeeble",
+   "label": "Enfeeble",
+   "group": "player",
+   "severity": "info",
+   "pattern": "cursed with enfeeble",
+   "note": "Less damage dealt, lower accuracy and critical strike chance.",
+   "examples": [
+    "Players are Cursed with Enfeeble"
+   ]
+  },
+  {
+   "id": "curse-punishment",
+   "label": "Punishment",
+   "group": "player",
+   "severity": "info",
+   "pattern": "cursed with punishment",
+   "examples": [
+    "Players are Cursed with Punishment"
+   ]
+  },
+  {
+   "id": "curse-other",
+   "label": "Player curse",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players are cursed with",
+   "note": "A curse on players (older maps).",
+   "examples": [
+    "Players are Cursed with Silence",
+    "Players are Cursed with Flammability"
+   ]
+  },
+  {
+   "id": "max-res",
+   "label": "Less max res",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "to all maximum resistances|maximum player resistances",
+   "note": "Lower maximum resistances: much more elemental damage taken.",
+   "examples": [
+    "Players have -10% to all maximum Resistances"
+   ]
+  },
+  {
+   "id": "blood-magic",
+   "label": "Blood Magic",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players have blood magic",
+   "note": "Skills cost life instead of mana.",
+   "examples": [
+    "Players have Blood Magic"
+   ]
+  },
+  {
+   "id": "point-blank",
+   "label": "Point Blank",
+   "group": "player",
+   "severity": "info",
+   "pattern": "players have point blank",
+   "note": "Projectile attacks deal less damage at range.",
+   "examples": [
+    "Players have Point Blank"
+   ]
+  },
+  {
+   "id": "elemental-equilibrium",
+   "label": "Elemental Equilibrium",
+   "group": "player",
+   "severity": "info",
+   "pattern": "players have elemental equilibrium",
+   "examples": [
+    "Players have Elemental Equilibrium"
+   ]
+  },
+  {
+   "id": "no-exposure",
+   "label": "No exposure",
+   "group": "player",
+   "severity": "info",
+   "pattern": "cannot inflict exposure",
+   "examples": [
+    "Players cannot inflict Exposure"
+   ]
+  },
+  {
+   "id": "less-block",
+   "label": "Less block",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "reduced chance to block",
+   "examples": [
+    "Players have 40% reduced Chance to Block"
+   ]
+  },
+  {
+   "id": "no-block",
+   "label": "No block",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players cannot block",
+   "examples": [
+    "Players cannot Block"
+   ]
+  },
+  {
+   "id": "less-armour",
+   "label": "Less armour",
+   "group": "player",
+   "severity": "info",
+   "pattern": "players have #% less armour",
+   "examples": [
+    "Players have 30% less Armour"
+   ]
+  },
+  {
+   "id": "less-defences",
+   "label": "Less defences",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players have #% less defences",
+   "note": "Less armour, evasion and energy shield.",
+   "examples": [
+    "Players have 27% less Defences"
+   ]
+  },
+  {
+   "id": "less-suppression",
+   "label": "Less suppression",
+   "group": "player",
+   "severity": "info",
+   "pattern": "suppressed spell damage prevented",
+   "examples": [
+    "Players have -20% to amount of Suppressed Spell Damage Prevented"
+   ]
+  },
+  {
+   "id": "no-suppression",
+   "label": "No suppression",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "cannot suppress spell damage",
+   "examples": [
+    "Players cannot Suppress Spell Damage"
+   ]
+  },
+  {
+   "id": "less-aoe",
+   "label": "Less AoE",
+   "group": "player",
+   "severity": "info",
+   "pattern": "players have #% less area of effect",
+   "examples": [
+    "Players have 25% less Area of Effect"
+   ]
+  },
+  {
+   "id": "less-cooldown",
+   "label": "Less cooldown recovery",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "less cooldown recovery",
+   "note": "Slower cooldowns (movement skills, guard skills, warcries).",
+   "examples": [
+    "Players have 40% less Cooldown Recovery Rate"
+   ]
+  },
+  {
+   "id": "buff-expiry",
+   "label": "Buffs expire faster",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "buffs on players expire",
+   "note": "Flask effects and other buffs run out sooner.",
+   "examples": [
+    "Buffs on Players expire 50% faster"
+   ]
+  },
+  {
+   "id": "less-aura",
+   "label": "Less aura effect",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "reduced effect of non-curse auras|auras from player skills have #% reduced effect",
+   "examples": [
+    "Players have 60% reduced effect of Non-Curse Auras from Skills"
+   ]
+  },
+  {
+   "id": "auras-affect-enemies",
+   "label": "Auras affect enemies",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "auras from player skills which affect allies also affect enemies",
+   "examples": [
+    "Auras from Player Skills which affect Allies also affect Enemies"
+   ]
+  },
+  {
+   "id": "less-accuracy",
+   "label": "Less accuracy",
+   "group": "player",
+   "severity": "info",
+   "pattern": "players have #% less accuracy rating",
+   "examples": [
+    "Players have 25% less Accuracy Rating"
+   ]
+  },
+  {
+   "id": "flask-charges",
+   "label": "Flask charges",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "reduced flask charges",
+   "examples": [
+    "Players gain 50% reduced Flask Charges"
+   ]
+  },
+  {
+   "id": "less-flask-effect",
+   "label": "Less flask effect",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "less effect of flasks applied to them",
+   "examples": [
+    "Players have 40% less effect of Flasks applied to them"
+   ]
+  },
+  {
+   "id": "no-damage-window",
+   "label": "No damage window",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "deal no damage for # out of every # seconds",
+   "examples": [
+    "Players and their Minions deal no damage for 3 out of every 10 seconds"
+   ]
+  },
+  {
+   "id": "no-power-charges",
+   "label": "No power charges",
+   "group": "player",
+   "severity": "info",
+   "pattern": "players cannot gain power charges",
+   "examples": [
+    "Players cannot gain Power Charges"
+   ]
+  },
+  {
+   "id": "no-frenzy-charges",
+   "label": "No frenzy charges",
+   "group": "player",
+   "severity": "info",
+   "pattern": "players cannot gain frenzy charges",
+   "examples": [
+    "Players cannot gain Frenzy Charges"
+   ]
+  },
+  {
+   "id": "no-endurance-charges",
+   "label": "No endurance charges",
+   "group": "player",
+   "severity": "info",
+   "pattern": "players cannot gain endurance charges",
+   "examples": [
+    "Players cannot gain Endurance Charges"
+   ]
+  },
+  {
+   "id": "sawblades",
+   "label": "Sawblades",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "bloodstained sawblades",
+   "examples": [
+    "Players are assaulted by Bloodstained Sawblades"
+   ]
+  },
+  {
+   "id": "meteor-on-flask",
+   "label": "Meteor on flask use",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "targeted by a meteor when they use a flask",
+   "examples": [
+    "Players are targeted by a Meteor when they use a Flask"
+   ]
+  },
+  {
+   "id": "action-speed-per-skill",
+   "label": "Slower per skill use",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "reduced action speed for each time they've used a skill recently",
+   "examples": [
+    "Players have 3% reduced Action Speed for each time they've used a Skill Recently"
+   ]
+  },
+  {
+   "id": "marked-for-death",
+   "label": "Marked for Death",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "marked for death|^after killing a rare or unique monster$",
+   "examples": [
+    "Players are Marked for Death for 10 seconds",
+    "after killing a Rare or Unique monster"
+   ]
+  },
+  {
+   "id": "resource-removal",
+   "label": "Life / mana removal",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "remove #% of life, mana and energy shield from players",
+   "examples": [
+    "Rare and Unique Monsters remove 5% of Life, Mana and Energy Shield from Players or their Minions on Hit"
+   ]
+  },
+  {
+   "id": "fewer-totems",
+   "label": "Fewer totems",
+   "group": "player",
+   "severity": "info",
+   "pattern": "to maximum number of summoned totems",
+   "note": "Matters only to totem builds.",
+   "examples": [
+    "Players have -1 to maximum number of Summoned Totems"
+   ]
+  },
+  {
+   "id": "fewer-traps",
+   "label": "Fewer traps",
+   "group": "player",
+   "severity": "info",
+   "pattern": "throw traps throw # fewer traps?",
+   "note": "Matters only to trap builds.",
+   "examples": [
+    "Player Skills which Throw Traps throw 1 fewer Trap"
+   ]
+  },
+  {
+   "id": "fewer-mines",
+   "label": "Fewer mines",
+   "group": "player",
+   "severity": "info",
+   "pattern": "throw mines throw # fewer mines?",
+   "note": "Matters only to mine builds.",
+   "examples": [
+    "Player Skills which Throw Mines throw 1 fewer Mine"
+   ]
+  },
+  {
+   "id": "minion-speed",
+   "label": "Slower minions",
+   "group": "player",
+   "severity": "info",
+   "pattern": "players' minions have #% less (attack|cast|movement) speed",
+   "note": "Matters only to minion builds.",
+   "examples": [
+    "Players' Minions have 50% less Attack Speed",
+    "Players' Minions have 50% less Cast Speed",
+    "Players' Minions have 50% less Movement Speed"
+   ]
+  },
+  {
+   "id": "totem-damage-to-summoner",
+   "label": "Totem damage taken by you",
+   "group": "player",
+   "severity": "info",
+   "pattern": "damage players' totems take from hits is taken from their summoner's life",
+   "note": "Matters only to totem builds.",
+   "examples": [
+    "25% of Damage Players' Totems take from Hits is taken from their Summoner's Life instead"
+   ]
+  },
+  {
+   "id": "damage-per-ally",
+   "label": "More damage taken per ally",
+   "group": "player",
+   "severity": "info",
+   "pattern": "increased damage per (nearby )?ally",
+   "note": "Matters in parties and to minion builds.",
+   "examples": [
+    "Players in Area take 10% increased Damage per Ally within 4 metres",
+    "Players in Area take 10% increased Damage per nearby Ally"
+   ]
+  },
+  {
+   "id": "maven-interferes",
+   "label": "Maven interferes",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "the maven interferes with players",
+   "examples": [
+    "The Maven interferes with Players"
+   ]
+  },
+  {
+   "id": "delirious",
+   "label": "Delirium",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players in area are (#% )?delirious",
+   "examples": [
+    "Players in Area are 20% Delirious"
+   ]
+  },
+  {
+   "id": "rare-mods-on-kill",
+   "label": "Rare modifiers on kill",
+   "group": "player",
+   "severity": "good",
+   "pattern": "players gain rare monster modifiers",
+   "examples": [
+    "Players gain Rare Monster Modifiers for 20 seconds on Kill"
+   ]
+  },
+  {
+   "id": "hexproof",
+   "label": "Curse immune",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "monsters are hexproof|monsters (are immune to|cannot be affected by) curses",
+   "note": "Hexes do nothing.",
+   "examples": [
+    "Monsters are Hexproof",
+    "Monsters are Immune to Curses"
+   ]
+  },
+  {
+   "id": "less-curse-effect",
+   "label": "Less curse effect",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "(less|reduced) effect of curses on monsters",
+   "examples": [
+    "60% less effect of Curses on Monsters",
+    "30% reduced Effect of Curses on Monsters"
+   ]
+  },
+  {
+   "id": "penetration",
+   "label": "Penetration",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "monster damage penetrates",
+   "note": "Monster damage ignores part of your elemental resistances.",
+   "examples": [
+    "Monster Damage Penetrates 15% Elemental Resistances"
+   ]
+  },
+  {
+   "id": "extra-chaos",
+   "label": "Extra chaos damage",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "physical damage as extra chaos damage",
+   "examples": [
+    "Monsters gain 32% of their Physical Damage as Extra Chaos Damage"
+   ]
+  },
+  {
+   "id": "wither",
+   "label": "Withered on hit",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "inflict withered",
+   "examples": [
+    "Monsters Inflict Withered for 2 seconds on Hit"
+   ]
+  },
+  {
+   "id": "extra-fire",
+   "label": "Extra fire damage",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "extra physical damage as fire",
+   "examples": [
+    "Monsters deal 102% extra Physical Damage as Fire"
+   ]
+  },
+  {
+   "id": "extra-cold",
+   "label": "Extra cold damage",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "extra physical damage as cold",
+   "examples": [
+    "Monsters deal 106% extra Physical Damage as Cold"
+   ]
+  },
+  {
+   "id": "extra-lightning",
+   "label": "Extra lightning damage",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "extra physical damage as lightning",
+   "examples": [
+    "Monsters deal 100% extra Physical Damage as Lightning"
+   ]
+  },
+  {
+   "id": "extra-random-element",
+   "label": "Extra elemental damage",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "extra damage of a random element",
+   "examples": [
+    "Monsters gain 100% of their Physical Damage as Extra Damage of a random Element"
+   ]
+  },
+  {
+   "id": "monster-damage",
+   "label": "Monster damage",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "#% increased monster damage",
+   "examples": [
+    "33% increased Monster Damage"
+   ]
+  },
+  {
+   "id": "monster-life",
+   "label": "Monster life",
+   "group": "monsters",
+   "pattern": "#% more monster life",
+   "examples": [
+    "126% more Monster Life"
+   ]
+  },
+  {
+   "id": "monster-speed",
+   "label": "Monster speed",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "increased monster (movement|attack|cast) speed",
+   "examples": [
+    "25% increased Monster Movement Speed",
+    "25% increased Monster Attack Speed",
+    "25% increased Monster Cast Speed"
+   ]
+  },
+  {
+   "id": "monster-crit",
+   "label": "Monster crit",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters have #% increased critical strike chance|monster critical strike multiplier",
+   "examples": [
+    "Monsters have 363% increased Critical Strike Chance",
+    "+45% to Monster Critical Strike Multiplier"
+   ]
+  },
+  {
+   "id": "projectiles",
+   "label": "Extra projectiles",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "monsters fire # additional projectiles",
+   "examples": [
+    "Monsters fire 2 additional Projectiles"
+   ]
+  },
+  {
+   "id": "chain",
+   "label": "Chaining skills",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "skills chain # additional times|projectiles can chain when colliding with terrain",
+   "examples": [
+    "Monsters' skills Chain 2 additional times",
+    "Monsters' Projectiles can Chain when colliding with Terrain"
+   ]
+  },
+  {
+   "id": "monster-aoe",
+   "label": "Monster AoE",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters have #% increased area of effect",
+   "examples": [
+    "Monsters have 100% increased Area of Effect"
+   ]
+  },
+  {
+   "id": "monster-accuracy",
+   "label": "Monster accuracy",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters have #% increased accuracy rating",
+   "examples": [
+    "Monsters have 50% increased Accuracy Rating"
+   ]
+  },
+  {
+   "id": "frenzy-charges",
+   "label": "Monster frenzy charges",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters gain # frenzy charges? every|gain a frenzy charge on hit|to maximum frenzy charges",
+   "examples": [
+    "Monsters gain 1 Frenzy Charge every 20 seconds",
+    "Monsters gain a Frenzy Charge on Hit",
+    "Monsters have +1 to Maximum Frenzy Charges",
+    "Monsters have 20% chance to gain a Frenzy Charge on Hit"
+   ]
+  },
+  {
+   "id": "endurance-charges",
+   "label": "Monster endurance charges",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters gain # endurance charges? every|gain an endurance charge (on|when) hit|to maximum endurance charges",
+   "examples": [
+    "Monsters gain 1 Endurance Charge every 20 seconds",
+    "Monsters gain an Endurance Charge on Hit",
+    "Monsters gain an Endurance Charge when hit",
+    "Monsters have +1 to Maximum Endurance Charges"
+   ]
+  },
+  {
+   "id": "power-charges",
+   "label": "Monster power charges",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters gain # power charges? every|gain a power charge on hit|to maximum power charges",
+   "examples": [
+    "Monsters gain 1 Power Charge every 20 seconds",
+    "Monsters gain a Power Charge on Hit",
+    "Monsters have +1 to Maximum Power Charges"
+   ]
+  },
+  {
+   "id": "steal-charges",
+   "label": "Charge steal",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "steal power, frenzy and endurance charges",
+   "examples": [
+    "Monsters steal Power, Frenzy and Endurance charges on Hit"
+   ]
+  },
+  {
+   "id": "poison",
+   "label": "Poison on hit",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters poison on hit|hits can poison|monsters have #% increased poison duration",
+   "examples": [
+    "Monsters Poison on Hit",
+    "All Damage from Monsters' Hits can Poison",
+    "Monsters have 100% increased Poison Duration"
+   ]
+  },
+  {
+   "id": "impale-burst",
+   "label": "Impale burst",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "fifth impale is inflicted|impales are removed to reflect|^by their remaining hits to that player",
+   "examples": [
+    "When a fifth Impale is inflicted on a Player,",
+    "Impales are removed to Reflect their Physical Damage multiplied",
+    "by their remaining Hits to that Player and their Allies within 1.8 metres"
+   ]
+  },
+  {
+   "id": "impale",
+   "label": "Impale on hit",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "attacks (have #% chance to )?impale on hit",
+   "examples": [
+    "Monsters' Attacks have 60% chance to Impale on Hit",
+    "Monsters' Attacks Impale on Hit"
+   ]
+  },
+  {
+   "id": "elemental-ailments",
+   "label": "Elemental ailments",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "ignite, freeze and shock|always ignites|cause elemental ailments on hit",
+   "examples": [
+    "Monsters have a 20% chance to Ignite, Freeze and Shock on Hit",
+    "All Monster Damage from Hits always Ignites",
+    "Monsters Ignite, Freeze and Shock on Hit",
+    "All Monster Damage can Ignite, Freeze and Shock",
+    "Monsters have a 20% chance to cause Elemental Ailments on Hit"
+   ]
+  },
+  {
+   "id": "blind",
+   "label": "Blind on hit",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters blind on hit",
+   "examples": [
+    "Monsters Blind on Hit"
+   ]
+  },
+  {
+   "id": "maim",
+   "label": "Maim on hit",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters maim on hit",
+   "examples": [
+    "Monsters Maim on Hit with Attacks"
+   ]
+  },
+  {
+   "id": "hinder",
+   "label": "Hinder on hit",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters hinder on hit",
+   "examples": [
+    "Monsters Hinder on Hit with Spells"
+   ]
+  },
+  {
+   "id": "grasping-vines",
+   "label": "Grasping Vines",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "grasping vines?",
+   "note": "Stacking slow from hits.",
+   "examples": [
+    "Monsters inflict 2 Grasping Vines on Hit"
+   ]
+  },
+  {
+   "id": "stun-immune",
+   "label": "Stun immune",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters cannot be stunned",
+   "examples": [
+    "Monsters cannot be Stunned"
+   ]
+  },
+  {
+   "id": "taunt-immune",
+   "label": "Taunt immune",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters cannot be taunted",
+   "examples": [
+    "Monsters cannot be Taunted"
+   ]
+  },
+  {
+   "id": "slow-immune",
+   "label": "Slow immune",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "(action|movement) speed cannot be modified to below base value",
+   "examples": [
+    "Monsters' Action Speed cannot be modified to below Base Value",
+    "Monsters' Movement Speed cannot be modified to below Base Value"
+   ]
+  },
+  {
+   "id": "avoid-elemental-ailments",
+   "label": "Avoid elemental ailments",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "chance to avoid (elemental )?ailments",
+   "examples": [
+    "Monsters have 70% chance to Avoid Elemental Ailments"
+   ]
+  },
+  {
+   "id": "avoid-poison-impale-bleed",
+   "label": "Avoid poison / impale / bleed",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "avoid poison, impale,? and bleeding",
+   "examples": [
+    "Monsters have a 50% chance to avoid Poison, Impale, and Bleeding"
+   ]
+  },
+  {
+   "id": "crit-resist",
+   "label": "Crit resistance",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "reduced extra damage from critical strikes",
+   "examples": [
+    "Monsters take 36% reduced Extra Damage from Critical Strikes"
+   ]
+  },
+  {
+   "id": "debuffs-expire",
+   "label": "Debuffs expire faster",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "debuffs on monsters expire",
+   "examples": [
+    "Debuffs on Monsters expire 100% faster"
+   ]
+  },
+  {
+   "id": "monster-resistances",
+   "label": "Monster resistances",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "#% monster (fire|cold|lightning|chaos|elemental) resistances?",
+   "examples": [
+    "+40% Monster Fire Resistance",
+    "+25% Monster Chaos Resistance",
+    "+40% Monster Elemental Resistances"
+   ]
+  },
+  {
+   "id": "monster-phys-reduction",
+   "label": "Monster physical reduction",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monster physical damage reduction",
+   "examples": [
+    "+20% Monster Physical Damage Reduction"
+   ]
+  },
+  {
+   "id": "overwhelm",
+   "label": "Overwhelm",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters overwhelm",
+   "examples": [
+    "Monsters Overwhelm 25% Physical Damage Reduction"
+   ]
+  },
+  {
+   "id": "monster-suppression",
+   "label": "Monster suppression",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters have #% chance to suppress spell damage",
+   "examples": [
+    "Monsters have +60% chance to Suppress Spell Damage"
+   ]
+  },
+  {
+   "id": "monster-block",
+   "label": "Monster block",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters have #% chance to block attack damage",
+   "examples": [
+    "Monsters have +50% Chance to Block Attack Damage"
+   ]
+  },
+  {
+   "id": "life-as-es",
+   "label": "Extra energy shield",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "of maximum life as extra maximum energy shield",
+   "examples": [
+    "Monsters gain 73% of Maximum Life as Extra Maximum Energy Shield"
+   ]
+  },
+  {
+   "id": "fracture",
+   "label": "Fracturing monsters",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "monsters fracture|rare monsters to fracture on death",
+   "examples": [
+    "Monsters Fracture",
+    "25% chance for Rare Monsters to Fracture on death"
+   ]
+  },
+  {
+   "id": "temporary-revive",
+   "label": "Rares revive",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "temporarily revive on death",
+   "examples": [
+    "Rare monsters in area Temporarily Revive on death"
+   ]
+  },
+  {
+   "id": "rare-extra-mods",
+   "label": "Extra rare modifiers",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "rare monsters each have # additional modifiers?",
+   "examples": [
+    "Rare Monsters each have 2 additional Modifier",
+    "Rare Monsters each have 3 additional Modifiers"
+   ]
+  },
+  {
+   "id": "shrine-buff",
+   "label": "Shrine buffs",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "unique monsters have a random shrine buff",
+   "examples": [
+    "Unique Monsters have a random Shrine Buff"
+   ]
+  },
+  {
+   "id": "volatile-cores",
+   "label": "Volatile cores",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "volatile cores",
+   "examples": [
+    "Rare Monsters have Volatile Cores"
+   ]
+  },
+  {
+   "id": "union-of-souls",
+   "label": "Union of Souls",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "union of souls",
+   "examples": [
+    "All Magic and Normal Monsters in Area are in a Union of Souls"
+   ]
+  },
+  {
+   "id": "shaper-touched",
+   "label": "Shaper-touched rares",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "shaper-touched",
+   "examples": [
+    "Rare monsters in area are Shaper-Touched"
+   ]
+  },
+  {
+   "id": "tormented-spirit",
+   "label": "Tormented spirits",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "spawn a tormented spirit",
+   "examples": [
+    "Rare and Unique Monsters spawn a Tormented Spirit on reaching Low Life"
+   ]
+  },
+  {
+   "id": "bloodlines",
+   "label": "Bloodline packs",
+   "group": "monsters",
+   "severity": "info",
+   "pattern": "bloodline mod",
+   "examples": [
+    "Magic Monster Packs each have a Bloodline Mod"
+   ]
+  },
+  {
+   "id": "beyond",
+   "label": "Beyond",
+   "group": "monsters",
+   "severity": "good",
+   "pattern": "attract monsters from beyond",
+   "examples": [
+    "Slaying Enemies close together can attract monsters from Beyond this realm"
+   ]
+  },
+  {
+   "id": "inhabitants",
+   "label": "Inhabitants",
+   "group": "monsters",
+   "pattern": "area is inhabited by (skeletons|goatmen|sea witches|undead|ranged monsters|animals|demons|humanoids|solaris fanatics|lunaris fanatics|ghosts|cultists of kitava|abominations)|increased monster variety",
+   "examples": [
+    "Area is inhabited by Skeletons",
+    "Area is inhabited by Sea Witches and their Spawn",
+    "Area is inhabited by Cultists of Kitava",
+    "Area has increased monster variety",
+    "Area is inhabited by Animals"
+   ]
+  },
+  {
+   "id": "twinned",
+   "label": "Twinned boss",
+   "group": "boss",
+   "severity": "info",
+   "pattern": "area contains two unique bosses",
+   "examples": [
+    "Area contains two Unique Bosses"
+   ]
+  },
+  {
+   "id": "boss-damage",
+   "label": "Boss damage / speed",
+   "group": "boss",
+   "severity": "info",
+   "pattern": "unique boss deals #% increased damage|unique boss has #% increased attack and cast speed",
+   "examples": [
+    "Unique Boss deals 20% increased Damage",
+    "Unique Boss has 25% increased Attack and Cast Speed"
+   ]
+  },
+  {
+   "id": "boss-life",
+   "label": "Boss life / AoE",
+   "group": "boss",
+   "severity": "info",
+   "pattern": "unique boss has #% increased (life|area of effect)",
+   "examples": [
+    "Unique Boss has 10% increased Life",
+    "Unique Boss has 20% increased Area of Effect"
+   ]
+  },
+  {
+   "id": "boss-possessed",
+   "label": "Possessed boss",
+   "group": "boss",
+   "severity": "info",
+   "pattern": "unique bosses are possessed",
+   "examples": [
+    "Unique Bosses are Possessed"
+   ]
+  },
+  {
+   "id": "synthesis-boss",
+   "label": "Synthesis boss",
+   "group": "boss",
+   "severity": "info",
+   "pattern": "accompanied by a synthesis boss",
+   "examples": [
+    "Map Boss is accompanied by a Synthesis Boss"
+   ]
+  },
+  {
+   "id": "maven-all-at-once",
+   "label": "All bosses at once",
+   "group": "boss",
+   "severity": "warning",
+   "pattern": "maven releases all bosses at once",
+   "examples": [
+    "Maven releases all Bosses at once"
+   ]
+  },
+  {
+   "id": "boss-drops",
+   "label": "Boss drops",
+   "group": "boss",
+   "severity": "good",
+   "pattern": "final boss drops higher level items|unique boss drops # additional",
+   "examples": [
+    "Final Boss drops higher Level Items",
+    "Unique Boss drops 13 additional Rare Two Hand Swords"
+   ]
+  },
+  {
+   "id": "shocked-ground",
+   "label": "Shocked ground",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "patches of shocked ground",
+   "examples": [
+    "Area has patches of Shocked Ground",
+    "Area has patches of Shocked Ground which increase Damage taken by 50%"
+   ]
+  },
+  {
+   "id": "burning-ground",
+   "label": "Burning ground",
+   "group": "area",
+   "severity": "info",
+   "pattern": "patches of burning ground",
+   "examples": [
+    "Area has patches of Burning Ground"
+   ]
+  },
+  {
+   "id": "chilled-ground",
+   "label": "Chilled ground",
+   "group": "area",
+   "severity": "info",
+   "pattern": "patches of chilled ground",
+   "examples": [
+    "Area has patches of Chilled Ground"
+   ]
+  },
+  {
+   "id": "desecrated-ground",
+   "label": "Desecrated ground",
+   "group": "area",
+   "severity": "info",
+   "pattern": "patches of desecrated ground",
+   "examples": [
+    "Area has patches of desecrated ground"
+   ]
+  },
+  {
+   "id": "consecrated-ground",
+   "label": "Consecrated ground",
+   "group": "area",
+   "severity": "info",
+   "pattern": "patches of consecrated ground",
+   "note": "Monsters standing on it regenerate life.",
+   "examples": [
+    "Area has patches of Consecrated Ground"
+   ]
+  },
+  {
+   "id": "awakeners-desolation",
+   "label": "Awakener's Desolation",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "awakeners' desolation",
+   "examples": [
+    "Area has patches of Awakeners' Desolation"
+   ]
+  },
+  {
+   "id": "marked-ground",
+   "label": "Marked ground",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "moving marked ground",
+   "examples": [
+    "Area contains patches of moving Marked Ground, inflicting random Marks"
+   ]
+  },
+  {
+   "id": "drowning-orbs",
+   "label": "Drowning Orbs",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "drowning orbs",
+   "examples": [
+    "Area contains Drowning Orbs"
+   ]
+  },
+  {
+   "id": "exarch-runes",
+   "label": "Exarch runes",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "runes of the searing exarch",
+   "examples": [
+    "Area contains Runes of the Searing Exarch"
+   ]
+  },
+  {
+   "id": "petrification-statues",
+   "label": "Petrification statues",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "petrification statues",
+   "examples": [
+    "Area contains Petrification Statues"
+   ]
+  },
+  {
+   "id": "volatile-barrels",
+   "label": "Volatile barrels",
+   "group": "area",
+   "severity": "info",
+   "pattern": "highly volatile barrels",
+   "examples": [
+    "Area contains 6 additional Clusters of Highly Volatile Barrels"
+   ]
+  },
+  {
+   "id": "tentacle-fiends",
+   "label": "Tentacle fiends",
+   "group": "area",
+   "severity": "info",
+   "pattern": "unstable tentacle fiends",
+   "examples": [
+    "Area contains Unstable Tentacle Fiends"
+   ]
+  },
+  {
+   "id": "labyrinth-hazards",
+   "label": "Labyrinth traps",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "labyrinth hazards",
+   "examples": [
+    "Area contains Labyrinth Hazards"
+   ]
+  },
+  {
+   "id": "sirus-meteors",
+   "label": "Sirus meteors",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "meteors rain down",
+   "examples": [
+    "DNT Sirus' Meteors rain down in Area"
+   ]
+  },
+  {
+   "id": "totems",
+   "label": "Many totems",
+   "group": "area",
+   "severity": "info",
+   "pattern": "area contains many totems",
+   "examples": [
+    "Area contains many Totems"
+   ]
+  },
+  {
+   "id": "rogue-exiles",
+   "label": "Rogue exiles",
+   "group": "area",
+   "severity": "info",
+   "pattern": "additional rogue exiles",
+   "examples": [
+    "Area is inhabited by 2 additional Rogue Exiles"
+   ]
+  },
+  {
+   "id": "maze",
+   "label": "Maze layout",
+   "group": "area",
+   "pattern": "area is a large maze",
+   "examples": [
+    "Area is a large Maze"
+   ]
+  },
+  {
+   "id": "more-magic-monsters",
+   "label": "More magic monsters",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "#% increased (number of )?magic monsters",
+   "examples": [
+    "25% increased Magic Monsters"
+   ]
+  },
+  {
+   "id": "more-rare-monsters",
+   "label": "More rare monsters",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "#% increased number of rare monsters",
+   "examples": [
+    "26% increased number of Rare Monsters"
+   ]
+  },
+  {
+   "id": "pack-size",
+   "label": "Pack size",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "increased pack size",
+   "examples": [
+    "25% increased Pack size"
+   ]
+  },
+  {
+   "id": "item-rarity",
+   "label": "Item rarity",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "increased rarity of items found|atlas drops also apply to item rarity",
+   "examples": [
+    "30% increased Rarity of Items found in this Area",
+    "This Area's Modifiers to Atlas Drops also apply to Item Rarity"
+   ]
+  },
+  {
+   "id": "item-quantity",
+   "label": "Item quantity",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "increased quantity of items found",
+   "examples": [
+    "30% increased Quantity of Items found in this Area"
+   ]
+  },
+  {
+   "id": "atlas-drops",
+   "label": "Atlas drops",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "increased atlas drops in this area",
+   "examples": [
+    "19% increased Atlas Drops in this Area"
+   ]
+  },
+  {
+   "id": "more-currency",
+   "label": "More currency",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "more currency found in area",
+   "examples": [
+    "47% more Currency found in Area"
+   ]
+  },
+  {
+   "id": "more-maps",
+   "label": "More maps",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "more maps found in area",
+   "examples": [
+    "35% more Maps found in Area"
+   ]
+  },
+  {
+   "id": "more-scarabs",
+   "label": "More scarabs",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "more scarabs found in area",
+   "examples": [
+    "35% more Scarabs found in Area"
+   ]
+  },
+  {
+   "id": "more-cards",
+   "label": "More divination cards",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "more divination cards found in area",
+   "examples": [
+    "35% more Divination Cards found in Area"
+   ]
+  },
+  {
+   "id": "more-threads",
+   "label": "More threads",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "more threads found in area",
+   "examples": [
+    "35% more Threads found in Area"
+   ]
+  },
+  {
+   "id": "experience",
+   "label": "Experience",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "increased experience gain",
+   "examples": [
+    "150% increased Experience gain"
+   ]
+  },
+  {
+   "id": "corrupted-drops",
+   "label": "Corrupted drops",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "chance to drop corrupted in area|area is inhabited by the vaal",
+   "examples": [
+    "Found Items have 5% chance to drop Corrupted in Area",
+    "Area is inhabited by the Vaal"
+   ]
+  },
+  {
+   "id": "league-content",
+   "label": "League content",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "area contains (a mirage|an evocator of|a buried \\w+ sentinel|a mirror of delirium|the viridian wildwood)",
+   "examples": [
+    "Area contains a Mirage",
+    "Area contains an Evocator of K'Tash",
+    "Area contains a buried Stalker Sentinel",
+    "Area contains a Mirror of Delirium",
+    "Area contains the Viridian Wildwood"
+   ]
+  },
+  {
+   "id": "extra-packs",
+   "label": "Extra monster packs",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "area contains # additional packs of",
+   "examples": [
+    "Area contains 12 additional packs of Untainted Wild Animals"
+   ]
+  },
+  {
+   "id": "vaal-vessels",
+   "label": "Vaal vessels",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "guarded exquisite vaal vessels",
+   "examples": [
+    "Area contains 10 additional guarded Exquisite Vaal Vessels"
+   ]
+  },
+  {
+   "id": "rampage",
+   "label": "Rampage",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "grants rampage bonuses",
+   "examples": [
+    "Slaying Enemies in a kill streak grants Rampage bonuses"
+   ]
+  },
+  {
+   "id": "all-influences",
+   "label": "All influence types",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "enemies of all influence types",
+   "examples": [
+    "Area contains enemies of all influence types"
+   ]
+  },
+  {
+   "id": "strongboxes-required",
+   "label": "Strongboxes required",
+   "group": "area",
+   "severity": "info",
+   "pattern": "all strongboxes in area must be opened",
+   "examples": [
+    "All Strongboxes in Area must be opened to claim Reward"
+   ]
+  },
+  {
+   "id": "influence",
+   "label": "Influence",
+   "group": "item",
+   "pattern": "area is influenced by|map contains \\w+'s citadel",
+   "examples": [
+    "Area is influenced by The Shaper",
+    "Area is Influenced by the Originator's Memories",
+    "Map contains Drox's Citadel"
+   ]
+  },
+  {
+   "id": "quantity-affects-rewards",
+   "label": "Quantity affects boss rewards",
+   "group": "item",
+   "pattern": "item quantity increases amount of rewards|modifiers to item quantity affect the amount of rewards",
+   "examples": [
+    "Item Quantity increases amount of Rewards Drox drops by 20% of its value",
+    "Modifiers to Item Quantity affect the amount of rewards dropped by the boss"
+   ]
+  },
+  {
+   "id": "blight",
+   "label": "Blighted map",
+   "group": "item",
+   "pattern": "infested with fungal growths|blight chest count|can be anointed up to # times|natural inhabitants of this area have been removed",
+   "examples": [
+    "Area is infested with Fungal Growths",
+    "Map's Item Quantity Modifiers also affect Blight Chest count at 25% value",
+    "Can be Anointed up to 3 times",
+    "Natural inhabitants of this area have been removed"
+   ]
+  },
+  {
+   "id": "monster-level",
+   "label": "Monster level",
+   "group": "item",
+   "pattern": "^monster level: #$",
+   "examples": [
+    "Monster Level: 85"
+   ]
+  },
+  {
+   "id": "expedition-faction",
+   "label": "Expedition faction",
+   "group": "expedition",
+   "pattern": "black scythe mercenaries|order of the chalice|druids of the broken circle|knights of the sun",
+   "examples": [
+    "Black Scythe Mercenaries",
+    "Order of the Chalice",
+    "Druids of the Broken Circle",
+    "Knights of the Sun"
+   ]
+  },
+  {
+   "id": "expedition-boss",
+   "label": "Expedition boss",
+   "group": "expedition",
+   "severity": "good",
+   "pattern": "area contains (medved, feller of heroes|vorana, last to fall|uhtred, covetous traitor|olroth, origin of the fall)",
+   "examples": [
+    "Area contains Medved, Feller of Heroes",
+    "Area contains Vorana, Last to Fall",
+    "Area contains Uhtred, Covetous Traitor",
+    "Area contains Olroth, Origin of the Fall"
+   ]
+  },
+  {
+   "id": "expedition-rewards",
+   "label": "Expedition rewards",
+   "group": "expedition",
+   "severity": "good",
+   "pattern": "number of remnants|excavated chests|remnants have #% chance to have an additional suffix|number of (runic )?monster markers|additional underground area|additional chest markers|quantity of artifacts",
+   "examples": [
+    "Area contains 20% increased number of Remnants",
+    "Excavated Chests have a 10% chance to contain twice as many Items",
+    "Remnants have 30% chance to have an additional Suffix Modifier",
+    "Area contains 25% increased number of Monster Markers",
+    "Area contains an additional Underground Area",
+    "Area contains 20% increased number of Runic Monster Markers",
+    "Area contains 12 additional Chest Markers",
+    "25% increased quantity of Artifacts dropped by Monsters"
+   ]
+  },
+  {
+   "id": "expedition-explosives",
+   "label": "Expedition explosives",
+   "group": "expedition",
+   "severity": "good",
+   "pattern": "increased explosive (radius|placement range)|increased number of explosives",
+   "examples": [
+    "20% increased Explosive Radius",
+    "25% increased number of Explosives",
+    "30% increased Explosive Placement Range"
+   ]
+  },
+  {
+   "id": "kalguur-sulphur",
+   "label": "Dead Man's Sulphur",
+   "group": "reward",
+   "severity": "good",
+   "pattern": "dead man's sulphur",
+   "examples": [
+    "30% increased Dead Man's Sulphur found in this Area"
+   ]
+  }
+ ]
+}

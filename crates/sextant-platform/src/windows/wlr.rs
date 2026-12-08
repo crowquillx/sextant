@@ -118,6 +118,7 @@ impl State {
             output_geometry,
             fullscreen: toplevel.fullscreen,
             windowed_fullscreen: false,
+            dpi: None,
             xwayland: None,
         })
     }
@@ -357,11 +358,11 @@ pub(crate) fn start(emitter: Emitter) -> Result<Running> {
             }
         }
     })?;
-    Ok(Running {
+    Ok(Running::new(
         thread,
-        stop: Box::new(move || {
+        Box::new(move || {
             let _ = stop_tx.send(());
             wake_write.wake();
         }),
-    })
+    ))
 }

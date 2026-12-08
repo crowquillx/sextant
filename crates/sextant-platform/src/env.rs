@@ -7,7 +7,6 @@
 //! print!("{}", capabilities.report());
 //! ```
 
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::time::Duration;
@@ -16,54 +15,13 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, QueueHandle};
 
+pub use crate::env_common::{Capability, Compositor, Status};
 use crate::error::{Error, Result};
-use crate::hotkeys::{INPUT_GROUP_HINT, can_read_input_devices};
+use crate::hotkeys::{INPUT_GROUP_HINT, InputAccess, input_access};
 use crate::input::UINPUT_HINT;
+use crate::status::BackendState;
+use crate::windows::FocusBackend;
 use crate::wl;
-
-/// The compositor / desktop the session runs on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Compositor {
-    /// Umbriel (first-class support through its IPC socket).
-    Umbriel,
-    /// Hyprland.
-    Hyprland,
-    /// niri.
-    Niri,
-    /// sway.
-    Sway,
-    /// labwc.
-    Labwc,
-    /// river.
-    River,
-    /// COSMIC.
-    Cosmic,
-    /// KDE Plasma (KWin).
-    Kde,
-    /// GNOME (Mutter).
-    Gnome,
-    /// Something else; carries `XDG_CURRENT_DESKTOP` when set.
-    Unknown(String),
-}
-
-impl Compositor {
-    /// Display name.
-    pub fn name(&self) -> &str {
-        match self {
-            Compositor::Umbriel => "Umbriel",
-            Compositor::Hyprland => "Hyprland",
-            Compositor::Niri => "niri",
-            Compositor::Sway => "sway",
-            Compositor::Labwc => "labwc",
-            Compositor::River => "river",
-            Compositor::Cosmic => "COSMIC",
-            Compositor::Kde => "KDE Plasma",
-            Compositor::Gnome => "GNOME",
-            Compositor::Unknown(name) if name.is_empty() => "unknown",
-            Compositor::Unknown(name) => name,
-        }
-    }
-}
 
 /// Classifies the compositor from environment lookups. `umbriel_socket`
 /// says whether Umbriel's IPC socket exists.
@@ -110,6 +68,7 @@ pub fn classify_compositor(
         ("kde", Compositor::Kde),
         ("plasma", Compositor::Kde),
         ("gnome", Compositor::Gnome),
+        ("gamescope", Compositor::Gamescope),
     ] {
         if has(needle) {
             return compositor;
@@ -190,22 +149,36 @@ pub fn wayland_globals() -> Result<WaylandGlobals> {
 /// Returns the interface version, or an error explaining why it is missing
 /// (no session bus, no portal, or no backend providing the interface).
 pub fn global_shortcuts_portal() -> Result<u32> {
+    portal_version("GlobalShortcuts")
+}
+
+/// Asks the desktop portal whether it implements RemoteDesktop, the way to
+/// an emulated keyboard (libei) on GNOME and KDE.
+///
+/// Returns the interface version (2 or newer is needed, see
+/// [`LibeiSender`](crate::input::LibeiSender)), or an error explaining why
+/// it is missing. Asking does not show any dialog.
+pub fn remote_desktop_portal() -> Result<u32> {
+    portal_version("RemoteDesktop")
+}
+
+fn portal_version(name: &'static str) -> Result<u32> {
     let (tx, rx) = channel();
     // D-Bus activation of the portal can hang on a broken session; bound it.
     std::thread::Builder::new()
         .name("sextant-portal-probe".into())
         .spawn(move || {
-            let _ = tx.send(query_portal_version(
-                "org.freedesktop.portal.GlobalShortcuts",
-            ));
+            let _ = tx.send(query_portal_version(name));
         })?;
     rx.recv_timeout(Duration::from_secs(4))
         .map_err(|_| Error::Timeout("the desktop portal did not answer".into()))?
 }
 
-fn query_portal_version(interface: &str) -> Result<u32> {
-    let portal_error =
-        |err: zbus::Error| Error::unsupported("GlobalShortcuts portal", err.to_string());
+fn query_portal_version(name: &str) -> Result<u32> {
+    let label = format!("{name} portal");
+    let interface = format!("org.freedesktop.portal.{name}");
+    let interface = interface.as_str();
+    let portal_error = |err: zbus::Error| Error::unsupported(label.clone(), err.to_string());
     let conn = zbus::blocking::Connection::session().map_err(portal_error)?;
     let proxy = zbus::blocking::Proxy::new(
         &conn,
@@ -218,10 +191,7 @@ fn query_portal_version(interface: &str) -> Result<u32> {
         .call("Get", &(interface, "version"))
         .map_err(portal_error)?;
     u32::try_from(value).map_err(|err| {
-        Error::unsupported(
-            "GlobalShortcuts portal",
-            format!("unexpected version value: {err}"),
-        )
+        Error::unsupported(label.clone(), format!("unexpected version value: {err}"))
     })
 }
 
@@ -240,30 +210,6 @@ pub fn uinput_access() -> Result<()> {
     }
 }
 
-/// How well one feature is supported.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    /// Fully working.
-    Ok,
-    /// Working through a fallback, with limitations.
-    Degraded,
-    /// Not available.
-    Missing,
-}
-
-/// One line of the doctor report.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Capability {
-    /// Feature name.
-    pub name: &'static str,
-    /// Support level.
-    pub status: Status,
-    /// What was found.
-    pub detail: String,
-    /// What the user can do about it, when something is missing.
-    pub hint: Option<String>,
-}
-
 /// The raw facts a [`Capabilities`] report is derived from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
@@ -277,6 +223,12 @@ pub struct Facts {
     pub uinput: std::result::Result<(), String>,
     /// Whether `/dev/input/event*` is readable.
     pub evdev_readable: bool,
+    /// The evdev permission state in detail (with the fitting remedy).
+    pub input_access: InputAccess,
+    /// `Ok` when an X11 display (XWayland) is reachable, else the reason.
+    pub xwayland: std::result::Result<(), String>,
+    /// RemoteDesktop portal version (libei input), or why it is unavailable.
+    pub portal_remote_desktop: std::result::Result<u32, String>,
     /// Umbriel's IPC socket, when it exists.
     pub umbriel_socket: Option<PathBuf>,
 }
@@ -293,6 +245,7 @@ pub struct Capabilities {
 impl Capabilities {
     /// Probes the running session. Never fails: problems become report lines.
     pub fn detect() -> Capabilities {
+        let access = input_access();
         let facts = Facts {
             compositor: detect_compositor(),
             globals: wayland_globals().map_err(|err| err.to_string()),
@@ -303,7 +256,13 @@ impl Capabilities {
                 Error::Unsupported { hint, .. } => hint,
                 other => other.to_string(),
             }),
-            evdev_readable: can_read_input_devices(),
+            evdev_readable: access.is_granted(),
+            input_access: access,
+            xwayland: crate::x11::display_available().map_err(|err| match err {
+                Error::Unsupported { hint, .. } => hint,
+                other => other.to_string(),
+            }),
+            portal_remote_desktop: remote_desktop_portal().map_err(|err| err.to_string()),
             umbriel_socket: crate::umbriel::socket_path().filter(|path| path.exists()),
         };
         Capabilities::from_facts(facts)
@@ -327,19 +286,7 @@ impl Capabilities {
 
     /// A human-readable multi-line report.
     pub fn report(&self) -> String {
-        let mut out = format!("Compositor: {}\n", self.facts.compositor.name());
-        for item in &self.items {
-            let mark = match item.status {
-                Status::Ok => "ok",
-                Status::Degraded => "degraded",
-                Status::Missing => "MISSING",
-            };
-            let _ = writeln!(out, "[{mark:>8}] {}: {}", item.name, item.detail);
-            if let Some(hint) = &item.hint {
-                let _ = writeln!(out, "           -> {hint}");
-            }
-        }
-        out
+        crate::env_common::report(&self.facts.compositor, &self.items)
     }
 }
 
@@ -393,9 +340,39 @@ fn evaluate(facts: &Facts) -> Vec<Capability> {
             name: "synthetic input",
             status: Status::Degraded,
             detail: format!("{}; using /dev/uinput", desktop_lacks("virtual-keyboard")),
+            hint: Some(match facts.input_access.remedy() {
+                None if facts.input_access.is_granted() => "uinput cannot release modifiers you are \
+                     physically holding, so Sextant waits (up to 0.75 s) until you let go of the hotkey's \
+                     modifiers before it sends keys"
+                    .to_string(),
+                None if facts.xwayland.is_ok() => "uinput cannot release modifiers you are physically \
+                     holding; Sextant waits until XWayland reports them released"
+                    .to_string(),
+                None => "uinput cannot release modifiers you are physically holding and nothing here \
+                     shows when you let go: actions on hotkeys with modifiers are refused"
+                    .to_string(),
+                Some(remedy) => format!(
+                    "uinput cannot release modifiers you are physically holding, and Sextant cannot \
+                     see when you let go ({remedy}){}",
+                    if facts.xwayland.is_ok() {
+                        "; until then it relies on XWayland's view of the keyboard"
+                    } else {
+                        "; until then actions on hotkeys with modifiers are refused"
+                    }
+                ),
+            }),
+        }
+    } else if let Ok(version @ 2..) = facts.portal_remote_desktop {
+        Capability {
+            name: "synthetic input",
+            status: Status::Degraded,
+            detail: format!(
+                "{}; libei through org.freedesktop.portal.RemoteDesktop v{version}",
+                desktop_lacks("virtual-keyboard")
+            ),
             hint: Some(
-                "uinput cannot release modifiers you are physically holding: release hotkey modifiers \
-                 quickly or bind hotkeys without modifiers"
+                "the desktop asks once whether Sextant may control the keyboard; like uinput it cannot \
+                 release modifiers you are holding, so Sextant waits for you to let go of the hotkey"
                     .into(),
             ),
         }
@@ -404,11 +381,18 @@ fn evaluate(facts: &Facts) -> Vec<Capability> {
             name: "synthetic input",
             status: Status::Missing,
             detail: format!(
-                "{}; /dev/uinput: {}",
+                "{}; /dev/uinput: {}; RemoteDesktop portal: {}",
                 desktop_lacks("virtual-keyboard"),
-                facts.uinput.as_ref().err().cloned().unwrap_or_default()
+                facts.uinput.as_ref().err().cloned().unwrap_or_default(),
+                match &facts.portal_remote_desktop {
+                    Ok(version) => format!("version {version} is too old for libei (needs 2)"),
+                    Err(err) => err.clone(),
+                }
             ),
-            hint: Some(UINPUT_HINT.into()),
+            hint: Some(format!(
+                "{UINPUT_HINT}; or install {}",
+                "xdg-desktop-portal 1.17+ with your desktop's backend for libei input"
+            )),
         }
     });
 
@@ -424,48 +408,105 @@ fn evaluate(facts: &Facts) -> Vec<Capability> {
             .into(),
             hint: None,
         }
+    } else if facts.xwayland.is_ok() {
+        Capability {
+            name: "clipboard",
+            status: Status::Degraded,
+            detail: format!(
+                "{}; using the X11 clipboard through XWayland",
+                desktop_lacks("a data-control protocol")
+            ),
+            hint: Some(
+                "exact for the game, which is an X11 client; text copied in native Wayland applications \
+                 is seen only while the compositor mirrors it to X11"
+                    .into(),
+            ),
+        }
     } else {
         Capability {
             name: "clipboard",
             status: Status::Missing,
-            detail: desktop_lacks("a data-control protocol"),
+            detail: format!(
+                "{}; XWayland: {}",
+                desktop_lacks("a data-control protocol"),
+                facts.xwayland.as_ref().err().cloned().unwrap_or_default()
+            ),
             hint: Some(
-                "item text cannot be read while the game has focus; a compositor with \
-                 ext-data-control-v1 is required (KDE Plasma 6.2+, wlroots-style compositors)"
+                "item text cannot be read while the game has focus; enable XWayland, or use a compositor \
+                 with ext-data-control-v1 (KDE Plasma 6.2+, wlroots-style compositors)"
                     .into(),
             ),
         }
     });
 
-    let ipc_focus = match facts.compositor {
-        Compositor::Umbriel if facts.umbriel_socket.is_some() => {
-            Some("Umbriel IPC (exact geometry)")
-        }
-        Compositor::Hyprland => Some("Hyprland IPC (exact geometry)"),
-        Compositor::Sway => Some("sway IPC (exact geometry)"),
-        Compositor::Niri => Some("niri IPC (no geometry)"),
-        _ => None,
+    // The same order FocusWatcher::spawn tries the backends in.
+    let focus_backend = match facts.compositor {
+        Compositor::Umbriel if facts.umbriel_socket.is_some() => FocusBackend::Umbriel,
+        Compositor::Hyprland => FocusBackend::Hyprland,
+        Compositor::Niri => FocusBackend::Niri,
+        Compositor::Sway => FocusBackend::Sway,
+        _ if globals.foreign_toplevel => FocusBackend::WlrForeignToplevel,
+        _ if facts.xwayland.is_ok() => FocusBackend::XWayland,
+        _ => FocusBackend::Assumed,
     };
-    items.push(match (ipc_focus, globals.foreign_toplevel) {
-        (Some(detail), _) => Capability {
+    let focus_via = match focus_backend {
+        FocusBackend::Umbriel => "Umbriel IPC (exact geometry)".to_string(),
+        FocusBackend::Hyprland => "Hyprland IPC (exact geometry)".to_string(),
+        FocusBackend::Sway => "sway IPC (exact geometry)".to_string(),
+        FocusBackend::Niri => "niri IPC".to_string(),
+        FocusBackend::WlrForeignToplevel if facts.xwayland.is_ok() => {
+            "zwlr_foreign_toplevel_manager_v1, with X11 window geometry from XWayland".to_string()
+        }
+        FocusBackend::WlrForeignToplevel => "zwlr_foreign_toplevel_manager_v1".to_string(),
+        FocusBackend::XWayland => format!(
+            "{}; watching the X11 active window through XWayland",
+            desktop_lacks("a focus-tracking protocol")
+        ),
+        // Not chosen above; Windows reports its own focus line.
+        FocusBackend::Win32 => "Win32 WinEvents".to_string(),
+        FocusBackend::Assumed => format!(
+            "{}; XWayland: {}",
+            desktop_lacks("a focus-tracking protocol"),
+            facts.xwayland.as_ref().err().cloned().unwrap_or_default()
+        ),
+    };
+    items.push(match focus_backend.inherent_state() {
+        // With XWayland the wlr backend measures X11 windows (the game);
+        // only native Wayland windows are left without geometry.
+        BackendState::Degraded { .. }
+            if focus_backend == FocusBackend::WlrForeignToplevel && facts.xwayland.is_ok() =>
+        {
+            Capability {
+                name: "focus tracking",
+                status: Status::Degraded,
+                detail: focus_via,
+                hint: Some(
+                    "X11 windows such as the game are measured exactly; native Wayland windows have a \
+                     known size only when fullscreen"
+                        .into(),
+                ),
+            }
+        }
+        BackendState::Working => Capability {
             name: "focus tracking",
             status: Status::Ok,
-            detail: detail.into(),
+            detail: focus_via,
             hint: None,
         },
-        (None, true) => Capability {
+        BackendState::Degraded { reason, remedy } => Capability {
             name: "focus tracking",
             status: Status::Degraded,
-            detail: "zwlr_foreign_toplevel_manager_v1 (no window geometry)".into(),
-            hint: Some(
-                "overlays are positioned relative to the output; run the game fullscreen".into(),
-            ),
+            detail: focus_via,
+            hint: Some(match remedy {
+                Some(remedy) => format!("{reason}; {remedy}"),
+                None => reason,
+            }),
         },
-        (None, false) => Capability {
+        BackendState::Unavailable { reason, remedy } => Capability {
             name: "focus tracking",
             status: Status::Missing,
-            detail: desktop_lacks("wlr-foreign-toplevel-management"),
-            hint: Some("the game is assumed to be focused whenever a hotkey fires".into()),
+            detail: focus_via,
+            hint: Some(format!("{reason}; {remedy}")),
         },
     });
 
@@ -474,9 +515,19 @@ fn evaluate(facts: &Facts) -> Vec<Capability> {
             name: "global hotkeys",
             status: Status::Ok,
             detail: format!("org.freedesktop.portal.GlobalShortcuts v{version}"),
-            hint: (facts.compositor == Compositor::Umbriel).then(|| {
-                "Umbriel asks for approval on a physical keyboard the first time shortcuts are registered".into()
-            }),
+            hint: match facts.compositor {
+                Compositor::Umbriel => Some(
+                    "Umbriel asks for approval on a physical keyboard the first time shortcuts are registered"
+                        .into(),
+                ),
+                Compositor::Hyprland => Some(
+                    "Hyprland's portal only names the shortcuts: each needs a `bind = MODS, key, global, \
+                     <app id>:<shortcut>` line in hyprland.conf (Sextant generates them), otherwise it \
+                     never fires"
+                        .into(),
+                ),
+                _ => None,
+            },
         },
         (Err(err), true) => Capability {
             name: "global hotkeys",
@@ -494,7 +545,8 @@ fn evaluate(facts: &Facts) -> Vec<Capability> {
             detail: format!("no GlobalShortcuts portal ({err}) and /dev/input is not readable"),
             hint: Some(format!(
                 "install an xdg-desktop-portal backend with GlobalShortcuts, or bind compositor keys to \
-                 `sextant trigger <action>`, or: {INPUT_GROUP_HINT}"
+                 `sextant trigger <action>`, or: {}",
+                facts.input_access.remedy().unwrap_or(INPUT_GROUP_HINT)
             )),
         },
     });
@@ -594,6 +646,11 @@ mod tests {
             portal_global_shortcuts: Err("no backend".into()),
             uinput: Err("permission denied".into()),
             evdev_readable: false,
+            input_access: InputAccess::Denied {
+                remedy: INPUT_GROUP_HINT.into(),
+            },
+            xwayland: Err("DISPLAY is not set".into()),
+            portal_remote_desktop: Err("no backend".into()),
             umbriel_socket: None,
         }
     }
@@ -674,6 +731,84 @@ mod tests {
                 .contains("GNOME")
         );
         assert!(capabilities.report().contains("MISSING"));
+    }
+
+    #[test]
+    fn gnome_with_xwayland_and_portals_is_usable_through_fallbacks() {
+        let mut facts = facts(Compositor::Gnome, &["wl_compositor", "wl_seat"]);
+        facts.xwayland = Ok(());
+        facts.portal_remote_desktop = Ok(2);
+        facts.portal_global_shortcuts = Ok(1);
+        let capabilities = Capabilities::from_facts(facts.clone());
+        for (name, needle) in [
+            ("clipboard", "X11 clipboard through XWayland"),
+            ("focus tracking", "X11 active window"),
+            ("synthetic input", "libei through org.freedesktop.portal.RemoteDesktop v2"),
+        ] {
+            let item = capabilities.get(name).unwrap();
+            assert_eq!(item.status, Status::Degraded, "{name}");
+            assert!(item.detail.contains(needle), "{name}: {}", item.detail);
+            assert!(item.hint.is_some(), "{name}");
+        }
+        assert_eq!(capabilities.get("global hotkeys").unwrap().status, Status::Ok);
+        // An old portal (no ConnectToEIS) is not a usable input path.
+        facts.portal_remote_desktop = Ok(1);
+        let capabilities = Capabilities::from_facts(facts);
+        let input = capabilities.get("synthetic input").unwrap();
+        assert_eq!(input.status, Status::Missing);
+        assert!(input.detail.contains("too old"), "{}", input.detail);
+    }
+
+    #[test]
+    fn hyprland_and_niri_and_gamescope_details() {
+        let all = [
+            "zwlr_layer_shell_v1",
+            "zwp_virtual_keyboard_manager_v1",
+            "ext_data_control_manager_v1",
+            "zwlr_foreign_toplevel_manager_v1",
+        ];
+        let mut hyprland = facts(Compositor::Hyprland, &all);
+        hyprland.portal_global_shortcuts = Ok(1);
+        let capabilities = Capabilities::from_facts(hyprland);
+        let hotkeys = capabilities.get("global hotkeys").unwrap();
+        assert!(hotkeys.hint.as_ref().unwrap().contains("global"), "{hotkeys:?}");
+        assert_eq!(capabilities.get("focus tracking").unwrap().status, Status::Ok);
+
+        let capabilities = Capabilities::from_facts(facts(Compositor::Niri, &all));
+        let focus = capabilities.get("focus tracking").unwrap();
+        assert_eq!(focus.status, Status::Degraded);
+        assert_eq!(focus.detail, "niri IPC");
+        assert!(focus.hint.as_ref().unwrap().contains("fullscreen flag"));
+
+        assert_eq!(
+            classify(&[("XDG_CURRENT_DESKTOP", "gamescope")], false),
+            Compositor::Gamescope
+        );
+        // wlr-foreign-toplevel with XWayland measures X11 windows.
+        let mut labwc = facts(Compositor::Labwc, &all);
+        labwc.xwayland = Ok(());
+        let capabilities = Capabilities::from_facts(labwc);
+        let focus = capabilities.get("focus tracking").unwrap();
+        assert!(focus.detail.contains("X11 window geometry"), "{}", focus.detail);
+    }
+
+    #[test]
+    fn uinput_hint_follows_what_can_be_seen_of_the_keyboard() {
+        let mut facts = facts(Compositor::Gnome, &[]);
+        facts.uinput = Ok(());
+        let hint = |facts: &Facts| {
+            Capabilities::from_facts(facts.clone())
+                .get("synthetic input")
+                .unwrap()
+                .hint
+                .clone()
+                .unwrap()
+        };
+        assert!(hint(&facts).contains("refused"));
+        facts.xwayland = Ok(());
+        assert!(hint(&facts).contains("XWayland"));
+        facts.input_access = InputAccess::Granted { readable: 3, denied: 0 };
+        assert!(hint(&facts).contains("waits (up to 0.75 s)"));
     }
 
     #[test]

@@ -348,6 +348,56 @@ impl GameData {
         self.static_by_text.get(&name.to_lowercase()).map(|&i| &self.statics[i as usize])
     }
 
+    /// Stats whose text contains every word of `query` (case-insensitive), best matches first: exact
+    /// text, then texts starting with the query, then the rest in document order. Used to add a stat an
+    /// item does not have. Option stats appear once per option.
+    pub fn search_stats(&self, query: &str, limit: usize) -> Vec<&StatEntry> {
+        let query = query.trim().to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<(u8, usize, &StatEntry)> = self
+            .stats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let text = s.text.to_lowercase();
+                if !words.iter().all(|w| text.contains(w) || s.id.to_lowercase().contains(w)) {
+                    return None;
+                }
+                let rank = if text == query {
+                    0
+                } else if text.starts_with(&query) {
+                    1
+                } else if text.contains(&query) {
+                    2
+                } else {
+                    3
+                };
+                Some((rank, i, s))
+            })
+            .collect();
+        hits.sort_by_key(|(rank, i, _)| (*rank, *i));
+        hits.into_iter().take(limit).map(|(_, _, s)| s).collect()
+    }
+
+    /// Bulk-exchange entries of one static group (`Currency`, `Fragments`...), in document order.
+    pub fn statics_in_group<'a>(&'a self, group: &'a str) -> impl Iterator<Item = &'a StaticEntry> + 'a {
+        self.statics.iter().filter(move |s| s.group == group)
+    }
+
+    /// Ids of the static groups, in document order.
+    pub fn static_groups(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for s in &self.statics {
+            if !out.contains(&s.group.as_str()) {
+                out.push(&s.group);
+            }
+        }
+        out
+    }
+
     /// Finds a bulk-exchange entry by exchange id.
     pub fn static_by_id(&self, id: &str) -> Option<&StaticEntry> {
         self.statics.iter().find(|s| s.id == id)

@@ -1,0 +1,64 @@
+{
+  "entries": [
+    "junk",
+    42,
+    {
+      "item": {
+        "typeLine": "No Time"
+      },
+      "price": {
+        "amount": 1,
+        "currency": "exalted"
+      }
+    },
+    {
+      "listedAt": 1796000000000,
+      "data": {
+        "item": {
+          "id": "legacy-item-1",
+          "typeLine": "Uncut Skill Gem",
+          "frameType": 4
+        }
+      },
+      "amount": 2,
+      "currency": "chaos"
+    },
+    {
+      "date": "2026-11-20T10:00:00+01:00",
+      "item": {
+        "typeLine": "Emerald",
+        "frameType": 0
+      },
+      "price": {
+        "amount": "7",
+        "currency": "exalted"
+      }
+    },
+    {
+      "time": 1795900000,
+      "item_id": "x1",
+      "item": {
+        "typeLine": "Iron Rune"
+      },
+      "price": {
+        "amount": 0.5,
+        "currency": "exalted"
+      },
+      "buyer": "SomeBuyer#1234"
+    },
+    {
+      "time": 1795900001,
+      "itemId": "x2",
+      "item": {
+        "typeLine": "Lesser Jeweller's Orb"
+      },
+      "price": {
+        "amount": 1,
+        "currency": "exalted"
+      },
+      "buyer": {
+        "name": "Other#0002"
+      }
+    }
+  ]
+}

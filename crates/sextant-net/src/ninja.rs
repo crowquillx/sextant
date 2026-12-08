@@ -9,8 +9,21 @@
 //!   `https://poe.ninja/poe1/api/economy/stash/current/item/overview?league={name}&type={Type}`
 //! * league list: `https://poe.ninja/{poe1|poe2}/api/data/index-state`
 //!
-//! poe.ninja has no PoE2 stash-item (unique) prices on these endpoints, so a PoE2
-//! index only contains exchange goods.
+//! Which type lives on which endpoint was established by asking both endpoints for
+//! every type poe.ninja names in its dense overview (`…/economy/current/dense/overviews`,
+//! the document Awakened PoE Trade reads, `renderer/src/web/background/Prices.ts`); see
+//! [`POE1_EXCHANGE_TYPES`], [`POE1_ITEM_TYPES`] and [`POE1_HEAVY_ITEM_TYPES`].
+//!
+//! Path of Exile 2: the stash item endpoint answers 404 for every type tried
+//! (`UniqueWeapon`, `UniqueArmour`, `UniqueAccessory`, `UniqueFlask`, `UniqueJewel`,
+//! `SkillGem`, …; checked December 2026), and the dense overview does not exist
+//! for PoE2. poe.ninja therefore offers no PoE2 unique or gem prices to third
+//! parties, and a PoE2 index only contains exchange goods.
+//!
+//! Line fields were enumerated over full recordings of every type and are either
+//! mapped to [`PriceEntry`] or deliberately left out: `id` (poe.ninja's internal
+//! number), `flavourText`, `statIds` and `tradeFilter` (a ready-made trade query for
+//! gems and corpses; the overlay builds its own) are not kept.
 
 use crate::cache::DataCache;
 use crate::error::NetError;
@@ -22,13 +35,34 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Default maximum age of a cached price index.
-pub const DEFAULT_PRICE_MAX_AGE: Duration = Duration::from_secs(30 * 60);
+pub use crate::cache::DEFAULT_PRICE_MAX_AGE;
 
-/// Exchange overview types fetched by default for PoE1.
-pub const POE1_EXCHANGE_TYPES: &[&str] =
-    &["Currency", "Fragment", "DivinationCard", "Essence", "Fossil", "Oil", "DeliriumOrb", "Omen", "Tattoo", "Scarab"];
-/// Stash item overview types fetched by default for PoE1 (`BaseType` exists too but is ~9 MB).
+/// Exchange overview types fetched by default for PoE1: every type the exchange
+/// endpoint serves (December 2026). `Scarab` and `DjinnCoin` exist but were empty
+/// in the league checked; they are requested so they appear when they have data.
+pub const POE1_EXCHANGE_TYPES: &[&str] = &[
+    "Currency",
+    "Fragment",
+    "DivinationCard",
+    "Essence",
+    "Fossil",
+    "Resonator",
+    "Oil",
+    "DeliriumOrb",
+    "Omen",
+    "Tattoo",
+    "Scarab",
+    "Artifact",
+    "AllflameEmber",
+    "Runegraft",
+    "Astrolabe",
+    "Ducat",
+    "EnshroudingCrystal",
+    "Thread",
+    "DjinnCoin",
+];
+/// Stash item overview types fetched by default for PoE1: every type the stash
+/// endpoint serves except the two in [`POE1_HEAVY_ITEM_TYPES`].
 pub const POE1_ITEM_TYPES: &[&str] = &[
     "UniqueWeapon",
     "UniqueArmour",
@@ -36,11 +70,38 @@ pub const POE1_ITEM_TYPES: &[&str] = &[
     "UniqueFlask",
     "UniqueJewel",
     "UniqueMap",
+    "UniqueRelic",
+    "UniqueTincture",
+    "UniqueIdol",
+    "ForbiddenJewel",
+    "ShrineBelt",
     "SkillGem",
     "Map",
+    "BlightedMap",
+    "BlightRavagedMap",
+    "ScourgedMap",
+    "ValdoMap",
     "ClusterJewel",
+    "Beast",
+    "Incubator",
+    "Vial",
+    "Invitation",
+    "Memory",
+    "IncursionTemple",
+    "Coffin",
+    "Corpse",
+    "KalguuranRune",
+    "Wombgift",
+    "Flask",
+    "ScryingOrb",
+    "Viscera",
 ];
-/// Exchange overview types fetched by default for PoE2.
+/// PoE1 stash types left out of the defaults because of their size: `BaseType`
+/// (influenced / high-item-level crafting bases, ~9 MB, 18 000 lines) and `ImbuedGem`
+/// (~7 MB, 15 000 lines). [`NinjaTypes::everything`] includes them.
+pub const POE1_HEAVY_ITEM_TYPES: &[&str] = &["BaseType", "ImbuedGem"];
+/// Exchange overview types fetched by default for PoE2 (every type found to exist;
+/// PoE2 has no stash item types, see the module documentation).
 pub const POE2_EXCHANGE_TYPES: &[&str] = &[
     "Currency",
     "Fragments",
@@ -52,6 +113,7 @@ pub const POE2_EXCHANGE_TYPES: &[&str] = &[
     "Delirium",
     "Abyss",
     "Expedition",
+    "Verisium",
     "SoulCores",
     "Idols",
     "LineageSupportGems",
@@ -81,9 +143,10 @@ impl PriceValue {
 }
 
 /// How much to trust a price.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Confidence {
     /// Few data points; treat as a rough hint.
+    #[default]
     Low,
     /// Some data.
     Medium,
@@ -91,8 +154,23 @@ pub enum Confidence {
     High,
 }
 
+/// One stat filter poe.ninja uses to tell a variant apart on the trade site (`tradeInfo`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TradeStat {
+    /// Trade stat id (`explicit.stat_2524254339`, `enchant.stat_3948993189`).
+    pub id: String,
+    /// Minimum value of the filter.
+    pub min: Option<f64>,
+    /// Maximum value of the filter.
+    pub max: Option<f64>,
+    /// Option id for option stats (cluster jewel enchant, map influence).
+    pub option: Option<String>,
+}
+
 /// One priced thing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PriceEntry {
     /// Item name (`Tabula Rasa`, `Divine Orb`, `Empower Support`).
     pub name: String,
@@ -124,6 +202,72 @@ pub struct PriceEntry {
     pub confidence: Confidence,
     /// Icon URL or CDN path.
     pub icon: Option<String>,
+    /// poe.ninja's slug for the entry's page (`…/economy/{league}/{type}/{details_id}`).
+    pub details_id: Option<String>,
+    /// Frame type of the item the price is for (0 normal, 2 rare, 3 unique, 4 gem,
+    /// 5 currency, 9 relic, 10 foil); poe.ninja calls it `itemClass`.
+    pub item_class: Option<u32>,
+    /// Map tier: poe.ninja's `mapTier` where it sends one, otherwise read from a name
+    /// such as `Map (Tier 16)`.
+    pub map_tier: Option<u32>,
+    /// `levelRequired`: the item-level bracket for cluster jewels, flasks, wombgifts and
+    /// crafting bases (the price applies to that item level and above); the character
+    /// level requirement for gems and uniques.
+    pub level_required: Option<u32>,
+    /// Item type label (`Cluster Jewel`, `Belt`, `Life Flask`).
+    pub item_type: Option<String>,
+    /// Sub-group inside an exchange type (`Catalysts` inside `Currency`).
+    pub group: Option<String>,
+    /// Number of data points behind a stash price (capped by poe.ninja).
+    pub count: Option<u32>,
+    /// Traded volume of an exchange good, in the primary currency.
+    pub volume: Option<f64>,
+    /// Currency most of the exchange volume is traded against.
+    pub max_volume_currency: Option<String>,
+    /// Rate against [`PriceEntry::max_volume_currency`].
+    pub max_volume_rate: Option<f64>,
+    /// Stat filters that define the variant on the trade site.
+    pub trade_stats: Vec<TradeStat>,
+    /// Modifier templates of a variant entry (explicit and mutated modifiers, roll
+    /// ranges as `(min-max)`), used to recognise which variant an item is.
+    pub mod_lines: Vec<String>,
+    /// Extra facts as text pairs (`gemKind` = `transfigured`; for Forbidden jewels
+    /// `baseClass`, `ascendancy`, `passiveName`).
+    pub metadata: std::collections::BTreeMap<String, String>,
+}
+
+impl PriceEntry {
+    /// Whether the price is for the relic / foil version of a unique.
+    pub fn is_relic(&self) -> bool {
+        matches!(self.item_class, Some(9 | 10))
+    }
+}
+
+/// Outcome of converting a list of prices; see [`Rates::convert_all`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Conversion {
+    /// Converted amounts, in input order, without the prices that could not be converted.
+    pub values: Vec<f64>,
+    /// Currencies that could not be converted and how many prices were left out for
+    /// each, ordered by currency id. Empty when nothing was dropped.
+    pub skipped: Vec<(String, usize)>,
+}
+
+impl Conversion {
+    /// Number of prices left out.
+    pub fn skipped_count(&self) -> usize {
+        self.skipped.iter().map(|s| s.1).sum()
+    }
+
+    /// One-line note for the user (`3 listings in mirror, exalted left out: no exchange rate`), or `None`.
+    pub fn note(&self) -> Option<String> {
+        if self.skipped.is_empty() {
+            return None;
+        }
+        let n = self.skipped_count();
+        let names: Vec<&str> = self.skipped.iter().map(|s| s.0.as_str()).collect();
+        Some(format!("{n} listing{} in {} left out: no exchange rate", if n == 1 { "" } else { "s" }, names.join(", ")))
+    }
 }
 
 /// Exchange rates between currencies, taken from the `Currency` overview.
@@ -146,6 +290,31 @@ impl Rates {
             return Some(amount);
         }
         Some(amount / self.units(from)? * self.units(to)?)
+    }
+
+    /// Whether there are no rates at all (prices off, or not loaded yet).
+    pub fn is_empty(&self) -> bool {
+        self.primary.is_empty()
+    }
+
+    /// Whether a currency can be converted.
+    pub fn knows(&self, id: &str) -> bool {
+        self.units(id).is_some()
+    }
+
+    /// Converts many `(amount, currency)` prices into `to` and reports what had to
+    /// be left out, so a median over the result can say what it ignores.
+    pub fn convert_all<'a>(&self, prices: impl IntoIterator<Item = (f64, &'a str)>, to: &str) -> Conversion {
+        let mut out = Conversion::default();
+        let mut skipped: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+        for (amount, currency) in prices {
+            match self.convert(amount, currency, to) {
+                Some(v) => out.values.push(v),
+                None => *skipped.entry(currency).or_default() += 1,
+            }
+        }
+        out.skipped = skipped.into_iter().map(|(c, n)| (c.to_string(), n)).collect();
+        out
     }
 
     /// Chaos Orbs per Divine Orb.
@@ -192,6 +361,159 @@ pub struct LookupHints {
     pub gem_quality: Option<u32>,
     /// Whether the item is corrupted.
     pub corrupted: Option<bool>,
+    /// Map tier.
+    pub map_tier: Option<u32>,
+    /// Item level; picks the bracket of cluster jewels, flasks and crafting bases.
+    pub item_level: Option<u32>,
+    /// Whether the item is a relic / foil unique (frame type 9 or 10).
+    pub relic: Option<bool>,
+    /// The item's modifier lines (any kind, markup stripped). Entries of uniques that
+    /// exist in several variants are told apart by which of their modifier templates
+    /// appear here.
+    pub mod_lines: Vec<String>,
+}
+
+/// An item to price, described by what a stash tab, a trade listing or a clipboard
+/// copy says about it. See [`PriceIndex::price_item`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PricedItem<'a> {
+    /// Unique / rare name (empty for items without one).
+    pub name: &'a str,
+    /// Type line (`Vaal Regalia`, `Divine Orb`, `Blighted Map (Tier 16)`); for magic
+    /// items it includes the affixes.
+    pub type_line: &'a str,
+    /// Bare base type when known (empty otherwise).
+    pub base_type: &'a str,
+    /// Frame type: 0 normal, 1 magic, 2 rare, 3 unique, 4 gem, 5 currency,
+    /// 6 divination card, 9 relic, 10 foil.
+    pub frame_type: u32,
+    /// Whether the item is identified.
+    pub identified: bool,
+    /// Variant facts.
+    pub hints: LookupHints,
+}
+
+/// A price found by [`PriceIndex::price_item`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PriceMatch<'a> {
+    /// The chosen entry.
+    pub entry: &'a PriceEntry,
+    /// `true` when poe.ninja lists several variants of the item at different prices
+    /// and nothing about the item singled one out; the entry is then a guess (the
+    /// plain or most-listed variant) and should be shown as low confidence.
+    pub ambiguous: bool,
+}
+
+/// Why [`PriceIndex::price_item`] found no price.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Unpriced {
+    /// An unidentified unique: its name is unknown, so it cannot be looked up.
+    UnidentifiedUnique,
+    /// Rare gear; its worth depends on its modifiers, which poe.ninja does not price.
+    RareGear,
+    /// Magic gear, same reason.
+    MagicGear,
+    /// Normal-rarity gear that poe.ninja has no base price for in this index.
+    NormalGear,
+    /// A unique poe.ninja has no entry for in this league (or its type is missing).
+    UnknownUnique,
+    /// A gem poe.ninja has no entry for.
+    UnknownGem,
+    /// A map with no entry at its tier.
+    UnknownMap,
+    /// A cluster jewel whose enchantment / passive count / item level has no entry.
+    UnknownClusterJewel,
+    /// Anything else poe.ninja does not list (or whose type failed to download).
+    NotListed,
+}
+
+impl Unpriced {
+    /// Short label for a summary line.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Unpriced::UnidentifiedUnique => "unidentified uniques",
+            Unpriced::RareGear => "rare items (priced by their modifiers; not on poe.ninja)",
+            Unpriced::MagicGear => "magic items (not on poe.ninja)",
+            Unpriced::NormalGear => "normal items without a base price",
+            Unpriced::UnknownUnique => "uniques poe.ninja has no price for",
+            Unpriced::UnknownGem => "gems poe.ninja has no price for",
+            Unpriced::UnknownMap => "maps poe.ninja has no price for",
+            Unpriced::UnknownClusterJewel => "cluster jewels poe.ninja has no price for",
+            Unpriced::NotListed => "items poe.ninja does not list",
+        }
+    }
+}
+
+/// How well a price entry fits an item; see `PriceIndex::fit`.
+#[derive(Clone, Copy, Debug)]
+struct Fit {
+    score: i64,
+    /// Tie-break between item-level brackets.
+    bracket: i64,
+    /// Something on the item positively identified this entry's variant.
+    evidence: bool,
+    /// One of the entry's modifier templates is missing from the item.
+    contradicted: bool,
+}
+
+/// Splits a modifier template into literal pieces around its `(a-b)` roll ranges.
+fn template_pieces(template: &str) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut cur = String::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('(') {
+        let after = &rest[open + 1..];
+        let range_end = after.find(')').filter(|close| {
+            let inner = &after[..*close];
+            inner.contains('-') && !inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | '.' | '+'))
+        });
+        match range_end {
+            Some(close) => {
+                cur.push_str(&rest[..open]);
+                pieces.push(std::mem::take(&mut cur));
+                rest = &after[close + 1..];
+            }
+            None => {
+                cur.push_str(&rest[..open + 1]);
+                rest = after;
+            }
+        }
+    }
+    cur.push_str(rest);
+    pieces.push(cur);
+    pieces
+}
+
+/// Whether an item's modifier line is an instance of a poe.ninja modifier template.
+/// Only `(min-max)` ranges stand for a rolled number; every other character,
+/// including literal numbers, must match (case-insensitively).
+pub fn template_matches(template: &str, line: &str) -> bool {
+    let template = template.trim().to_lowercase();
+    let line = line.trim().to_lowercase();
+    let pieces = template_pieces(&template);
+    if pieces.len() == 1 {
+        return template == line;
+    }
+    let mut rest = line.as_str();
+    for (i, piece) in pieces.iter().enumerate() {
+        if i == 0 {
+            let Some(r) = rest.strip_prefix(piece.as_str()) else { return false };
+            rest = r;
+            continue;
+        }
+        // A rolled number sits between the previous piece and this one.
+        let digits = rest.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+'))).unwrap_or(rest.len());
+        if digits == 0 {
+            return false;
+        }
+        rest = &rest[digits..];
+        if i == pieces.len() - 1 {
+            return rest == piece;
+        }
+        let Some(r) = rest.strip_prefix(piece.as_str()) else { return false };
+        rest = r;
+    }
+    true
 }
 
 #[derive(Serialize, Deserialize)]
@@ -203,6 +525,10 @@ struct PriceIndexData {
     rates: Rates,
     entries: Vec<PriceEntry>,
     missing_types: Vec<String>,
+    #[serde(default)]
+    requested_types: Vec<String>,
+    #[serde(default)]
+    type_errors: Vec<(String, String)>,
 }
 
 /// All known prices of one league, searchable by name.
@@ -221,8 +547,18 @@ pub struct PriceIndex {
     pub rates: Rates,
     /// Every entry.
     pub entries: Vec<PriceEntry>,
-    /// Overview types that were requested but unavailable (404 or empty).
+    /// Overview types that were requested but unavailable (404, empty, or failed;
+    /// see [`PriceIndex::type_errors`]). Show these: prices of those kinds are absent.
     pub missing_types: Vec<String>,
+    /// Every overview type that was requested when the index was built.
+    pub requested_types: Vec<String>,
+    /// Types that failed with a server error rather than "not found", with the error text.
+    pub type_errors: Vec<(String, String)>,
+    /// `true` when this copy is older than the maximum age and was only returned
+    /// because refreshing failed. Set by [`NinjaClient::price_index_cached`]; not stored.
+    pub stale: bool,
+    /// Why the last refresh failed, when [`PriceIndex::stale`] is set. Not stored.
+    pub refresh_error: Option<String>,
     by_name: HashMap<String, Vec<usize>>,
 }
 
@@ -236,6 +572,10 @@ impl From<PriceIndexData> for PriceIndex {
             rates: d.rates,
             entries: d.entries,
             missing_types: d.missing_types,
+            requested_types: d.requested_types,
+            type_errors: d.type_errors,
+            stale: false,
+            refresh_error: None,
             by_name: HashMap::new(),
         };
         idx.reindex();
@@ -253,8 +593,14 @@ impl From<PriceIndex> for PriceIndexData {
             rates: i.rates,
             entries: i.entries,
             missing_types: i.missing_types,
+            requested_types: i.requested_types,
+            type_errors: i.type_errors,
         }
     }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 impl PriceIndex {
@@ -263,13 +609,52 @@ impl PriceIndex {
         PriceIndexData {
             game,
             league: league.to_string(),
-            fetched_at: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+            fetched_at: unix_now(),
             source: "poe.ninja".into(),
             rates: Rates::default(),
             entries: Vec::new(),
             missing_types: Vec::new(),
+            requested_types: Vec::new(),
+            type_errors: Vec::new(),
         }
         .into()
+    }
+
+    /// How old the prices are right now, measured from [`PriceIndex::fetched_at`]
+    /// (the time they were downloaded, not the time they were loaded into memory).
+    pub fn age(&self) -> Duration {
+        self.age_at(unix_now())
+    }
+
+    /// Age at a given Unix time.
+    pub fn age_at(&self, now_unix: u64) -> Duration {
+        Duration::from_secs(now_unix.saturating_sub(self.fetched_at))
+    }
+
+    /// Whether the prices are older than `max_age` (use [`DEFAULT_PRICE_MAX_AGE`]).
+    pub fn is_older_than(&self, max_age: Duration) -> bool {
+        self.age() > max_age
+    }
+
+    /// Whether every type in `types` was requested when this index was built.
+    pub fn covers(&self, types: &NinjaTypes) -> bool {
+        types.exchange.iter().chain(types.items.iter()).all(|t| self.requested_types.iter().any(|r| r == t))
+    }
+
+    /// Entries of one overview type, in poe.ninja's order.
+    pub fn category<'a>(&'a self, category: &'a str) -> impl Iterator<Item = &'a PriceEntry> + 'a {
+        self.entries.iter().filter(move |e| e.category == category)
+    }
+
+    /// Names of the overview types that have entries, in first-seen order.
+    pub fn categories(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for e in &self.entries {
+            if !out.contains(&e.category.as_str()) {
+                out.push(&e.category);
+            }
+        }
+        out
     }
 
     fn reindex(&mut self) {
@@ -311,6 +696,7 @@ impl PriceIndex {
             };
             let spark = l.sparkline.clone().unwrap_or_default();
             let points = spark.data.iter().filter(|p| p.is_some()).count();
+            let item_class = if category == "DivinationCard" { 6 } else { 5 };
             let confidence = match (l.volume_primary_value.unwrap_or(0.0) > 0.0, points) {
                 (true, 6..) => Confidence::High,
                 (true, 3..) => Confidence::Medium,
@@ -318,20 +704,20 @@ impl PriceIndex {
             };
             self.entries.push(PriceEntry {
                 name: item.name.clone(),
-                base_type: None,
                 category: category.to_string(),
-                variant: None,
-                links: None,
-                gem_level: None,
-                gem_quality: None,
-                corrupted: false,
                 trade_id: Some(l.id.clone()),
                 value: PriceValue { chaos: in_cur("chaos"), divine: in_cur("divine"), exalted: in_cur("exalted") },
                 change_7d: Some(spark.total_change),
                 sparkline: spark.data,
-                listing_count: None,
                 confidence,
                 icon: item.image.clone(),
+                details_id: item.details_id.clone(),
+                item_class: Some(item_class),
+                group: item.category.clone().filter(|g| !g.is_empty()),
+                volume: l.volume_primary_value,
+                max_volume_currency: l.max_volume_currency.clone(),
+                max_volume_rate: l.max_volume_rate,
+                ..Default::default()
             });
             added += 1;
         }
@@ -344,20 +730,15 @@ impl PriceIndex {
             let in_cur = |id: &str| if id == primary { Some(1.0) } else { doc.core.rates.get(id).copied() };
             self.entries.push(PriceEntry {
                 name: item.name.clone(),
-                base_type: None,
                 category: category.to_string(),
-                variant: None,
-                links: None,
-                gem_level: None,
-                gem_quality: None,
-                corrupted: false,
                 trade_id: Some(primary.to_string()),
                 value: PriceValue { chaos: in_cur("chaos"), divine: in_cur("divine"), exalted: in_cur("exalted") },
-                change_7d: None,
-                sparkline: Vec::new(),
-                listing_count: None,
                 confidence: Confidence::High,
                 icon: item.image.clone(),
+                details_id: item.details_id.clone(),
+                item_class: Some(5),
+                group: item.category.clone().filter(|g| !g.is_empty()),
+                ..Default::default()
             });
             added += 1;
         }
@@ -373,11 +754,40 @@ impl PriceIndex {
             let divine = l.divine_value.filter(|d| *d > 0.0).or_else(|| self.rates.chaos_to_divine(l.chaos_value));
             let spark = l.spark_line.unwrap_or_default();
             let count = l.count.unwrap_or(0);
+            let map_tier = l.map_tier.filter(|t| *t > 0).or_else(|| if category.contains("Map") { crate::trade::tier_in_name(&l.name).or_else(|| l.base_type.as_deref().and_then(crate::trade::tier_in_name)) } else { None });
+            let mut mod_lines = Vec::new();
+            if l.variant.is_some() {
+                for m in l.explicit_modifiers.iter().chain(l.mutated_modifiers.iter()) {
+                    mod_lines.extend(m.text.split('\n').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
+                }
+            }
+            let metadata = l
+                .metadata
+                .into_iter()
+                .filter_map(|(k, v)| match v {
+                    serde_json::Value::String(s) => Some((k, s)),
+                    serde_json::Value::Null => None,
+                    other => Some((k, other.to_string())),
+                })
+                .collect();
             self.entries.push(PriceEntry {
+                details_id: l.details_id,
+                item_class: l.item_class,
+                map_tier,
+                level_required: l.level_required,
+                item_type: l.item_type.filter(|t| !t.is_empty()),
+                count: l.count,
+                trade_stats: l.trade_info.into_iter().map(|t| TradeStat { id: t.stat, min: t.min, max: t.max, option: t.option.map(option_text) }).collect(),
+                mod_lines,
+                metadata,
+                group: None,
+                volume: None,
+                max_volume_currency: None,
+                max_volume_rate: None,
                 name: l.name,
                 base_type: l.base_type.filter(|b| !b.is_empty()),
                 category: category.to_string(),
-                variant: l.variant,
+                variant: l.variant.filter(|v| !v.is_empty()),
                 links: l.links.filter(|n| *n >= 5),
                 gem_level: l.gem_level,
                 gem_quality: l.gem_quality,
@@ -404,12 +814,115 @@ impl PriceIndex {
         self.by_name.get(&name.to_lowercase()).map(|v| v.iter().map(|i| &self.entries[*i]).collect()).unwrap_or_default()
     }
 
+    /// Scores how well an entry fits the hints; `None` rules the entry out.
+    /// The second number is the tie-break for item-level brackets.
+    fn fit(e: &PriceEntry, base_type: Option<&str>, hints: &LookupHints) -> Option<Fit> {
+        let mut score = 0i64;
+        let mut evidence = false;
+        let mut contradicted = false;
+        if let (Some(b), Some(eb)) = (base_type, &e.base_type) {
+            score += if eb.eq_ignore_ascii_case(b) { 40 } else { -40 };
+        }
+        let wanted_links = hints.links.filter(|n| *n >= 5);
+        score += if e.links == wanted_links { 30 } else { -30 };
+        match (&hints.variant, &e.variant) {
+            (Some(a), Some(b)) if a.eq_ignore_ascii_case(b) => {
+                score += 50;
+                evidence = true;
+            }
+            (Some(_), _) => score -= 10,
+            // Without a variant hint prefer the plain version of a unique.
+            (None, Some(_)) if e.gem_level.is_none() => score -= 5,
+            _ => {}
+        }
+        if let Some(c) = hints.corrupted {
+            score += if e.corrupted == c { 10 } else { -10 };
+        }
+        if let Some(lvl) = hints.gem_level {
+            score -= 6 * (i64::from(e.gem_level.unwrap_or(1)) - i64::from(lvl)).abs();
+        }
+        if let Some(q) = hints.gem_quality {
+            score -= (i64::from(e.gem_quality.unwrap_or(0)) - i64::from(q)).abs();
+        }
+        if let (Some(want), Some(have)) = (hints.map_tier, e.map_tier) {
+            score += if want == have { 40 } else { -40 };
+        }
+        // Relic / foil is part of what the item is and outweighs links: a six-linked
+        // foil is priced as the foil, never as the ordinary six-link.
+        score += match (hints.relic.unwrap_or(false), e.is_relic()) {
+            (true, true) => 60,
+            (false, false) => 0,
+            _ => -60,
+        };
+        // Brackets: the price of a cluster jewel / flask / crafting base applies from
+        // `level_required` upwards, so an item below it does not qualify and the
+        // highest bracket at or below the item level is the right one.
+        let mut bracket = 0i64;
+        if matches!(e.category.as_str(), "ClusterJewel" | "Flask" | "Wombgift" | "BaseType")
+            && let Some(req) = e.level_required
+        {
+            match hints.item_level {
+                Some(ilvl) if req > ilvl => return None,
+                Some(_) => bracket = i64::from(req),
+                // Unknown item level: assume the lowest bracket.
+                None => bracket = -i64::from(req),
+            }
+        }
+        // A variant's modifier templates: each one found on the item is a little
+        // evidence for the variant; one that is absent speaks against it, strongly
+        // enough that a variant poe.ninja gives no templates for (score 0) wins over
+        // a variant the item visibly is not.
+        if !hints.mod_lines.is_empty() {
+            for template in &e.mod_lines {
+                if hints.mod_lines.iter().flat_map(|l| l.split('\n')).any(|l| template_matches(template, l)) {
+                    score += 4;
+                    evidence = true;
+                } else {
+                    score -= 30;
+                    contradicted = true;
+                }
+            }
+        }
+        Some(Fit { score, bracket, evidence, contradicted })
+    }
+
+    /// Picks the best of `candidates`; also says whether the pick was a guess between
+    /// differently priced variants.
+    fn pick<'a>(candidates: Vec<&'a PriceEntry>, base_type: Option<&str>, hints: &LookupHints) -> Option<PriceMatch<'a>> {
+        let scored: Vec<(Fit, &PriceEntry)> = candidates.into_iter().filter_map(|e| Self::fit(e, base_type, hints).map(|f| (f, e))).collect();
+        let rank = |x: &(Fit, &PriceEntry)| (x.0.score, x.0.bracket, x.1.listing_count.unwrap_or(0));
+        let best = scored.iter().max_by(|a, b| rank(a).cmp(&rank(b)))?;
+        let entry = best.1;
+        // A guess: nothing about the item pointed at this variant, and another variant
+        // of the same thing (same links, same relic state, same bracket) costs something else.
+        let ambiguous = scored.iter().any(|o| {
+            let e = o.1;
+            let rival = !std::ptr::eq(e, entry)
+                && e.variant != entry.variant
+                && e.gem_level.is_none()
+                && e.links == entry.links
+                && e.is_relic() == entry.is_relic()
+                && e.level_required == entry.level_required
+                && e.map_tier == entry.map_tier
+                && e.base_type == entry.base_type
+                && e.value.chaos != entry.value.chaos;
+            // The pick is a guess when a differently priced variant fits just as well,
+            // or when nothing on the item spoke for the pick and the rival is not
+            // ruled out by the item's modifiers (or the pick is ruled out as much).
+            rival && (o.0.score >= best.0.score || (!best.0.evidence && (!o.0.contradicted || best.0.contradicted)))
+        });
+        Some(PriceMatch { entry, ambiguous })
+    }
+
     /// Best price entry for an item.
     ///
     /// `name` is the unique/gem/currency name; `base_type` narrows uniques that share a
     /// name and serves as the fallback key (for items priced by base type such as maps
     /// and currency, where `name` may be empty). `hints` picks between variants; when a
     /// gem has no exact level/quality match the closest one is returned.
+    ///
+    /// Prefer [`PriceIndex::price_item`], which also knows about cluster jewels, maps,
+    /// Forbidden jewels and tells a guess from a match.
     pub fn lookup(&self, name: &str, base_type: Option<&str>, hints: &LookupHints) -> Option<&PriceEntry> {
         let mut candidates = if name.is_empty() { Vec::new() } else { self.lookup_all(name) };
         if candidates.is_empty()
@@ -417,35 +930,146 @@ impl PriceIndex {
         {
             candidates = self.lookup_all(b);
         }
-        let wanted_links = hints.links.filter(|n| *n >= 5);
-        candidates
-            .into_iter()
-            .map(|e| {
-                let mut score = 0i64;
-                if let (Some(b), Some(eb)) = (base_type, &e.base_type) {
-                    score += if eb.eq_ignore_ascii_case(b) { 40 } else { -40 };
+        Self::pick(candidates, base_type, hints).map(|m| m.entry)
+    }
+
+    /// Prices an item of any kind poe.ninja covers, or says why it cannot be priced.
+    ///
+    /// * uniques (also relic / foil): by name and base type, the variant chosen from
+    ///   links, corruption and the item's modifier lines; Forbidden Flame / Flesh by
+    ///   the passive they allocate;
+    /// * gems: by level, quality and corruption (closest entry);
+    /// * cluster jewels: by enchantment, passive count and item-level bracket;
+    /// * maps: by tier, including blighted and blight-ravaged ones;
+    /// * currency, fragments, cards and every other stackable: by name;
+    /// * rare and magic gear is not priced by poe.ninja at all → [`Unpriced`].
+    pub fn price_item(&self, item: &PricedItem<'_>) -> Result<PriceMatch<'_>, Unpriced> {
+        let base = if item.base_type.is_empty() { item.type_line } else { item.base_type };
+        let hints = &item.hints;
+        let unique = matches!(item.frame_type, 3 | 9 | 10);
+        if unique {
+            if !item.identified || item.name.is_empty() {
+                return Err(Unpriced::UnidentifiedUnique);
+            }
+            let mut hints = hints.clone();
+            if hints.relic.is_none() {
+                hints.relic = Some(item.frame_type != 3);
+            }
+            if matches!(item.name, "Forbidden Flame" | "Forbidden Flesh") {
+                let passive = hints.mod_lines.iter().flat_map(|l| l.split('\n')).find_map(|l| {
+                    let rest = l.trim().strip_prefix("Allocates ")?;
+                    Some(rest.split(" if you have the matching modifier on").next()?.trim().to_string())
+                });
+                let Some(passive) = passive else { return Err(Unpriced::UnknownUnique) };
+                return self
+                    .lookup_all(&passive)
+                    .into_iter()
+                    .find(|e| e.category == "ForbiddenJewel" && e.variant.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(item.name)))
+                    .map(|entry| PriceMatch { entry, ambiguous: false })
+                    .ok_or(Unpriced::UnknownUnique);
+            }
+            let candidates: Vec<&PriceEntry> = self.lookup_all(item.name).into_iter().filter(|e| !e.category.contains("Gem") && e.trade_id.is_none()).collect();
+            let base_hint = if base.is_empty() { None } else { Some(base) };
+            // A unique map's base on poe.ninja is `Map (Tier N)`; do not let an old-style
+            // base name (`Vaal Temple Map`) count against the only entry there is.
+            let base_hint = base_hint.filter(|b| candidates.iter().any(|e| e.base_type.as_deref().is_some_and(|eb| eb.eq_ignore_ascii_case(b))));
+            return Self::pick(candidates, base_hint, &hints).ok_or(Unpriced::UnknownUnique);
+        }
+        if item.frame_type == 4 {
+            let name = if base.is_empty() { item.name } else { base };
+            let candidates: Vec<&PriceEntry> = self.lookup_all(name).into_iter().filter(|e| e.category.contains("Gem")).collect();
+            return Self::pick(candidates, None, hints).map(|m| PriceMatch { ambiguous: false, ..m }).ok_or(Unpriced::UnknownGem);
+        }
+        if base.ends_with("Cluster Jewel") {
+            const GRANT: &str = "Added Small Passive Skills grant: ";
+            let lines: Vec<&str> = hints.mod_lines.iter().flat_map(|l| l.split('\n')).map(str::trim).collect();
+            let grants: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix(GRANT)).collect();
+            let passives = lines.iter().find_map(|l| l.strip_prefix("Adds ")?.strip_suffix(" Passive Skills")?.trim().parse::<u32>().ok());
+            if grants.is_empty() {
+                return Err(Unpriced::UnknownClusterJewel);
+            }
+            let mut h = hints.clone();
+            h.mod_lines.clear();
+            h.links = None;
+            if h.variant.is_none() {
+                h.variant = passives.map(|n| format!("{n} passives"));
+            }
+            let mut reversed = grants.clone();
+            reversed.reverse();
+            for key in [grants.join(", "), reversed.join(", ")] {
+                let candidates: Vec<&PriceEntry> = self
+                    .lookup_all(&key)
+                    .into_iter()
+                    .filter(|e| e.category == "ClusterJewel")
+                    // The passive count is part of the identity: never price an
+                    // 8-passive jewel as a 12-passive one.
+                    .filter(|e| h.variant.is_none() || e.variant.as_deref().is_some_and(|v| h.variant.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(v))))
+                    .collect();
+                if let Some(m) = Self::pick(candidates, Some(base), &h) {
+                    return Ok(PriceMatch { ambiguous: hints.variant.is_none() && passives.is_none() || m.ambiguous, ..m });
                 }
-                score += if e.links == wanted_links { 30 } else { -30 };
-                match (&hints.variant, &e.variant) {
-                    (Some(a), Some(b)) if a.eq_ignore_ascii_case(b) => score += 50,
-                    (Some(_), _) => score -= 10,
-                    // Without a variant hint prefer the plain version of a unique.
-                    (None, Some(_)) if e.gem_level.is_none() => score -= 5,
-                    _ => {}
+            }
+            return Err(Unpriced::UnknownClusterJewel);
+        }
+        let tier = hints.map_tier.or_else(|| crate::trade::tier_in_name(base)).or_else(|| crate::trade::tier_in_name(item.type_line));
+        let is_map_category = |e: &&PriceEntry| matches!(e.category.as_str(), "Map" | "BlightedMap" | "BlightRavagedMap" | "ScourgedMap");
+        if tier.is_some() && (base.contains("Map") || item.type_line.contains("Map")) {
+            let mut h = hints.clone();
+            h.map_tier = tier;
+            h.mod_lines.clear();
+            h.links = None;
+            let lower = format!("{} {}", item.type_line, base).to_lowercase();
+            let t = tier.unwrap_or(0);
+            let generic = if lower.contains("blight-ravaged") {
+                format!("Blight-ravaged Map (Tier {t})")
+            } else if lower.contains("blighted") {
+                format!("Blighted Map (Tier {t})")
+            } else {
+                format!("Map (Tier {t})")
+            };
+            for key in [base.to_string(), item.type_line.to_string(), generic] {
+                let candidates: Vec<&PriceEntry> = self.lookup_all(&key).into_iter().filter(is_map_category).filter(|e| e.map_tier.is_none() || e.map_tier == tier).collect();
+                // poe.ninja keeps one line per map generation (`Gen-24`); they are the
+                // same item at the same tier, so the most listed one is not a guess.
+                if let Some(m) = Self::pick(candidates, None, &h) {
+                    return Ok(PriceMatch { ambiguous: false, ..m });
                 }
-                if let Some(c) = hints.corrupted {
-                    score += if e.corrupted == c { 10 } else { -10 };
-                }
-                if let Some(lvl) = hints.gem_level {
-                    score -= 6 * (i64::from(e.gem_level.unwrap_or(1)) - i64::from(lvl)).abs();
-                }
-                if let Some(q) = hints.gem_quality {
-                    score -= (i64::from(e.gem_quality.unwrap_or(0)) - i64::from(q)).abs();
-                }
-                (score, e.listing_count.unwrap_or(0), e)
-            })
-            .max_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)))
-            .map(|(_, _, e)| e)
+            }
+            return Err(Unpriced::UnknownMap);
+        }
+        // Everything else poe.ninja lists is found by its own name: currency, fragments,
+        // cards, fossils, beasts, invitations, vials, flasks, …
+        let gear_like = |e: &&PriceEntry| e.category.starts_with("Unique") || e.category.contains("Gem") || matches!(e.category.as_str(), "ClusterJewel" | "ForbiddenJewel" | "ShrineBelt" | "ValdoMap" | "Viscera");
+        // The name of a rare is a random label and never a key: a rare called
+        // "Chaos Orb" is not one. It is only used for items that have nothing else.
+        let name_key = if base.is_empty() && item.type_line.is_empty() { item.name } else { "" };
+        for key in [base, item.type_line, name_key] {
+            if key.is_empty() {
+                continue;
+            }
+            let candidates: Vec<&PriceEntry> = self
+                .lookup_all(key)
+                .into_iter()
+                .filter(|e| !gear_like(e))
+                // A crafting-base price only describes an item with no modifiers of its
+                // own, and of exactly that influence.
+                .filter(|e| e.category != "BaseType" || (item.frame_type == 0 && e.variant.as_deref().map(str::to_lowercase) == hints.variant.as_deref().map(str::to_lowercase)))
+                // A flask price is for the plain flask, not a rolled magic one.
+                .filter(|e| e.category != "Flask" || item.frame_type == 0)
+                .collect();
+            let mut h = hints.clone();
+            h.mod_lines.clear();
+            h.links = None;
+            if let Some(m) = Self::pick(candidates, None, &h) {
+                return Ok(m);
+            }
+        }
+        Err(match item.frame_type {
+            2 => Unpriced::RareGear,
+            1 => Unpriced::MagicGear,
+            0 if item.hints.item_level.is_some() => Unpriced::NormalGear,
+            _ => Unpriced::NotListed,
+        })
     }
 
     /// Serializes the index (for the disk cache).
@@ -474,6 +1098,10 @@ struct ExchangeItem {
     name: String,
     #[serde(default)]
     image: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default, rename = "detailsId")]
+    details_id: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -493,6 +1121,10 @@ struct ExchangeLine {
     primary_value: f64,
     #[serde(default, rename = "volumePrimaryValue")]
     volume_primary_value: Option<f64>,
+    #[serde(default, rename = "maxVolumeCurrency")]
+    max_volume_currency: Option<String>,
+    #[serde(default, rename = "maxVolumeRate")]
+    max_volume_rate: Option<f64>,
     #[serde(default)]
     sparkline: Option<Sparkline>,
 }
@@ -537,6 +1169,49 @@ struct ItemLine {
     listing_count: Option<u32>,
     #[serde(default)]
     spark_line: Option<Sparkline>,
+    #[serde(default)]
+    details_id: Option<String>,
+    #[serde(default)]
+    item_class: Option<u32>,
+    #[serde(default)]
+    map_tier: Option<u32>,
+    #[serde(default)]
+    level_required: Option<u32>,
+    #[serde(default)]
+    item_type: Option<String>,
+    #[serde(default)]
+    trade_info: Vec<TradeInfo>,
+    #[serde(default)]
+    explicit_modifiers: Vec<ModifierText>,
+    #[serde(default)]
+    mutated_modifiers: Vec<ModifierText>,
+    #[serde(default)]
+    metadata: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct ModifierText {
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct TradeInfo {
+    #[serde(default, rename = "mod")]
+    stat: String,
+    #[serde(default)]
+    min: Option<f64>,
+    #[serde(default)]
+    max: Option<f64>,
+    #[serde(default)]
+    option: Option<serde_json::Value>,
+}
+
+fn option_text(v: serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s,
+        other => other.to_string(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -556,6 +1231,9 @@ pub struct NinjaLeague {
     /// Display name.
     #[serde(default, rename = "displayName")]
     pub display_name: String,
+    /// Whether poe.ninja marks the league as private.
+    #[serde(default, rename = "isPrivate")]
+    pub is_private: bool,
 }
 
 /// Which overview types to download when building an index.
@@ -568,13 +1246,23 @@ pub struct NinjaTypes {
 }
 
 impl NinjaTypes {
-    /// The default set for a game (one request per type: 19 for PoE1, 13 for PoE2).
+    /// The default set for a game: everything poe.ninja prices except the two very
+    /// large PoE1 documents (one request per type: 50 for PoE1, 14 for PoE2).
     pub fn defaults(game: Game) -> Self {
         let own = |s: &[&str]| s.iter().map(|t| t.to_string()).collect();
         match game {
             Game::Poe1 => Self { exchange: own(POE1_EXCHANGE_TYPES), items: own(POE1_ITEM_TYPES) },
             Game::Poe2 => Self { exchange: own(POE2_EXCHANGE_TYPES), items: Vec::new() },
         }
+    }
+
+    /// Every type, including [`POE1_HEAVY_ITEM_TYPES`] (adds about 16 MB of downloads for PoE1).
+    pub fn everything(game: Game) -> Self {
+        let mut t = Self::defaults(game);
+        if game == Game::Poe1 {
+            t.items.extend(POE1_HEAVY_ITEM_TYPES.iter().map(|s| s.to_string()));
+        }
+        t
     }
 
     /// Only currency rates (one request).
@@ -662,6 +1350,12 @@ impl NinjaClient {
         Ok(serde_json::from_str::<State>(&body)?.economy_leagues)
     }
 
+    /// The league a fresh install should use according to poe.ninja: its first economy
+    /// league (the current softcore challenge league), or `None` when it lists none.
+    pub fn default_league(&self, game: Game) -> Result<Option<NinjaLeague>, NetError> {
+        Ok(self.leagues(game)?.into_iter().find(|l| !l.is_private))
+    }
+
     /// Raw exchange overview JSON.
     pub fn exchange_overview(&self, game: Game, league: &str, kind: &str) -> Result<String, NetError> {
         self.get(self.exchange_overview_url(game, league, kind))
@@ -674,9 +1368,22 @@ impl NinjaClient {
 
     /// Downloads every requested overview and merges them into a [`PriceIndex`].
     ///
-    /// A type that answers 404 or is empty is recorded in `missing_types`; being
-    /// offline or rate limited aborts with the error (nothing is retried).
+    /// * A type that answers 404 or is empty is recorded in `missing_types`.
+    /// * A type that fails with another HTTP error or an undecodable body is recorded
+    ///   in `missing_types` and `type_errors`, and the rest is still loaded; one broken
+    ///   category must not cost the user every other price. `Currency` is the
+    ///   exception because every conversion depends on it.
+    /// * Being offline or rate limited aborts with the error (nothing is retried).
+    /// * A private league (`Name (PL12345)`) is refused up front: poe.ninja has no data
+    ///   for private leagues, and asking would only produce an empty index.
+    /// * If poe.ninja has nothing at all for the league the result is an error, not
+    ///   an empty index that would price everything at nothing.
     pub fn price_index(&self, game: Game, league: &str, types: &NinjaTypes) -> Result<PriceIndex, NetError> {
+        if crate::trade::is_private_league(league) {
+            return Err(NetError::InvalidInput(format!(
+                "poe.ninja has no prices for private leagues ({league}); pick the public league it is attached to for price data"
+            )));
+        }
         let mut index = PriceIndex::new(game, league);
         let mut first = true;
         let pause = |first: &mut bool| {
@@ -688,51 +1395,81 @@ impl NinjaClient {
         // Currency first: it provides the rates used by everything else.
         let mut exchange: Vec<&String> = types.exchange.iter().collect();
         exchange.sort_by_key(|t| t.as_str() != "Currency");
-        for kind in exchange {
+        let items: Vec<&String> = if game == Game::Poe1 { types.items.iter().collect() } else { Vec::new() };
+        let jobs = exchange.into_iter().map(|k| (k, true)).chain(items.into_iter().map(|k| (k, false)));
+        for (kind, is_exchange) in jobs {
             pause(&mut first);
-            match self.exchange_overview(game, league, kind) {
-                Ok(body) => {
-                    if index.add_exchange_overview(kind, &body)? == 0 {
-                        index.missing_types.push(kind.clone());
-                    }
+            index.requested_types.push(kind.clone());
+            let fetched = if is_exchange { self.exchange_overview(game, league, kind) } else { self.item_overview(league, kind) };
+            let added = fetched.and_then(|body| if is_exchange { index.add_exchange_overview(kind, &body) } else { index.add_item_overview(kind, &body) });
+            match added {
+                Ok(0) | Err(NetError::Http { status: 404, .. }) => index.missing_types.push(kind.clone()),
+                Ok(_) => {}
+                Err(e @ (NetError::Http { .. } | NetError::Decode(_))) if kind != "Currency" => {
+                    index.missing_types.push(kind.clone());
+                    index.type_errors.push((kind.clone(), e.to_string()));
                 }
-                Err(NetError::Http { status: 404, .. }) => index.missing_types.push(kind.clone()),
                 Err(e) => return Err(e),
             }
         }
-        if game == Game::Poe1 {
+        if game == Game::Poe2 {
+            // Asked for but never requested: say so instead of silently dropping them.
             for kind in &types.items {
-                pause(&mut first);
-                match self.item_overview(league, kind) {
-                    Ok(body) => {
-                        if index.add_item_overview(kind, &body)? == 0 {
-                            index.missing_types.push(kind.clone());
-                        }
-                    }
-                    Err(NetError::Http { status: 404, .. }) => index.missing_types.push(kind.clone()),
-                    Err(e) => return Err(e),
-                }
+                index.requested_types.push(kind.clone());
+                index.missing_types.push(kind.clone());
             }
+        }
+        if index.is_empty() && !index.requested_types.is_empty() {
+            return Err(NetError::InvalidInput(format!(
+                "poe.ninja has no price data for league \"{league}\" ({}); check the league name",
+                match game {
+                    Game::Poe1 => "Path of Exile 1",
+                    Game::Poe2 => "Path of Exile 2",
+                }
+            )));
         }
         Ok(index)
     }
 
-    /// Like [`NinjaClient::price_index`] but cached on disk under `cache`'s maximum age
-    /// (use [`DEFAULT_PRICE_MAX_AGE`]). Returns the index and whether it is stale
-    /// (served from an expired copy because refreshing failed).
+    /// Like [`NinjaClient::price_index`] but kept on disk.
+    ///
+    /// Freshness is judged by the index's own [`PriceIndex::fetched_at`] against the
+    /// smaller of `cache.max_age()` and [`DEFAULT_PRICE_MAX_AGE`], so prices never
+    /// inherit the 24 h age of the reference-data cache even when the same
+    /// [`DataCache`] is passed. A cached copy that lacks some of the requested types
+    /// is rebuilt.
+    ///
+    /// Returns the index and whether it is stale: when refreshing fails and an old
+    /// copy exists, that copy comes back with `stale = true` (also
+    /// [`PriceIndex::stale`]) and the failure in [`PriceIndex::refresh_error`]; its
+    /// true age is [`PriceIndex::age`].
     pub fn price_index_cached(&self, cache: &DataCache, game: Game, league: &str, types: &NinjaTypes) -> Result<(PriceIndex, bool), NetError> {
         let key = format!("ninja_{}_{}", game.short(), league);
-        let cached = cache.get_or_fetch(&key, || self.price_index(game, league, types)?.to_json())?;
-        match PriceIndex::from_json(&cached.body) {
-            Ok(idx) => Ok((idx, cached.stale)),
-            Err(_) if cached.from_cache => {
-                // Corrupt or outdated cache format: rebuild once.
-                cache.invalidate(&key);
-                let idx = self.price_index(game, league, types)?;
-                let _ = cache.write(&key, &idx.to_json()?);
+        let max_age = cache.max_age().min(DEFAULT_PRICE_MAX_AGE);
+        // A copy in an older format fails to parse and is simply rebuilt.
+        let old = cache.read(&key).and_then(|c| PriceIndex::from_json(&c.body).ok()).filter(|i| i.game == game && i.league == league);
+        if let Some(idx) = &old
+            && !idx.is_older_than(max_age)
+            && idx.covers(types)
+        {
+            return Ok((old.unwrap_or_else(|| unreachable!()), false));
+        }
+        match self.price_index(game, league, types) {
+            Ok(idx) => {
+                // A failed write must not hide a successful download.
+                if let Ok(json) = idx.to_json() {
+                    let _ = cache.write(&key, &json);
+                }
                 Ok((idx, false))
             }
-            Err(e) => Err(e),
+            Err(e) => match old {
+                Some(mut idx) => {
+                    idx.stale = true;
+                    idx.refresh_error = Some(e.to_string());
+                    Ok((idx, true))
+                }
+                None => Err(e),
+            },
         }
     }
 }
@@ -917,5 +1654,448 @@ mod tests {
         assert_eq!(leagues[0].name, "Covens");
         assert!(leagues.iter().any(|l| l.name == "Standard" && l.url == "standard"));
         assert_eq!(t.sent()[0].url, "https://poe.ninja/poe1/api/data/index-state");
+    }
+    // ---- Real recordings, league Covens, 7 December 2026 (see testdata/net/README.md) ----
+    const COVENS_CURRENCY: &str = include_str!("../../../testdata/net/ninja_poe1_exchange_currency_covens.json");
+    const COVENS_FOSSIL: &str = include_str!("../../../testdata/net/ninja_poe1_exchange_fossil.json");
+    const COVENS_SCARAB_EMPTY: &str = include_str!("../../../testdata/net/ninja_poe1_exchange_scarab_empty.json");
+    const COVENS_MAP: &str = include_str!("../../../testdata/net/ninja_poe1_item_map.json");
+    const COVENS_BLIGHTED: &str = include_str!("../../../testdata/net/ninja_poe1_item_blightedmap.json");
+    const COVENS_RAVAGED: &str = include_str!("../../../testdata/net/ninja_poe1_item_blightravagedmap.json");
+    const COVENS_UNIQUE_MAP: &str = include_str!("../../../testdata/net/ninja_poe1_item_uniquemap.json");
+    const COVENS_CLUSTER: &str = include_str!("../../../testdata/net/ninja_poe1_item_clusterjewel.json");
+    const COVENS_ACCESSORY: &str = include_str!("../../../testdata/net/ninja_poe1_item_uniqueaccessory.json");
+    const COVENS_JEWEL: &str = include_str!("../../../testdata/net/ninja_poe1_item_uniquejewel.json");
+    const COVENS_FORBIDDEN: &str = include_str!("../../../testdata/net/ninja_poe1_item_forbiddenjewel.json");
+    const COVENS_FOIL: &str = include_str!("../../../testdata/net/ninja_poe1_item_uniquearmour_foil.json");
+    const COVENS_BEAST: &str = include_str!("../../../testdata/net/ninja_poe1_item_beast.json");
+    const COVENS_INVITATION: &str = include_str!("../../../testdata/net/ninja_poe1_item_invitation.json");
+    const COVENS_RELIC: &str = include_str!("../../../testdata/net/ninja_poe1_item_uniquerelic.json");
+    const COVENS_TEMPLE: &str = include_str!("../../../testdata/net/ninja_poe1_item_incursiontemple.json");
+    const COVENS_INCUBATOR_EMPTY: &str = include_str!("../../../testdata/net/ninja_poe1_item_incubator_empty.json");
+    const COVENS_LEAGUES: &str = include_str!("../../../testdata/net/ninja_poe1_index_state_covens.json");
+    const POE2_VERISIUM: &str = include_str!("../../../testdata/net/ninja_poe2_exchange_verisium.json");
+
+    pub(crate) fn covens_index() -> PriceIndex {
+        let mut idx = PriceIndex::new(Game::Poe1, "Covens");
+        assert_eq!(idx.add_exchange_overview("Currency", COVENS_CURRENCY).unwrap(), 108);
+        assert_eq!(idx.add_exchange_overview("Fossil", COVENS_FOSSIL).unwrap(), 8);
+        for (kind, json, n) in [
+            ("Map", COVENS_MAP, 35),
+            ("BlightedMap", COVENS_BLIGHTED, 16),
+            ("BlightRavagedMap", COVENS_RAVAGED, 1),
+            ("UniqueMap", COVENS_UNIQUE_MAP, 8),
+            ("ClusterJewel", COVENS_CLUSTER, 55),
+            ("UniqueAccessory", COVENS_ACCESSORY, 24),
+            ("UniqueJewel", COVENS_JEWEL, 24),
+            ("ForbiddenJewel", COVENS_FORBIDDEN, 4),
+            ("UniqueArmour", COVENS_FOIL, 15),
+            ("Beast", COVENS_BEAST, 6),
+            ("Invitation", COVENS_INVITATION, 4),
+            ("UniqueRelic", COVENS_RELIC, 12),
+            ("IncursionTemple", COVENS_TEMPLE, 5),
+        ] {
+            assert_eq!(idx.add_item_overview(kind, json).unwrap(), n, "{kind}");
+        }
+        idx
+    }
+
+    fn item<'a>(name: &'a str, base: &'a str, frame: u32) -> PricedItem<'a> {
+        PricedItem { name, type_line: base, base_type: base, frame_type: frame, identified: true, hints: LookupHints::default() }
+    }
+
+    fn lines(l: &[&str]) -> Vec<String> {
+        l.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn type_lists_cover_every_category_poe_ninja_serves() {
+        assert_eq!(POE1_EXCHANGE_TYPES.len(), 19);
+        assert_eq!(POE1_ITEM_TYPES.len(), 31);
+        assert_eq!(POE2_EXCHANGE_TYPES.len(), 14);
+        for t in ["Resonator", "Artifact", "Runegraft", "AllflameEmber", "Scarab"] {
+            assert!(POE1_EXCHANGE_TYPES.contains(&t), "{t}");
+        }
+        for t in ["BlightedMap", "BlightRavagedMap", "Beast", "Invitation", "Incubator", "Vial", "UniqueRelic", "ForbiddenJewel", "Memory", "Corpse"] {
+            assert!(POE1_ITEM_TYPES.contains(&t), "{t}");
+        }
+        assert!(POE2_EXCHANGE_TYPES.contains(&"Verisium"));
+        let d = NinjaTypes::defaults(Game::Poe1);
+        assert_eq!(d.exchange.len() + d.items.len(), 50);
+        assert!(!d.items.iter().any(|t| t == "BaseType"));
+        let all = NinjaTypes::everything(Game::Poe1);
+        assert!(all.items.iter().any(|t| t == "BaseType") && all.items.iter().any(|t| t == "ImbuedGem"));
+        assert!(NinjaTypes::defaults(Game::Poe2).items.is_empty());
+        assert_eq!(NinjaTypes::everything(Game::Poe2), NinjaTypes::defaults(Game::Poe2));
+    }
+
+    #[test]
+    fn real_exchange_lines_keep_every_field() {
+        let idx = covens_index();
+        assert!(close(idx.rates.chaos_per_divine().unwrap(), 1.0 / 0.004814));
+        let divine = idx.lookup("Divine Orb", None, &LookupHints::default()).unwrap();
+        assert_eq!(divine.value.chaos, Some(207.7));
+        assert_eq!(divine.details_id.as_deref(), Some("divine-orb"));
+        assert_eq!(divine.item_class, Some(5));
+        assert!(divine.volume.unwrap() > 0.0);
+        assert!(divine.max_volume_currency.is_some() && divine.max_volume_rate.is_some());
+        assert!(divine.group.is_some());
+        assert!(idx.categories().starts_with(&["Currency", "Fossil"]));
+        assert_eq!(idx.category("Fossil").count(), 8);
+        assert!(idx.category("Fossil").all(|e| e.trade_id.is_some() && e.value.chaos.is_some() && e.value.divine.is_some()));
+        // An exchange type poe.ninja knows but has no data for adds nothing.
+        let mut empty = PriceIndex::new(Game::Poe1, "Covens");
+        assert_eq!(empty.add_exchange_overview("Scarab", COVENS_SCARAB_EMPTY).unwrap(), 0);
+        assert_eq!(empty.add_item_overview("Incubator", COVENS_INCUBATOR_EMPTY).unwrap(), 0);
+        // PoE2: a type added after the first release of this module.
+        let mut poe2 = PriceIndex::new(Game::Poe2, "Runes of Aldur");
+        assert_eq!(poe2.add_exchange_overview("Verisium", POE2_VERISIUM).unwrap(), 8);
+        assert!(poe2.entries.iter().all(|e| e.value.divine.is_some() && e.details_id.is_some()));
+    }
+
+    #[test]
+    fn rates_report_what_they_cannot_convert() {
+        let idx = covens_index();
+        let prices = [(2.0, "divine"), (50.0, "chaos"), (1.0, "no-such-coin"), (1.0, "mirror"), (3.0, "no-such-coin"), (4.0, "other-unknown")];
+        let c = idx.rates.convert_all(prices.iter().map(|p| (p.0, p.1)), "chaos");
+        assert_eq!(c.values.len(), 3);
+        assert!(close(c.values[0], 2.0 / 0.004814) && c.values[1] == 50.0 && c.values[2] > 200_000.0);
+        assert_eq!(c.skipped, vec![("no-such-coin".to_string(), 2), ("other-unknown".to_string(), 1)]);
+        assert_eq!(c.skipped_count(), 3);
+        assert_eq!(c.note().as_deref(), Some("3 listings in no-such-coin, other-unknown left out: no exchange rate"));
+        let all = idx.rates.convert_all([(1.0, "chaos")], "divine");
+        assert!(all.skipped.is_empty() && all.note().is_none());
+        assert!(idx.rates.knows("mirror") && idx.rates.knows("chaos") && !idx.rates.knows("nope"));
+        assert!(!idx.rates.is_empty() && Rates::default().is_empty());
+        // Without rates everything is reported, nothing is silently dropped.
+        let none = Rates::default().convert_all([(1.0, "chaos"), (1.0, "divine")], "exalted");
+        assert_eq!((none.values.len(), none.skipped_count()), (0, 2));
+    }
+
+    #[test]
+    fn modifier_templates() {
+        assert!(template_matches("+(30-60) to Dexterity", "+47 to Dexterity"));
+        assert!(template_matches("Adds (17-22) to (23-34) Chaos Damage", "adds 19 to 30 chaos damage"));
+        assert!(template_matches("(5-15)% of Physical Damage from Hits taken as Fire Damage", "9% of Physical Damage from Hits taken as Fire Damage"));
+        assert!(template_matches("(0.4-0.8)% of Damage Leeched", "0.6% of Damage Leeched"));
+        assert!(template_matches("Culling Strike", " Culling Strike "));
+        // Literal numbers are part of the identity.
+        let four = "Leftmost 4 Magic Utility Flasks constantly apply their Flask Effects to you";
+        assert!(template_matches(four, four));
+        assert!(!template_matches(four, "Leftmost 3 Magic Utility Flasks constantly apply their Flask Effects to you"));
+        assert!(!template_matches("+(30-60) to Dexterity", "+47 to Strength"));
+        assert!(!template_matches("+(30-60) to Dexterity", "+ to Dexterity"));
+        assert!(!template_matches("Culling Strike", "Culling Strike against Burning Enemies"));
+        // Parentheses that are not a range are literal text.
+        assert!(template_matches("Gain (Maddening) Presence", "Gain (Maddening) Presence"));
+    }
+
+    #[test]
+    fn unique_variants_are_chosen_by_the_items_own_modifiers() {
+        let idx = covens_index();
+        let common = ["+47 to Dexterity", "+22% to Fire Resistance", "+19% to Cold Resistance", "Magic Utility Flasks cannot be Used", "Magic Utility Flask Effects cannot be removed"];
+        let mageblood = |n: Option<u32>| {
+            let mut it = item("Mageblood", "Heavy Belt", 3);
+            if let Some(n) = n {
+                let mut l = lines(&common);
+                l.push(format!("Leftmost {n} Magic Utility Flasks constantly apply their Flask Effects to you"));
+                it.hints.mod_lines = l;
+            }
+            it
+        };
+        for (flasks, chaos) in [(2, 12462.0), (3, 41332.0), (4, 60025.0), (5, 522337.0)] {
+            let m = idx.price_item(&mageblood(Some(flasks))).unwrap();
+            assert_eq!(m.entry.variant.as_deref(), Some(format!("{flasks} Flasks").as_str()));
+            assert_eq!(m.entry.value.chaos, Some(chaos));
+            assert!(!m.ambiguous, "{flasks}");
+        }
+        // Nothing known about the item: a price comes back, flagged as a guess.
+        let guess = idx.price_item(&mageblood(None)).unwrap();
+        assert!(guess.ambiguous);
+        // The caller may also name the variant outright.
+        let mut named = mageblood(None);
+        named.hints.variant = Some("5 flasks".into());
+        let m = idx.price_item(&named).unwrap();
+        assert_eq!((m.entry.value.chaos, m.ambiguous), (Some(522337.0), false));
+
+        // Mutated modifiers tell the Foulborn variants apart.
+        let mut hh = item("Foulborn Headhunter", "Leather Belt", 3);
+        let kill = "When you Kill a Rare monster, you gain its Modifiers for 60 seconds";
+        hh.hints.mod_lines = lines(&["+55 to Strength", "+50 to Dexterity", "+60 to maximum Life", kill, "Culling Strike"]);
+        let m = idx.price_item(&hh).unwrap();
+        assert_eq!((m.entry.variant.as_deref(), m.entry.value.chaos, m.ambiguous), (Some("Culling Strike"), Some(227432.0), false));
+        // The second mutated modifier takes the place of the Strength line.
+        hh.hints.mod_lines = lines(&["+50 to Dexterity", "+60 to maximum Life", kill, "Culling Strike", "Rare and Unique Enemies within 120 metres have Minimap Icons"]);
+        let m = idx.price_item(&hh).unwrap();
+        assert_eq!((m.entry.variant.as_deref(), m.entry.value.chaos), (Some("Culling Strike, Minimap Icons"), Some(1347365.0)));
+        // The plain unique has one entry and is never ambiguous.
+        let plain = idx.price_item(&item("Headhunter", "Leather Belt", 3)).unwrap();
+        assert_eq!((plain.entry.value.chaos, plain.ambiguous, plain.entry.variant.as_deref()), (Some(19939.0), false, None));
+        assert_eq!(plain.entry.level_required, Some(40));
+        assert_eq!(plain.entry.item_type.as_deref(), Some("Belt"));
+
+        // Impresence: five elements; four cost the same, one does not.
+        let mut imp = item("Impresence", "Onyx Amulet", 3);
+        assert!(idx.price_item(&imp).unwrap().ambiguous);
+        imp.hints.mod_lines = lines(&["Adds 21 to 34 Cold Damage", "+61 to maximum Life", "47% increased Mana Regeneration Rate", "+23% to Cold Resistance", "Frostbite has no Reservation if Cast as an Aura"]);
+        let m = idx.price_item(&imp).unwrap();
+        assert_eq!((m.entry.variant.as_deref(), m.ambiguous), (Some("Cold"), false));
+
+        assert_eq!(idx.price_item(&item("Nobody's Belt", "Leather Belt", 3)), Err(Unpriced::UnknownUnique));
+        let mut unid = item("", "Leather Belt", 3);
+        unid.identified = false;
+        assert_eq!(idx.price_item(&unid), Err(Unpriced::UnidentifiedUnique));
+    }
+
+    #[test]
+    fn links_and_relic_state_pick_the_entry() {
+        let idx = covens_index();
+        let guise = |frame: u32, links: Option<u8>| {
+            let mut it = item("Doppelgänger Guise", "Sadist Garb", frame);
+            it.hints.links = links;
+            idx.price_item(&it).map(|m| (m.entry.value.chaos.unwrap(), m.entry.links, m.entry.is_relic()))
+        };
+        assert_eq!(guise(3, Some(6)), Ok((1454.0, Some(6), false)));
+        assert_eq!(guise(3, Some(5)), Ok((1246.0, Some(5), false)));
+        // Foil (frame 9 or 10) is its own, differently priced entry.
+        assert_eq!(guise(9, None), Ok((1038.0, None, true)));
+        assert_eq!(guise(10, None), Ok((1038.0, None, true)));
+        // A relic-only unique is still found for a relic item.
+        let m = idx.price_item(&item("Death's Door", "Crusader Boots", 10)).unwrap();
+        assert_eq!((m.entry.value.chaos, m.entry.item_class), (Some(5296.0), Some(10)));
+        assert!(idx.category("UniqueRelic").count() == 12);
+    }
+
+    #[test]
+    fn forbidden_jewels_are_priced_by_passive_and_half() {
+        let idx = covens_index();
+        let mut flesh = item("Forbidden Flesh", "Cobalt Jewel", 3);
+        flesh.hints.mod_lines = lines(&["Requires Class Duelist", "Allocates More Than Skill if you have the matching modifier on Forbidden Flame"]);
+        let m = idx.price_item(&flesh).unwrap();
+        assert_eq!((m.entry.value.chaos, m.entry.variant.as_deref()), (Some(82872.0), Some("Forbidden Flesh")));
+        assert_eq!(m.entry.metadata.get("ascendancy").map(String::as_str), Some("Gladiator"));
+        let mut flame = item("Forbidden Flame", "Crimson Jewel", 3);
+        flame.hints.mod_lines = lines(&["Allocates More Than Skill if you have the matching modifier on Forbidden Flesh"]);
+        assert_eq!(idx.price_item(&flame).unwrap().entry.value.chaos, Some(60337.0));
+        flame.hints.mod_lines = lines(&["Allocates No Such Passive if you have the matching modifier on Forbidden Flesh"]);
+        assert_eq!(idx.price_item(&flame), Err(Unpriced::UnknownUnique));
+        flame.hints.mod_lines.clear();
+        assert_eq!(idx.price_item(&flame), Err(Unpriced::UnknownUnique));
+    }
+
+    #[test]
+    fn cluster_jewels_by_enchant_passive_count_and_item_level() {
+        let idx = covens_index();
+        let bow = |passives: u32, ilvl: Option<u32>| {
+            let mut it = item("Blight Spark", "Large Cluster Jewel", 2);
+            it.hints.item_level = ilvl;
+            it.hints.mod_lines = lines(&[
+                &format!("Adds {passives} Passive Skills"),
+                "2 Added Passive Skills are Jewel Sockets",
+                "Added Small Passive Skills grant: 12% increased Damage with Bows\nAdded Small Passive Skills grant: 12% increased Damage Over Time with Bow Skills",
+                "1 Added Passive Skill is Feed the Fury",
+            ]);
+            idx.price_item(&it).map(|m| (m.entry.value.chaos.unwrap(), m.entry.level_required.unwrap(), m.ambiguous))
+        };
+        assert_eq!(bow(8, Some(84)), Ok((20.0, 84, false)));
+        assert_eq!(bow(8, Some(83)), Ok((10.0, 75, false)));
+        assert_eq!(bow(8, Some(70)), Ok((27.7, 68, false)));
+        assert_eq!(bow(8, Some(50)), Ok((4569.0, 50, false)));
+        assert_eq!(bow(12, Some(84)), Ok((36.2, 84, false)));
+        // Below every bracket, or a passive count poe.ninja has no line for.
+        assert_eq!(bow(8, Some(49)), Err(Unpriced::UnknownClusterJewel));
+        assert_eq!(bow(7, Some(84)), Err(Unpriced::UnknownClusterJewel));
+        // Unknown item level: the lowest bracket is assumed.
+        assert_eq!(bow(8, None).map(|r| r.1), Ok(50));
+        // A magic jewel is priced the same way; one without an enchant is not priced.
+        let mut small = PricedItem { name: "", type_line: "Glowing Small Cluster Jewel of Elegance", base_type: "Small Cluster Jewel", frame_type: 1, identified: true, hints: LookupHints::default() };
+        small.hints.item_level = Some(84);
+        small.hints.mod_lines = lines(&["Adds 2 Passive Skills", "Added Small Passive Skills grant: 4% increased maximum Life"]);
+        assert_eq!(idx.price_item(&small).unwrap().entry.value.chaos, Some(10.0));
+        small.hints.mod_lines.clear();
+        assert_eq!(idx.price_item(&small), Err(Unpriced::UnknownClusterJewel));
+        let e = idx.category("ClusterJewel").next().unwrap();
+        assert_eq!(e.trade_stats.len(), 2);
+        assert_eq!((e.trade_stats[0].id.as_str(), e.trade_stats[0].option.as_deref()), ("enchant.stat_3948993189", Some("4")));
+        assert_eq!(e.trade_stats[1].min, Some(8.0));
+    }
+
+    #[test]
+    fn maps_by_tier_including_blighted_ones() {
+        let idx = covens_index();
+        let map = |type_line: &'static str, base: &'static str, frame: u32, tier: Option<u32>| {
+            let mut it = PricedItem { name: "", type_line, base_type: base, frame_type: frame, identified: true, hints: LookupHints::default() };
+            it.hints.map_tier = tier;
+            idx.price_item(&it).map(|m| (m.entry.name.clone(), m.entry.value.chaos.unwrap(), m.ambiguous))
+        };
+        assert_eq!(map("Map (Tier 16)", "Map (Tier 16)", 0, Some(16)), Ok(("Map (Tier 16)".into(), 3.0, false)));
+        assert_eq!(map("Map (Tier 8)", "Map (Tier 8)", 2, None), Ok(("Map (Tier 8)".into(), 15.0, false)));
+        // An old-style base name falls back to the tier line.
+        assert_eq!(map("Strand Map", "Strand Map", 0, Some(16)), Ok(("Map (Tier 16)".into(), 3.0, false)));
+        assert_eq!(map("Blighted Strand Map", "Blighted Strand Map", 0, Some(16)), Ok(("Blighted Map (Tier 16)".into(), 10.0, false)));
+        assert_eq!(map("Blighted Map (Tier 5)", "Blighted Map (Tier 5)", 2, Some(5)), Ok(("Blighted Map (Tier 5)".into(), 4.3, false)));
+        assert_eq!(map("Blight-ravaged Map (Tier 16)", "Blight-ravaged Map (Tier 16)", 0, Some(16)).map(|r| r.0), Ok("Blight-ravaged Map (Tier 16)".into()));
+        assert_eq!(map("Map (Tier 17)", "Map (Tier 17)", 0, Some(17)), Err(Unpriced::UnknownMap));
+        // Every map entry knows its tier.
+        assert!(idx.category("BlightedMap").all(|e| e.map_tier.is_some()));
+        assert_eq!(idx.lookup_all("Map (Tier 10)")[0].map_tier, Some(10));
+        // Unique maps: by name; the tier comes from the base line.
+        let mut cortex = item("Cortex", "Synthesised Map", 3);
+        cortex.hints.map_tier = Some(16);
+        let m = idx.price_item(&cortex).unwrap();
+        assert_eq!((m.entry.value.chaos, m.entry.map_tier, m.entry.category.as_str()), (Some(90.0), Some(16), "UniqueMap"));
+        // A temple's name carries "(Tier 3)" too, but it is not a map tier.
+        assert!(idx.category("IncursionTemple").all(|e| e.map_tier.is_none()));
+    }
+
+    #[test]
+    fn stackables_gear_and_everything_else() {
+        let idx = covens_index();
+        let chaos = |it: &PricedItem<'_>| idx.price_item(it).map(|m| m.entry.category.clone());
+        assert_eq!(chaos(&item("", "Divine Orb", 5)), Ok("Currency".into()));
+        let fossil = idx.category("Fossil").next().unwrap().name.clone();
+        assert_eq!(chaos(&item("", &fossil, 5)), Ok("Fossil".into()));
+        let beast = idx.category("Beast").next().unwrap();
+        assert_eq!(chaos(&item("", &beast.name, 2)), Ok("Beast".into()));
+        let invitation = idx.category("Invitation").next().unwrap().name.clone();
+        assert_eq!(chaos(&item("", &invitation, 0)), Ok("Invitation".into()));
+        // Gear without a market price says why.
+        assert_eq!(chaos(&item("Dread Shell", "Vaal Regalia", 2)), Err(Unpriced::RareGear));
+        assert_eq!(chaos(&item("", "Vaal Regalia", 1)), Err(Unpriced::MagicGear));
+        let mut normal = item("", "Vaal Regalia", 0);
+        normal.hints.item_level = Some(86);
+        assert_eq!(chaos(&normal), Err(Unpriced::NormalGear));
+        assert_eq!(chaos(&item("", "Scroll of Nothing", 5)), Err(Unpriced::NotListed));
+        // A rare that merely shares its random name with a currency is not that currency.
+        assert_eq!(chaos(&item("Divine Orb", "Simple Robe", 2)), Err(Unpriced::RareGear));
+        // A cluster-jewel line is never used for something that only shares its name.
+        assert_eq!(chaos(&item("", "Minions deal 10% increased Damage", 0)), Err(Unpriced::NotListed));
+        assert!(Unpriced::RareGear.label().contains("rare"));
+    }
+
+    #[test]
+    fn age_is_measured_from_the_download() {
+        let mut idx = covens_index();
+        idx.fetched_at = 1_000_000;
+        assert_eq!(idx.age_at(1_000_000 + 45 * 60), Duration::from_secs(45 * 60));
+        assert_eq!(idx.age_at(999_999), Duration::ZERO);
+        assert!(idx.is_older_than(DEFAULT_PRICE_MAX_AGE));
+        idx.fetched_at = unix_now();
+        assert!(!idx.is_older_than(DEFAULT_PRICE_MAX_AGE));
+        assert!(idx.age() < Duration::from_secs(5));
+        // The age and the new fields survive the disk format; the transient flags do not.
+        idx.fetched_at = 1_000_000;
+        idx.requested_types = vec!["Currency".into(), "Scarab".into()];
+        idx.missing_types = vec!["Scarab".into()];
+        idx.type_errors = vec![("Scarab".into(), "HTTP 500".into())];
+        idx.stale = true;
+        let back = PriceIndex::from_json(&idx.to_json().unwrap()).unwrap();
+        assert_eq!((back.fetched_at, back.requested_types.len(), back.type_errors.len(), back.stale), (1_000_000, 2, 1, false));
+        assert_eq!(back.lookup_all("Mageblood").len(), 4);
+        assert!(back.lookup_all("Mageblood").iter().any(|e| !e.mod_lines.is_empty()));
+        assert!(back.covers(&NinjaTypes::currency_only()));
+        assert!(!back.covers(&NinjaTypes::defaults(Game::Poe1)));
+        // An index written before these fields existed still loads.
+        let old = r#"{"game":"poe1","league":"Standard","fetched_at":5,"source":"poe.ninja","rates":{"primary":"chaos","per_primary":{}},"entries":[{"name":"X","base_type":null,"category":"Currency","variant":null,"links":null,"gem_level":null,"gem_quality":null,"corrupted":false,"trade_id":"x","value":{"chaos":1.0,"divine":null,"exalted":null},"change_7d":null,"sparkline":[],"listing_count":null,"confidence":"High","icon":null}],"missing_types":[]}"#;
+        let old = PriceIndex::from_json(old).unwrap();
+        assert_eq!((old.len(), old.requested_types.len()), (1, 0));
+    }
+
+    #[test]
+    fn stale_prices_are_refreshed_by_their_own_age_and_served_stale_when_offline() {
+        let t = Arc::new(MockTransport::default());
+        let mut c = NinjaClient::with_transport(t.clone(), "");
+        c.request_gap = Duration::ZERO;
+        let types = NinjaTypes::currency_only();
+        let dir = tempfile::tempdir().unwrap();
+        // The 24 h reference cache is passed on purpose: prices must not inherit its age.
+        let cache = DataCache::new(dir.path());
+        t.push(200, &[], COVENS_CURRENCY);
+        let (idx, stale) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        assert!(!stale && !idx.stale);
+        // Age the stored copy by 31 minutes.
+        let mut aged = idx.clone();
+        aged.fetched_at -= 31 * 60;
+        cache.write("ninja_poe1_Covens", &aged.to_json().unwrap()).unwrap();
+        t.push(200, &[], COVENS_CURRENCY);
+        let (fresh, stale) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        assert!(!stale && fresh.age() < Duration::from_secs(5));
+        assert_eq!(t.sent().len(), 2);
+        // Offline with an old copy: it is returned, marked, with its true age and the reason.
+        cache.write("ninja_poe1_Covens", &aged.to_json().unwrap()).unwrap();
+        t.push_err(NetError::Offline("no route".into()));
+        let (old, stale) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        assert!(stale && old.stale);
+        assert!(old.age() >= Duration::from_secs(31 * 60));
+        assert!(old.refresh_error.as_deref().unwrap().contains("no route"));
+        // A fresh copy that lacks a requested type is rebuilt rather than reused.
+        cache.write("ninja_poe1_Covens", &idx.to_json().unwrap()).unwrap();
+        let more = NinjaTypes { exchange: vec!["Currency".into(), "Fossil".into()], items: Vec::new() };
+        t.push(200, &[], COVENS_CURRENCY);
+        t.push(200, &[], COVENS_FOSSIL);
+        let (both, _) = c.price_index_cached(&cache, Game::Poe1, "Covens", &more).unwrap();
+        assert_eq!(both.category("Fossil").count(), 8);
+        // A corrupt file is rebuilt; offline without any copy is an error.
+        cache.write("ninja_poe1_Covens", "{not json").unwrap();
+        t.push(200, &[], COVENS_CURRENCY);
+        assert!(c.price_index_cached(&cache, Game::Poe1, "Covens", &types).is_ok());
+        cache.invalidate("ninja_poe1_Covens");
+        t.push_err(NetError::Offline("no route".into()));
+        assert!(c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap_err().is_offline());
+    }
+
+    #[test]
+    fn one_broken_category_does_not_cost_the_rest() {
+        let t = Arc::new(MockTransport::default());
+        let mut c = NinjaClient::with_transport(t.clone(), "");
+        c.request_gap = Duration::ZERO;
+        let types = NinjaTypes { exchange: vec!["Currency".into(), "Fossil".into(), "Scarab".into()], items: vec!["Map".into(), "Incubator".into(), "Beast".into()] };
+        t.push(200, &[], COVENS_CURRENCY);
+        t.push(500, &[], "upstream exploded");
+        t.push(200, &[], COVENS_SCARAB_EMPTY);
+        t.push(200, &[], COVENS_MAP);
+        t.push(200, &[], COVENS_INCUBATOR_EMPTY);
+        t.push(200, &[], "<html>not json</html>");
+        let idx = c.price_index(Game::Poe1, "Covens", &types).unwrap();
+        assert_eq!(idx.missing_types, vec!["Fossil", "Scarab", "Incubator", "Beast"]);
+        assert_eq!(idx.type_errors.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), vec!["Fossil", "Beast"]);
+        assert!(idx.type_errors[0].1.contains("500"));
+        assert_eq!(idx.requested_types.len(), 6);
+        assert!(idx.covers(&types));
+        assert_eq!(idx.category("Map").count(), 35);
+        // Currency failing is fatal: nothing could be converted without it.
+        t.push(500, &[], "down");
+        assert!(matches!(c.price_index(Game::Poe1, "Covens", &types), Err(NetError::Http { status: 500, .. })));
+    }
+
+    #[test]
+    fn private_and_unknown_leagues_are_errors_not_empty_indexes() {
+        let t = Arc::new(MockTransport::default());
+        let mut c = NinjaClient::with_transport(t.clone(), "");
+        c.request_gap = Duration::ZERO;
+        let err = c.price_index(Game::Poe1, "My Friends (PL12345)", &NinjaTypes::currency_only()).unwrap_err();
+        assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("private league")));
+        assert!(t.sent().is_empty());
+        // A league poe.ninja does not track answers with empty documents.
+        t.push(200, &[], empty_overview());
+        let err = c.price_index(Game::Poe1, "Covenz", &NinjaTypes::currency_only()).unwrap_err();
+        assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("no price data") && m.contains("Covenz")));
+        // PoE2 has no stash item types: asking for one is reported, not silently ignored.
+        t.push(200, &[], POE2_CURRENCY);
+        let idx = c.price_index(Game::Poe2, "Standard", &NinjaTypes { exchange: vec!["Currency".into()], items: vec!["UniqueWeapon".into()] }).unwrap();
+        assert_eq!(idx.missing_types, vec!["UniqueWeapon"]);
+        assert_eq!(t.sent().len(), 2);
+    }
+
+    #[test]
+    fn default_league_is_the_current_challenge_league() {
+        let t = Arc::new(MockTransport::default());
+        t.push(200, &[], COVENS_LEAGUES);
+        let c = NinjaClient::with_transport(t.clone(), "");
+        let l = c.default_league(Game::Poe1).unwrap().unwrap();
+        assert_eq!(l.name, "Covens");
+        assert!(!l.is_private);
+        t.push(200, &[], r#"{"economyLeagues":[]}"#);
+        assert_eq!(c.default_league(Game::Poe2).unwrap(), None);
     }
 }

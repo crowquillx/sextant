@@ -1,16 +1,34 @@
-//! Reads the logged-in user's Path of Exile 1 stash and values it against a
-//! [`PriceIndex`]. Path of Exile 2 has no stash endpoint.
+//! Reads the logged-in user's Path of Exile 1 stash and characters and values them
+//! against a [`PriceIndex`]. Path of Exile 2 has no stash endpoint.
 //!
-//! Website endpoints used, both authenticated by the `POESESSID` cookie:
+//! Website endpoints used, all authenticated by the `POESESSID` cookie:
 //!
 //! * `GET /character-window/get-stash-items?accountName=…&realm=pc&league=…&tabs=1&tabIndex=N`
-//!   answers `{ numTabs, tabs: [...], items: [...] }` (`tabs=0` omits the tab list).
+//!   answers `{ numTabs, tabs: [...], items: [...] }` (`tabs=0` omits the tab list)
+//!   plus, for special tabs, a `…Layout` object and `quadLayout`.
 //!   Checked without a session in December 2026: it answers 403 and announces the
 //!   rate-limit policy `backend-item-request-limit` (`Ip: 30:60:120,90:1800:600,180:7200:3600`).
-//! * `GET /my-account` to learn the account name ([`StashClient::account_name`]). The
-//!   old `/character-window/get-account-name` endpoint answers 404 today. `/my-account`
+//! * `GET /character-window/get-characters?realm=pc` and
+//!   `GET /character-window/get-items?accountName=…&character=…&realm=pc` for what
+//!   characters wear and carry ([`StashClient::characters`], [`StashClient::character_items`]).
+//! * `GET /my-account` to learn the account name ([`StashClient::account_name`]) and to
+//!   check a session without naming a league or a game ([`StashClient::validate_session`]).
+//!   The old `/character-window/get-account-name` endpoint answers 404 today. `/my-account`
 //!   answers 401 without a session; what it contains *with* one could not be checked, so
 //!   the account name can always be supplied by the user instead.
+//!
+//! None of these can be recorded without logging in. The shapes parsed here follow
+//! open-source programs that read them: the tab list (`n`, `i`, `id`, `type`, `hidden`,
+//! `selected`, `colour`), items and the character list follow
+//! gucunja/PathOfExileNetWorth `PathOfExileNetWorth/GggData.cs`; `currencyLayout` and
+//! `quadLayout` follow CLOUGH/poe-recipe `src/app/core/models/stash-tab.ts`. Items
+//! have the same JSON shape as trade listings, so they are read by the same parser
+//! ([`crate::trade::parse_listed_item`]) which was written against real recordings.
+//! `testdata/net/README.md` lists what remains unverified.
+//!
+//! Known limit of the endpoint: `MapStash` and `UniqueStash` tabs come back without
+//! their items. Such tabs are reported in [`StashFetch::unreadable`] rather than
+//! counted as empty. Guild stashes are not read.
 //!
 //! Account names carry a discriminator (`Name#1234`); the `#` must be sent as `%23`.
 //!
@@ -19,10 +37,10 @@
 
 use crate::error::NetError;
 use crate::http::{HttpRequest, HttpResponse, Transport, UreqTransport, url_encode};
-use crate::ninja::{Confidence, LookupHints, PriceIndex, Rates};
+use crate::ninja::{Confidence, LookupHints, PriceIndex, PricedItem, Rates, Unpriced};
 use crate::ratelimit::{LimitMode, LimiterConfig, RateLimiter, RateRule};
 use crate::secrets::{Secret, valid_poesessid};
-use crate::trade::{ClientConfig, http_error};
+use crate::trade::{ClientConfig, ListedItem, http_error, parse_listed_item};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -54,6 +72,14 @@ pub const FRAME_CURRENCY: u32 = 5;
 pub const FRAME_DIVINATION_CARD: u32 = 6;
 /// `frameType` of relic (foil) uniques.
 pub const FRAME_RELIC: u32 = 9;
+/// `frameType` of foil uniques of newer leagues.
+pub const FRAME_FOIL: u32 = 10;
+
+/// `tab_index` given to items that are on a character rather than in a stash tab.
+pub const CHARACTER_TAB: u32 = u32::MAX;
+
+/// Tab types whose items the stash endpoint does not return.
+pub const UNREADABLE_TAB_KINDS: &[&str] = &["MapStash", "UniqueStash"];
 
 /// The limiter shared by every [`StashClient`] created with [`StashClient::new`].
 ///
@@ -84,7 +110,7 @@ pub fn seed_stash_defaults(limiter: &RateLimiter) {
 }
 
 /// One stash tab.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StashTab {
     /// Zero-based position, the `tabIndex` to request.
     pub index: u32,
@@ -96,6 +122,96 @@ pub struct StashTab {
     pub kind: String,
     /// Tab colour as `(r, g, b)`.
     pub colour: (u8, u8, u8),
+    /// Hidden in the game's tab bar.
+    #[serde(default)]
+    pub hidden: bool,
+    /// The tab that was open when the list was requested.
+    #[serde(default)]
+    pub selected: bool,
+}
+
+impl StashTab {
+    /// Whether this is a quad tab (24 × 24 cells).
+    pub fn is_quad(&self) -> bool {
+        self.kind == "QuadStash"
+    }
+
+    /// Whether the tab is a plain grid (normal, premium or quad) rather than a
+    /// special tab with fixed slots (currency, fragment, essence, …).
+    pub fn is_grid(&self) -> bool {
+        matches!(self.kind.as_str(), "NormalStash" | "PremiumStash" | "QuadStash")
+    }
+
+    /// Cells per side of a grid tab: 12, or 24 for a quad tab; `None` for special tabs,
+    /// whose slot positions come from [`StashPage::layout`].
+    pub fn grid_size(&self) -> Option<u32> {
+        match self.kind.as_str() {
+            "QuadStash" => Some(24),
+            "NormalStash" | "PremiumStash" => Some(12),
+            _ => None,
+        }
+    }
+
+    /// Whether the endpoint leaves this tab's items out (see [`UNREADABLE_TAB_KINDS`]).
+    pub fn is_unreadable_kind(&self) -> bool {
+        UNREADABLE_TAB_KINDS.contains(&self.kind.as_str())
+    }
+
+    /// Readable tab type (`Quad`, `Currency`, `Divination Card`); unknown types are
+    /// shown as the API names them, minus the `Stash` suffix.
+    pub fn kind_label(&self) -> String {
+        match self.kind.as_str() {
+            "NormalStash" => "Normal".into(),
+            "PremiumStash" => "Premium".into(),
+            "QuadStash" => "Quad".into(),
+            "DivinationCardStash" => "Divination Card".into(),
+            other => other.strip_suffix("Stash").unwrap_or(other).to_string(),
+        }
+    }
+}
+
+/// One slot of a special tab's layout.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LayoutSlot {
+    /// The key the slot is listed under (a slot number for currency-like tabs).
+    pub key: String,
+    /// Horizontal position in the tab's own pixel coordinates.
+    pub x: f64,
+    /// Vertical position.
+    pub y: f64,
+    /// Width in cells.
+    pub w: f64,
+    /// Height in cells.
+    pub h: f64,
+    /// Drawing scale, when given.
+    pub scale: Option<f64>,
+    /// Section the slot belongs to, when the layout has sections.
+    pub section: Option<String>,
+    /// Slot hidden unless occupied.
+    pub hidden: bool,
+}
+
+/// Slot layout of a special tab (`currencyLayout`, `fragmentLayout`, `essenceLayout`,
+/// `divinationLayout`, `mapLayout`, `uniqueLayout`, `blightLayout`, `deliriumLayout`,
+/// `delveLayout`, `metamorphLayout`, `gemLayout`, `flaskLayout`, …).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TabLayout {
+    /// The key the layout came under (`currencyLayout`).
+    pub kind: String,
+    /// Slots that carry a position, ordered by key (numeric keys in numeric order).
+    /// An item's `x` is the key of its slot in these tabs.
+    pub slots: Vec<LayoutSlot>,
+    /// The layout exactly as sent, for anything the slots do not capture
+    /// (sections, card lists, padding).
+    pub raw: Value,
+}
+
+impl TabLayout {
+    /// The slot an item sits in (its `x` is the slot key in special tabs).
+    pub fn slot_of(&self, item: &StashItem) -> Option<&LayoutSlot> {
+        let key = item.x.to_string();
+        self.slots.iter().find(|s| s.key == key)
+    }
 }
 
 /// One item in a stash tab.
@@ -135,11 +251,66 @@ pub struct StashItem {
     pub w: u32,
     /// Height in cells.
     pub h: u32,
-    /// Index of the tab the item is in.
+    /// Index of the tab the item is in ([`CHARACTER_TAB`] for character items).
     pub tab_index: u32,
+    /// Inventory the API reports (`Stash3`; for character items `BodyArmour`,
+    /// `MainInventory`, `Flask`, …).
+    #[serde(default)]
+    pub inventory_id: Option<String>,
+    /// Character the item is on, for items read with [`StashClient::character_items`].
+    #[serde(default)]
+    pub character: Option<String>,
+    /// Everything else the API says about the item: modifiers of every kind,
+    /// influences, flags (fractured, synthesised, mirrored, …), properties, quality,
+    /// sockets and socketed gems, requirements, note.
+    #[serde(default)]
+    pub detail: Option<Box<ListedItem>>,
 }
 
 impl StashItem {
+    /// Every modifier line of the item (enchant, implicit, explicit, crafted, …).
+    pub fn mod_lines(&self) -> Vec<String> {
+        self.detail.as_ref().map(|d| d.all_mod_lines().into_iter().map(str::to_string).collect()).unwrap_or_default()
+    }
+
+    /// Influences (`shaper`, `elder`, …).
+    pub fn influences(&self) -> &[String] {
+        self.detail.as_ref().map(|d| d.influences.as_slice()).unwrap_or_default()
+    }
+
+    /// Quality in percent, for any item kind.
+    pub fn quality(&self) -> Option<u32> {
+        self.detail.as_ref().and_then(|d| d.quality()).or(self.gem_quality)
+    }
+
+    /// The price note set on the item (`~price 5 chaos`), when it has one.
+    pub fn note(&self) -> Option<&str> {
+        self.detail.as_ref().and_then(|d| d.note.as_deref())
+    }
+
+    /// The item as [`PriceIndex::price_item`] wants it.
+    pub fn priced(&self) -> PricedItem<'_> {
+        let gem = self.frame_type == FRAME_GEM;
+        PricedItem {
+            name: &self.name,
+            type_line: &self.type_line,
+            base_type: &self.base_type,
+            frame_type: self.frame_type,
+            identified: self.identified,
+            hints: LookupHints {
+                links: self.links.filter(|n| *n >= 5),
+                variant: None,
+                gem_level: if gem { Some(self.gem_level.unwrap_or(1)) } else { None },
+                gem_quality: if gem { Some(self.gem_quality.unwrap_or(0)) } else { None },
+                corrupted: Some(self.corrupted),
+                map_tier: self.map_tier,
+                item_level: self.ilvl,
+                relic: None,
+                mod_lines: self.mod_lines(),
+            },
+        }
+    }
+
     /// Name to show: the unique/rare name when there is one, otherwise the type line.
     pub fn display_name(&self) -> &str {
         if self.name.is_empty() { &self.type_line } else { &self.name }
@@ -155,6 +326,10 @@ pub struct StashPage {
     pub tabs: Vec<StashTab>,
     /// Items of the requested tab.
     pub items: Vec<StashItem>,
+    /// Slot layout, for special tabs.
+    pub layout: Option<TabLayout>,
+    /// `quadLayout`: the tab is drawn as a 24 × 24 grid.
+    pub quad_layout: bool,
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -193,7 +368,11 @@ fn parse_item(v: &Value, tab_index: u32) -> Option<StashItem> {
         b if b.is_empty() => type_line.clone(),
         b => b,
     };
+    let detail = parse_listed_item(v);
     Some(StashItem {
+        inventory_id: detail.inventory_id.clone(),
+        character: None,
+        detail: Some(Box::new(detail)),
         name: text(v, "name"),
         type_line,
         base_type,
@@ -226,7 +405,73 @@ fn parse_tab(v: &Value, position: usize) -> Option<StashTab> {
         name: text(v, "n"),
         kind: text(v, "type"),
         colour: (channel("r"), channel("g"), channel("b")),
+        hidden: v.get("hidden").and_then(Value::as_bool).unwrap_or(false),
+        selected: v.get("selected").and_then(Value::as_bool).unwrap_or(false),
     })
+}
+
+fn layout_slot(key: &str, v: &Value, section: Option<&str>) -> Option<LayoutSlot> {
+    let num = |k: &str| v.get(k).and_then(Value::as_f64);
+    Some(LayoutSlot {
+        key: key.to_string(),
+        x: num("x")?,
+        y: num("y")?,
+        w: num("w").unwrap_or(1.0),
+        h: num("h").unwrap_or(1.0),
+        scale: num("scale"),
+        section: v.get("section").and_then(Value::as_str).or(section).map(str::to_string),
+        hidden: v.get("hidden").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
+/// Reads the `…Layout` object of a special tab. Slots are taken from the layout
+/// object itself (`{"0": {x, y, w, h}, …}`), from a `layout` object or array inside
+/// it, and from `sections` that each carry one.
+fn parse_layout(v: &Value) -> Option<TabLayout> {
+    let (kind, raw) = v.as_object()?.iter().find(|(k, val)| k.ends_with("Layout") && k.as_str() != "quadLayout" && val.is_object())?;
+    let mut slots = Vec::new();
+    fn collect(container: &Value, section: Option<&str>, out: &mut Vec<LayoutSlot>) {
+        match container {
+            Value::Object(map) => {
+                for (k, slot) in map {
+                    if let Some(s) = layout_slot(k, slot, section) {
+                        out.push(s);
+                    }
+                }
+            }
+            Value::Array(list) => {
+                for (i, slot) in list.iter().enumerate() {
+                    if let Some(s) = layout_slot(&i.to_string(), slot, section) {
+                        out.push(s);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    collect(raw, None, &mut slots);
+    if let Some(inner) = raw.get("layout") {
+        collect(inner, None, &mut slots);
+    }
+    match raw.get("sections") {
+        Some(Value::Object(sections)) => {
+            for (name, sec) in sections {
+                collect(sec.get("layout").unwrap_or(sec), Some(name), &mut slots);
+            }
+        }
+        Some(Value::Array(sections)) => {
+            for sec in sections {
+                let name = sec.get("name").or_else(|| sec.get("id")).and_then(Value::as_str);
+                collect(sec.get("layout").unwrap_or(sec), name, &mut slots);
+            }
+        }
+        _ => {}
+    }
+    slots.sort_by(|a, b| match (a.key.parse::<u64>(), b.key.parse::<u64>()) {
+        (Ok(x), Ok(y)) => x.cmp(&y),
+        _ => a.key.cmp(&b.key),
+    });
+    Some(TabLayout { kind: kind.clone(), slots, raw: raw.clone() })
 }
 
 /// Parses a `get-stash-items` body. Unknown fields are ignored and malformed items
@@ -246,7 +491,109 @@ pub fn parse_stash_page(json: &str, tab_index: u32) -> Result<StashPage, NetErro
     let list = |key: &str| v.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let tabs: Vec<StashTab> = list("tabs").iter().enumerate().filter_map(|(i, t)| parse_tab(t, i)).collect();
     let items = list("items").iter().filter_map(|i| parse_item(i, tab_index)).collect();
-    Ok(StashPage { num_tabs: number(&v, "numTabs").unwrap_or(tabs.len() as u32), tabs, items })
+    Ok(StashPage {
+        num_tabs: number(&v, "numTabs").unwrap_or(tabs.len() as u32),
+        tabs,
+        items,
+        layout: parse_layout(&v),
+        quad_layout: v.get("quadLayout").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
+/// A character of the account.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Character {
+    /// Character name.
+    pub name: String,
+    /// League the character is in.
+    pub league: String,
+    /// Class or ascendancy name (`Deadeye`).
+    pub class: String,
+    /// Base class number.
+    pub class_id: Option<u32>,
+    /// Ascendancy number inside the class (0 = none).
+    pub ascendancy_class: Option<u32>,
+    /// Level.
+    pub level: u32,
+    /// Total experience.
+    pub experience: Option<u64>,
+    /// Realm (`pc`).
+    pub realm: Option<String>,
+    /// The character last played.
+    pub last_active: bool,
+    /// Fields this struct has no name for, as sent.
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+fn parse_character(v: &Value) -> Option<Character> {
+    let obj = v.as_object()?;
+    const KNOWN: &[&str] = &["name", "league", "class", "classId", "ascendancyClass", "level", "experience", "realm", "lastActive"];
+    Some(Character {
+        name: text(v, "name"),
+        league: text(v, "league"),
+        class: text(v, "class"),
+        class_id: number(v, "classId"),
+        ascendancy_class: number(v, "ascendancyClass"),
+        level: number(v, "level").unwrap_or(0),
+        experience: v.get("experience").and_then(Value::as_u64),
+        realm: v.get("realm").and_then(Value::as_str).map(str::to_string),
+        last_active: v.get("lastActive").and_then(Value::as_bool).unwrap_or(false),
+        extra: obj.iter().filter(|(k, _)| !KNOWN.contains(&k.as_str())).map(|(k, val)| (k.clone(), val.clone())).collect(),
+    })
+}
+
+fn api_error(v: &Value, what: &str) -> Option<NetError> {
+    if let Some(err) = v.get("error") {
+        return Some(NetError::Api {
+            code: err.get("code").and_then(Value::as_i64).unwrap_or(0),
+            message: err.get("message").and_then(Value::as_str).unwrap_or(what).to_string(),
+        });
+    }
+    None
+}
+
+/// Parses a `get-characters` body (a JSON array of characters).
+pub fn parse_characters(json: &str) -> Result<Vec<Character>, NetError> {
+    let v: Value = serde_json::from_str(json)?;
+    if let Some(e) = api_error(&v, "the character list was refused") {
+        return Err(e);
+    }
+    let list = v.as_array().ok_or_else(|| NetError::Api { code: 0, message: "the character list was refused: check the session".into() })?;
+    Ok(list.iter().filter_map(parse_character).filter(|c| !c.name.is_empty()).collect())
+}
+
+/// What a character wears and carries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CharacterInventory {
+    /// The character, as the answer describes it.
+    pub character: Option<Character>,
+    /// Equipment, flasks and the main inventory (jewels socketed in the passive tree
+    /// come from another endpoint and are not included). Every item carries its
+    /// `inventory_id`, the character name and [`CHARACTER_TAB`].
+    pub items: Vec<StashItem>,
+}
+
+/// Parses a `get-items` body: `{ "items": [...], "character": {...} }`.
+/// `name` is stamped on the items when the answer does not name the character.
+pub fn parse_character_items(json: &str, name: &str) -> Result<CharacterInventory, NetError> {
+    let v: Value = serde_json::from_str(json)?;
+    if let Some(e) = api_error(&v, "the character request was refused") {
+        return Err(e);
+    }
+    if !v.is_object() {
+        return Err(NetError::Api { code: 0, message: "the character request was refused: check the character and account name".into() });
+    }
+    let character = v.get("character").and_then(parse_character);
+    let owner = character.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| name.to_string());
+    let mut items = Vec::new();
+    for raw in v.get("items").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
+        if let Some(mut item) = parse_item(raw, CHARACTER_TAB) {
+            item.character = Some(owner.clone());
+            items.push(item);
+        }
+    }
+    Ok(CharacterInventory { character, items })
 }
 
 /// Canonical form of an account name: trimmed, with the profile-URL form `Name-1234`
@@ -338,12 +685,42 @@ pub struct StashFetch {
     pub fetched: Vec<u32>,
     /// `None` when every tab was downloaded.
     pub stopped: Option<StashStop>,
+    /// Indices of the tabs this download set out to read (every tab for
+    /// [`StashClient::fetch_all`], the chosen ones for [`StashClient::fetch_tabs`]).
+    pub requested: Vec<u32>,
+    /// Downloaded tabs whose items the endpoint does not return (map and unique
+    /// collection tabs that came back empty). Their value is unknown, not zero.
+    pub unreadable: Vec<u32>,
+    /// Slot layouts of the special tabs downloaded, by tab index.
+    pub layouts: Vec<(u32, TabLayout)>,
 }
 
 impl StashFetch {
-    /// Whether every tab was downloaded.
+    /// Whether every requested tab was downloaded.
     pub fn is_complete(&self) -> bool {
         self.stopped.is_none()
+    }
+
+    /// Whether the items are less than what was asked for: the download stopped early
+    /// or some tabs cannot be read. A total computed from a partial fetch must be
+    /// labelled as such and must not be compared with complete ones.
+    pub fn is_partial(&self) -> bool {
+        self.stopped.is_some() || !self.unreadable.is_empty() || self.requested.iter().any(|i| !self.fetched.contains(i))
+    }
+
+    /// Requested tabs that were not downloaded.
+    pub fn missing_tabs(&self) -> Vec<&StashTab> {
+        self.tabs.iter().filter(|t| self.requested.contains(&t.index) && !self.fetched.contains(&t.index)).collect()
+    }
+
+    /// Downloaded tabs whose items the endpoint leaves out.
+    pub fn unreadable_tabs(&self) -> Vec<&StashTab> {
+        self.tabs.iter().filter(|t| self.unreadable.contains(&t.index)).collect()
+    }
+
+    /// The layout of a special tab, when it was downloaded.
+    pub fn layout(&self, tab_index: u32) -> Option<&TabLayout> {
+        self.layouts.iter().find(|l| l.0 == tab_index).map(|l| &l.1)
     }
 }
 
@@ -437,6 +814,40 @@ impl StashClient {
             .ok_or_else(|| NetError::Decode("could not find the account name on the account page; enter it manually".into()))
     }
 
+    /// Checks that the site accepts the session, without naming a league or a game:
+    /// it works the same for an account that only plays Path of Exile 2.
+    ///
+    /// `Ok(Some(name))` when the account page loads and names the account,
+    /// `Ok(None)` when it loads but no name could be found on it (the session was
+    /// not refused), [`NetError::SessionExpired`] when the site refuses the cookie.
+    pub fn validate_session(&self) -> Result<Option<String>, NetError> {
+        let resp = self.send(ACCOUNT_ENDPOINT, "/my-account", "text/html")?;
+        Ok(parse_account_name(&resp.body))
+    }
+
+    /// The account's characters (every league).
+    pub fn characters(&self) -> Result<Vec<Character>, NetError> {
+        let path = format!("/character-window/get-characters?realm={}", url_encode(&self.realm));
+        let resp = self.send(STASH_ENDPOINT, &path, "application/json")?;
+        parse_characters(&resp.body)
+    }
+
+    /// What one character wears and carries (equipment, flasks, main inventory).
+    pub fn character_items(&self, account: &str, character: &str) -> Result<CharacterInventory, NetError> {
+        let account = normalize_account_name(account);
+        if account.is_empty() || character.trim().is_empty() {
+            return Err(NetError::InvalidInput("account name and character name are required".into()));
+        }
+        let path = format!(
+            "/character-window/get-items?accountName={}&character={}&realm={}",
+            url_encode(&account),
+            url_encode(character),
+            url_encode(&self.realm)
+        );
+        let resp = self.send(STASH_ENDPOINT, &path, "application/json")?;
+        parse_character_items(&resp.body, character)
+    }
+
     /// Downloads one tab. With `with_tabs` the answer also carries the tab list.
     ///
     /// `account` is the full account name (`Name#1234`, or `Name-1234` as in profile URLs).
@@ -474,14 +885,56 @@ impl StashClient {
         league: &str,
         progress: &mut dyn FnMut(&StashProgress) -> bool,
     ) -> Result<StashFetch, NetError> {
-        let first = self.tab_page(account, league, 0, true)?;
-        let mut out = StashFetch { tabs: first.tabs, items: Vec::new(), fetched: Vec::new(), stopped: None };
-        let mut remaining: Vec<u32> = out.tabs.iter().map(|t| t.index).collect();
+        self.fetch_selected(account, league, None, progress)
+    }
+
+    /// Like [`StashClient::fetch_all`] for chosen tabs only (their `index` values, in
+    /// the order given). Indices the league does not have are ignored; if none
+    /// exists the call fails with [`NetError::InvalidInput`].
+    pub fn fetch_tabs(
+        &self,
+        account: &str,
+        league: &str,
+        tab_indices: &[u32],
+        progress: &mut dyn FnMut(&StashProgress) -> bool,
+    ) -> Result<StashFetch, NetError> {
+        if tab_indices.is_empty() {
+            return Err(NetError::InvalidInput("no stash tabs were selected".into()));
+        }
+        self.fetch_selected(account, league, Some(tab_indices), progress)
+    }
+
+    fn fetch_selected(
+        &self,
+        account: &str,
+        league: &str,
+        selection: Option<&[u32]>,
+        progress: &mut dyn FnMut(&StashProgress) -> bool,
+    ) -> Result<StashFetch, NetError> {
+        let first_index = selection.and_then(|s| s.first().copied()).unwrap_or(0);
+        let first = self.tab_page(account, league, first_index, true)?;
+        let mut out = StashFetch { tabs: first.tabs, ..Default::default() };
+        let mut remaining: Vec<u32> = match selection {
+            None => out.tabs.iter().map(|t| t.index).collect(),
+            Some(sel) => {
+                let mut wanted: Vec<u32> = Vec::new();
+                for i in sel {
+                    if out.tabs.iter().any(|t| t.index == *i) && !wanted.contains(i) {
+                        wanted.push(*i);
+                    }
+                }
+                if wanted.is_empty() {
+                    return Err(NetError::InvalidInput("none of the selected stash tabs exists in this league".into()));
+                }
+                wanted
+            }
+        };
+        out.requested = remaining.clone();
         let mut go_on = true;
-        // Tab 0 came with the list; when the list does not start at 0 its items are dropped.
-        if let Some(pos) = remaining.iter().position(|i| *i == 0) {
+        // The first tab came with the list; when it is not a wanted tab its items are dropped.
+        if let Some(pos) = remaining.iter().position(|i| *i == first_index) {
             remaining.remove(pos);
-            go_on = self.record(&mut out, 0, first.items, progress);
+            go_on = self.record(&mut out, first_index, first.items, first.layout, progress);
         }
         self.fetch_remaining(account, league, &mut out, remaining, go_on, progress);
         Ok(out)
@@ -495,9 +948,23 @@ impl StashClient {
         }
     }
 
-    fn record(&self, out: &mut StashFetch, index: u32, items: Vec<StashItem>, progress: &mut dyn FnMut(&StashProgress) -> bool) -> bool {
+    fn record(
+        &self,
+        out: &mut StashFetch,
+        index: u32,
+        items: Vec<StashItem>,
+        layout: Option<TabLayout>,
+        progress: &mut dyn FnMut(&StashProgress) -> bool,
+    ) -> bool {
         out.fetched.push(index);
         let count = items.len();
+        if let Some(l) = layout {
+            out.layouts.retain(|x| x.0 != index);
+            out.layouts.push((index, l));
+        }
+        if count == 0 && out.tabs.iter().any(|t| t.index == index && t.is_unreadable_kind()) && !out.unreadable.contains(&index) {
+            out.unreadable.push(index);
+        }
         out.items.extend(items);
         match out.tabs.iter().find(|t| t.index == index) {
             Some(tab) => progress(&StashProgress { done: out.fetched.len(), total: out.tabs.len(), tab: tab.clone(), items: count }),
@@ -520,7 +987,7 @@ impl StashClient {
                 return;
             }
             match self.tab_page(account, league, index, false) {
-                Ok(page) => go_on = self.record(out, index, page.items, progress),
+                Ok(page) => go_on = self.record(out, index, page.items, page.layout, progress),
                 Err(e) => {
                     out.stopped = Some(StashStop { retry_after: e.retry_after(), error: Some(e), remaining: remaining[pos..].to_vec() });
                     return;
@@ -531,7 +998,7 @@ impl StashClient {
 }
 
 /// A priced stash entry: one item, or identical items of one tab merged.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ValuedItem {
     /// Display name (unique name, or the type line).
     pub name: String,
@@ -545,10 +1012,42 @@ pub struct ValuedItem {
     pub unit_chaos: f64,
     /// `count × unit_chaos`.
     pub total_chaos: f64,
-    /// Tab the items are in.
+    /// Tab the items are in ([`CHARACTER_TAB`] for character items).
     pub tab_index: u32,
-    /// How much to trust the price.
+    /// How much to trust the price ([`Confidence::Low`] when the variant was a guess).
     pub confidence: Confidence,
+    /// poe.ninja type the price came from (`UniqueArmour`, `ClusterJewel`, `Map`).
+    #[serde(default)]
+    pub category: String,
+    /// The variant that was priced (`4 Flasks`, `8 passives`, `1/20c`), when the entry has one.
+    #[serde(default)]
+    pub variant: Option<String>,
+    /// Link count the price is for (5 or 6), when it mattered.
+    #[serde(default)]
+    pub links: Option<u8>,
+    /// `true` when poe.ninja lists several differently priced variants and nothing
+    /// on the item told them apart; the price is then that of the plain or most
+    /// listed variant.
+    #[serde(default)]
+    pub ambiguous: bool,
+    /// Character the items are on, for character items.
+    #[serde(default)]
+    pub character: Option<String>,
+}
+
+/// An item [`value_items`] could not price. Nothing is dropped: every such item is listed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnvaluedItem {
+    /// Display name.
+    pub name: String,
+    /// Base type.
+    pub base_type: String,
+    /// Tab the item is in.
+    pub tab_index: u32,
+    /// Stack size (1 for single items).
+    pub count: u32,
+    /// Why there is no price.
+    pub reason: Unpriced,
 }
 
 /// Result of [`value_items`].
@@ -558,9 +1057,15 @@ pub struct Valuation {
     pub items: Vec<ValuedItem>,
     /// Sum of all entries in Chaos Orbs.
     pub total_chaos: f64,
-    /// Number of items without an index price (rare, magic and unidentified gear,
-    /// maps, anything poe.ninja does not list). They count as zero.
+    /// Number of items without an index price. They count as zero; see
+    /// [`Valuation::unvalued_by_reason`] for what they are.
     pub unvalued: usize,
+    /// Every item without a price, in input order.
+    pub unvalued_items: Vec<UnvaluedItem>,
+    /// Price types the index was missing when the items were valued
+    /// ([`PriceIndex::missing_types`]): items of those kinds could not be priced
+    /// even though poe.ninja normally lists them.
+    pub missing_price_types: Vec<String>,
 }
 
 impl Valuation {
@@ -573,61 +1078,66 @@ impl Valuation {
     pub fn tab_subtotals(&self, tabs: &[StashTab]) -> Vec<(String, f64)> {
         tab_subtotals(&self.items, tabs)
     }
-}
 
-/// Unit price of an item, or `None` when the index cannot price it.
-fn unit_price(item: &StashItem, prices: &PriceIndex) -> Option<(f64, Confidence, Option<String>)> {
-    let entry = match item.frame_type {
-        FRAME_UNIQUE | FRAME_RELIC => {
-            if !item.identified || item.name.is_empty() {
-                return None;
+    /// How many items are unpriced for each reason, most frequent first.
+    pub fn unvalued_by_reason(&self) -> Vec<(Unpriced, usize)> {
+        let mut counts: Vec<(Unpriced, usize)> = Vec::new();
+        for u in &self.unvalued_items {
+            match counts.iter_mut().find(|c| c.0 == u.reason) {
+                Some(c) => c.1 += 1,
+                None => counts.push((u.reason, 1)),
             }
-            let hints = LookupHints { links: item.links.filter(|n| *n >= 5), ..Default::default() };
-            let e = prices.lookup(&item.name, Some(&item.base_type), &hints)?;
-            // The name must match: no falling back to a same-named base type.
-            e.name.eq_ignore_ascii_case(&item.name).then_some(e)?
         }
-        FRAME_GEM => {
-            let hints = LookupHints {
-                gem_level: Some(item.gem_level.unwrap_or(1)),
-                gem_quality: Some(item.gem_quality.unwrap_or(0)),
-                corrupted: Some(item.corrupted),
-                ..Default::default()
-            };
-            let e = prices.lookup(&item.type_line, None, &hints)?;
-            e.gem_level.is_some().then_some(e)?
-        }
-        FRAME_CURRENCY | FRAME_DIVINATION_CARD => prices.lookup(&item.type_line, None, &LookupHints::default())?,
-        FRAME_NORMAL => {
-            // Fragments, scarabs and the like are "normal" items; gear and maps are too,
-            // so only exchange-traded goods are accepted here.
-            let e = prices.lookup(&item.type_line, None, &LookupHints::default())?;
-            e.trade_id.is_some().then_some(e)?
-        }
-        _ => return None,
-    };
-    let chaos = entry.value.chaos.filter(|c| c.is_finite() && *c >= 0.0)?;
-    Some((chaos, entry.confidence, entry.icon.clone()))
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        counts
+    }
+
+    /// Entries whose price is a guess between variants.
+    pub fn ambiguous(&self) -> impl Iterator<Item = &ValuedItem> {
+        self.items.iter().filter(|i| i.ambiguous)
+    }
 }
 
-/// Values stash items against a price index.
+/// Values stash items against a price index with [`PriceIndex::price_item`].
 ///
-/// Currency, fragments, divination cards and other exchange goods are priced per unit
-/// times stack size; identified uniques by name, base type and 5/6 links; gems by
-/// level, quality and corruption (closest variant). Identical entries of one tab are
-/// merged. Everything else is counted in [`Valuation::unvalued`].
+/// Priced: currency, fragments, cards and every other stackable (per unit times
+/// stack size); identified uniques including relic / foil ones, with the variant
+/// chosen from links and the item's own modifiers; gems by level, quality and
+/// corruption (closest variant); cluster jewels by enchantment, passive count and
+/// item level; maps by tier (also blighted and blight-ravaged). Identical entries
+/// of one tab are merged.
+///
+/// Not priced, and listed in [`Valuation::unvalued_items`] with the reason: rare
+/// and magic gear (poe.ninja has no prices for them), unidentified uniques, and
+/// anything missing from the index.
 pub fn value_items(items: &[StashItem], prices: &PriceIndex) -> Valuation {
+    /// Stacks merge when tab, character, name, base, variant and unit price all agree.
+    type MergeKey = (u32, Option<String>, String, String, Option<String>, u64);
     let mut merged: Vec<ValuedItem> = Vec::new();
-    let mut slots: HashMap<(u32, String, String, u64), usize> = HashMap::new();
-    let mut unvalued = 0;
+    let mut slots: HashMap<MergeKey, usize> = HashMap::new();
+    let mut unvalued_items = Vec::new();
     for item in items {
-        let Some((unit_chaos, confidence, index_icon)) = unit_price(item, prices) else {
-            unvalued += 1;
-            continue;
-        };
         let count = item.stack_size.unwrap_or(1).max(1);
+        let priced = prices.price_item(&item.priced()).and_then(|m| {
+            let chaos = m.entry.value.chaos.filter(|c| c.is_finite() && *c >= 0.0).ok_or(Unpriced::NotListed)?;
+            Ok((m, chaos))
+        });
+        let (m, unit_chaos) = match priced {
+            Ok(p) => p,
+            Err(reason) => {
+                unvalued_items.push(UnvaluedItem {
+                    name: item.display_name().to_string(),
+                    base_type: item.base_type.clone(),
+                    tab_index: item.tab_index,
+                    count,
+                    reason,
+                });
+                continue;
+            }
+        };
         let name = item.display_name().to_string();
-        let key = (item.tab_index, name.to_lowercase(), item.base_type.to_lowercase(), unit_chaos.to_bits());
+        let key =
+            (item.tab_index, item.character.clone(), name.to_lowercase(), item.base_type.to_lowercase(), m.entry.variant.clone(), unit_chaos.to_bits());
         match slots.get(&key) {
             Some(i) => merged[*i].count = merged[*i].count.saturating_add(count),
             None => {
@@ -635,12 +1145,17 @@ pub fn value_items(items: &[StashItem], prices: &PriceIndex) -> Valuation {
                 merged.push(ValuedItem {
                     name,
                     base_type: item.base_type.clone(),
-                    icon: item.icon.clone().or(index_icon),
+                    icon: item.icon.clone().or_else(|| m.entry.icon.clone()),
                     count,
                     unit_chaos,
                     total_chaos: 0.0,
                     tab_index: item.tab_index,
-                    confidence,
+                    confidence: if m.ambiguous { Confidence::Low } else { m.entry.confidence },
+                    category: m.entry.category.clone(),
+                    variant: m.entry.variant.clone(),
+                    links: m.entry.links,
+                    ambiguous: m.ambiguous,
+                    character: item.character.clone(),
                 });
             }
         }
@@ -650,7 +1165,7 @@ pub fn value_items(items: &[StashItem], prices: &PriceIndex) -> Valuation {
     }
     merged.sort_by(|a, b| b.total_chaos.total_cmp(&a.total_chaos).then_with(|| a.name.cmp(&b.name)).then(a.tab_index.cmp(&b.tab_index)));
     let total_chaos = merged.iter().map(|v| v.total_chaos).sum();
-    Valuation { items: merged, total_chaos, unvalued }
+    Valuation { items: merged, total_chaos, unvalued: unvalued_items.len(), unvalued_items, missing_price_types: prices.missing_types.clone() }
 }
 
 /// Chaos value per tab as `(tab name, chaos)`, in tab order. Every tab in `tabs` is
@@ -662,13 +1177,13 @@ pub fn tab_subtotals(items: &[ValuedItem], tabs: &[StashTab]) -> Vec<(String, f6
     }
     let mut rows: Vec<(u32, String, f64)> =
         tabs.iter().map(|t| (t.index, t.name.clone(), sums.remove(&t.index).unwrap_or(0.0))).collect();
-    rows.extend(sums.into_iter().map(|(i, v)| (i, format!("Tab {}", i + 1), v)));
+    rows.extend(sums.into_iter().map(|(i, v)| (i, if i == CHARACTER_TAB { "Characters".to_string() } else { format!("Tab {}", u64::from(i) + 1) }, v)));
     rows.sort_by_key(|r| r.0);
     rows.into_iter().map(|(_, name, value)| (name, value)).collect()
 }
 
 /// One point of the stash value history the app persists.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StashSnapshot {
     /// When the snapshot was taken (Unix seconds).
     pub taken_at: u64,
@@ -680,12 +1195,63 @@ pub struct StashSnapshot {
     pub total_divine: Option<f64>,
     /// Value per tab as `(tab name, chaos)`.
     pub tabs: Vec<(String, f64)>,
-    /// The most valuable entries.
+    /// The most valuable entries (kept for older readers; `items` has all of them).
     pub top: Vec<ValuedItem>,
+    /// Every priced entry, most valuable first.
+    #[serde(default)]
+    pub items: Vec<ValuedItem>,
+    /// Account the stash belongs to (`Name#1234`), so histories of two accounts never mix.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// `true` when the snapshot does not cover everything that was asked for: the
+    /// download stopped early, or some tabs cannot be read. Its total is a lower
+    /// bound and must not be compared with complete snapshots.
+    #[serde(default)]
+    pub partial: bool,
+    /// Names of the tabs that were asked for but not downloaded.
+    #[serde(default)]
+    pub missing_tabs: Vec<String>,
+    /// Names of the tabs whose items the endpoint does not return (map / unique tabs).
+    #[serde(default)]
+    pub unreadable_tabs: Vec<String>,
+    /// Names of the tabs the snapshot covers. Two snapshots are only comparable when
+    /// they cover the same tabs.
+    #[serde(default)]
+    pub covered_tabs: Vec<String>,
+    /// Number of items without a price.
+    #[serde(default)]
+    pub unvalued: usize,
+    /// Unpriced items per reason.
+    #[serde(default)]
+    pub unvalued_by_reason: Vec<(Unpriced, usize)>,
+    /// When the prices used were downloaded (Unix seconds).
+    #[serde(default)]
+    pub prices_fetched_at: Option<u64>,
+    /// Chaos per Divine at the time, so old snapshots can be re-read in either currency.
+    #[serde(default)]
+    pub chaos_per_divine: Option<f64>,
+}
+
+/// Relative size below which a value difference between two snapshots is rounding, not a change.
+const SNAPSHOT_NOISE: f64 = 1e-9;
+
+/// How one kind of item changed between two snapshots; see [`StashSnapshot::changes_since`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SnapshotChange {
+    /// Item name.
+    pub name: String,
+    /// Variant, when the entry has one.
+    pub variant: Option<String>,
+    /// Units gained (positive) or lost (negative).
+    pub count_change: i64,
+    /// Value gained or lost in Chaos Orbs (includes price movement).
+    pub chaos_change: f64,
 }
 
 impl StashSnapshot {
-    /// Snapshot of a valuation taken now, keeping the `top_n` most valuable entries.
+    /// Snapshot of a valuation taken now. `top_n` limits only the legacy `top` list;
+    /// `items` always keeps every entry. The snapshot is marked complete; use
+    /// [`StashSnapshot::from_fetch`] when the download it came from is at hand.
     pub fn new(league: &str, valuation: &Valuation, tabs: &[StashTab], rates: &Rates, top_n: usize) -> Self {
         Self {
             taken_at: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
@@ -694,8 +1260,87 @@ impl StashSnapshot {
             total_divine: valuation.total_divine(rates),
             tabs: valuation.tab_subtotals(tabs),
             top: valuation.items.iter().take(top_n).cloned().collect(),
+            items: valuation.items.clone(),
+            covered_tabs: tabs.iter().map(|t| t.name.clone()).collect(),
+            unvalued: valuation.unvalued,
+            unvalued_by_reason: valuation.unvalued_by_reason(),
+            chaos_per_divine: rates.chaos_per_divine(),
+            ..Default::default()
         }
     }
+
+    /// Snapshot of what a download produced, valued against `prices`. Records the
+    /// account, which tabs it covers, and whether it is partial (stopped early,
+    /// unreadable tabs) so partial totals are never mistaken for complete ones.
+    pub fn from_fetch(account: &str, league: &str, fetch: &StashFetch, prices: &PriceIndex) -> Self {
+        let valuation = value_items(&fetch.items, prices);
+        let covered: Vec<StashTab> = fetch.tabs.iter().filter(|t| fetch.fetched.contains(&t.index)).cloned().collect();
+        let mut snap = Self::new(league, &valuation, &covered, &prices.rates, 40);
+        snap.account = Some(normalize_account_name(account)).filter(|a| !a.is_empty());
+        snap.partial = fetch.is_partial();
+        snap.missing_tabs = fetch.missing_tabs().into_iter().map(|t| t.name.clone()).collect();
+        snap.unreadable_tabs = fetch.unreadable_tabs().into_iter().map(|t| t.name.clone()).collect();
+        snap.prices_fetched_at = Some(prices.fetched_at);
+        snap
+    }
+
+    /// Whether two snapshots describe the same thing and may be put on one chart or
+    /// subtracted: same league, same account, both complete, same tabs covered.
+    pub fn is_comparable_with(&self, other: &StashSnapshot) -> bool {
+        !self.partial && !other.partial && self.league == other.league && self.account == other.account && self.covered_tabs == other.covered_tabs
+    }
+
+    /// What changed since an earlier snapshot, biggest value change first.
+    /// `None` when the two are not comparable (see [`StashSnapshot::is_comparable_with`]).
+    pub fn changes_since(&self, earlier: &StashSnapshot) -> Option<Vec<SnapshotChange>> {
+        if !self.is_comparable_with(earlier) {
+            return None;
+        }
+        // Count change, value change, and the value that went into the sum (its scale).
+        let mut sums: HashMap<(String, Option<String>), (i64, f64, f64)> = HashMap::new();
+        for (items, sign) in [(&self.items, 1.0), (&earlier.items, -1.0)] {
+            for i in items {
+                let e = sums.entry((i.name.clone(), i.variant.clone())).or_default();
+                e.0 += sign as i64 * i64::from(i.count);
+                e.1 += sign * i.total_chaos;
+                e.2 += i.total_chaos.abs();
+            }
+        }
+        // A value that only moved by rounding is no change: amounts that went through a saved
+        // file, or were added up in another order, can differ in their last digits. A price
+        // that really moved does so by far more than a billionth of the amount.
+        let noise = |scale: f64| scale * SNAPSHOT_NOISE + 1e-9;
+        let mut out: Vec<SnapshotChange> = sums
+            .into_iter()
+            .filter(|(_, (n, c, scale))| *n != 0 || c.abs() > noise(*scale))
+            .map(|((name, variant), (count_change, chaos_change, scale))| SnapshotChange { name, variant, count_change, chaos_change: if chaos_change.abs() > noise(scale) { chaos_change } else { 0.0 } })
+            .collect();
+        out.sort_by(|a, b| b.chaos_change.abs().total_cmp(&a.chaos_change.abs()).then_with(|| a.name.cmp(&b.name)));
+        Some(out)
+    }
+}
+
+/// The snapshots of a history that can share a chart with `reference` (usually the
+/// newest one): same account, league and tabs, and not partial.
+pub fn comparable_snapshots<'a>(history: &'a [StashSnapshot], reference: &StashSnapshot) -> Vec<&'a StashSnapshot> {
+    history.iter().filter(|s| s.is_comparable_with(reference)).collect()
+}
+
+/// Trims a history (oldest first) so that each account-and-league pair keeps its
+/// newest `per_series` snapshots. A cap over the whole list would let one busy
+/// league push another league's history out.
+pub fn cap_history_per_series(history: &mut Vec<StashSnapshot>, per_series: usize) {
+    let mut seen: HashMap<(Option<String>, String), usize> = HashMap::new();
+    let mut keep = vec![false; history.len()];
+    for (i, s) in history.iter().enumerate().rev() {
+        let n = seen.entry((s.account.clone(), s.league.clone())).or_default();
+        if *n < per_series {
+            *n += 1;
+            keep[i] = true;
+        }
+    }
+    let mut it = keep.into_iter();
+    history.retain(|_| it.next().unwrap_or(false));
 }
 
 #[cfg(test)]
@@ -759,6 +1404,8 @@ mod tests {
             name: "Gems & Uniques".into(),
             kind: "QuadStash".into(),
             colour: (99, 128, 0),
+            hidden: false,
+            selected: false,
         });
         let chaos = &page.items[0];
         assert_eq!((chaos.type_line.as_str(), chaos.stack_size, chaos.frame_type), ("Chaos Orb", Some(1500), FRAME_CURRENCY));
@@ -1141,5 +1788,334 @@ mod tests {
         assert!(back.tabs.iter().zip(&snap.tabs).all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-6));
         // No rates: the divine total is simply absent.
         assert_eq!(StashSnapshot::new("Standard", &v, &tabs, &Rates::default(), 1).total_divine, None);
+    }
+    // ---- Special tabs, variants and characters ----
+    // Hand-written from the shapes named in the module documentation (no login was
+    // available); the prices they are valued against are real poe.ninja recordings.
+    const SPECIAL0: &str = include_str!("../../../testdata/net/stash_poe1_special_tab0.json");
+    const SPECIAL_MAP: &str = include_str!("../../../testdata/net/stash_poe1_special_tab1_map.json");
+    const SPECIAL_UNIQUE: &str = include_str!("../../../testdata/net/stash_poe1_special_tab2_unique.json");
+    const SPECIAL_QUAD: &str = include_str!("../../../testdata/net/stash_poe1_special_tab3_quad.json");
+    const SPECIAL_EMPTY: &str = include_str!("../../../testdata/net/stash_poe1_special_tab4_empty.json");
+    const CHARACTERS: &str = include_str!("../../../testdata/net/stash_characters.json");
+    const CHARACTER_ITEMS: &str = include_str!("../../../testdata/net/stash_character_items.json");
+
+    fn covens_prices() -> PriceIndex {
+        let mut idx = PriceIndex::new(Game::Poe1, "Covens");
+        idx.add_exchange_overview("Currency", include_str!("../../../testdata/net/ninja_poe1_exchange_currency_covens.json")).unwrap();
+        for (kind, json) in [
+            ("Map", include_str!("../../../testdata/net/ninja_poe1_item_map.json")),
+            ("BlightedMap", include_str!("../../../testdata/net/ninja_poe1_item_blightedmap.json")),
+            ("ClusterJewel", include_str!("../../../testdata/net/ninja_poe1_item_clusterjewel.json")),
+            ("UniqueAccessory", include_str!("../../../testdata/net/ninja_poe1_item_uniqueaccessory.json")),
+            ("ForbiddenJewel", include_str!("../../../testdata/net/ninja_poe1_item_forbiddenjewel.json")),
+            ("UniqueArmour", include_str!("../../../testdata/net/ninja_poe1_item_uniquearmour_foil.json")),
+        ] {
+            idx.add_item_overview(kind, json).unwrap();
+        }
+        idx.missing_types = vec!["Scarab".into()];
+        idx
+    }
+
+    #[test]
+    fn tab_types_layouts_and_flags() {
+        let page = parse_stash_page(SPECIAL0, 0).unwrap();
+        let kinds: Vec<(&str, String, Option<u32>)> = page.tabs.iter().map(|t| (t.kind.as_str(), t.kind_label(), t.grid_size())).collect();
+        assert_eq!(kinds, vec![
+            ("CurrencyStash", "Currency".to_string(), None),
+            ("MapStash", "Map".to_string(), None),
+            ("UniqueStash", "Unique".to_string(), None),
+            ("QuadStash", "Quad".to_string(), Some(24)),
+            ("PremiumStash", "Premium".to_string(), Some(12)),
+        ]);
+        assert!(page.tabs[3].is_quad() && page.tabs[3].is_grid() && !page.tabs[0].is_grid());
+        assert!(page.tabs[1].is_unreadable_kind() && page.tabs[2].is_unreadable_kind() && !page.tabs[0].is_unreadable_kind());
+        assert!(page.tabs[0].selected && !page.tabs[1].selected);
+        assert!(page.tabs[4].hidden && !page.tabs[0].hidden);
+        // The currency tab's fixed slots.
+        let layout = page.layout.as_ref().unwrap();
+        assert_eq!((layout.kind.as_str(), layout.slots.len()), ("currencyLayout", 30));
+        assert_eq!(layout.slots.iter().map(|s| s.key.as_str()).take(3).collect::<Vec<_>>(), vec!["0", "1", "2"]);
+        let mirror = page.items.iter().find(|i| i.type_line == "Mirror of Kalandra").unwrap();
+        let slot = layout.slot_of(mirror).unwrap();
+        assert_eq!((slot.key.as_str(), slot.scale, slot.hidden), ("29", Some(0.7), true));
+        assert!(layout.slot_of(&page.items[0]).unwrap().x > 100.0);
+        assert!(layout.raw.get("29").is_some());
+        assert!(!page.quad_layout);
+        // Layouts with a nested `layout` and with sections.
+        let map = parse_stash_page(SPECIAL_MAP, 1).unwrap();
+        let l = map.layout.unwrap();
+        assert_eq!((l.kind.as_str(), l.slots.len(), l.slots[0].section.as_deref()), ("mapLayout", 2, Some("Atlas")));
+        let uniq = parse_stash_page(SPECIAL_UNIQUE, 2).unwrap().layout.unwrap();
+        assert_eq!((uniq.slots.len(), uniq.slots[0].section.as_deref(), uniq.slots[0].h), (1, Some("flask"), 2.0));
+        let quad = parse_stash_page(SPECIAL_QUAD, 3).unwrap();
+        assert!(quad.quad_layout && quad.layout.is_none());
+        assert_eq!(quad.items.last().map(|i| (i.x, i.y)), Some((23, 23)));
+    }
+
+    #[test]
+    fn items_keep_mods_influences_and_notes() {
+        let items = parse_stash_page(SPECIAL_QUAD, 3).unwrap().items;
+        let hh = items.iter().find(|i| i.name == "Foulborn Headhunter").unwrap();
+        let mods = hh.mod_lines();
+        assert!(mods.contains(&"Culling Strike".to_string()) && mods.contains(&"+33 to maximum Life".to_string()), "{mods:?}");
+        assert_eq!(hh.inventory_id.as_deref(), Some("Stash4"));
+        let foil = items.iter().find(|i| i.frame_type == FRAME_FOIL).unwrap();
+        assert_eq!(foil.influences(), ["shaper".to_string()]);
+        assert_eq!(foil.links, Some(6));
+        let rare = items.iter().find(|i| i.name == "Dread Shell").unwrap();
+        assert_eq!(rare.note(), Some("~price 5 chaos"));
+        let jewel = items.iter().find(|i| i.base_type == "Large Cluster Jewel").unwrap();
+        assert!(jewel.mod_lines().iter().any(|l| l.contains("Added Small Passive Skills grant")));
+        assert!(items.iter().find(|i| i.name == "Forbidden Flesh").unwrap().corrupted);
+        // The whole item survives a snapshot's disk format.
+        let back: StashItem = serde_json::from_str(&serde_json::to_string(hh).unwrap()).unwrap();
+        assert_eq!(back.mod_lines(), mods);
+    }
+
+    #[test]
+    fn values_variants_cluster_jewels_and_maps() {
+        let prices = covens_prices();
+        let items = parse_stash_page(SPECIAL_QUAD, 3).unwrap().items;
+        let v = value_items(&items, &prices);
+        let find = |name: &str| v.items.iter().find(|i| i.name == name).unwrap_or_else(|| panic!("{name} not valued: {:?}", v.unvalued_items));
+        let mb = find("Mageblood");
+        assert_eq!((mb.unit_chaos, mb.variant.as_deref(), mb.ambiguous, mb.category.as_str()), (60025.0, Some("4 Flasks"), false, "UniqueAccessory"));
+        let hh = find("Foulborn Headhunter");
+        assert_eq!((hh.unit_chaos, hh.variant.as_deref()), (227432.0, Some("Culling Strike")));
+        let jewel = find("Blight Spark");
+        assert_eq!((jewel.unit_chaos, jewel.variant.as_deref(), jewel.category.as_str()), (20.0, Some("8 passives"), "ClusterJewel"));
+        let maps = find("Map (Tier 16)");
+        assert_eq!((maps.count, maps.unit_chaos, maps.total_chaos), (2, 3.0, 6.0));
+        assert_eq!(find("Blighted Map (Tier 16)").unit_chaos, 10.0);
+        assert_eq!(find("Forbidden Flesh").unit_chaos, 82872.0);
+        // Foil and normal copies of one unique are separate entries at separate prices.
+        let guises: Vec<(f64, Option<u8>)> = v.items.iter().filter(|i| i.name == "Doppelgänger Guise").map(|i| (i.unit_chaos, i.links)).collect();
+        assert_eq!(guises, vec![(1454.0, Some(6)), (1038.0, None)]);
+        // No modifier on the Impresence says which element it is: priced, but marked.
+        let imp = find("Impresence");
+        assert!(imp.ambiguous);
+        assert_eq!(imp.confidence, Confidence::Low);
+        assert_eq!(v.ambiguous().count(), 1);
+        assert_eq!(find("Divine Orb").count, 2);
+        // The rare is the only thing without a price, and the reason is given.
+        assert_eq!(v.unvalued, 1);
+        assert_eq!(v.unvalued_items[0].name, "Dread Shell");
+        assert_eq!(v.unvalued_by_reason(), vec![(Unpriced::RareGear, 1)]);
+        assert_eq!(v.missing_price_types, vec!["Scarab".to_string()]);
+        assert_eq!(v.items.len() + v.unvalued, items.len() - 1); // two maps merged
+    }
+
+    fn special_client() -> (Arc<MockTransport>, StashClient) {
+        let mock = Arc::new(MockTransport::default());
+        let c = client(&mock, limiter(&[], 5).0);
+        (mock, c)
+    }
+
+    #[test]
+    fn unreadable_tabs_make_the_fetch_partial() {
+        let (mock, c) = special_client();
+        for body in [SPECIAL0, SPECIAL_MAP, SPECIAL_UNIQUE, SPECIAL_QUAD, SPECIAL_EMPTY] {
+            mock.push(200, &[], body);
+        }
+        let fetch = c.fetch_all("Wanderer#4821", "Covens", &mut |_| true).unwrap();
+        assert!(fetch.is_complete());
+        assert_eq!(fetch.requested, vec![0, 1, 2, 3, 4]);
+        // The map and unique tabs came back without items: unknown, not empty.
+        assert_eq!(fetch.unreadable, vec![1, 2]);
+        assert_eq!(fetch.unreadable_tabs().iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["Maps", "Uniques"]);
+        assert!(fetch.is_partial());
+        assert!(fetch.missing_tabs().is_empty());
+        // An ordinary empty tab is just empty.
+        assert!(!fetch.unreadable.contains(&4));
+        assert_eq!(fetch.layout(0).unwrap().kind, "currencyLayout");
+        assert_eq!(fetch.layout(1).unwrap().kind, "mapLayout");
+        assert!(fetch.layout(3).is_none());
+
+        let prices = covens_prices();
+        let snap = StashSnapshot::from_fetch("Wanderer-4821", "Covens", &fetch, &prices);
+        assert!(snap.partial);
+        assert_eq!(snap.unreadable_tabs, vec!["Maps", "Uniques"]);
+        assert_eq!(snap.account.as_deref(), Some("Wanderer#4821"));
+        assert_eq!(snap.covered_tabs.len(), 5);
+        assert_eq!(snap.prices_fetched_at, Some(prices.fetched_at));
+        assert!((snap.chaos_per_divine.unwrap() - 1.0 / 0.004814).abs() < 1e-6);
+        // Every entry is kept, not only the most valuable ones.
+        assert_eq!(snap.items.len(), value_items(&fetch.items, &prices).items.len());
+        assert!(snap.items.len() > 10);
+        assert_eq!(snap.unvalued_by_reason, vec![(Unpriced::RareGear, 1)]);
+        let back: StashSnapshot = serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
+        assert_eq!((back.partial, back.items.len(), back.unreadable_tabs.len(), back.account), (true, snap.items.len(), 2, snap.account.clone()));
+        // A snapshot written before these fields existed still loads, as complete.
+        let old: StashSnapshot = serde_json::from_str(r#"{"taken_at":1,"league":"Standard","total_chaos":5.0,"total_divine":null,"tabs":[["$",5.0]],"top":[]}"#).unwrap();
+        assert!(!old.partial && old.items.is_empty() && old.account.is_none());
+    }
+
+    #[test]
+    fn selected_tabs_only() {
+        let (mock, c) = special_client();
+        mock.push(200, &[], &SPECIAL_QUAD.replacen("\"numTabs\": 5,", &format!("\"numTabs\": 5, \"tabs\": {},", serde_json::from_str::<Value>(SPECIAL0).unwrap()["tabs"]), 1));
+        mock.push(200, &[], SPECIAL0);
+        let mut seen = Vec::new();
+        let fetch = c
+            .fetch_tabs("Wanderer#4821", "Covens", &[3, 0, 3, 99], &mut |p| {
+                seen.push((p.done, p.total, p.tab.name.clone()));
+                true
+            })
+            .unwrap();
+        assert_eq!(fetch.requested, vec![3, 0]);
+        assert_eq!(fetch.fetched, vec![3, 0]);
+        assert_eq!(fetch.tabs.len(), 5);
+        assert!(fetch.is_complete() && !fetch.is_partial());
+        assert_eq!(seen.iter().map(|s| s.2.as_str()).collect::<Vec<_>>(), vec!["Sell", "$"]);
+        let urls: Vec<String> = mock.sent().iter().map(|r| r.url.rsplit_once("&tabs=").unwrap().1.to_string()).collect();
+        assert_eq!(urls, vec!["1&tabIndex=3", "0&tabIndex=0"]);
+        assert_eq!(fetch.items.iter().filter(|i| i.tab_index == 3).count(), 12);
+        assert_eq!(fetch.items.iter().filter(|i| i.tab_index == 0).count(), 3);
+        // The snapshot covers exactly the chosen tabs.
+        let snap = StashSnapshot::from_fetch("Wanderer#4821", "Covens", &fetch, &covens_prices());
+        assert!(!snap.partial);
+        assert_eq!(snap.covered_tabs, vec!["$", "Sell"]);
+
+        assert!(matches!(c.fetch_tabs("a#0001", "Covens", &[], &mut |_| true), Err(NetError::InvalidInput(_))));
+        mock.push(200, &[], SPECIAL0);
+        assert!(matches!(c.fetch_tabs("a#0001", "Covens", &[77], &mut |_| true), Err(NetError::InvalidInput(_))));
+        // A stop part-way leaves the chosen-but-missing tabs named.
+        mock.push(200, &[], SPECIAL0);
+        mock.push_err(NetError::Offline("down".into()));
+        let cut = c.fetch_tabs("a#0001", "Covens", &[0, 3], &mut |_| true).unwrap();
+        assert!(cut.is_partial());
+        assert_eq!(cut.missing_tabs().iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["Sell"]);
+        let snap = StashSnapshot::from_fetch("a#0001", "Covens", &cut, &covens_prices());
+        assert!(snap.partial);
+        assert_eq!(snap.missing_tabs, vec!["Sell"]);
+    }
+
+    #[test]
+    fn only_like_snapshots_are_compared() {
+        let prices = covens_prices();
+        let tabs = parse_stash_page(SPECIAL0, 0).unwrap().tabs;
+        let mut items = parse_stash_page(SPECIAL_QUAD, 3).unwrap().items;
+        let fetch_of = |items: &[StashItem]| StashFetch { tabs: tabs.clone(), items: items.to_vec(), fetched: vec![3], requested: vec![3], ..Default::default() };
+        let before = StashSnapshot::from_fetch("A#0001", "Covens", &fetch_of(&items), &prices);
+        // One map sold, three Divine Orbs gained.
+        let sold = items.iter().position(|i| i.type_line == "Map (Tier 16)").unwrap();
+        items.remove(sold);
+        items.iter_mut().find(|i| i.type_line == "Divine Orb").unwrap().stack_size = Some(5);
+        let after = StashSnapshot::from_fetch("A#0001", "Covens", &fetch_of(&items), &prices);
+        assert!(after.is_comparable_with(&before));
+        let changes = after.changes_since(&before).unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!((changes[0].name.as_str(), changes[0].count_change), ("Divine Orb", 3));
+        assert!((changes[0].chaos_change - 3.0 * 207.7).abs() < 1e-6);
+        assert_eq!((changes[1].name.as_str(), changes[1].count_change, changes[1].chaos_change), ("Map (Tier 16)", -1, -3.0));
+
+        // A reading saved and loaded again is the same reading: nothing changed, in either
+        // direction, whatever the file did to the last digit of an amount.
+        let saved: StashSnapshot = serde_json::from_str(&serde_json::to_string(&after).unwrap()).unwrap();
+        assert_eq!(saved.changes_since(&after).unwrap(), Vec::new());
+        assert_eq!(after.changes_since(&saved).unwrap(), Vec::new());
+        assert_eq!(saved.items.len(), after.items.len());
+        for (a, b) in saved.items.iter().zip(&after.items) {
+            assert_eq!(a.total_chaos.to_bits(), b.total_chaos.to_bits(), "{}: amounts survive the file exactly", a.name);
+        }
+        // The real changes are still there after the older reading went through a file.
+        let before_saved: StashSnapshot = serde_json::from_str(&serde_json::to_string(&before).unwrap()).unwrap();
+        let again = after.changes_since(&before_saved).unwrap();
+        assert_eq!(again.iter().map(|c| (c.name.as_str(), c.count_change)).collect::<Vec<_>>(), vec![("Divine Orb", 3), ("Map (Tier 16)", -1)]);
+        // Amounts that cannot be written exactly, large stacks split over many entries and
+        // added up in another order: still no change, while a real price move still shows.
+        let mut awkward = after.clone();
+        let template = awkward.items[0].clone();
+        awkward.items = (0..400u32)
+            .map(|i| ValuedItem { name: format!("Thing {}", i % 7), variant: None, count: 1 + i % 3, total_chaos: (f64::from(i) * 0.1 + 0.2) * 12_345.678_9 / 3.0, ..template.clone() })
+            .collect();
+        let mut shuffled = awkward.clone();
+        shuffled.items.reverse();
+        shuffled.items.rotate_left(137);
+        let shuffled: StashSnapshot = serde_json::from_str(&serde_json::to_string(&shuffled).unwrap()).unwrap();
+        assert_eq!(shuffled.changes_since(&awkward).unwrap(), Vec::new(), "the same items in another order are not a change");
+        let mut repriced = awkward.clone();
+        repriced.items[3].total_chaos *= 1.000_01;
+        let moved = repriced.changes_since(&awkward).unwrap();
+        assert_eq!(moved.len(), 1, "a price that moved by a thousandth of a percent is a change");
+        assert_eq!((moved[0].name.as_str(), moved[0].count_change), ("Thing 3", 0));
+
+        // Another account, another league, other tabs or a partial read: not comparable.
+        let other_account = StashSnapshot { account: Some("B#0002".into()), ..after.clone() };
+        let other_league = StashSnapshot { league: "Standard".into(), ..after.clone() };
+        let other_tabs = StashSnapshot { covered_tabs: vec!["$".into()], ..after.clone() };
+        let partial = StashSnapshot { partial: true, ..after.clone() };
+        for s in [&other_account, &other_league, &other_tabs, &partial] {
+            assert!(!s.is_comparable_with(&before));
+            assert!(s.changes_since(&before).is_none());
+        }
+        let mut history = vec![before.clone(), other_account, partial, other_league, after.clone()];
+        {
+            let usable = comparable_snapshots(&history, &after);
+            assert_eq!(usable.len(), 2);
+            assert!(std::ptr::eq(usable[0], &history[0]) && std::ptr::eq(usable[1], &history[4]));
+        }
+        // The cap is per account and league: three A/Covens snapshots become the newest
+        // two, and the other series are untouched.
+        cap_history_per_series(&mut history, 2);
+        let series: Vec<(Option<&str>, &str, bool)> = history.iter().map(|s| (s.account.as_deref(), s.league.as_str(), s.partial)).collect();
+        assert_eq!(series, vec![(Some("B#0002"), "Covens", false), (Some("A#0001"), "Covens", true), (Some("A#0001"), "Standard", false), (Some("A#0001"), "Covens", false)]);
+        cap_history_per_series(&mut history, 0);
+        assert!(history.is_empty());
+    }
+
+    #[test]
+    fn characters_and_what_they_carry() {
+        let (mock, c) = special_client();
+        mock.push(200, &[], CHARACTERS);
+        let chars = c.characters().unwrap();
+        assert_eq!(mock.sent()[0].url, "https://www.pathofexile.com/character-window/get-characters?realm=pc");
+        assert_eq!(chars.len(), 2);
+        assert_eq!((chars[0].name.as_str(), chars[0].league.as_str(), chars[0].class.as_str(), chars[0].level, chars[0].last_active), ("Wander_Arrow", "Covens", "Deadeye", 96, true));
+        assert_eq!((chars[0].class_id, chars[0].ascendancy_class, chars[0].experience), (Some(2), Some(2), Some(3_190_575_767)));
+        assert_eq!(chars[0].extra.get("pinnable"), Some(&Value::Bool(true)));
+        assert!(!chars[1].last_active);
+
+        mock.push(200, &[], CHARACTER_ITEMS);
+        let inv = c.character_items("Wanderer-4821", "Wander_Arrow").unwrap();
+        assert_eq!(mock.sent()[1].url, "https://www.pathofexile.com/character-window/get-items?accountName=Wanderer%234821&character=Wander_Arrow&realm=pc");
+        assert!(mock.sent()[1].headers.contains(&("Cookie".to_string(), format!("POESESSID={SESSION}"))));
+        assert_eq!(inv.character.as_ref().unwrap().level, 96);
+        assert_eq!(inv.items.len(), 3);
+        assert!(inv.items.iter().all(|i| i.tab_index == CHARACTER_TAB && i.character.as_deref() == Some("Wander_Arrow")));
+        assert_eq!(inv.items[0].inventory_id.as_deref(), Some("Belt"));
+        // Character items are valued like stash items and show up under their own heading.
+        let v = value_items(&inv.items, &covens_prices());
+        assert_eq!(v.items.iter().map(|i| (i.name.as_str(), i.unit_chaos, i.count)).collect::<Vec<_>>(), vec![("Headhunter", 19939.0, 1), ("Divine Orb", 207.7, 4)]);
+        assert_eq!(v.items[0].character.as_deref(), Some("Wander_Arrow"));
+        assert_eq!(v.unvalued_by_reason(), vec![(Unpriced::RareGear, 1)]);
+        assert_eq!(v.tab_subtotals(&[]), vec![("Characters".to_string(), 19939.0 + 4.0 * 207.7)]);
+
+        assert!(matches!(c.character_items("", "x"), Err(NetError::InvalidInput(_))));
+        assert!(matches!(c.character_items("a#0001", " "), Err(NetError::InvalidInput(_))));
+        mock.push(403, &[], "");
+        assert!(matches!(c.characters(), Err(NetError::SessionExpired)));
+        assert!(matches!(parse_characters("false"), Err(NetError::Api { .. })));
+        assert!(matches!(parse_characters(r#"{"error":{"code":1,"message":"Resource not found"}}"#), Err(NetError::Api { code: 1, .. })));
+        assert!(matches!(parse_character_items("false", "x"), Err(NetError::Api { .. })));
+        assert_eq!(parse_character_items(r#"{"items":[{"typeLine":"Chaos Orb","frameType":5}]}"#, "Fallback").unwrap().items[0].character.as_deref(), Some("Fallback"));
+    }
+
+    #[test]
+    fn session_check_needs_no_league() {
+        let (mock, c) = special_client();
+        mock.push(200, &[], MY_ACCOUNT);
+        assert_eq!(c.validate_session().unwrap().as_deref(), Some("Wanderer#4821"));
+        assert_eq!(mock.sent()[0].url, "https://www.pathofexile.com/my-account");
+        // The page loaded but names nobody: the session was not refused.
+        mock.push(200, &[], "<html>account</html>");
+        assert_eq!(c.validate_session().unwrap(), None);
+        mock.push(401, &[], "");
+        assert!(matches!(c.validate_session(), Err(NetError::SessionExpired)));
+        mock.push(302, &[("Location", "/login")], "");
+        assert!(matches!(c.validate_session(), Err(NetError::SessionExpired)));
+        mock.push_err(NetError::Offline("down".into()));
+        assert!(c.validate_session().unwrap_err().is_offline());
     }
 }

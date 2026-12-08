@@ -36,6 +36,7 @@ pub(crate) fn focused(windows: &[Window], outputs: &[Output]) -> Option<WindowIn
         }),
         fullscreen: window.fullscreen,
         windowed_fullscreen: window.windowed_fullscreen,
+        dpi: None,
         xwayland: Some(window.xwayland),
     })
 }
@@ -69,12 +70,12 @@ pub(crate) fn start_with(client: UmbrielClient, mut emitter: Emitter) -> Result<
             }
         }
     })?;
-    Ok(Running {
+    Ok(Running::new(
         thread,
-        stop: Box::new(move || {
+        Box::new(move || {
             let _ = stream.shutdown(Shutdown::Both);
         }),
-    })
+    ))
 }
 
 #[cfg(test)]

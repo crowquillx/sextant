@@ -314,7 +314,10 @@ fn poe1_fractured_crafted_enchanted_belt() {
     let ele = item.pseudos.iter().find(|p| p.id == "pseudo.pseudo_total_elemental_resistance").unwrap();
     assert_eq!(ele.value, 56.0);
     let life = item.pseudos.iter().find(|p| p.id == "pseudo.pseudo_total_life").unwrap();
-    assert_eq!((life.value, life.text.as_str()), (136.0, "+# total maximum Life"));
+    // 136 flat life plus 25 strength at 1 life per 2 strength, as the trade site totals it.
+    assert_eq!((life.value, life.text.as_str()), (148.0, "+# total maximum Life"));
+    assert_eq!(life.sources.len(), 1, "strength feeds the total but is not replaced by it");
+    assert_eq!(life.contributors.len(), 2);
     assert_eq!(item.modifiers[life.sources[0]].text, "+136 to maximum Life");
     assert_eq!(item.pseudos.iter().find(|p| p.id == "pseudo.pseudo_total_strength").unwrap().value, 25.0);
 }
@@ -639,7 +642,7 @@ fn map_danger_analysis() {
     assert!(rules.iter().all(DangerRule::is_valid));
     let warnings = analyze_map_mods(&map, &rules);
     assert!(warnings.iter().any(|w| w.label == "Less defences" && w.text.contains("27% less Defences")));
-    assert!(warnings.iter().any(|w| w.label == "Uber mod" && w.text.contains("Meteor")));
+    assert!(warnings.iter().any(|w| w.label == "Meteor on flask use" && w.text.contains("Meteor")));
     assert!(warnings.windows(2).all(|w| w[0].severity >= w[1].severity), "most severe first");
 
     let way = item(Game::Poe2, "waystone_putrid_navigation");
@@ -647,7 +650,7 @@ fn map_danger_analysis() {
     let labels: Vec<&str> = warnings.iter().map(|w| w.label.as_str()).collect();
     assert!(labels.contains(&"Less recovery"), "{labels:?}");
     assert!(labels.contains(&"Less curse effect"), "{labels:?}");
-    assert!(labels.contains(&"Ground effect"), "{labels:?}");
+    assert!(labels.contains(&"Ignited ground"), "{labels:?}");
 
     // User rules: substring and regex, most severe wins, disabled / invalid rules never match.
     let mut custom = vec![
@@ -666,7 +669,7 @@ fn map_danger_analysis() {
     let reflect = "Item Class: Maps\nRarity: Magic\nMirrored Map (Tier 5)\n--------\nItem Level: 72\n--------\nMonsters reflect 18% of Elemental Damage\nPlayers cannot Regenerate Life, Mana or Energy Shield\n";
     let reflect = parse_item(reflect, Game::Poe1, data(Game::Poe1)).unwrap();
     let warnings = analyze_map_mods(&reflect, &rules);
-    assert_eq!(warnings.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), vec!["Reflect", "No regen"]);
+    assert_eq!(warnings.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), vec!["Elemental reflect", "No regen"]);
     assert!(warnings.iter().all(|w| w.severity == Severity::Deadly));
 }
 

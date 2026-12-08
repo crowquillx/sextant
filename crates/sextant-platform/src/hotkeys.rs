@@ -6,9 +6,18 @@
 //! compositor and the focused application. That also means a hotkey such as
 //! `alt+d` is seen by the game too.
 //!
-//! Chords are matched by physical key position (evdev key codes resolved on
-//! a US QWERTY layout, or on a [`Layout`] you pass in), with an exact
-//! modifier match: `ctrl+d` does not fire while Shift is also held.
+//! Chords are matched by evdev key code with an exact modifier match:
+//! `ctrl+d` does not fire while Shift is also held. Which key code a chord
+//! means is decided by the seat's keyboard layout ([`HotkeyListener::spawn`]
+//! asks the compositor for it), so `alt+q` fires on the key labelled Q on
+//! AZERTY as it does through the GlobalShortcuts portal;
+//! [`HotkeyListener::keymap_source`] says whether the seat layout was
+//! available. Mouse buttons (`mouse4`, `ctrl+mouse3`) and numpad keys are
+//! identified by their fixed codes.
+//!
+//! Permission is a state, not a surprise: [`input_access`] says whether the
+//! devices are readable and what to do when they are not, and a running
+//! listener reports [`HotkeyListener::state`].
 //!
 //! ```no_run
 //! use sextant_platform::hotkeys::{Binding, HotkeyEvent, HotkeyListener, WheelDirection};
@@ -25,11 +34,10 @@
 //! # Ok::<(), sextant_platform::Error>(())
 //! ```
 
-use std::collections::{HashMap, HashSet};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -38,9 +46,16 @@ use evdev::raw_stream::RawDevice;
 use evdev::{KeyCode, RelativeAxisCode};
 
 use crate::error::{Error, Result};
-use crate::keys::{Chord, Modifiers};
+use crate::input::KeymapSource;
+use crate::keys::Modifiers;
 use crate::layout::Layout;
+use crate::status::BackendState;
 use crate::wl::{self, WakerWrite};
+
+pub use crate::hotkeys_common::{
+    Binding, ChordMatcher, HotkeyEvent, HotkeyOptions, InputAccess, RawInput, SwallowSwitch,
+    WheelDirection,
+};
 
 /// What to tell a user whose account may not read `/dev/input/event*`.
 pub const INPUT_GROUP_HINT: &str = "reading /dev/input/event* requires membership of the `input` group: run \
@@ -55,233 +70,6 @@ const REL_WHEEL: u16 = 8;
 /// Name of our own uinput device, which must not feed back into hotkeys.
 const OWN_DEVICE: &str = "Sextant virtual keyboard";
 
-/// Scroll direction of a vertical mouse wheel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WheelDirection {
-    /// Away from the user.
-    Up,
-    /// Towards the user.
-    Down,
-}
-
-/// Something that can be bound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Binding {
-    /// A key chord; reported on press and on release.
-    Key(Chord),
-    /// Wheel movement while exactly `mods` are held; reported per detent.
-    Wheel {
-        /// Modifiers that must be held (may be empty).
-        mods: Modifiers,
-        /// Scroll direction.
-        direction: WheelDirection,
-    },
-}
-
-/// A hotkey firing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HotkeyEvent {
-    /// The chord's key went down with exactly its modifiers held.
-    Pressed {
-        /// The binding's id.
-        id: String,
-    },
-    /// The chord's key was released (or its device disappeared).
-    Released {
-        /// The binding's id.
-        id: String,
-    },
-    /// The wheel moved while the binding's modifiers were held.
-    Wheel {
-        /// The binding's id.
-        id: String,
-        /// Scroll direction.
-        direction: WheelDirection,
-        /// Number of detents in this report (normally 1).
-        steps: u32,
-    },
-}
-
-/// A low-level input report fed to the [`ChordMatcher`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RawInput {
-    /// `EV_KEY`: `value` 0 = release, 1 = press, 2 = auto-repeat.
-    Key {
-        /// evdev key code.
-        code: u16,
-        /// Key state.
-        value: i32,
-    },
-    /// `REL_WHEEL`: positive is up.
-    Wheel {
-        /// Signed number of detents.
-        delta: i32,
-    },
-}
-
-enum Resolved {
-    Key {
-        code: u16,
-        mods: Modifiers,
-    },
-    Wheel {
-        mods: Modifiers,
-        direction: WheelDirection,
-    },
-}
-
-/// The hotkey state machine, independent of any device I/O.
-///
-/// Devices are identified by caller-chosen numbers; modifier state is the
-/// union over all devices (Ctrl on the keyboard + wheel on the mouse).
-pub struct ChordMatcher {
-    bindings: Vec<(String, Resolved)>,
-    /// Modifier key codes currently down, per device.
-    modifiers_down: HashMap<u32, HashSet<u16>>,
-    /// Bindings currently pressed: binding index -> (device, key code).
-    active: HashMap<usize, (u32, u16)>,
-}
-
-impl std::fmt::Debug for ChordMatcher {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ChordMatcher")
-            .field("bindings", &self.bindings.len())
-            .finish()
-    }
-}
-
-impl ChordMatcher {
-    /// Builds a matcher. Key chords are resolved to key codes through
-    /// `layout` when given, else on US QWERTY.
-    pub fn new(bindings: Vec<(String, Binding)>, layout: Option<&Layout>) -> Result<ChordMatcher> {
-        let mut resolved = Vec::with_capacity(bindings.len());
-        for (id, binding) in bindings {
-            let entry = match binding {
-                Binding::Wheel { mods, direction } => Resolved::Wheel { mods, direction },
-                Binding::Key(chord) => {
-                    let from_layout = layout
-                        .and_then(|l| l.find_key(chord.key))
-                        .map(|pos| pos.evdev() as u16);
-                    let code = from_layout
-                        .or_else(|| chord.key.evdev_us().map(|(code, _)| code))
-                        .ok_or_else(|| Error::Unmappable(format!("`{chord}` (hotkey `{id}`)")))?;
-                    Resolved::Key {
-                        code,
-                        mods: chord.mods,
-                    }
-                }
-            };
-            resolved.push((id, entry));
-        }
-        Ok(ChordMatcher {
-            bindings: resolved,
-            modifiers_down: HashMap::new(),
-            active: HashMap::new(),
-        })
-    }
-
-    /// The modifiers currently held on any device.
-    pub fn held_modifiers(&self) -> Modifiers {
-        self.modifiers_down
-            .values()
-            .flatten()
-            .filter_map(|code| Modifiers::from_evdev(*code))
-            .fold(Modifiers::NONE, Modifiers::with)
-    }
-
-    /// Feeds one input report from `device`; returns the hotkey events it causes.
-    pub fn feed(&mut self, device: u32, input: RawInput) -> Vec<HotkeyEvent> {
-        let mut events = Vec::new();
-        match input {
-            RawInput::Key { code, value } if Modifiers::from_evdev(code).is_some() => {
-                let down = self.modifiers_down.entry(device).or_default();
-                match value {
-                    0 => {
-                        down.remove(&code);
-                    }
-                    1 => {
-                        down.insert(code);
-                    }
-                    _ => {}
-                }
-            }
-            RawInput::Key { code, value: 1 } => {
-                let held = self.held_modifiers();
-                for (index, (id, binding)) in self.bindings.iter().enumerate() {
-                    if matches!(binding, Resolved::Key { code: c, mods } if *c == code && *mods == held)
-                        && !self.active.contains_key(&index)
-                    {
-                        self.active.insert(index, (device, code));
-                        events.push(HotkeyEvent::Pressed { id: id.clone() });
-                    }
-                }
-            }
-            RawInput::Key { code, value: 0 } => {
-                let bindings = &self.bindings;
-                self.active.retain(|index, (dev, key)| {
-                    if *dev == device && *key == code {
-                        events.push(HotkeyEvent::Released {
-                            id: bindings[*index].0.clone(),
-                        });
-                        false
-                    } else {
-                        true
-                    }
-                });
-            }
-            RawInput::Key { .. } => {}
-            RawInput::Wheel { delta } if delta != 0 => {
-                let held = self.held_modifiers();
-                let moved = if delta > 0 {
-                    WheelDirection::Up
-                } else {
-                    WheelDirection::Down
-                };
-                for (id, binding) in &self.bindings {
-                    if matches!(binding, Resolved::Wheel { mods, direction } if *mods == held && *direction == moved)
-                    {
-                        events.push(HotkeyEvent::Wheel {
-                            id: id.clone(),
-                            direction: moved,
-                            steps: delta.unsigned_abs(),
-                        });
-                    }
-                }
-            }
-            RawInput::Wheel { .. } => {}
-        }
-        events
-    }
-
-    /// Replaces a device's modifier state (after `SYN_DROPPED` or on open).
-    pub fn sync_modifiers(&mut self, device: u32, keys_down: impl IntoIterator<Item = u16>) {
-        let down = keys_down
-            .into_iter()
-            .filter(|code| Modifiers::from_evdev(*code).is_some())
-            .collect();
-        self.modifiers_down.insert(device, down);
-    }
-
-    /// Forgets a device: its modifiers are released and its pressed hotkeys
-    /// report [`HotkeyEvent::Released`].
-    pub fn remove_device(&mut self, device: u32) -> Vec<HotkeyEvent> {
-        self.modifiers_down.remove(&device);
-        let mut events = Vec::new();
-        let bindings = &self.bindings;
-        self.active.retain(|index, (dev, _)| {
-            if *dev == device {
-                events.push(HotkeyEvent::Released {
-                    id: bindings[*index].0.clone(),
-                });
-                false
-            } else {
-                true
-            }
-        });
-        events
-    }
-}
-
 /// A background evdev listener reporting configured hotkeys.
 pub struct HotkeyListener {
     events: Receiver<HotkeyEvent>,
@@ -290,6 +78,15 @@ pub struct HotkeyListener {
     stop: Sender<()>,
     thread: Option<JoinHandle<()>>,
     devices: usize,
+    counts: Arc<Counts>,
+    keymap: KeymapSource,
+}
+
+/// Live device counts shared with the worker thread.
+#[derive(Default)]
+struct Counts {
+    open: AtomicUsize,
+    denied: AtomicUsize,
 }
 
 impl std::fmt::Debug for HotkeyListener {
@@ -306,7 +103,7 @@ struct OpenDevice {
     device: RawDevice,
 }
 
-/// Opens a device if it is a keyboard or a wheel mouse. `Ok(None)` means "not interesting".
+/// Opens a device if it is a keyboard or a mouse. `Ok(None)` means "not interesting".
 fn open_device(path: &Path) -> std::io::Result<Option<RawDevice>> {
     let device = RawDevice::open(path)?;
     if device.name() == Some(OWN_DEVICE) {
@@ -318,7 +115,10 @@ fn open_device(path: &Path) -> std::io::Result<Option<RawDevice>> {
     let wheel = device
         .supported_relative_axes()
         .is_some_and(|axes| axes.contains(RelativeAxisCode::REL_WHEEL));
-    if !keyboard && !wheel {
+    let buttons = device
+        .supported_keys()
+        .is_some_and(|keys| keys.contains(KeyCode::BTN_LEFT));
+    if !keyboard && !wheel && !buttons {
         return Ok(None);
     }
     rustix::fs::fcntl_setfl(
@@ -350,6 +150,7 @@ struct Worker {
     next_id: u32,
     tx: Sender<HotkeyEvent>,
     held: Arc<AtomicU8>,
+    counts: Arc<Counts>,
 }
 
 impl Worker {
@@ -377,6 +178,8 @@ impl Worker {
             }
         }
         self.publish_held();
+        self.counts.open.store(self.devices.len(), Ordering::Relaxed);
+        self.counts.denied.store(denied, Ordering::Relaxed);
         (opened, denied)
     }
 
@@ -432,9 +235,47 @@ impl Worker {
 }
 
 impl HotkeyListener {
-    /// Starts listening on all keyboards and mice, resolving chords on US QWERTY.
+    /// Starts listening on all keyboards and mice, resolving chords through
+    /// the seat's keyboard layout (asked from the Wayland compositor).
+    ///
+    /// When the seat's layout cannot be had (no Wayland session, or the seat
+    /// has no keyboard) chords are resolved on US QWERTY and
+    /// [`keymap_source`](Self::keymap_source) says so.
     pub fn spawn(bindings: Vec<(String, Binding)>) -> Result<HotkeyListener> {
-        Self::spawn_in(Path::new("/dev/input"), ChordMatcher::new(bindings, None)?)
+        let chosen = crate::input::best_layout()?;
+        Self::spawn_in(
+            Path::new("/dev/input"),
+            ChordMatcher::new(bindings, Some(&chosen.layout))?,
+            chosen.source,
+        )
+    }
+
+    /// Like [`spawn`](Self::spawn), with options. The evdev listener only
+    /// observes, so [`HotkeyOptions::swallow`] is refused with
+    /// [`Error::Unsupported`] here: bind the key through the compositor (or
+    /// the GlobalShortcuts portal) to keep it from the game.
+    pub fn spawn_with_options(
+        bindings: Vec<(String, Binding)>,
+        options: HotkeyOptions,
+    ) -> Result<HotkeyListener> {
+        if options.swallow {
+            return Err(Error::unsupported(
+                "swallowing hotkeys",
+                "the evdev listener can only observe keys; bind the hotkey in the compositor (or \
+                 through the GlobalShortcuts portal) to keep it from reaching the game",
+            ));
+        }
+        Self::spawn(bindings)
+    }
+
+    /// Starts listening with chords resolved by US QWERTY key position,
+    /// whatever the active layout.
+    pub fn spawn_us(bindings: Vec<(String, Binding)>) -> Result<HotkeyListener> {
+        Self::spawn_in(
+            Path::new("/dev/input"),
+            ChordMatcher::new(bindings, None)?,
+            KeymapSource::GeneratedUs,
+        )
     }
 
     /// Starts listening with chords resolved through the given layout.
@@ -445,18 +286,28 @@ impl HotkeyListener {
         Self::spawn_in(
             Path::new("/dev/input"),
             ChordMatcher::new(bindings, Some(layout))?,
+            KeymapSource::Seat,
         )
     }
 
-    fn spawn_in(dir: &Path, matcher: ChordMatcher) -> Result<HotkeyListener> {
+    /// Starts a listener without bindings, for observing which modifiers
+    /// are physically held ([`held_modifiers`](Self::held_modifiers),
+    /// [`wait_released`](Self::wait_released)).
+    pub fn spawn_observer() -> Result<HotkeyListener> {
+        Self::spawn_us(Vec::new())
+    }
+
+    fn spawn_in(dir: &Path, matcher: ChordMatcher, keymap: KeymapSource) -> Result<HotkeyListener> {
         let (tx, events) = channel();
         let held = Arc::new(AtomicU8::new(0));
+        let counts = Arc::new(Counts::default());
         let mut worker = Worker {
             matcher,
             devices: Vec::new(),
             next_id: 0,
             tx,
             held: Arc::clone(&held),
+            counts: Arc::clone(&counts),
         };
         let (opened, denied) = worker.scan(dir);
         if opened == 0 && denied > 0 {
@@ -510,6 +361,10 @@ impl HotkeyListener {
                         let released = worker.matcher.remove_device(device.id);
                         worker.emit(released);
                         worker.publish_held();
+                        worker
+                            .counts
+                            .open
+                            .store(worker.devices.len(), Ordering::Relaxed);
                     }
                     if rescan {
                         worker.scan(&dir);
@@ -523,12 +378,70 @@ impl HotkeyListener {
             stop,
             thread: Some(thread),
             devices: opened,
+            counts,
+            keymap,
         })
+    }
+
+    /// The evdev listener never swallows, so there is nothing to turn on or
+    /// off; this exists so callers need no `cfg` (see the Windows listener).
+    pub fn set_swallowing(&self, _on: bool) {}
+
+    /// An inert [`SwallowSwitch`], for the same reason.
+    pub fn swallow_switch(&self) -> SwallowSwitch {
+        SwallowSwitch::default()
     }
 
     /// How many input devices were opened at start-up.
     pub fn device_count(&self) -> usize {
         self.devices
+    }
+
+    /// How many input devices are open right now (devices come and go).
+    pub fn open_devices(&self) -> usize {
+        self.counts.open.load(Ordering::Relaxed)
+    }
+
+    /// Where the layout used to resolve chords came from.
+    /// [`KeymapSource::GeneratedUs`] means chords fire by US key position.
+    pub fn keymap_source(&self) -> KeymapSource {
+        self.keymap
+    }
+
+    /// How well the listener works right now, for a settings page.
+    pub fn state(&self) -> BackendState {
+        let open = self.open_devices();
+        let denied = self.counts.denied.load(Ordering::Relaxed);
+        if self.thread.as_ref().is_none_or(JoinHandle::is_finished) {
+            return BackendState::unavailable(
+                "the hotkey listener thread stopped",
+                "restart Sextant",
+            );
+        }
+        if open == 0 {
+            return if denied > 0 {
+                BackendState::unavailable(
+                    "no input device can be read",
+                    input_access().remedy().unwrap_or(INPUT_GROUP_HINT),
+                )
+            } else {
+                BackendState::degraded_with(
+                    "no keyboard or mouse is connected; hotkeys start working when one is plugged in",
+                    "connect a keyboard",
+                )
+            };
+        }
+        if self.keymap == KeymapSource::GeneratedUs {
+            return BackendState::degraded(
+                "the seat's keyboard layout is unknown, so chords fire by US QWERTY key position",
+            );
+        }
+        if denied > 0 {
+            return BackendState::degraded(format!(
+                "{denied} input device(s) cannot be read and are ignored"
+            ));
+        }
+        BackendState::Working
     }
 
     /// The modifiers physically held right now (useful as the `held`
@@ -611,6 +524,108 @@ fn watch_directory(dir: &Path) -> Result<OwnedFd> {
 pub fn can_read_input_devices() -> bool {
     let nodes = event_nodes(Path::new("/dev/input"));
     nodes.is_empty() || nodes.iter().any(|path| std::fs::File::open(path).is_ok())
+}
+
+/// How the account relates to the `input` group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Membership {
+    /// The running process has the group.
+    Active,
+    /// The account was added to the group, but this login session predates it.
+    PendingLogin,
+    /// The account is not in the group.
+    Absent,
+    /// The system has no `input` group, or it could not be determined.
+    Unknown,
+}
+
+/// Parses `/etc/group` for the `input` group: its gid and listed members.
+pub(crate) fn parse_input_group(group_file: &str) -> Option<(u32, Vec<String>)> {
+    group_file.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        if fields.next()? != "input" {
+            return None;
+        }
+        let gid = fields.nth(1)?.parse().ok()?;
+        let members = fields
+            .next()
+            .unwrap_or_default()
+            .split(',')
+            .filter(|m| !m.is_empty())
+            .map(str::to_string)
+            .collect();
+        Some((gid, members))
+    })
+}
+
+pub(crate) fn membership(
+    group_file: &str,
+    process_groups: &[u32],
+    user: Option<&str>,
+) -> Membership {
+    let Some((gid, members)) = parse_input_group(group_file) else {
+        return Membership::Unknown;
+    };
+    if process_groups.contains(&gid) {
+        Membership::Active
+    } else if user.is_some_and(|user| members.iter().any(|m| m == user)) {
+        Membership::PendingLogin
+    } else {
+        Membership::Absent
+    }
+}
+
+/// The remedy fitting the account's relation to the `input` group.
+pub(crate) fn remedy_for(membership: Membership) -> String {
+    match membership {
+        Membership::PendingLogin => "your account is already in the `input` group, but this login session              started before that: log out and in again (or reboot)"
+            .to_string(),
+        Membership::Active => "this process is in the `input` group and the devices still refuse to open;              check the device permissions with `ls -l /dev/input/` (they should be `root input rw-rw----`)              and whether a sandbox (Flatpak, Snap) hides them"
+            .to_string(),
+        Membership::Absent | Membership::Unknown => INPUT_GROUP_HINT.to_string(),
+    }
+}
+
+fn current_membership() -> Membership {
+    let Ok(group_file) = std::fs::read_to_string("/etc/group") else {
+        return Membership::Unknown;
+    };
+    let mut groups: Vec<u32> = rustix::process::getgroups()
+        .map(|groups| groups.into_iter().map(|g| g.as_raw()).collect())
+        .unwrap_or_default();
+    groups.push(rustix::process::getegid().as_raw());
+    let user = std::env::var("USER").ok().filter(|u| !u.is_empty());
+    membership(&group_file, &groups, user.as_deref())
+}
+
+fn input_access_in(dir: &Path, membership: impl FnOnce() -> Membership) -> InputAccess {
+    let nodes = event_nodes(dir);
+    if nodes.is_empty() {
+        return InputAccess::NoDevices;
+    }
+    let (mut readable, mut denied) = (0, 0);
+    for node in &nodes {
+        match std::fs::File::open(node) {
+            Ok(_) => readable += 1,
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => denied += 1,
+            Err(_) => {}
+        }
+    }
+    if readable > 0 {
+        InputAccess::Granted { readable, denied }
+    } else if denied > 0 {
+        InputAccess::Denied {
+            remedy: remedy_for(membership()),
+        }
+    } else {
+        InputAccess::NoDevices
+    }
+}
+
+/// Queries the evdev permission state. Cheap enough to call whenever the
+/// settings page is shown; opens each event node read-only and closes it.
+pub fn input_access() -> InputAccess {
+    input_access_in(Path::new("/dev/input"), current_membership)
 }
 
 #[cfg(test)]
@@ -765,10 +780,95 @@ mod tests {
     }
 
     #[test]
+    fn mouse_buttons_and_numpad_keys_are_chords() {
+        let mut m = ChordMatcher::new(
+            vec![
+                ("back".into(), Binding::Key("mouse4".parse().unwrap())),
+                ("mid".into(), Binding::Key("ctrl+mouse3".parse().unwrap())),
+                ("np".into(), Binding::Key("numpad1".parse().unwrap())),
+            ],
+            // A layout must not move mouse buttons or numpad keys.
+            Some(&Layout::us().unwrap()),
+        )
+        .unwrap();
+        // BTN_SIDE and BTN_BACK are the same button to the user.
+        assert_eq!(m.feed(MOUSE, key(0x113, 1)), vec![pressed("back")]);
+        assert_eq!(m.feed(MOUSE, key(0x113, 0)), vec![released("back")]);
+        assert_eq!(m.feed(MOUSE, key(0x116, 1)), vec![pressed("back")]);
+        assert_eq!(m.feed(MOUSE, key(0x116, 0)), vec![released("back")]);
+        // Modifier on the keyboard, button on the mouse.
+        assert!(m.feed(MOUSE, key(0x112, 1)).is_empty());
+        m.feed(MOUSE, key(0x112, 0));
+        m.feed(KBD, key(LCTRL, 1));
+        assert_eq!(m.feed(MOUSE, key(0x112, 1)), vec![pressed("mid")]);
+        assert_eq!(m.feed(MOUSE, key(0x112, 0)), vec![released("mid")]);
+        m.feed(KBD, key(LCTRL, 0));
+        // KEY_KP1 = 79.
+        assert_eq!(m.feed(KBD, key(79, 1)), vec![pressed("np")]);
+    }
+
+    #[test]
+    fn chords_follow_the_layout() {
+        // On AZERTY the key labelled Q sits where US has A (KEY_A = 30),
+        // and the key labelled A where US has Q (KEY_Q = 16).
+        let azerty = Layout::named("fr", "").unwrap();
+        let bindings = || vec![("q".to_string(), Binding::Key("alt+q".parse().unwrap()))];
+        let mut by_layout = ChordMatcher::new(bindings(), Some(&azerty)).unwrap();
+        let mut by_us = ChordMatcher::new(bindings(), None).unwrap();
+        for m in [&mut by_layout, &mut by_us] {
+            m.feed(KBD, key(LALT, 1));
+        }
+        assert_eq!(by_layout.feed(KBD, key(30, 1)), vec![pressed("q")]);
+        assert!(by_us.feed(KBD, key(30, 1)).is_empty());
+        assert_eq!(by_us.feed(KBD, key(16, 1)), vec![pressed("q")]);
+    }
+
+    #[test]
+    fn permission_state_names_the_right_remedy() {
+        let group = "root:x:0:\ninput:x:995:alice,bob\nvideo:x:44:alice\n";
+        assert_eq!(
+            parse_input_group(group),
+            Some((995, vec!["alice".to_string(), "bob".to_string()]))
+        );
+        assert_eq!(membership(group, &[1000, 995], Some("carol")), Membership::Active);
+        assert_eq!(membership(group, &[1000], Some("alice")), Membership::PendingLogin);
+        assert_eq!(membership(group, &[1000], Some("carol")), Membership::Absent);
+        assert_eq!(membership("root:x:0:\n", &[0], Some("root")), Membership::Unknown);
+        assert!(remedy_for(Membership::PendingLogin).contains("log out and in again"));
+        assert!(remedy_for(Membership::Absent).contains("usermod -aG input"));
+        assert!(remedy_for(Membership::Active).contains("ls -l /dev/input/"));
+
+        // No event nodes at all.
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(input_access_in(dir.path(), || Membership::Absent), InputAccess::NoDevices);
+        // A readable node (a plain file stands in for a device).
+        std::fs::write(dir.path().join("event0"), b"").unwrap();
+        std::fs::write(dir.path().join("mouse0"), b"").unwrap();
+        let access = input_access_in(dir.path(), || Membership::Absent);
+        assert_eq!(access, InputAccess::Granted { readable: 1, denied: 0 });
+        assert!(access.state().is_working());
+        // An unreadable node (not meaningful as root, who may read anything).
+        if !rustix::process::geteuid().is_root() {
+            use std::os::unix::fs::PermissionsExt;
+            let node = dir.path().join("event0");
+            std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let access = input_access_in(dir.path(), || Membership::PendingLogin);
+            assert!(!access.is_granted());
+            assert!(access.remedy().unwrap().contains("log out and in again"));
+            assert_eq!(access.state().label(), "unavailable");
+        }
+    }
+
+    #[test]
     fn listener_on_empty_directory_starts_and_stops() {
         let dir = tempfile::tempdir().unwrap();
-        let listener = HotkeyListener::spawn_in(dir.path(), matcher()).unwrap();
+        let listener =
+            HotkeyListener::spawn_in(dir.path(), matcher(), KeymapSource::Seat).unwrap();
         assert_eq!(listener.device_count(), 0);
+        assert_eq!(listener.open_devices(), 0);
+        assert_eq!(listener.keymap_source(), KeymapSource::Seat);
+        // No devices and none refused: usable once a keyboard appears.
+        assert_eq!(listener.state().label(), "degraded");
         assert_eq!(listener.held_modifiers(), Modifiers::NONE);
         assert!(listener.wait_released(Modifiers::ALL, Duration::from_millis(10)));
         assert_eq!(listener.try_recv().unwrap(), None);

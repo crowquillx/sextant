@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::Game;
 use crate::category::{is_armour_category, is_weapon_category, trade_category};
 use crate::data::GameData;
-use crate::pseudo::{PseudoStat, compute_pseudos};
+use crate::pseudo::{PseudoStat, compute_item_pseudos};
 use crate::stats::{MatchContext, StatMatch, match_lines, match_stat};
 
 /// Why a clipboard text could not be parsed as an item.
@@ -256,6 +256,36 @@ pub struct Sockets {
     pub gem_sockets: u32,
 }
 
+/// Socket colour counts of a PoE1 item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SocketColours {
+    pub red: u32,
+    pub green: u32,
+    pub blue: u32,
+    pub white: u32,
+    /// Abyssal sockets.
+    pub abyss: u32,
+}
+
+impl Sockets {
+    /// Counts sockets per colour (`R`, `G`, `B`, `W`, `A`). Meaningful for PoE1 items only: PoE2 uses
+    /// `S` for rune sockets and `G` for gem support sockets.
+    pub fn colours(&self) -> SocketColours {
+        let mut c = SocketColours::default();
+        for s in self.groups.iter().flat_map(|g| g.split('-')) {
+            match s {
+                "R" => c.red += 1,
+                "G" => c.green += 1,
+                "B" => c.blue += 1,
+                "W" => c.white += 1,
+                "A" => c.abyss += 1,
+                _ => {}
+            }
+        }
+        c
+    }
+}
+
 /// Defensive properties.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Defences {
@@ -346,6 +376,15 @@ pub struct GemInfo {
     pub experience: Option<String>,
 }
 
+impl GemInfo {
+    /// Progress to the next level in percent (the trade site's `Gem Experience %`), from `experience`.
+    pub fn experience_percent(&self) -> Option<f64> {
+        let (have, need) = self.experience.as_deref()?.split_once('/')?;
+        let (have, need) = (num(have)?, num(need)?);
+        (need > 0.0).then(|| (have / need * 1000.0).round() / 10.0)
+    }
+}
+
 /// Map (PoE1) / waystone (PoE2) / logbook area properties.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct MapInfo {
@@ -399,6 +438,14 @@ pub struct ItemFlags {
     /// Relic / foil unique.
     pub relic: bool,
     pub unmodifiable: bool,
+    /// Has at least one bench-crafted modifier.
+    pub crafted: bool,
+    /// PoE2: has at least one desecrated modifier.
+    pub desecrated: bool,
+    /// PoE1: has Crucible passive tree modifiers.
+    pub crucible: bool,
+    /// PoE1: has Scourge modifiers.
+    pub scourged: bool,
 }
 
 /// Parsed `Note:` price, e.g. `~b/o 5 chaos`.
@@ -441,6 +488,65 @@ pub struct HeistInfo {
     pub jobs: Vec<(String, u32)>,
     pub wings_revealed: Option<String>,
     pub escape_routes_revealed: Option<String>,
+    /// `Reward Rooms Revealed: 3/21`, as written.
+    pub reward_rooms_revealed: Option<String>,
+    /// Contract objective value from the target line: `Moderate Value`, `High Value`, `Precious`, `Priceless`.
+    pub target_value: Option<String>,
+}
+
+/// Splits a `revealed/total` property such as `1/3`.
+pub fn parse_fraction(text: &str) -> Option<(u32, u32)> {
+    let (a, b) = text.split_once('/')?;
+    Some((uint(a)?, uint(b)?))
+}
+
+impl HeistInfo {
+    /// `(revealed, total)` wings of a blueprint.
+    pub fn wings(&self) -> Option<(u32, u32)> {
+        self.wings_revealed.as_deref().and_then(parse_fraction)
+    }
+
+    /// `(revealed, total)` escape routes of a blueprint.
+    pub fn escape_routes(&self) -> Option<(u32, u32)> {
+        self.escape_routes_revealed.as_deref().and_then(parse_fraction)
+    }
+
+    /// `(revealed, total)` reward rooms of a blueprint.
+    pub fn reward_rooms(&self) -> Option<(u32, u32)> {
+        self.reward_rooms_revealed.as_deref().and_then(parse_fraction)
+    }
+}
+
+/// Inscribed Ultimatum details.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct UltimatumInfo {
+    /// `Challenge:` text, e.g. `Stand in the Stone Circles`.
+    pub challenge: Option<String>,
+    /// `Reward:` text, e.g. `Doubles sacrificed Currency` or a unique's name.
+    pub reward: Option<String>,
+    /// Sacrificed item from `Requires Sacrifice:`, without the count.
+    pub sacrifice: Option<String>,
+    /// Count from `Requires Sacrifice: Chaos Orb x7`.
+    pub sacrifice_count: Option<u32>,
+}
+
+/// Forbidden Sanctum run state of a Forbidden Tome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SanctumInfo {
+    pub resolve: Option<u32>,
+    pub max_resolve: Option<u32>,
+    pub inspiration: Option<u32>,
+    pub aureus: Option<u32>,
+}
+
+/// One room of a Chronicle of Atzoatl.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TempleRoom {
+    /// Room as written, e.g. `Locus of Corruption (Tier 3)` or `Apex of Atzoatl`.
+    pub name: String,
+    pub tier: Option<u32>,
+    /// False for rooms under `Obstructed Rooms:`.
+    pub open: bool,
 }
 
 /// One area of an expedition logbook.
@@ -518,6 +624,24 @@ pub struct ParsedItem {
     pub heist: Option<HeistInfo>,
     pub logbook: Vec<LogbookArea>,
     pub cluster_jewel: Option<ClusterJewelInfo>,
+    /// Inscribed Ultimatum challenge, sacrifice and reward.
+    pub ultimatum: Option<UltimatumInfo>,
+    /// Forbidden Tome run state, when the text states it.
+    pub sanctum: Option<SanctumInfo>,
+    /// Rooms of a Chronicle of Atzoatl.
+    pub temple: Vec<TempleRoom>,
+    /// `Memory Strands:` of a PoE1 base item.
+    pub memory_strands: Option<u32>,
+    /// `Talisman Tier:` of a PoE1 talisman.
+    pub talisman_tier: Option<u32>,
+    /// `Monster Category:` of a PoE1 corpse (`Demon`, `Beast`...).
+    pub corpse_type: Option<String>,
+    /// `Stored Experience:` of a Facetor's Lens.
+    pub stored_experience: Option<f64>,
+    /// PoE2 `Unidentified (Tier 4)`: the tier of an unidentified item.
+    pub unidentified_tier: Option<u32>,
+    /// Foil colour from `Foil Unique (Celestial Aureate)`; `None` for the default rainbow foil.
+    pub foil_variation: Option<String>,
     /// Every `Key: Value` line of the property sections, verbatim.
     pub properties: Vec<Property>,
     pub modifiers: Vec<Modifier>,
@@ -747,6 +871,21 @@ fn parse_header(line: &str) -> (ModKind, ModInfo) {
     (kind, info)
 }
 
+/// `Foil Unique (Verdant)` / `Relic Unique (...)`: `Some(variation)` when the line is a foil marker.
+fn foil_line(line: &str) -> Option<Option<&str>> {
+    let rest = line.strip_prefix("Foil Unique").or_else(|| line.strip_prefix("Relic Unique"))?;
+    if rest.is_empty() {
+        return Some(None);
+    }
+    let inner = rest.strip_prefix(" (")?.strip_suffix(')')?;
+    Some(Some(inner))
+}
+
+/// PoE2 `Unidentified (Tier 4)`.
+fn unidentified_tier(line: &str) -> Option<u32> {
+    line.strip_prefix("Unidentified (Tier ")?.strip_suffix(')')?.parse().ok()
+}
+
 fn is_reminder(line: &str) -> bool {
     line.starts_with('(') && line.ends_with(')')
 }
@@ -894,6 +1033,15 @@ pub fn parse_item(text: &str, game: Game, data: &GameData) -> Result<ParsedItem,
         heist: None,
         logbook: Vec::new(),
         cluster_jewel: None,
+        ultimatum: None,
+        sanctum: None,
+        temple: Vec::new(),
+        memory_strands: None,
+        talisman_tier: None,
+        corpse_type: None,
+        stored_experience: None,
+        unidentified_tier: None,
+        foil_variation: None,
         properties: Vec::new(),
         modifiers: Vec::new(),
         pseudos: Vec::new(),
@@ -942,13 +1090,22 @@ impl Builder<'_> {
             }
             "Mirrored" => f.mirrored = true,
             "Unidentified" => f.unidentified = true,
+            _ if unidentified_tier(line).is_some() => {
+                f.unidentified = true;
+                self.item.unidentified_tier = unidentified_tier(line);
+            }
             "Split" => f.split = true,
             "Synthesised Item" => f.synthesised = true,
             "Fractured Item" => f.fractured = true,
             "Veiled" => f.veiled = true,
             "Sanctified" => f.sanctified = true,
             "Unmodifiable" => f.unmodifiable = true,
+            "Scourged" => f.scourged = true,
             "Relic Unique" | "Foil Unique" => f.relic = true,
+            _ if foil_line(line).is_some() => {
+                f.relic = true;
+                self.item.foil_variation = foil_line(line).flatten().map(str::to_string);
+            }
             "Foulborn Item" => f.foulborn = true,
             "Transfigured" => self.item.gem.get_or_insert_with(GemInfo::default).transfigured = true,
             _ => {
@@ -1101,6 +1258,19 @@ impl Builder<'_> {
                 in_requirements = true;
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("Requires Sacrifice: ") {
+                let u = self.item.ultimatum.get_or_insert_with(UltimatumInfo::default);
+                let rest = rest.trim();
+                match rest.rsplit_once(" x").and_then(|(name, n)| Some((name, n.parse::<u32>().ok()?))) {
+                    Some((name, n)) => {
+                        u.sacrifice = Some(name.trim().to_string());
+                        u.sacrifice_count = Some(n);
+                    }
+                    None => u.sacrifice = Some(rest.to_string()),
+                }
+                self.item.properties.push(Property { name: "Requires Sacrifice".into(), value: rest.to_string(), augmented: false });
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("Requires: ").or_else(|| line.strip_prefix("Requires ")) {
                 self.requires_line(rest);
                 continue;
@@ -1243,11 +1413,37 @@ impl Builder<'_> {
             "Atlas Drops" | "Waystone Drop Chance" => item.map.get_or_insert_with(MapInfo::default).drop_chance = int(value),
             "Revives Available" => item.map.get_or_insert_with(MapInfo::default).revives = int(value),
             "Monster Effectiveness" | "Magic Monsters" => item.map.get_or_insert_with(MapInfo::default).magic_monsters = int(value),
-            "Rare Monsters" => item.map.get_or_insert_with(MapInfo::default).rare_monsters = int(value),
+            "Rare Monsters" | "Monster Rarity" => item.map.get_or_insert_with(MapInfo::default).rare_monsters = int(value),
             "Monster Level" => item.map.get_or_insert_with(MapInfo::default).monster_level = uint(value),
             "Map Area" => item.map.get_or_insert_with(MapInfo::default).area = Some(value.to_string()),
             "Client" => item.heist.get_or_insert_with(HeistInfo::default).client = Some(value.to_string()),
-            "Heist Target" => item.heist.get_or_insert_with(HeistInfo::default).target = Some(value.to_string()),
+            "Heist Target" => {
+                let heist = item.heist.get_or_insert_with(HeistInfo::default);
+                heist.target = Some(value.to_string());
+                heist.target_value = between(value, "(", ")").map(str::to_string);
+            }
+            "Reward Rooms Revealed" => item.heist.get_or_insert_with(HeistInfo::default).reward_rooms_revealed = Some(value.to_string()),
+            "Memory Strands" => item.memory_strands = uint(value),
+            "Talisman Tier" => item.talisman_tier = uint(value),
+            "Monster Category" => item.corpse_type = Some(value.to_string()),
+            "Stored Experience" => item.stored_experience = num(value),
+            "Challenge" => item.ultimatum.get_or_insert_with(UltimatumInfo::default).challenge = Some(value.to_string()),
+            "Reward" if item.ultimatum.is_some() || item.item_class.as_deref().is_some_and(|c| c.contains("Ultimatum")) => {
+                item.ultimatum.get_or_insert_with(UltimatumInfo::default).reward = Some(value.to_string());
+            }
+            "Resolve" => {
+                let s = item.sanctum.get_or_insert_with(SanctumInfo::default);
+                match parse_fraction(value) {
+                    Some((now, max)) => {
+                        s.resolve = Some(now);
+                        s.max_resolve = Some(max);
+                    }
+                    None => s.resolve = uint(value),
+                }
+            }
+            "Maximum Resolve" => item.sanctum.get_or_insert_with(SanctumInfo::default).max_resolve = uint(value),
+            "Inspiration" => item.sanctum.get_or_insert_with(SanctumInfo::default).inspiration = uint(value),
+            "Aureus" => item.sanctum.get_or_insert_with(SanctumInfo::default).aureus = uint(value),
             "Wings Revealed" => item.heist.get_or_insert_with(HeistInfo::default).wings_revealed = Some(value.to_string()),
             "Escape Routes Revealed" => item.heist.get_or_insert_with(HeistInfo::default).escape_routes_revealed = Some(value.to_string()),
             _ => {}
@@ -1260,26 +1456,28 @@ impl Builder<'_> {
             kind,
             weapon: self.item.is_weapon(),
             armour: self.item.is_armour(),
-            group_hint: if class.contains("Relic") { Some("sanctum") } else { None },
+            group_hint: if class.contains("Relic") {
+                Some("sanctum")
+            } else if class.contains("Ultimatum") {
+                Some("ultimatum")
+            } else {
+                None
+            },
             item_class: self.item.item_class.as_deref().unwrap_or(""),
         }
     }
 
     fn modifiers(&mut self, sections: &[Vec<&str>], zone_end: usize) {
-        if !self.item.rarity.is_gear() {
-            // Still record unknown text for the UI.
-            for section in sections.iter().skip(zone_end + 1) {
-                if !section.iter().all(|l| self.is_flag(l)) {
-                    self.item.other_text.push(section.join("\n"));
-                }
-            }
-            return;
-        }
+        let gear = self.item.rarity.is_gear();
+        let is_ultimatum = self.item.item_class.as_deref().is_some_and(|c| c.contains("Ultimatum"));
         let is_logbook = self.item.item_class.as_deref().is_some_and(|c| c.contains("Logbook"));
         let mut group = 0usize;
         let mut any_explicit = false;
         for section in sections.iter().skip(zone_end + 1) {
             if section.iter().all(|l| self.is_flag(l)) {
+                continue;
+            }
+            if self.special_section(section) {
                 continue;
             }
             let marked = section.iter().any(|l| l.starts_with("{ ") || split_suffix(l).1.is_some());
@@ -1291,7 +1489,13 @@ impl Builder<'_> {
                 && matches!(self.item.rarity, Rarity::Magic | Rarity::Rare)
                 && !self.item.flags.unidentified
                 && !self.item.category.as_deref().unwrap_or("").starts_with("currency");
-            let accepted = marked || (!self.item.flags.unidentified && (matches_data() || must_be_mods));
+            let accepted = if gear {
+                marked || (!self.item.flags.unidentified && (matches_data() || must_be_mods))
+            } else {
+                // Currency-rarity items (corpses, Inscribed Ultimatums...) only carry modifiers in sections
+                // the game marks as such; description text of gems and currency must not be matched.
+                marked || (is_ultimatum && matches_data())
+            };
             if accepted && !section.iter().all(|l| split_suffix(l).1.is_some_and(|k| k != ModKind::Fractured && k != ModKind::Crafted && k != ModKind::Desecrated)) {
                 any_explicit = true;
             }
@@ -1370,12 +1574,40 @@ impl Builder<'_> {
         }
     }
 
+    /// Sections with a fixed shape that are neither properties nor modifiers. Returns true when consumed.
+    fn special_section(&mut self, section: &[&str]) -> bool {
+        if section[0] == "Open Rooms:" || section[0] == "Obstructed Rooms:" {
+            let mut open = true;
+            for line in section {
+                match *line {
+                    "Open Rooms:" => open = true,
+                    "Obstructed Rooms:" => open = false,
+                    room => {
+                        let tier = strip_tier(room).1;
+                        self.item.temple.push(TempleRoom { name: room.to_string(), tier, open });
+                    }
+                }
+            }
+            return true;
+        }
+        if section.len() == 1
+            && let Some((key @ ("Talisman Tier" | "Memory Strands" | "Stored Experience"), value)) = section[0].split_once(": ")
+        {
+            self.item.properties.push(Property { name: key.to_string(), value: value.to_string(), augmented: false });
+            self.property(key, value);
+            return true;
+        }
+        false
+    }
+
     fn is_flag(&self, line: &str) -> bool {
         matches!(
             line,
             "Corrupted" | "Twice Corrupted" | "Mirrored" | "Unidentified" | "Split" | "Synthesised Item" | "Fractured Item" | "Veiled" | "Sanctified"
-                | "Unmodifiable" | "Relic Unique" | "Foil Unique" | "Foulborn Item" | "Transfigured"
-        ) || Influence::from_flag_line(line).is_some()
+                | "Unmodifiable" | "Scourged" | "Relic Unique" | "Foil Unique" | "Foulborn Item" | "Transfigured"
+        ) || foil_line(line).is_some()
+            || unidentified_tier(line).is_some()
+            || Influence::from_flag_line(line).is_some()
             || line.starts_with("Note: ")
     }
 
@@ -1388,6 +1620,10 @@ impl Builder<'_> {
         if item.modifiers.iter().any(|m| m.kind == ModKind::Mutated) {
             item.flags.foulborn = true;
         }
+        item.flags.crafted = item.modifiers.iter().any(|m| m.kind == ModKind::Crafted);
+        item.flags.desecrated = item.modifiers.iter().any(|m| m.kind == ModKind::Desecrated);
+        item.flags.crucible = item.modifiers.iter().any(|m| m.kind == ModKind::Crucible);
+        item.flags.scourged |= item.modifiers.iter().any(|m| m.kind == ModKind::Scourge);
         if item.modifiers.iter().any(|m| m.kind == ModKind::Veiled || m.text.starts_with("Veiled ")) {
             item.flags.veiled = true;
         }
@@ -1422,6 +1658,6 @@ impl Builder<'_> {
                 gem.vaal = true;
             }
         }
-        item.pseudos = compute_pseudos(self.data, &item.modifiers);
+        item.pseudos = compute_item_pseudos(self.data, item);
     }
 }

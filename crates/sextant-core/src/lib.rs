@@ -17,18 +17,33 @@
 //! # }
 //! ```
 
+pub mod build;
 pub mod category;
 pub mod data;
+pub mod filters;
 pub mod game;
 pub mod item;
 pub mod links;
 pub mod map_danger;
+pub mod mapregex;
+pub mod modref;
 pub mod pseudo;
 pub mod query;
+pub mod sheets;
 pub mod stats;
+pub mod tree;
 
+pub use build::{
+    Build, BuildError, BuildFileExport, BuildInput, BuildItem, BuildSource, Gem, ItemSet, RemoteBuild, RemoteFormat, SkillGroup, TreeSpec, classify,
+    decode_pob_code, parse_build, parse_build_file, parse_pob_code, parse_pob_xml, parse_remote, parse_solved_exile_page, to_build_file,
+};
+pub use build::{
+    BuildExtras, BuildOrigin, CharacterEntry, ConfigSet, NINJA_VERSION_PLACEHOLDER, SkillSet, TimelessEdit, encode_pob_code, ninja_snapshot_version, parse_character,
+    parse_character_list, parse_ninja_character, title_level_range, title_level_ranges, to_build_file_with,
+};
 pub use category::{category_table, trade_category};
 pub use data::{DataError, GameData, ItemEntry, StatEntry, StaticEntry};
+pub use filters::{FilterDef, FilterGroupDef, FilterKind, FilterOption, FilterSchema, FilterValue, SocketFilter, TradeFilter};
 pub use game::Game;
 pub use item::{
     Affix, ClusterJewelInfo, DamageRange, Defences, DpsSummary, FlaskInfo, FlaskKind, GemInfo, HeistInfo, Influence, ItemFlags, LogbookArea, MapInfo,
@@ -36,9 +51,32 @@ pub use item::{
     parse_item,
 };
 pub use links::{craft_of_exile_url, poedb_url, trade_exchange_path, trade_exchange_url, trade_search_path, trade_site_url, wiki_url};
-pub use map_danger::{DangerRule, MapModWarning, Severity, analyze_map_mods, default_danger_rules};
-pub use pseudo::{PseudoStat, compute_pseudos};
+pub use map_danger::{
+    DangerRule, MapCheck, MapModRule, MapModWarning, MapProfile, ModGroup, ProfileReason, ProfileSuggestion, RuleError, RuleSet, Severity, analyze_map_mods, check_map,
+    classify_map_line, default_danger_rules, map_mod_rule, map_mod_rules, suggest_profile, validate_rules,
+};
+pub use mapregex::{
+    CONSERVATIVE_SEARCH_LIMIT, EXTENDED_SEARCH_LIMIT, MapDanger, MapMod, RegexResult, SearchExpr, build_regex, build_regex_with, dangerous_mods, dangerous_mods_at_least,
+    map_background, map_mods,
+    search_limit, search_matches, wanted_mods,
+};
+pub use modref::{
+    BaseEntry, BaseMods, Coverage, ExistingMod, ItemModLine, ModEntry, ModFamily, ModRefError, ModStat, ModTable, ModTableBuilder, ModTier,
+    StatTranslations, TextSource, Translation, influence_tags, item_mod_lines, strip_markup, text_template,
+};
+pub use item::{SanctumInfo, SocketColours, TempleRoom, UltimatumInfo, parse_fraction};
+pub use pseudo::{PseudoKind, PseudoStat, compute_item_pseudos, compute_pseudos, is_supported_pseudo, supported_pseudo_ids};
+pub use query::{ExchangeError, ExchangeLots, MarketTarget, StatGroup, StatGroupKind, default_exchange_have, exchange_lots, price_currency_options, resolve_exchange};
 pub use query::{
     ExchangeQuery, ListedWithin, ListingStatus, MiscFilters, PriceFilter, PriceQuery, Profile, QueryDefaults, RangeFilter, StatFilter, StatSource,
 };
+pub use sheets::{LAB_HOME_URL, LabDifficulty, Sheet, SheetHit, SheetRow, SheetTone, lab_url, search_all_sheets, search_sheets, sheet, sheets};
 pub use stats::{MatchContext, StatMatch, match_stat};
+pub use tree::{
+    Allocation, ArcSpec, Bounds, DrawEdge, DrawNode, MasteryEffect, NodeKind, NodeOption, PassiveTree, RadiusClass, TreeAscendancy, TreeClass, TreeError,
+    TreeGroup, TreeLayout, TreeLink, TreeNode, orbit_angles_degrees, parse_mastery_effects,
+};
+pub use tree::{
+    ClusterGraph, ExpansionJewel, Granted, ImportedClusterNode, LevellingStep, LooseNode, NodeOverlay, NodeOverride, SocketedJewel, SpriteRef, SpriteSheet, SummaryEntry,
+    TextureArray, TreeDiff, TreeImage, TreePoints, TreeSummary,
+};

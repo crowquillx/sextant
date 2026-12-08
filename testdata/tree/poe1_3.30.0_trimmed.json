@@ -1,0 +1,2850 @@
+{
+ "tree": "Default",
+ "classes": [
+  {
+   "name": "Scion",
+   "base_str": 20,
+   "base_dex": 20,
+   "base_int": 20,
+   "ascendancies": [
+    {
+     "id": "Ascendant",
+     "name": "Ascendant"
+    },
+    {
+     "id": "Reliquarian",
+     "name": "Reliquarian"
+    },
+    {
+     "id": "Luminary",
+     "name": "Luminary"
+    }
+   ]
+  },
+  {
+   "name": "Marauder",
+   "base_str": 32,
+   "base_dex": 14,
+   "base_int": 14,
+   "ascendancies": [
+    {
+     "id": "Juggernaut",
+     "name": "Juggernaut"
+    },
+    {
+     "id": "Berserker",
+     "name": "Berserker"
+    },
+    {
+     "id": "Chieftain",
+     "name": "Chieftain"
+    }
+   ]
+  },
+  {
+   "name": "Ranger",
+   "base_str": 14,
+   "base_dex": 32,
+   "base_int": 14,
+   "ascendancies": [
+    {
+     "id": "Raider",
+     "name": "Warden"
+    },
+    {
+     "id": "Deadeye",
+     "name": "Deadeye"
+    },
+    {
+     "id": "Pathfinder",
+     "name": "Pathfinder"
+    }
+   ]
+  },
+  {
+   "name": "Witch",
+   "base_str": 14,
+   "base_dex": 14,
+   "base_int": 32,
+   "ascendancies": [
+    {
+     "id": "Occultist",
+     "name": "Occultist"
+    },
+    {
+     "id": "Elementalist",
+     "name": "Elementalist"
+    },
+    {
+     "id": "Necromancer",
+     "name": "Necromancer"
+    }
+   ]
+  },
+  {
+   "name": "Duelist",
+   "base_str": 23,
+   "base_dex": 23,
+   "base_int": 14,
+   "ascendancies": [
+    {
+     "id": "Slayer",
+     "name": "Slayer"
+    },
+    {
+     "id": "Gladiator",
+     "name": "Gladiator"
+    },
+    {
+     "id": "Champion",
+     "name": "Champion"
+    }
+   ]
+  },
+  {
+   "name": "Templar",
+   "base_str": 23,
+   "base_dex": 14,
+   "base_int": 23,
+   "ascendancies": [
+    {
+     "id": "Inquisitor",
+     "name": "Inquisitor"
+    },
+    {
+     "id": "Hierophant",
+     "name": "Hierophant"
+    },
+    {
+     "id": "Guardian",
+     "name": "Guardian"
+    }
+   ]
+  },
+  {
+   "name": "Shadow",
+   "base_str": 14,
+   "base_dex": 23,
+   "base_int": 23,
+   "ascendancies": [
+    {
+     "id": "Assassin",
+     "name": "Assassin"
+    },
+    {
+     "id": "Trickster",
+     "name": "Trickster"
+    },
+    {
+     "id": "Saboteur",
+     "name": "Saboteur"
+    }
+   ]
+  }
+ ],
+ "alternate_ascendancies": [
+  {
+   "id": "Warden",
+   "name": "Warden of the Maji"
+  },
+  {
+   "id": "Warlock",
+   "name": "Warlock of the Mists"
+  },
+  {
+   "id": "Primalist",
+   "name": "Wildwood Primalist"
+  },
+  {
+   "id": "Trialmaster",
+   "name": "Chaos Bloodline"
+  },
+  {
+   "id": "Oshabi",
+   "name": "Oshabi Bloodline"
+  },
+  {
+   "id": "KingInTheMists",
+   "name": "Nameless Bloodline"
+  },
+  {
+   "id": "Catarina",
+   "name": "Catarina Bloodline"
+  },
+  {
+   "id": "Aul",
+   "name": "Aul Bloodline"
+  },
+  {
+   "id": "Lycia",
+   "name": "Lycia Bloodline"
+  },
+  {
+   "id": "Olroth",
+   "name": "Olroth Bloodline"
+  },
+  {
+   "id": "Farrul",
+   "name": "Farrul Bloodline"
+  },
+  {
+   "id": "Delirious",
+   "name": "Delirious Bloodline"
+  },
+  {
+   "id": "Breachlord",
+   "name": "Breachlord Bloodline"
+  },
+  {
+   "id": "Necromantic",
+   "name": "Saresh Bloodline"
+  },
+  {
+   "id": "Brinerot",
+   "name": "Velka Bloodline"
+  },
+  {
+   "id": "Abyssal",
+   "name": "Abyssal Bloodline"
+  }
+ ],
+ "groups": {
+  "19": {
+   "x": -12856.4,
+   "y": 8361.64,
+   "orbits": [
+    0,
+    2,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "47543",
+    "18519",
+    "32216",
+    "36393",
+    "41389"
+   ]
+  },
+  "28": {
+   "x": -11294.2,
+   "y": 3798.7,
+   "orbits": [
+    0,
+    2,
+    3,
+    4
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "38999",
+    "24528",
+    "59920"
+   ]
+  },
+  "34": {
+   "x": -10860,
+   "y": 4824.9,
+   "orbits": [
+    2,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "17988",
+    "16093",
+    "63417",
+    "51998",
+    "5819",
+    "53816"
+   ]
+  },
+  "35": {
+   "x": -10856.3,
+   "y": 4826.25,
+   "orbits": [
+    0,
+    2,
+    3,
+    4
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "23972",
+    "44297",
+    "1734",
+    "56789",
+    "49153",
+    "32115",
+    "62349",
+    "62595",
+    "17765"
+   ]
+  },
+  "42": {
+   "x": -10156.7,
+   "y": -75.185,
+   "isProxy": true,
+   "orbits": [
+    1
+   ],
+   "background": {
+    "image": "PSGroupBackground1"
+   },
+   "nodes": [
+    "49951"
+   ]
+  },
+  "50": {
+   "x": -9609.67,
+   "y": -116.185,
+   "isProxy": true,
+   "orbits": [
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "28018",
+    "36931"
+   ]
+  },
+  "60": {
+   "x": -9109.41,
+   "y": 4810.51,
+   "orbits": [
+    0,
+    2,
+    3,
+    4
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "43670",
+    "22174",
+    "4245"
+   ]
+  },
+  "61": {
+   "x": -9089.87,
+   "y": 8023.15,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "42144"
+   ]
+  },
+  "63": {
+   "x": -8996.04,
+   "y": 8185.75,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "43962"
+   ]
+  },
+  "64": {
+   "x": -8996.04,
+   "y": 8239.33,
+   "orbits": [
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "15435"
+   ]
+  },
+  "69": {
+   "x": -8903.87,
+   "y": 8024.11,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "30919"
+   ]
+  },
+  "79": {
+   "x": -8626.33,
+   "y": 8450.97,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "35754"
+   ]
+  },
+  "95": {
+   "x": -8302.22,
+   "y": -2419.3,
+   "orbits": [
+    0,
+    2,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "7092",
+    "31153",
+    "11016",
+    "29061",
+    "55993",
+    "41251",
+    "8198",
+    "44298",
+    "13164",
+    "44347",
+    "14665"
+   ]
+  },
+  "123": {
+   "x": -7952.3,
+   "y": 487.555,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "31961"
+   ]
+  },
+  "136": {
+   "x": -7671.71,
+   "y": 156.555,
+   "orbits": [
+    4
+   ],
+   "nodes": [
+    "63282"
+   ]
+  },
+  "163": {
+   "x": -6915.5,
+   "y": 2421.91,
+   "orbits": [
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "26725",
+    "62429",
+    "62363"
+   ]
+  },
+  "185": {
+   "x": -6195.83,
+   "y": 469.705,
+   "orbits": [
+    0,
+    2,
+    3,
+    4
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "27166"
+   ]
+  },
+  "192": {
+   "x": -6074.46,
+   "y": 3794.65,
+   "orbits": [
+    0,
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "62108"
+   ]
+  },
+  "208": {
+   "x": -5659.23,
+   "y": 686.855,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "10221"
+   ]
+  },
+  "209": {
+   "x": -5659.23,
+   "y": 1795.43,
+   "orbits": [
+    4
+   ],
+   "nodes": [
+    "6446",
+    "55649"
+   ]
+  },
+  "210": {
+   "x": -5659.23,
+   "y": 3066.9,
+   "orbits": [
+    4
+   ],
+   "nodes": [
+    "53793",
+    "40653"
+   ]
+  },
+  "211": {
+   "x": -5659.23,
+   "y": 4062.83,
+   "orbits": [
+    0,
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "9052"
+   ]
+  },
+  "226": {
+   "x": -5362.15,
+   "y": 1795.43,
+   "orbits": [
+    0,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "38777"
+   ]
+  },
+  "227": {
+   "x": -5362.15,
+   "y": 3066.9,
+   "orbits": [
+    0,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "6718"
+   ]
+  },
+  "238": {
+   "x": -5127.19,
+   "y": 3807.59,
+   "orbits": [
+    0,
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "33098"
+   ]
+  },
+  "259": {
+   "x": -4750.09,
+   "y": 546.555,
+   "orbits": [
+    0,
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "19261"
+   ]
+  },
+  "278": {
+   "x": -4435.9,
+   "y": 6.815,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "50862"
+   ]
+  },
+  "279": {
+   "x": -4435.9,
+   "y": 1795.43,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "58449"
+   ]
+  },
+  "280": {
+   "x": -4435.9,
+   "y": 2423.88,
+   "orbits": [
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "39768",
+    "32739",
+    "20551",
+    "5152"
+   ]
+  },
+  "281": {
+   "x": -4435.9,
+   "y": 3066.9,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "24383"
+   ]
+  },
+  "282": {
+   "x": -4435.9,
+   "y": 3559.9,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "49412"
+   ]
+  },
+  "283": {
+   "x": -4435.88,
+   "y": 686.855,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "44606"
+   ]
+  },
+  "284": {
+   "x": -4435.88,
+   "y": 1302.43,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "26523"
+   ]
+  },
+  "299": {
+   "x": -4219.84,
+   "y": 4484.85,
+   "orbits": [
+    4
+   ],
+   "nodes": [
+    "42800"
+   ]
+  },
+  "300": {
+   "x": -4213.85,
+   "y": 3944.28,
+   "orbits": [
+    0,
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "15438",
+    "8426"
+   ]
+  },
+  "320": {
+   "x": -3815.85,
+   "y": 1795.43,
+   "orbits": [
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "7828",
+    "40535",
+    "30335",
+    "32480"
+   ]
+  },
+  "321": {
+   "x": -3815.85,
+   "y": 3066.9,
+   "orbits": [
+    2
+   ],
+   "background": {
+    "image": "PSGroupBackground2"
+   },
+   "nodes": [
+    "15868",
+    "36047",
+    "63048",
+    "50264"
+   ]
+  },
+  "328": {
+   "x": -3728.95,
+   "y": 1795.43,
+   "orbits": [
+    4
+   ],
+   "nodes": [
+    "23881",
+    "9511"
+   ]
+  },
+  "331": {
+   "x": -3704.96,
+   "y": -1897.57,
+   "orbits": [
+    4
+   ],
+   "nodes": [
+    "35556",
+    "39916"
+   ]
+  },
+  "339": {
+   "x": -3484.79,
+   "y": 3066.9,
+   "orbits": [
+    4
+   ],
+   "nodes": [
+    "6981",
+    "36543"
+   ]
+  },
+  "342": {
+   "x": -3452.99,
+   "y": 1795.43,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "33988"
+   ]
+  },
+  "349": {
+   "x": -3312.55,
+   "y": 4255.75,
+   "orbits": [
+    0,
+    2,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "50340"
+   ]
+  },
+  "350": {
+   "x": -3303.02,
+   "y": 2466.05,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "22627"
+   ]
+  },
+  "363": {
+   "x": -2898.21,
+   "y": 3540.58,
+   "orbits": [
+    4
+   ],
+   "nodes": [
+    "31080"
+   ]
+  },
+  "365": {
+   "x": -2837.03,
+   "y": -1629.01,
+   "orbits": [
+    0,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "20228",
+    "61525"
+   ]
+  },
+  "366": {
+   "x": -2824.29,
+   "y": 1642.43,
+   "orbits": [
+    0,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "50904",
+    "47175",
+    "31628"
+   ]
+  },
+  "385": {
+   "x": -2374.68,
+   "y": 4211.38,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "43374"
+   ]
+  },
+  "470": {
+   "x": -4.055,
+   "y": -3179.89,
+   "orbits": [
+    0,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "54447"
+   ]
+  },
+  "475": {
+   "x": 2.665,
+   "y": 3188.39,
+   "orbits": [
+    0,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "50986"
+   ]
+  },
+  "481": {
+   "x": 3.435,
+   "y": 6.815,
+   "orbits": [
+    0,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "58833"
+   ]
+  },
+  "586": {
+   "x": 2844.17,
+   "y": -1627.81,
+   "orbits": [
+    0
+   ],
+   "nodes": [
+    "44683"
+   ]
+  },
+  "587": {
+   "x": 2844.17,
+   "y": 1642.43,
+   "orbits": [
+    0,
+    3
+   ],
+   "background": {
+    "image": "PSGroupBackground3",
+    "isHalfImage": true
+   },
+   "nodes": [
+    "50459"
+   ]
+  }
+ },
+ "nodes": {
+  "root": {
+   "group": 0,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "out": [
+    "50459",
+    "47175",
+    "50986",
+    "61525",
+    "54447",
+    "44683",
+    "58833",
+    "41389"
+   ],
+   "in": []
+  },
+  "1734": {
+   "skill": 1734,
+   "name": "Unflinching",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/Unflinching.png",
+   "stats": [
+    "30% chance to gain an Endurance Charge when you are Hit",
+    "25% chance that if you would gain Endurance Charges, you instead gain up to maximum Endurance Charges",
+    "Gain 1 Endurance Charge every second if you've been Hit Recently",
+    "+1 to Maximum Endurance Charges"
+   ],
+   "group": 35,
+   "orbit": 4,
+   "orbitIndex": 10,
+   "isNotable": true,
+   "ascendancyName": "Juggernaut",
+   "reminderText": [
+    "(Recently refers to the past 4 seconds)"
+   ],
+   "out": [
+    "23972",
+    "62349"
+   ],
+   "in": [
+    "49153"
+   ]
+  },
+  "4245": {
+   "skill": 4245,
+   "name": "Primal Wisps found",
+   "icon": "Art/2DArt/SkillIcons/passives/Primalist/PrimalistNode.png",
+   "stats": [
+    "10% increased Quantity of Primal Wisps found in the Viridian Wildwood"
+   ],
+   "group": 60,
+   "orbit": 4,
+   "orbitIndex": 23,
+   "ascendancyName": "Primalist",
+   "isBloodline": true,
+   "out": [
+    "43670"
+   ],
+   "in": []
+  },
+  "5152": {
+   "skill": 5152,
+   "name": "Life",
+   "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+   "stats": [
+    "5% increased maximum Life"
+   ],
+   "group": 280,
+   "orbit": 2,
+   "orbitIndex": 7,
+   "out": [],
+   "in": [
+    "24383"
+   ]
+  },
+  "5819": {
+   "skill": 5819,
+   "name": "Unstoppable",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/Unstoppable.png",
+   "stats": [
+    "10% increased Movement Speed",
+    "Cannot be Stunned",
+    "Action Speed cannot be modified to below Base Value",
+    "Movement Speed cannot be modified to below Base Value"
+   ],
+   "group": 34,
+   "orbit": 3,
+   "orbitIndex": 3,
+   "isNotable": true,
+   "ascendancyName": "Juggernaut",
+   "out": [],
+   "in": [
+    "63417"
+   ]
+  },
+  "6446": {
+   "skill": 6446,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 209,
+   "orbit": 4,
+   "orbitIndex": 0,
+   "out": [
+    "55649"
+   ],
+   "in": [
+    "27166",
+    "10221",
+    "26523"
+   ]
+  },
+  "6718": {
+   "skill": 6718,
+   "name": "Elemental Resistances",
+   "icon": "Art/2DArt/SkillIcons/passives/ElementalResistance2.png",
+   "stats": [
+    "+5% to all Elemental Resistances"
+   ],
+   "group": 227,
+   "orbit": 3,
+   "orbitIndex": 4,
+   "out": [
+    "24383"
+   ],
+   "in": []
+  },
+  "6981": {
+   "skill": 6981,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 339,
+   "orbit": 4,
+   "orbitIndex": 10,
+   "out": [
+    "36543"
+   ],
+   "in": [
+    "50904"
+   ]
+  },
+  "7092": {
+   "skill": 7092,
+   "name": "Physical and Lightning Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/DivineWrath.png",
+   "stats": [
+    "8% increased Lightning Damage",
+    "8% increased Physical Damage"
+   ],
+   "group": 95,
+   "orbit": 3,
+   "orbitIndex": 3,
+   "out": [
+    "14665"
+   ],
+   "in": [
+    "29061"
+   ]
+  },
+  "7828": {
+   "skill": 7828,
+   "name": "Melee Attack Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/meleeattackspeed.png",
+   "stats": [
+    "5% increased Melee Attack Speed"
+   ],
+   "group": 320,
+   "orbit": 2,
+   "orbitIndex": 8,
+   "out": [
+    "32480"
+   ],
+   "in": [
+    "40535"
+   ]
+  },
+  "8198": {
+   "skill": 8198,
+   "name": "Chance to Ignite, Freeze and Shock",
+   "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+   "stats": [
+    "15% chance to Freeze, Shock and Ignite"
+   ],
+   "group": 95,
+   "orbit": 2,
+   "orbitIndex": 8,
+   "reminderText": [
+    "(Freeze lowers Enemy Action Speed to zero, preventing them from acting. Duration is based on the Cold Damage of the Hit)",
+    "(Shock increases Damage taken by up to 50%, depending on the amount of Lightning Damage in the hit, for 2 seconds)",
+    "(Ignite deals Fire Damage over time, based on the base Fire Damage of the Skill, for 4 seconds)"
+   ],
+   "out": [
+    "13164"
+   ],
+   "in": [
+    "55993"
+   ]
+  },
+  "8426": {
+   "skill": 8426,
+   "name": "Two Handed Melee Damage and Reduced Enemy Stun Threshold",
+   "icon": "Art/2DArt/SkillIcons/passives/2handeddamage.png",
+   "stats": [
+    "14% increased Physical Damage with Two Handed Melee Weapons",
+    "Attacks with Two Handed Melee Weapons deal 14% increased Damage with Ailments",
+    "5% reduced Enemy Stun Threshold"
+   ],
+   "group": 300,
+   "orbit": 2,
+   "orbitIndex": 1,
+   "reminderText": [
+    "(Ailments that deal Damage are Bleeding, Ignited, and Poisoned)",
+    "(The Stun Threshold determines how much Damage can Stun something)"
+   ],
+   "out": [],
+   "in": [
+    "15438"
+   ]
+  },
+  "9052": {
+   "skill": 9052,
+   "name": "Block",
+   "icon": "Art/2DArt/SkillIcons/passives/blockstr.png",
+   "stats": [
+    "+3% Chance to Block Attack Damage while Dual Wielding or holding a Shield"
+   ],
+   "group": 211,
+   "orbit": 2,
+   "orbitIndex": 0,
+   "out": [],
+   "in": [
+    "40653"
+   ]
+  },
+  "9511": {
+   "skill": 9511,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 328,
+   "orbit": 4,
+   "orbitIndex": 3,
+   "out": [
+    "23881"
+   ],
+   "in": [
+    "31628"
+   ]
+  },
+  "10221": {
+   "skill": 10221,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 208,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "out": [
+    "6446"
+   ],
+   "in": []
+  },
+  "11016": {
+   "skill": 11016,
+   "name": "Physical and Elemental Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+   "stats": [
+    "8% increased Elemental Damage",
+    "8% increased Physical Damage"
+   ],
+   "group": 95,
+   "orbit": 3,
+   "orbitIndex": 12,
+   "out": [
+    "44347"
+   ],
+   "in": [
+    "14665"
+   ]
+  },
+  "13164": {
+   "skill": 13164,
+   "name": "Divine Judgement",
+   "icon": "Art/2DArt/SkillIcons/passives/CelestialPunishment.png",
+   "stats": [
+    "50% increased Elemental Damage"
+   ],
+   "group": 95,
+   "orbit": 2,
+   "orbitIndex": 12,
+   "isNotable": true,
+   "out": [
+    "44298"
+   ],
+   "in": [
+    "41251",
+    "8198"
+   ]
+  },
+  "14665": {
+   "skill": 14665,
+   "name": "Divine Wrath",
+   "icon": "Art/2DArt/SkillIcons/passives/DivineWrath.png",
+   "stats": [
+    "Gain 5% of Physical Damage as Extra Lightning Damage",
+    "Damage Penetrates 5% Lightning Resistance"
+   ],
+   "group": 95,
+   "orbit": 3,
+   "orbitIndex": 13,
+   "isNotable": true,
+   "out": [
+    "11016",
+    "44298"
+   ],
+   "in": [
+    "7092"
+   ]
+  },
+  "15435": {
+   "skill": 15435,
+   "name": "Templar Ascendancy",
+   "icon": "Art/2DArt/SkillIcons/passives/Ascendants/Ascendancy.png",
+   "stats": [],
+   "group": 64,
+   "orbit": 2,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "ascendancyName": "Ascendant",
+   "isMultipleChoice": true,
+   "reminderText": [
+    "(Choose one of the three attached options)"
+   ],
+   "out": [
+    "43962",
+    "42144",
+    "30919"
+   ],
+   "in": []
+  },
+  "15438": {
+   "skill": 15438,
+   "name": "Two Handed Melee Damage and Stun Duration",
+   "icon": "Art/2DArt/SkillIcons/passives/2handeddamage.png",
+   "stats": [
+    "10% increased Physical Damage with Two Handed Melee Weapons",
+    "Attacks with Two Handed Melee Weapons deal 10% increased Damage with Ailments",
+    "10% increased Stun Duration with Two Handed Melee Weapons on Enemies"
+   ],
+   "group": 300,
+   "orbit": 2,
+   "orbitIndex": 15,
+   "reminderText": [
+    "(Ailments that deal Damage are Bleeding, Ignited, and Poisoned)"
+   ],
+   "out": [
+    "49412",
+    "8426"
+   ],
+   "in": []
+  },
+  "15868": {
+   "skill": 15868,
+   "name": "Life and Armour",
+   "icon": "Art/2DArt/SkillIcons/passives/increasedarmorandlife.png",
+   "stats": [
+    "10% increased Armour",
+    "4% increased maximum Life"
+   ],
+   "group": 321,
+   "orbit": 2,
+   "orbitIndex": 4,
+   "out": [
+    "22627",
+    "36047"
+   ],
+   "in": [
+    "50264"
+   ]
+  },
+  "16093": {
+   "skill": 16093,
+   "name": "Armour, Life Regeneration",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/IncreasedArmourLifeRegeneration.png",
+   "stats": [
+    "15% increased Armour",
+    "Regenerate 0.5% of Life per second"
+   ],
+   "group": 34,
+   "orbit": 2,
+   "orbitIndex": 8,
+   "ascendancyName": "Juggernaut",
+   "out": [
+    "17988"
+   ],
+   "in": [
+    "17765"
+   ]
+  },
+  "17765": {
+   "skill": 17765,
+   "name": "Juggernaut",
+   "icon": "Art/2DArt/SkillIcons/passives/damage.png",
+   "stats": [],
+   "group": 35,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAscendancyStart": true,
+   "ascendancyName": "Juggernaut",
+   "out": [
+    "32115",
+    "51998",
+    "49153",
+    "63417",
+    "16093"
+   ],
+   "in": [
+    "47175"
+   ]
+  },
+  "17988": {
+   "skill": 17988,
+   "name": "Untiring",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/Unbreakable.png",
+   "stats": [
+    "40% increased Life Regeneration rate",
+    "1.5% of Physical Damage prevented from Hits in the past\n10 seconds is Regenerated as Life per second"
+   ],
+   "group": 34,
+   "orbit": 3,
+   "orbitIndex": 7,
+   "isNotable": true,
+   "ascendancyName": "Juggernaut",
+   "out": [],
+   "in": [
+    "16093"
+   ]
+  },
+  "18519": {
+   "skill": 18519,
+   "name": "The Wild Bear",
+   "icon": "Art/2DArt/SkillIcons/passives/AtlasTrees/MoreWildWisps.png",
+   "stats": [
+    "+20 to Maximum Rage",
+    "Lose all Rage on reaching Maximum Rage and gain Wild Savagery\nfor 1 second per 10 Rage lost this way"
+   ],
+   "group": 19,
+   "orbit": 2,
+   "orbitIndex": 11,
+   "isNotable": true,
+   "ascendancyName": "Oshabi",
+   "isBloodline": true,
+   "reminderText": [
+    "(Every Rage grants 1% more Attack Damage. Maximum Rage is 30. Lose 10 Rage per second if you have not been Hit or gained Rage in the last 2 seconds)",
+    "(Wild Savagery grants 100% increased Physical Damage, 10% increased Action Speed, Hits ignore Enemy Physical Damage Reduction and Cannot be Stunned)"
+   ],
+   "out": [],
+   "in": []
+  },
+  "19261": {
+   "skill": 19261,
+   "name": "Warcry Cooldown Recovery",
+   "icon": "Art/2DArt/SkillIcons/passives/CooldownWarcryNode1.png",
+   "stats": [
+    "12% increased Warcry Cooldown Recovery Rate"
+   ],
+   "group": 259,
+   "orbit": 2,
+   "orbitIndex": 7,
+   "out": [
+    "44606"
+   ],
+   "in": []
+  },
+  "20228": {
+   "skill": 20228,
+   "name": "Mana Regeneration and Life",
+   "icon": "Art/2DArt/SkillIcons/passives/lifemana.png",
+   "stats": [
+    "+14 to maximum Life",
+    "20% increased Mana Regeneration Rate"
+   ],
+   "group": 365,
+   "orbit": 3,
+   "orbitIndex": 12,
+   "out": [
+    "61525"
+   ],
+   "in": [
+    "39916"
+   ]
+  },
+  "20551": {
+   "skill": 20551,
+   "name": "Life",
+   "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+   "stats": [
+    "5% increased maximum Life"
+   ],
+   "group": 280,
+   "orbit": 2,
+   "orbitIndex": 1,
+   "out": [
+    "58449"
+   ],
+   "in": []
+  },
+  "22174": {
+   "skill": 22174,
+   "name": "Primal Wisps found",
+   "icon": "Art/2DArt/SkillIcons/passives/Primalist/PrimalistNode.png",
+   "stats": [
+    "10% increased Quantity of Primal Wisps found in the Viridian Wildwood"
+   ],
+   "group": 60,
+   "orbit": 4,
+   "orbitIndex": 30,
+   "ascendancyName": "Primalist",
+   "isBloodline": true,
+   "out": [],
+   "in": [
+    "43670"
+   ]
+  },
+  "22627": {
+   "skill": 22627,
+   "name": "Life and Armour",
+   "icon": "Art/2DArt/SkillIcons/passives/increasedarmorandlife.png",
+   "stats": [
+    "+30 to Armour",
+    "5% increased maximum Life"
+   ],
+   "group": 350,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "out": [
+    "50904"
+   ],
+   "in": [
+    "15868"
+   ]
+  },
+  "23881": {
+   "skill": 23881,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 328,
+   "orbit": 4,
+   "orbitIndex": 0,
+   "out": [
+    "26523"
+   ],
+   "in": [
+    "9511"
+   ]
+  },
+  "23972": {
+   "skill": 23972,
+   "name": "Armour, Endurance Charge Duration",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/IncreasedArmourAttackDamage.png",
+   "stats": [
+    "15% increased Armour",
+    "15% increased Endurance Charge Duration"
+   ],
+   "group": 35,
+   "orbit": 4,
+   "orbitIndex": 12,
+   "ascendancyName": "Juggernaut",
+   "out": [],
+   "in": [
+    "1734",
+    "56789"
+   ]
+  },
+  "24383": {
+   "skill": 24383,
+   "name": "Warrior's Blood",
+   "icon": "Art/2DArt/SkillIcons/passives/trollblood.png",
+   "stats": [
+    "Regenerate 1.8% of Life per second",
+    "20% increased Stun Threshold",
+    "+20 to Strength"
+   ],
+   "group": 281,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "reminderText": [
+    "(The Stun Threshold determines how much Damage can Stun something)"
+   ],
+   "out": [
+    "49412",
+    "5152"
+   ],
+   "in": [
+    "6718",
+    "32739",
+    "63048"
+   ]
+  },
+  "24528": {
+   "skill": 24528,
+   "name": "Crave the Slaughter",
+   "icon": "Art/2DArt/SkillIcons/passives/Berserker/CombatFrenzy.png",
+   "stats": [
+    "Every Rage also grants 1% increased Attack Speed",
+    "Inherent Rage Loss starts 2 seconds later"
+   ],
+   "group": 28,
+   "orbit": 4,
+   "orbitIndex": 17,
+   "isNotable": true,
+   "ascendancyName": "Berserker",
+   "reminderText": [
+    "(This only affects the inherent loss of Rage when you haven't been Hit or gained Rage Recently)",
+    "(Every Rage grants 1% more Attack Damage. Maximum Rage is 30. Lose 10 Rage per second if you have not been Hit or gained Rage in the last 2 seconds)"
+   ],
+   "out": [],
+   "in": []
+  },
+  "26523": {
+   "skill": 26523,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 284,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "out": [
+    "6446"
+   ],
+   "in": [
+    "58449",
+    "44606",
+    "23881"
+   ]
+  },
+  "26725": {
+   "skill": 26725,
+   "name": "Basic Jewel Socket",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+   "stats": [],
+   "group": 163,
+   "orbit": 2,
+   "orbitIndex": 8,
+   "isJewelSocket": true,
+   "out": [
+    "62429"
+   ],
+   "in": [
+    "62363"
+   ]
+  },
+  "27166": {
+   "skill": 27166,
+   "name": "Fire Resistance",
+   "icon": "Art/2DArt/SkillIcons/passives/fireresist.png",
+   "stats": [
+    "+8% to Fire Resistance"
+   ],
+   "group": 185,
+   "orbit": 4,
+   "orbitIndex": 20,
+   "out": [
+    "6446"
+   ],
+   "in": []
+  },
+  "28018": {
+   "skill": 28018,
+   "name": "Position Proxy",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+   "stats": [],
+   "group": 50,
+   "orbit": 2,
+   "orbitIndex": 4,
+   "isProxy": true,
+   "out": [
+    "36931"
+   ],
+   "in": []
+  },
+  "29061": {
+   "skill": 29061,
+   "name": "Elemental Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+   "stats": [
+    "10% increased Elemental Damage"
+   ],
+   "group": 95,
+   "orbit": 3,
+   "orbitIndex": 4,
+   "out": [
+    "7092",
+    "55993"
+   ],
+   "in": [
+    "31153"
+   ]
+  },
+  "30335": {
+   "skill": 30335,
+   "name": "Melee Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/damagemelee.png",
+   "stats": [
+    "16% increased Melee Physical Damage"
+   ],
+   "group": 320,
+   "orbit": 2,
+   "orbitIndex": 0,
+   "out": [
+    "40535"
+   ],
+   "in": [
+    "32480"
+   ]
+  },
+  "30919": {
+   "skill": 30919,
+   "name": "Guardian",
+   "icon": "Art/2DArt/SkillIcons/passives/Ascendants/Guardian.png",
+   "stats": [
+    "25% increased Reservation Efficiency of Skills",
+    "Every 4 seconds, Regenerate 50% of Life over one second",
+    "If you've Attacked Recently, you and Allies within 6 metres have +10% Chance to Block Attack Damage",
+    "If you've Cast a Spell Recently, you and Allies within 6 metres have +10% Chance to Block Spell Damage"
+   ],
+   "group": 69,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "ascendancyName": "Ascendant",
+   "isMultipleChoiceOption": true,
+   "reminderText": [
+    "(Recently refers to the past 4 seconds)",
+    "(You can only take one of the three Templar Ascendancy passives)"
+   ],
+   "out": [],
+   "in": [
+    "15435"
+   ]
+  },
+  "31080": {
+   "skill": 31080,
+   "name": "Dexterity",
+   "icon": "Art/2DArt/SkillIcons/passives/plusdexterity.png",
+   "stats": [
+    "+10 to Dexterity"
+   ],
+   "group": 363,
+   "orbit": 4,
+   "orbitIndex": 23,
+   "out": [
+    "43374"
+   ],
+   "in": [
+    "49412",
+    "50340"
+   ]
+  },
+  "31153": {
+   "skill": 31153,
+   "name": "Physical and Fire Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/DivineFury.png",
+   "stats": [
+    "8% increased Fire Damage",
+    "8% increased Physical Damage"
+   ],
+   "group": 95,
+   "orbit": 3,
+   "orbitIndex": 5,
+   "out": [
+    "29061"
+   ],
+   "in": [
+    "44347"
+   ]
+  },
+  "31628": {
+   "skill": 31628,
+   "name": "Melee Damage and Life",
+   "icon": "Art/2DArt/SkillIcons/passives/damagemelee.png",
+   "stats": [
+    "+16 to maximum Life",
+    "16% increased Melee Physical Damage"
+   ],
+   "group": 366,
+   "orbit": 3,
+   "orbitIndex": 12,
+   "out": [
+    "9511"
+   ],
+   "in": [
+    "33988",
+    "47175"
+   ]
+  },
+  "31961": {
+   "skill": 31961,
+   "name": "Resolute Technique",
+   "icon": "Art/2DArt/SkillIcons/passives/KeystoneResoluteTechnique.png",
+   "stats": [
+    "Your hits can't be Evaded\nNever deal Critical Strikes"
+   ],
+   "group": 123,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isKeystone": true,
+   "out": [
+    "63282"
+   ],
+   "in": []
+  },
+  "32115": {
+   "skill": 32115,
+   "name": "Armour, Attack Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/IncreasedArmourAttackSpeed.png",
+   "stats": [
+    "5% increased Attack Speed",
+    "15% increased Armour"
+   ],
+   "group": 35,
+   "orbit": 2,
+   "orbitIndex": 0,
+   "ascendancyName": "Juggernaut",
+   "out": [
+    "44297"
+   ],
+   "in": [
+    "17765"
+   ]
+  },
+  "32216": {
+   "skill": 32216,
+   "name": "The Vivid Cat",
+   "icon": "Art/2DArt/SkillIcons/passives/AtlasTrees/MoreVividWisps.png",
+   "stats": [
+    "Elusive has 50% chance to be removed from you at 100% effect",
+    "50% increased Effect of your Marks while Elusive"
+   ],
+   "group": 19,
+   "orbit": 3,
+   "orbitIndex": 3,
+   "isNotable": true,
+   "ascendancyName": "Oshabi",
+   "isBloodline": true,
+   "reminderText": [
+    "(Elusive initially grants 15% chance to Avoid All Damage from Hits, and 30% increased Movement Speed. The buff reduces its effect over time, removing itself at 0% effect. If you already have an Elusive buff, you cannot gain Elusive)"
+   ],
+   "out": [],
+   "in": []
+  },
+  "32480": {
+   "skill": 32480,
+   "name": "Melee Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/damagemelee.png",
+   "stats": [
+    "12% increased Melee Physical Damage"
+   ],
+   "group": 320,
+   "orbit": 2,
+   "orbitIndex": 4,
+   "out": [
+    "30335",
+    "33988"
+   ],
+   "in": [
+    "7828"
+   ]
+  },
+  "32739": {
+   "skill": 32739,
+   "name": "Accuracy",
+   "icon": "Art/2DArt/SkillIcons/passives/accuracydex.png",
+   "stats": [
+    "+20 to Accuracy Rating",
+    "6% increased Accuracy Rating"
+   ],
+   "group": 280,
+   "orbit": 2,
+   "orbitIndex": 9,
+   "out": [
+    "24383"
+   ],
+   "in": []
+  },
+  "33098": {
+   "skill": 33098,
+   "name": "Ignite and Bleed Duration",
+   "icon": "Art/2DArt/SkillIcons/passives/IgniteBleedNode.png",
+   "stats": [
+    "25% increased Ignite Duration on Enemies",
+    "25% increased Bleeding Duration"
+   ],
+   "group": 238,
+   "orbit": 2,
+   "orbitIndex": 13,
+   "out": [
+    "40653"
+   ],
+   "in": []
+  },
+  "33988": {
+   "skill": 33988,
+   "name": "Melee Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/damagemelee.png",
+   "stats": [
+    "12% increased Melee Physical Damage"
+   ],
+   "group": 342,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "out": [
+    "31628"
+   ],
+   "in": [
+    "32480"
+   ]
+  },
+  "35556": {
+   "skill": 35556,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 331,
+   "orbit": 4,
+   "orbitIndex": 20,
+   "out": [],
+   "in": [
+    "39916"
+   ]
+  },
+  "35754": {
+   "skill": 35754,
+   "name": "Ascendant",
+   "icon": "Art/2DArt/SkillIcons/passives/damage.png",
+   "stats": [],
+   "group": 79,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAscendancyStart": true,
+   "ascendancyName": "Ascendant",
+   "out": [],
+   "in": [
+    "58833"
+   ]
+  },
+  "36047": {
+   "skill": 36047,
+   "name": "Life and Armour",
+   "icon": "Art/2DArt/SkillIcons/passives/increasedarmorandlife.png",
+   "stats": [
+    "12% increased Armour",
+    "4% increased maximum Life"
+   ],
+   "group": 321,
+   "orbit": 2,
+   "orbitIndex": 0,
+   "out": [
+    "63048"
+   ],
+   "in": [
+    "15868"
+   ]
+  },
+  "36393": {
+   "skill": 36393,
+   "name": "Seal gain frequency",
+   "icon": "Art/2DArt/SkillIcons/passives/AtlasTrees/MorePrimalWispsSmall.png",
+   "stats": [
+    "Skills Supported by Unleash have 20% increased Seal gain frequency"
+   ],
+   "group": 19,
+   "orbit": 2,
+   "orbitIndex": 13,
+   "ascendancyName": "Oshabi",
+   "isBloodline": true,
+   "out": [
+    "47543"
+   ],
+   "in": [
+    "41389"
+   ]
+  },
+  "36543": {
+   "skill": 36543,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 339,
+   "orbit": 4,
+   "orbitIndex": 20,
+   "out": [
+    "49412"
+   ],
+   "in": [
+    "6981"
+   ]
+  },
+  "36931": {
+   "skill": 36931,
+   "name": "Small Jewel Socket",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+   "stats": [],
+   "group": 50,
+   "orbit": 2,
+   "orbitIndex": 12,
+   "isJewelSocket": true,
+   "expansionJewel": {
+    "size": 0,
+    "index": 0,
+    "proxy": "49951",
+    "parent": "17219"
+   },
+   "out": [],
+   "in": [
+    "49951",
+    "28018"
+   ]
+  },
+  "38777": {
+   "skill": 38777,
+   "name": "Melee Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/damagemelee.png",
+   "stats": [
+    "Attacks with Melee Weapons deal 12% increased Damage with Ailments",
+    "12% increased Melee Physical Damage"
+   ],
+   "group": 226,
+   "orbit": 3,
+   "orbitIndex": 4,
+   "reminderText": [
+    "(Ailments that deal Damage are Bleeding, Ignited, and Poisoned)"
+   ],
+   "out": [
+    "58449"
+   ],
+   "in": []
+  },
+  "38999": {
+   "skill": 38999,
+   "name": "Ancestral Fury",
+   "icon": "Art/2DArt/SkillIcons/passives/Berserker/Blitz.png",
+   "stats": [
+    "Strike Skills also target the previous location they were used"
+   ],
+   "group": 28,
+   "orbit": 4,
+   "orbitIndex": 20,
+   "isNotable": true,
+   "ascendancyName": "Berserker",
+   "out": [],
+   "in": []
+  },
+  "39768": {
+   "skill": 39768,
+   "name": "Accuracy",
+   "icon": "Art/2DArt/SkillIcons/passives/accuracydex.png",
+   "stats": [
+    "+20 to Accuracy Rating",
+    "6% increased Accuracy Rating"
+   ],
+   "group": 280,
+   "orbit": 2,
+   "orbitIndex": 15,
+   "out": [],
+   "in": [
+    "58449"
+   ]
+  },
+  "39916": {
+   "skill": 39916,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 331,
+   "orbit": 4,
+   "orbitIndex": 17,
+   "out": [
+    "35556",
+    "20228"
+   ],
+   "in": []
+  },
+  "40535": {
+   "skill": 40535,
+   "name": "Melee Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/damagemelee.png",
+   "stats": [
+    "12% increased Melee Physical Damage"
+   ],
+   "group": 320,
+   "orbit": 2,
+   "orbitIndex": 12,
+   "out": [
+    "7828",
+    "58449"
+   ],
+   "in": [
+    "30335"
+   ]
+  },
+  "40653": {
+   "skill": 40653,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 210,
+   "orbit": 4,
+   "orbitIndex": 20,
+   "out": [
+    "42800",
+    "9052"
+   ],
+   "in": [
+    "62108",
+    "53793",
+    "33098",
+    "49412"
+   ]
+  },
+  "41251": {
+   "skill": 41251,
+   "name": "Ailment Effect",
+   "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+   "stats": [
+    "20% increased Effect of Non-Damaging Ailments"
+   ],
+   "group": 95,
+   "orbit": 2,
+   "orbitIndex": 0,
+   "reminderText": [
+    "(Ailments that do not deal Damage are Scorched, Chilled, Frozen, Brittle, Shocked, and Sapped)"
+   ],
+   "out": [
+    "13164"
+   ],
+   "in": [
+    "55993"
+   ]
+  },
+  "41389": {
+   "skill": 41389,
+   "name": "Oshabi Bloodline",
+   "icon": "Art/2DArt/SkillIcons/passives/damage.png",
+   "stats": [],
+   "group": 19,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isAscendancyStart": true,
+   "ascendancyName": "Oshabi",
+   "isBloodline": true,
+   "out": [
+    "36393"
+   ],
+   "in": []
+  },
+  "42144": {
+   "skill": 42144,
+   "name": "Hierophant",
+   "icon": "Art/2DArt/SkillIcons/passives/Ascendants/Hierophant.png",
+   "stats": [
+    "25% increased maximum Mana",
+    "+1 to maximum number of Summoned Totems",
+    "8% of Damage is taken from Mana before Life",
+    "Arcane Surge also grants 10% more Spell Damage to you",
+    "Gain Arcane Surge when you or your Totems Hit an Enemy with a Spell"
+   ],
+   "group": 61,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "ascendancyName": "Ascendant",
+   "isMultipleChoiceOption": true,
+   "reminderText": [
+    "(Arcane Surge grants 20% increased Cast Speed and 30% increased Mana Regeneration rate, for 4 seconds)",
+    "(You can only take one of the three Templar Ascendancy passives)"
+   ],
+   "out": [],
+   "in": [
+    "15435"
+   ]
+  },
+  "42800": {
+   "skill": 42800,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 299,
+   "orbit": 4,
+   "orbitIndex": 30,
+   "out": [],
+   "in": [
+    "40653"
+   ]
+  },
+  "43374": {
+   "skill": 43374,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 385,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "out": [],
+   "in": [
+    "31080"
+   ]
+  },
+  "43670": {
+   "skill": 43670,
+   "name": "Charm Socket",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+   "stats": [],
+   "group": 60,
+   "orbit": 4,
+   "orbitIndex": 27,
+   "isJewelSocket": true,
+   "ascendancyName": "Primalist",
+   "isBloodline": true,
+   "out": [
+    "22174"
+   ],
+   "in": [
+    "4245"
+   ]
+  },
+  "43962": {
+   "skill": 43962,
+   "name": "Inquisitor",
+   "icon": "Art/2DArt/SkillIcons/passives/Ascendants/Inquisitor.png",
+   "stats": [
+    "Damage Penetrates 8% of Enemy Elemental Resistances",
+    "10% chance to create Consecrated Ground when you Hit a Rare or Unique Enemy, lasting 8 seconds",
+    "Effects of Consecrated Ground you create Linger for 4 seconds",
+    "Nearby Enemies take 10% increased Elemental Damage"
+   ],
+   "group": 63,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "ascendancyName": "Ascendant",
+   "isMultipleChoiceOption": true,
+   "reminderText": [
+    "(Allies on your Consecrated Ground Regenerate a percentage of their Maximum Life per second, and Curses have 50% reduced effect on them)",
+    "(The effects of the ground still apply to you, allies or enemies after leaving its area)",
+    "(You can only take one of the three Templar Ascendancy passives)"
+   ],
+   "out": [],
+   "in": [
+    "15435"
+   ]
+  },
+  "44297": {
+   "skill": 44297,
+   "name": "Undeniable",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/Undeniable.png",
+   "stats": [
+    "+500 to Accuracy Rating",
+    "1% increased Attack Speed per 150 Accuracy Rating",
+    "Gain Accuracy Rating equal to twice your Strength"
+   ],
+   "group": 35,
+   "orbit": 3,
+   "orbitIndex": 1,
+   "isNotable": true,
+   "ascendancyName": "Juggernaut",
+   "out": [],
+   "in": [
+    "32115"
+   ]
+  },
+  "44298": {
+   "skill": 44298,
+   "name": "Elemental Mastery",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryElementalDamage.png",
+   "stats": [],
+   "group": 95,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isMastery": true,
+   "masteryEffects": [
+    {
+     "effect": 48385,
+     "stats": [
+      "Exposure you inflict applies at least -18% to the affected Resistance"
+     ]
+    },
+    {
+     "effect": 4119,
+     "stats": [
+      "Prevent +60% of Reflected Elemental Damage"
+     ]
+    },
+    {
+     "effect": 59343,
+     "stats": [
+      "50% reduced Effect of Exposure on you"
+     ]
+    }
+   ],
+   "out": [],
+   "in": [
+    "13164",
+    "44347",
+    "14665"
+   ]
+  },
+  "44347": {
+   "skill": 44347,
+   "name": "Divine Fury",
+   "icon": "Art/2DArt/SkillIcons/passives/DivineFury.png",
+   "stats": [
+    "Gain 5% of Physical Damage as Extra Fire Damage",
+    "Damage Penetrates 5% Fire Resistance"
+   ],
+   "group": 95,
+   "orbit": 3,
+   "orbitIndex": 11,
+   "isNotable": true,
+   "out": [
+    "31153",
+    "44298"
+   ],
+   "in": [
+    "11016"
+   ]
+  },
+  "44606": {
+   "skill": 44606,
+   "name": "Intelligence",
+   "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+   "stats": [
+    "+10 to Intelligence"
+   ],
+   "group": 283,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "out": [
+    "26523"
+   ],
+   "in": [
+    "19261",
+    "50862"
+   ]
+  },
+  "44683": {
+   "skill": 44683,
+   "name": "SIX",
+   "icon": "Art/2DArt/SkillIcons/passives/tempint.png",
+   "stats": [],
+   "group": 586,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classStartIndex": 6,
+   "out": [],
+   "in": []
+  },
+  "47175": {
+   "skill": 47175,
+   "name": "MARAUDER",
+   "icon": "Art/2DArt/SkillIcons/passives/blankStr.png",
+   "stats": [],
+   "group": 366,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classStartIndex": 1,
+   "out": [
+    "31628",
+    "50904",
+    "17765"
+   ],
+   "in": []
+  },
+  "47543": {
+   "skill": 47543,
+   "name": "The Primal Owl",
+   "icon": "Art/2DArt/SkillIcons/passives/AtlasTrees/MorePrimalWisps.png",
+   "stats": [
+    "Unsealed Spells gain 5% more Damage each time their effects Reoccur",
+    "Skills supported by Unleash have +3 to maximum number of Seals"
+   ],
+   "group": 19,
+   "orbit": 3,
+   "orbitIndex": 13,
+   "isNotable": true,
+   "ascendancyName": "Oshabi",
+   "isBloodline": true,
+   "out": [],
+   "in": [
+    "36393"
+   ]
+  },
+  "49153": {
+   "skill": 49153,
+   "name": "Armour, Endurance Charge Duration",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/IncreasedArmourAttackDamage.png",
+   "stats": [
+    "15% increased Armour",
+    "15% increased Endurance Charge Duration"
+   ],
+   "group": 35,
+   "orbit": 3,
+   "orbitIndex": 4,
+   "ascendancyName": "Juggernaut",
+   "out": [
+    "1734"
+   ],
+   "in": [
+    "17765"
+   ]
+  },
+  "49412": {
+   "skill": 49412,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 282,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "out": [
+    "31080",
+    "40653"
+   ],
+   "in": [
+    "24383",
+    "15438",
+    "36543"
+   ]
+  },
+  "49951": {
+   "skill": 49951,
+   "name": "Position Proxy",
+   "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+   "stats": [],
+   "group": 42,
+   "orbit": 1,
+   "orbitIndex": 1,
+   "isProxy": true,
+   "out": [
+    "36931"
+   ],
+   "in": []
+  },
+  "50264": {
+   "skill": 50264,
+   "name": "Life Regeneration",
+   "icon": "Art/2DArt/SkillIcons/passives/lifepercentage.png",
+   "stats": [
+    "Regenerate 0.8% of Life per second"
+   ],
+   "group": 321,
+   "orbit": 2,
+   "orbitIndex": 8,
+   "out": [
+    "15868"
+   ],
+   "in": [
+    "63048"
+   ]
+  },
+  "50340": {
+   "skill": 50340,
+   "name": "Elemental Resistances",
+   "icon": "Art/2DArt/SkillIcons/passives/ElementalResistance2.png",
+   "stats": [
+    "+5% to all Elemental Resistances"
+   ],
+   "group": 349,
+   "orbit": 2,
+   "orbitIndex": 0,
+   "out": [
+    "31080"
+   ],
+   "in": []
+  },
+  "50459": {
+   "skill": 50459,
+   "name": "RANGER",
+   "icon": "Art/2DArt/SkillIcons/passives/blankDex.png",
+   "stats": [],
+   "group": 587,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classStartIndex": 2,
+   "out": [],
+   "in": []
+  },
+  "50862": {
+   "skill": 50862,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 278,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "out": [
+    "44606"
+   ],
+   "in": []
+  },
+  "50904": {
+   "skill": 50904,
+   "name": "Life and Armour",
+   "icon": "Art/2DArt/SkillIcons/passives/increasedarmorandlife.png",
+   "stats": [
+    "+20 to Armour",
+    "+16 to maximum Life"
+   ],
+   "group": 366,
+   "orbit": 3,
+   "orbitIndex": 9,
+   "out": [
+    "6981"
+   ],
+   "in": [
+    "22627",
+    "47175"
+   ]
+  },
+  "50986": {
+   "skill": 50986,
+   "name": "DUELIST",
+   "icon": "Art/2DArt/SkillIcons/passives/damagedualwield.png",
+   "stats": [],
+   "group": 475,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classStartIndex": 4,
+   "out": [],
+   "in": []
+  },
+  "51998": {
+   "skill": 51998,
+   "name": "Armour, Chaos Resistance",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/IncreasedArmourStunDuration.png",
+   "stats": [
+    "15% increased Armour",
+    "+11% to Chaos Resistance"
+   ],
+   "group": 34,
+   "orbit": 2,
+   "orbitIndex": 5,
+   "ascendancyName": "Juggernaut",
+   "out": [
+    "53816"
+   ],
+   "in": [
+    "17765"
+   ]
+  },
+  "53793": {
+   "skill": 53793,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 210,
+   "orbit": 4,
+   "orbitIndex": 30,
+   "out": [
+    "40653"
+   ],
+   "in": []
+  },
+  "53816": {
+   "skill": 53816,
+   "name": "Unbreakable",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/JuggernautArmourNotable.png",
+   "stats": [
+    "Armour from Equipped Body Armour is doubled",
+    "15% of Armour also applies to Chaos Damage taken from Hits"
+   ],
+   "group": 34,
+   "orbit": 3,
+   "orbitIndex": 5,
+   "isNotable": true,
+   "ascendancyName": "Juggernaut",
+   "out": [],
+   "in": [
+    "51998"
+   ]
+  },
+  "54447": {
+   "skill": 54447,
+   "name": "WITCH",
+   "icon": "Art/2DArt/SkillIcons/passives/blankInt.png",
+   "stats": [],
+   "group": 470,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classStartIndex": 3,
+   "out": [],
+   "in": []
+  },
+  "55649": {
+   "skill": 55649,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 209,
+   "orbit": 4,
+   "orbitIndex": 30,
+   "out": [],
+   "in": [
+    "6446"
+   ]
+  },
+  "55993": {
+   "skill": 55993,
+   "name": "Elemental Damage",
+   "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+   "stats": [
+    "12% increased Elemental Damage"
+   ],
+   "group": 95,
+   "orbit": 2,
+   "orbitIndex": 4,
+   "out": [
+    "41251",
+    "8198"
+   ],
+   "in": [
+    "29061"
+   ]
+  },
+  "56789": {
+   "skill": 56789,
+   "name": "Unrelenting",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/Unrelenting.png",
+   "stats": [
+    "1% additional Elemental Damage Reduction per Endurance Charge",
+    "1% additional Physical Damage Reduction per Endurance Charge"
+   ],
+   "group": 35,
+   "orbit": 4,
+   "orbitIndex": 15,
+   "isNotable": true,
+   "ascendancyName": "Juggernaut",
+   "out": [
+    "23972"
+   ],
+   "in": []
+  },
+  "58449": {
+   "skill": 58449,
+   "name": "Born to Fight",
+   "icon": "Art/2DArt/SkillIcons/passives/borntofight.png",
+   "stats": [
+    "4% increased Attack Speed",
+    "+20 to Strength",
+    "26% increased Physical Damage"
+   ],
+   "group": 279,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "isNotable": true,
+   "out": [
+    "26523",
+    "39768"
+   ],
+   "in": [
+    "38777",
+    "20551",
+    "40535"
+   ]
+  },
+  "58833": {
+   "skill": 58833,
+   "name": "Seven",
+   "icon": "Art/2DArt/SkillIcons/passives/tempdex.png",
+   "stats": [],
+   "group": 481,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classStartIndex": 0,
+   "out": [
+    "35754"
+   ],
+   "in": []
+  },
+  "59920": {
+   "skill": 59920,
+   "name": "Aspect of Carnage",
+   "icon": "Art/2DArt/SkillIcons/passives/Berserker/AspectOfCarnage.png",
+   "stats": [
+    "10% increased Damage taken",
+    "40% more Damage"
+   ],
+   "group": 28,
+   "orbit": 4,
+   "orbitIndex": 37,
+   "isNotable": true,
+   "ascendancyName": "Berserker",
+   "out": [],
+   "in": []
+  },
+  "61525": {
+   "skill": 61525,
+   "name": "TEMPLAR",
+   "icon": "Art/2DArt/SkillIcons/passives/axedmgspeed.png",
+   "stats": [],
+   "group": 365,
+   "orbit": 0,
+   "orbitIndex": 0,
+   "classStartIndex": 5,
+   "out": [],
+   "in": [
+    "20228"
+   ]
+  },
+  "62108": {
+   "skill": 62108,
+   "name": "Life Leech and Attack Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/lifeleech.png",
+   "stats": [
+    "3% increased Attack Speed",
+    "0.4% of Physical Attack Damage Leeched as Life"
+   ],
+   "group": 192,
+   "orbit": 2,
+   "orbitIndex": 3,
+   "reminderText": [
+    "(Leeched Life is recovered over time. Multiple Leeches can occur simultaneously, up to a maximum rate)"
+   ],
+   "out": [
+    "40653"
+   ],
+   "in": []
+  },
+  "62349": {
+   "skill": 62349,
+   "name": "Armour, Stun Duration",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/IncreasedArmourStunDuration.png",
+   "stats": [
+    "15% increased Armour",
+    "20% increased Stun Duration on Enemies"
+   ],
+   "group": 35,
+   "orbit": 4,
+   "orbitIndex": 8,
+   "ascendancyName": "Juggernaut",
+   "out": [
+    "62595"
+   ],
+   "in": [
+    "1734"
+   ]
+  },
+  "62363": {
+   "skill": 62363,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 163,
+   "orbit": 2,
+   "orbitIndex": 5,
+   "out": [
+    "26725"
+   ],
+   "in": []
+  },
+  "62429": {
+   "skill": 62429,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 163,
+   "orbit": 2,
+   "orbitIndex": 11,
+   "out": [],
+   "in": [
+    "26725"
+   ]
+  },
+  "62595": {
+   "skill": 62595,
+   "name": "Unyielding",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/Unyielding.png",
+   "stats": [
+    "8% increased Damage per Endurance Charge",
+    "6% increased Area of Effect per Endurance Charge",
+    "25% chance to gain an Endurance Charge when you Stun an Enemy",
+    "10% increased Stun Duration on Enemies per Endurance Charge"
+   ],
+   "group": 35,
+   "orbit": 4,
+   "orbitIndex": 5,
+   "isNotable": true,
+   "ascendancyName": "Juggernaut",
+   "out": [],
+   "in": [
+    "62349"
+   ]
+  },
+  "63048": {
+   "skill": 63048,
+   "name": "Life and Armour",
+   "icon": "Art/2DArt/SkillIcons/passives/increasedarmorandlife.png",
+   "stats": [
+    "10% increased Armour",
+    "4% increased maximum Life"
+   ],
+   "group": 321,
+   "orbit": 2,
+   "orbitIndex": 12,
+   "out": [
+    "50264",
+    "24383"
+   ],
+   "in": [
+    "36047"
+   ]
+  },
+  "63282": {
+   "skill": 63282,
+   "name": "Strength",
+   "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+   "stats": [
+    "+10 to Strength"
+   ],
+   "group": 136,
+   "orbit": 4,
+   "orbitIndex": 20,
+   "out": [],
+   "in": [
+    "31961"
+   ]
+  },
+  "63417": {
+   "skill": 63417,
+   "name": "Armour, Movement Speed",
+   "icon": "Art/2DArt/SkillIcons/passives/Juggernaut/IncreasedArmourMovementSpeed.png",
+   "stats": [
+    "15% increased Armour",
+    "4% increased Movement Speed"
+   ],
+   "group": 34,
+   "orbit": 2,
+   "orbitIndex": 3,
+   "ascendancyName": "Juggernaut",
+   "out": [
+    "5819"
+   ],
+   "in": [
+    "17765"
+   ]
+  }
+ },
+ "jewelSlots": [
+  26725,
+  36931,
+  43670
+ ],
+ "min_x": -14159,
+ "min_y": -10689,
+ "max_x": 12430,
+ "max_y": 10900,
+ "constants": {
+  "classes": {
+   "StrDexIntClass": 0,
+   "StrClass": 1,
+   "DexClass": 2,
+   "IntClass": 3,
+   "StrDexClass": 4,
+   "StrIntClass": 5,
+   "DexIntClass": 6
+  },
+  "characterAttributes": {
+   "Strength": 0,
+   "Dexterity": 1,
+   "Intelligence": 2
+  },
+  "PSSCentreInnerRadius": 130,
+  "skillsPerOrbit": [
+   1,
+   6,
+   16,
+   16,
+   40,
+   72,
+   72
+  ],
+  "orbitRadii": [
+   0,
+   82,
+   162,
+   335,
+   493,
+   662,
+   846
+  ]
+ },
+ "points": {
+  "totalPoints": 123,
+  "ascendancyPoints": 8
+ }
+}

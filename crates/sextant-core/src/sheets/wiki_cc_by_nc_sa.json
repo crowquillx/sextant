@@ -1,0 +1,578 @@
+{
+ "license": "CC BY-NC-SA 3.0",
+ "license_url": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+ "attribution": "Facts and wording adapted from the Path of Exile Wiki (https://www.poewiki.net) and the Path of Exile 2 Wiki (https://www.poe2wiki.net), whose text is available under the Creative Commons Attribution-NonCommercial-ShareAlike 3.0 licence. This file is distributed under the same licence. Each sheet names the page it comes from. The text was shortened and reworded into table rows.",
+ "sheets": [
+  {
+   "id": "bandits",
+   "game": "poe1",
+   "title": "Bandit rewards (Act 2, Deal with the Bandits)",
+   "source": "Path of Exile Wiki (poewiki.net), \"Deal with the Bandits\"",
+   "source_url": "https://www.poewiki.net/wiki/Deal_with_the_Bandits",
+   "version_note": "Wiki revision of 2025-11-25; the page's own history last records a change in game version 3.26.0.",
+   "columns": [
+    "Choice",
+    "Reward",
+    "Where",
+    "Amulet to change it later"
+   ],
+   "rows": [
+    {
+     "label": "Help Kraityn",
+     "cells": [
+      "8% increased Movement Speed",
+      "Broken Bridge",
+      "Jade Amulet"
+     ]
+    },
+    {
+     "label": "Help Alira",
+     "cells": [
+      "+15% to all Elemental Resistances",
+      "The Western Forest",
+      "Lapis Amulet"
+     ]
+    },
+    {
+     "label": "Help Oak",
+     "cells": [
+      "+40 to maximum Life",
+      "The Wetlands",
+      "Amber Amulet"
+     ]
+    },
+    {
+     "label": "Kill all three",
+     "cells": [
+      "1 Passive Skill Point",
+      "Hand in to Eramir, The Forest Encampment",
+      "Onyx Amulet"
+     ]
+    }
+   ],
+   "notes": [
+    "Helping one bandit means killing the other two.",
+    "To change the choice later, sell 20 Orbs of Regret together with the listed amulet to a vendor for a Book of Reform and use it."
+   ]
+  },
+  {
+   "id": "lab-trials",
+   "game": "poe1",
+   "title": "Trials of Ascendancy",
+   "source": "Path of Exile Wiki (poewiki.net), \"Trial of Ascendancy\"",
+   "source_url": "https://www.poewiki.net/wiki/Trial_of_Ascendancy",
+   "version_note": "Wiki revision of 2026-05-24; the page's own history last records a change in game version 3.24.0.",
+   "columns": [
+    "Zone",
+    "Labyrinth",
+    "Act",
+    "Traps"
+   ],
+   "rows": [
+    {
+     "label": "The Lower Prison",
+     "cells": [
+      "Normal",
+      "Act 1",
+      "Spike traps"
+     ]
+    },
+    {
+     "label": "The Crypt Level 1",
+     "cells": [
+      "Normal",
+      "Act 2",
+      "Spinning blades"
+     ]
+    },
+    {
+     "label": "The Chamber of Sins Level 2",
+     "cells": [
+      "Normal",
+      "Act 2",
+      "Sawblades"
+     ]
+    },
+    {
+     "label": "The Crematorium",
+     "cells": [
+      "Normal",
+      "Act 3",
+      "Furnace traps"
+     ]
+    },
+    {
+     "label": "The Catacombs",
+     "cells": [
+      "Normal",
+      "Act 3",
+      "Blade sentries"
+     ]
+    },
+    {
+     "label": "The Imperial Gardens",
+     "cells": [
+      "Normal",
+      "Act 3",
+      "Dart traps"
+     ]
+    },
+    {
+     "label": "The Lower Prison",
+     "cells": [
+      "Cruel",
+      "Act 6",
+      "Spike traps"
+     ]
+    },
+    {
+     "label": "The Crypt",
+     "cells": [
+      "Cruel",
+      "Act 7",
+      "Spinning blades"
+     ]
+    },
+    {
+     "label": "The Chamber of Sins Level 2",
+     "cells": [
+      "Cruel",
+      "Act 7",
+      "Sawblades"
+     ]
+    },
+    {
+     "label": "The Bath House",
+     "cells": [
+      "Merciless",
+      "Act 8",
+      "Furnace traps"
+     ]
+    },
+    {
+     "label": "The Tunnel",
+     "cells": [
+      "Merciless",
+      "Act 9",
+      "Blade sentries"
+     ]
+    },
+    {
+     "label": "The Ossuary",
+     "cells": [
+      "Merciless",
+      "Act 10",
+      "Dart traps"
+     ]
+    },
+    {
+     "label": "Trial of Piercing Truth",
+     "cells": [
+      "Eternal",
+      "Maps",
+      "Spike traps"
+     ],
+     "tone": "neutral",
+     "tag": "not required"
+    },
+    {
+     "label": "Trial of Swirling Fear",
+     "cells": [
+      "Eternal",
+      "Maps",
+      "Spinning blades"
+     ],
+     "tone": "neutral",
+     "tag": "not required"
+    },
+    {
+     "label": "Trial of Crippling Grief",
+     "cells": [
+      "Eternal",
+      "Maps",
+      "Sawblades"
+     ],
+     "tone": "neutral",
+     "tag": "not required"
+    },
+    {
+     "label": "Trial of Burning Rage",
+     "cells": [
+      "Eternal",
+      "Maps",
+      "Furnace traps"
+     ],
+     "tone": "neutral",
+     "tag": "not required"
+    },
+    {
+     "label": "Trial of Lingering Pain",
+     "cells": [
+      "Eternal",
+      "Maps",
+      "Blade sentries"
+     ],
+     "tone": "neutral",
+     "tag": "not required"
+    },
+    {
+     "label": "Trial of Stinging Doubt",
+     "cells": [
+      "Eternal",
+      "Maps",
+      "Dart traps"
+     ],
+     "tone": "neutral",
+     "tag": "not required"
+    }
+   ],
+   "notes": [
+    "A Labyrinth opens once all of its trials are done. Trial progress is shared by all characters of a league.",
+    "The Eternal Labyrinth no longer needs its trials; it costs an Offering to the Goddess, which the map trials (yellow maps and higher) drop."
+   ]
+  },
+  {
+   "id": "vendor-recipes",
+   "game": "poe1",
+   "title": "Vendor recipes for levelling",
+   "source": "Path of Exile Wiki (poewiki.net), \"Vendor recipe system\"",
+   "source_url": "https://www.poewiki.net/wiki/Vendor_recipe_system",
+   "version_note": "Wiki revision of 2026-11-19; the page's own history records changes up to game version 3.30.0c.",
+   "columns": [
+    "Result",
+    "Sell to a vendor",
+    "Notes"
+   ],
+   "rows": [
+    {
+     "label": "Magic boots with Movement Speed one tier higher",
+     "cells": [
+      "Boots with a Movement Speed mod (or normal boots, for the lowest tier) + Quicksilver Flask + Orb of Augmentation",
+      "Goes up to 30% increased Movement Speed. The boots may be normal, magic or rare; the result is always magic."
+     ]
+    },
+    {
+     "label": "Magic weapon with 40 to 84% increased Physical Damage",
+     "cells": [
+      "Weapon + Rustic Sash + Blacksmith's Whetstone",
+      "Magic sash: 40-49%. Rare sash: 50-64%. Unique sash: 65-84%. The weapon may be of any rarity; the result is always magic."
+     ]
+    },
+    {
+     "label": "Magic weapon with increased Spell Damage",
+     "cells": [
+      "Rune Dagger, Sceptre, Wand or Staff + Chain Belt + Blacksmith's Whetstone",
+      "10 to 39% on a one-handed weapon, 15 to 59% on a two-handed one; a rare or unique Chain Belt gives a higher tier. The result is always magic."
+     ]
+    },
+    {
+     "label": "Magic weapon with +1 to Level of all Physical, Fire, Cold, Lightning or Chaos Spell Skill Gems",
+     "cells": [
+      "Normal Rune Dagger, Sceptre, Staff or Wand + two or more quality gems with that tag, 40% quality in total",
+      "+2 on a staff. All the gems must have the tag."
+     ]
+    },
+    {
+     "label": "Magic helmet with +1 to Level of all Minion Skill Gems",
+     "cells": [
+      "Normal helmet + two or more quality gems with the Minion tag, 40% quality in total",
+      "All the gems must have the tag."
+     ]
+    },
+    {
+     "label": "Ruby, Topaz or Sapphire Ring",
+     "cells": [
+      "Iron Ring + a red (Ruby), green (Topaz) or blue (Sapphire) skill gem",
+      "The ring is of normal rarity."
+     ]
+    },
+    {
+     "label": "Chromatic Orb",
+     "cells": [
+      "One item with a linked red, green and blue socket",
+      ""
+     ]
+    },
+    {
+     "label": "7 Jeweller's Orbs",
+     "cells": [
+      "One item with six sockets",
+      "A six-linked item gives 20 Orbs of Fusing instead."
+     ]
+    }
+   ],
+   "notes": [
+    "Fractured and corrupted items cannot be used as the base of the crafting recipes."
+   ]
+  },
+  {
+   "id": "permanent-bonuses",
+   "game": "poe2",
+   "title": "Permanent bonuses from the campaign",
+   "source": "Path of Exile 2 Wiki (poe2wiki.net), \"List of quest rewards\" and \"Quest item\"",
+   "source_url": "https://www.poe2wiki.net/wiki/List_of_quest_rewards",
+   "version_note": "Wiki revisions of 2026-05-30 and 2026-06-16; the pages do not name a game version. The first page is flagged for cleanup by the wiki, so check in game when in doubt.",
+   "columns": [
+    "Area",
+    "Act",
+    "How",
+    "Reward"
+   ],
+   "rows": [
+    {
+     "label": "Clearfell",
+     "cells": [
+      "Act 1",
+      "Kill Beira of the Rotten Pack",
+      "+10% to Cold Resistance"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Hunting Grounds",
+     "cells": [
+      "Act 1",
+      "Kill The Crowbell",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Freythorn",
+     "cells": [
+      "Act 1",
+      "Kill The King in the Mists",
+      "+30 to Spirit"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Ogham Farmlands",
+     "cells": [
+      "Act 1",
+      "Find Una's Lute and bring it to Una",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Ogham Manor",
+     "cells": [
+      "Act 1",
+      "Kill Candlemass, the Living Rite",
+      "+20 to maximum Life"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Keth",
+     "cells": [
+      "Act 2",
+      "Kill Kabala, Constrictor Queen",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Valley of the Titans",
+     "cells": [
+      "Act 2",
+      "Bring the Kabala Clan Relic and the Sun Clan Relic to the altar",
+      "+1 Charm Slot, and one of two smaller bonuses"
+     ],
+     "tone": "neutral",
+     "tag": "choice, can be changed"
+    },
+    {
+     "label": "Deshar",
+     "cells": [
+      "Act 2",
+      "Find the Final Letter and bring it to Shambrin",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "The Spires of Deshar",
+     "cells": [
+      "Act 2",
+      "Interact with the Sisters of Garukhan monument",
+      "+10% to Lightning Resistance"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Jungle Ruins",
+     "cells": [
+      "Act 3",
+      "Kill Mighty Silverfist",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "The Azak Bog",
+     "cells": [
+      "Act 3",
+      "Kill Ignagduk, the Bog Witch",
+      "+30 to Spirit"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "The Venom Crypts",
+     "cells": [
+      "Act 3",
+      "Find the Corpse-snake Venom and bring it to Servi",
+      "One of: 25% increased Stun Threshold / 30% increased Elemental Ailment Threshold / 25% increased Mana Regeneration Rate"
+     ],
+     "tone": "caution",
+     "tag": "permanent choice"
+    },
+    {
+     "label": "Jiquani's Machinarium",
+     "cells": [
+      "Act 3",
+      "Kill Blackjaw, the Remnant",
+      "+10% to Fire Resistance"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Aggorat",
+     "cells": [
+      "Act 3",
+      "Get the Sacrificial Heart from enemies and sacrifice it at the altar",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Journey's End",
+     "cells": [
+      "Act 4",
+      "Kill Captain Hartlin, then free Freya Hartlin",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Whakapanu Island",
+     "cells": [
+      "Act 4",
+      "Kill the Great White One and give the Shark Fin to Kaimana",
+      "One of: 30% increased Armour, Evasion and Energy Shield / 15% of Armour also applies to Elemental Damage, Deflection Rating equal to 12% of Evasion Rating and 12% faster start of Energy Shield Recharge"
+     ],
+     "tone": "caution",
+     "tag": "permanent choice"
+    },
+    {
+     "label": "Eye of Hinekora",
+     "cells": [
+      "Act 4",
+      "Navali's Rest",
+      "5% increased maximum Mana"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Halls of the Dead",
+     "cells": [
+      "Act 4",
+      "Get the three Ancestral Tattoos",
+      "Three choices: +5% to Cold Resistance or +5 Intelligence / +5% to Fire Resistance or +5 Strength / +5% to Lightning Resistance or +5 Dexterity"
+     ],
+     "tone": "caution",
+     "tag": "choice"
+    },
+    {
+     "label": "Halls of the Dead",
+     "cells": [
+      "Act 4",
+      "Kill Yama the White",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Abandoned Prison",
+     "cells": [
+      "Act 4",
+      "Goddess of Justice",
+      "One of: 30% increased Life Recovery from Flasks / 30% increased Mana Recovery from Flasks"
+     ],
+     "tone": "neutral",
+     "tag": "choice, can be changed"
+    },
+    {
+     "label": "Wolvenhold",
+     "cells": [
+      "Interlude",
+      "Kill Oswin, the Dread Warden",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "The Khari Crossing",
+     "cells": [
+      "Interlude",
+      "Molten Shrine",
+      "5% increased maximum Life"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "The Khari Crossing",
+     "cells": [
+      "Interlude",
+      "Kill Akthi, the Final Sting and Anundr, the Sandworm",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Qimah",
+     "cells": [
+      "Interlude",
+      "Seven Pillars",
+      "One of: +5 to all Attributes / 15% increased Global Defences / 20% increased Presence Area of Effect / 12% increased Cooldown Recovery Rate / 3% increased Movement Speed / +5% to all Elemental Resistances / 5% increased Experience Gain with a penalty to all of the others"
+     ],
+     "tone": "neutral",
+     "tag": "choice, can be changed"
+    },
+    {
+     "label": "Kriar Village",
+     "cells": [
+      "Interlude",
+      "Kill Lythara, the Wayward Spear",
+      "+40 to Spirit"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Howling Caves",
+     "cells": [
+      "Interlude",
+      "Kill The Abominable Yeti",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Kingsmarch",
+     "cells": [
+      "Interlude",
+      "Complete all Interludes",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    }
+   ],
+   "notes": [
+    "The two wiki pages disagree about the second Valley of the Titans option, so the options are not listed.",
+    "Whether the tattoo choices can be changed later is not stated by the source."
+   ]
+  }
+ ]
+}

@@ -11,7 +11,8 @@ license = "MIT"
 rune = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: amounts read back from a state file are bit-for-bit what was saved.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 # Rune requires its vendored forks; Cargo does not inherit patches from a dependency.
 [patch.crates-io]
@@ -24,6 +25,11 @@ accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "96326c69
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
 accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+
+# What the packages ship: smaller and a little faster, at the price of a longer build.
+[profile.release]
+lto = "thin"
+strip = "symbols"
 
 [profile.dev]
 opt-level = 1
