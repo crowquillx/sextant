@@ -550,8 +550,9 @@ pub fn start_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale
 }
 
 fn catch_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bool) -> (StartUp, Vec<TradeChange>) {
-    // Act times saved by 0.1.0 ran on the wall clock: rebuild them from the log.
-    if t.splits.is_legacy() {
+    // Act times saved by 0.1.0 ran on the wall clock, and 0.1.1 could record an act it never
+    // reached in order: rebuild those from the log.
+    if t.splits.needs_rebuild() {
         t.splits.replay(events);
     }
     if restored

@@ -794,7 +794,9 @@ pub struct Split {
 ///
 /// An act counts as reached when the first of its areas is entered (see
 /// [`Splits::act_of_area`]). Acts are only ever recorded in ascending order, so going back to an
-/// earlier act's town changes nothing. A new character entering the campaign's first area
+/// earlier act's town changes nothing, and only one act at a time, so a waypoint to a town far
+/// ahead of the run (a character that finished the campaign outside this log) changes nothing
+/// either. A new character entering the campaign's first area
 /// starts a new run. Serialisable, so a run survives a restart.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Splits {
@@ -811,6 +813,12 @@ pub struct Splits {
     /// Play time at the end of the campaign.
     #[serde(default)]
     finished_played: Option<i64>,
+}
+
+/// Whether `next` can come after `current` in a campaign: the acts are walked in order, and
+/// PoE2's interludes (5 and up) come after Act 4 in any order.
+fn act_follows(game: Game, current: u8, next: u8) -> bool {
+    next <= current || next == current + 1 || (game == Game::Poe2 && current >= 4)
 }
 
 /// Area id (lower case) to act number, plus the area that ends the campaign.
@@ -1009,9 +1017,25 @@ impl Splits {
             self.reset();
         }
         match self.act_of_area(id) {
-            Some(act) => self.reach_act(act, ev.time),
-            None => false,
+            Some(act) if self.follows_on(act) => self.reach_act(act, ev.time),
+            _ => false,
         }
+    }
+
+    /// Whether entering an area of `act` can be the run's next act. The campaign is walked in
+    /// order, so an area more than one act ahead means the character got there outside this log
+    /// (a character that finished the campaign long ago, waypointing to an old town): it says
+    /// nothing about how long this run's acts took. PoE2's interludes (5 and up) come after
+    /// Act 4 in any order.
+    fn follows_on(&self, act: u8) -> bool {
+        self.current_act().is_none_or(|current| act_follows(self.game, current, act))
+    }
+
+    /// Whether the run should be rebuilt from the log rather than continued: it was timed by the
+    /// wall clock (Sextant 0.1.0), or it holds an act that could not have followed the one
+    /// before it (Sextant 0.1.1 recorded a waypoint from Act 3 to an interlude as Act 5).
+    pub fn needs_rebuild(&self) -> bool {
+        self.is_legacy() || self.splits.windows(2).any(|w| !act_follows(self.game, w[0].act, w[1].act))
     }
 
     /// Rebuilds the run from past events (the log tail read at start-up). An explicit
@@ -1445,6 +1469,32 @@ mod tests {
     }
 
     #[test]
+    fn an_area_acts_ahead_of_the_run_is_not_a_split() {
+        // The log's last campaign area was in Act 3; months later the character, long past the
+        // campaign, waypoints from its hideout to the Khari Bazaar.
+        let mut s = Splits::new(Game::Poe2);
+        assert!(enter(&mut s, "10:00:00", "G3_14", "Utzaal"));
+        assert!(!enter(&mut s, "10:05:00", "HideoutShoreline", "Shoreline Hideout"));
+        assert!(!enter(&mut s, "10:07:00", "P2_Town", "The Khari Bazaar"));
+        assert_eq!(s.current_act(), Some(3));
+        // The next act in order still counts.
+        assert!(enter(&mut s, "10:30:00", "G4_town", "Kingsmarch"));
+        assert!(enter(&mut s, "11:00:00", "P2_Town", "The Khari Bazaar"));
+        assert_eq!(s.current_act(), Some(5));
+        // PoE1 skips nothing either.
+        let mut p1 = Splits::new(Game::Poe1);
+        assert!(enter(&mut p1, "10:00:00", "1_2_1", "The Southern Forest"));
+        assert!(!enter(&mut p1, "10:10:00", "2_8_town", "The Sarn Encampment"));
+        assert_eq!(p1.current_act(), Some(2));
+        // A run saved with such a skip is rebuilt from the log on the next start.
+        let mut saved = Splits::new(Game::Poe2);
+        saved.reach_act(3, t("10:00:00"));
+        assert!(!saved.needs_rebuild());
+        saved.reach_act(5, t("10:07:00"));
+        assert!(saved.needs_rebuild());
+    }
+
+    #[test]
     fn splits_follow_the_poe2_route_including_interludes() {
         let mut s = Splits::new(Game::Poe2);
         assert!(enter(&mut s, "10:00:00", "G1_1", "The Riverbank"));
@@ -1454,11 +1504,13 @@ mod tests {
         assert!(enter(&mut s, "13:00:00", "G4_town", "Kingsmarch"));
         assert!(enter(&mut s, "14:00:00", "P2_town", "The Khari Bazaar"));
         assert_eq!(s.current_act(), Some(5));
+        // Interludes come in any order after Act 4.
+        assert!(enter(&mut s, "14:30:00", "P1_Town", "The Refuge"));
         assert_eq!(s.act_of_area("C_G2_1"), Some(2));
         assert_eq!(s.act_of_area("MapSomething"), None);
         assert!(enter(&mut s, "15:00:00", "G_Endgame_Town", "The Ziggurat Refuge"));
         assert_eq!(s.total_secs(None), Some(5 * 3600));
-        assert_eq!(s.act_durations(None).len(), 5);
+        assert_eq!(s.act_durations(None).len(), 6);
         // Manual splits work without the route.
         let mut manual = Splits::new(Game::Poe2);
         assert!(manual.reach_act(1, t("08:00:00")));

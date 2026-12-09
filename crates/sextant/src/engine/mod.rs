@@ -85,6 +85,9 @@ struct Parked {
     retry: [Option<Instant>; 2],
 }
 
+/// How soon the same line typed again counts as a duplicate delivery (see [`Engine::paste`]).
+const REPEAT_TYPING_WINDOW: Duration = Duration::from_millis(1500);
+
 /// Prefix of the ids of bindings that only shadow a portal shortcut.
 const SHADOW: &str = "shadow:";
 
@@ -148,6 +151,11 @@ pub struct Engine {
     px: price::PriceState,
     /// When the trade site lets us search again: price tab, market tab.
     retry: [Option<Instant>; 2],
+    /// The last line typed into the game and when, so a hotkey delivered twice does not send
+    /// it twice (see [`Engine::paste`]).
+    last_typed: Option<(String, Instant)>,
+    /// The last portal shortcut and when it arrived, to log one delivered twice.
+    last_portal: Option<(String, Instant)>,
     last_whisper: Option<String>,
     toast_until: Option<Instant>,
     highlight: Option<(Game, u64)>,
@@ -310,6 +318,8 @@ impl Engine {
             market_generation: 0,
             px: price::PriceState::new(Config::cache_dir()),
             retry: [None, None],
+            last_typed: None,
+            last_portal: None,
             last_whisper: None,
             toast_until: None,
             highlight: None,
@@ -507,8 +517,16 @@ impl Engine {
         match cmd {
             Cmd::Action(action) => self.on_action(action),
             Cmd::Portal(action) => {
+                let (id, now) = (action.id(), Instant::now());
+                if let Some((last, at)) = &self.last_portal
+                    && *last == id
+                    && now.saturating_duration_since(*at) < REPEAT_TYPING_WINDOW
+                {
+                    crate::status::log(&format!("the GlobalShortcuts portal delivered “{id}” again {} ms after the last time", now.saturating_duration_since(*at).as_millis()));
+                }
+                self.last_portal = Some((id.clone(), now));
                 if let Some(w) = self.watchdog.as_mut() {
-                    w.fired(&action.id(), Instant::now());
+                    w.fired(&id, now);
                 }
                 self.on_action(action);
             }
@@ -1130,6 +1148,17 @@ impl Engine {
             self.toast("Cannot type into the game here. Settings → System says what is missing.", Tone::Bad, 5);
             return false;
         }
+        // The same line again within moments is one press delivered twice, not a second request
+        // (a 0.1.1 test saw /hideout typed twice for one F5): typing it again would reopen chat.
+        let line = format!("{open}\u{1f}{text}\u{1f}{confirm}");
+        let now = Instant::now();
+        if let Some((last, at)) = &self.last_typed
+            && *last == line
+            && now.saturating_duration_since(*at) < REPEAT_TYPING_WINDOW
+        {
+            crate::status::log(&format!("ignored a second request to type the same line {} ms after the first", now.saturating_duration_since(*at).as_millis()));
+            return false;
+        }
         if self.ui.panel_shown() {
             // A click on the panel moved the keyboard to it; give it back before typing.
             self.ui.set_panel_keys(false);
@@ -1152,7 +1181,12 @@ impl Engine {
             Ok(())
         });
         match result {
-            Ok(()) => true,
+            Ok(()) => {
+                // Timed from the end: the typing itself blocks the engine, and a duplicate queued
+                // meanwhile is handled right after.
+                self.last_typed = Some((line, Instant::now()));
+                true
+            }
             Err(e) => {
                 self.key_error(&e);
                 false

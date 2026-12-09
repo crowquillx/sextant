@@ -99,6 +99,14 @@ fn guide(s: &HudState) -> El {
     theme::card().key("guide").w_full().opacity(s.opacity).padding(10.0).gap(8.0).child(head).child(list)
 }
 
+/// A ticking time beside a truncated title. Its box is sized by the number of characters, not by
+/// the glyphs, so the title's room stays put as the digits change: otherwise "Shoreline Hideout ·
+/// level 65" truncates and untruncates every few seconds.
+fn clock(time: &str, color: rune::Color) -> El {
+    let width = time.chars().count() as f32 * 7.6;
+    row().w(width).justify_end().child(text(time.to_owned()).font(theme::NUM).color(color))
+}
+
 fn session(s: &HudState) -> El {
     let p = pal();
     let v = &s.view;
@@ -110,7 +118,7 @@ fn session(s: &HudState) -> El {
         head = head.child(text(v.area_kind.clone()).font(theme::SMALL).color(p.faint));
     }
     head = head
-        .child(text(v.area_time.clone()).font(theme::NUM).color(if paused { p.muted } else { p.accent }))
+        .child(clock(&v.area_time, if paused { p.muted } else { p.accent }))
         .child(theme::icon_button(&glyphs::CHEVRON_DOWN, "Session totals, map history, levels and the session log").key("session-open").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::ShowTab("session".into()))));
     c = c.child(head);
     if paused || !v.away.is_empty() {
@@ -131,7 +139,7 @@ fn session(s: &HudState) -> El {
             row().w_full().gap(6.0).center_y()
                 .child(theme::caption("Map"))
                 .child(text(map.clone()).font(theme::SMALL_STRONG).color(p.text).truncate().grow(1.0).shrink().min_w(0.0))
-                .child(text(time.clone()).font(theme::NUM).color(p.accent)),
+                .child(clock(time, p.accent)),
         );
     }
     if !v.monsters.is_empty() {

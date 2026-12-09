@@ -378,7 +378,15 @@ fn run() -> i32 {
             #[cfg(not(windows))]
             {
                 let compositor = sextant_platform::env::detect_compositor();
-                status::warn("hotkeys", "Hotkeys", format!("{registered} hotkey(s) registered with the GlobalShortcuts portal; none has arrived yet."), desktop::portal_waiting_remedy(&compositor));
+                // Usually settled within seconds (Umbriel's approval, the first press): logged
+                // only if it is still true a minute on.
+                status::warn_unless_settled(
+                    "hotkeys",
+                    "Hotkeys",
+                    format!("{registered} hotkey(s) registered with the GlobalShortcuts portal; none has arrived yet."),
+                    desktop::portal_waiting_remedy(&compositor),
+                    std::time::Duration::from_secs(60),
+                );
                 // Umbriel says when the user has approved them: no need to wait for a key press.
                 if matches!(compositor, sextant_platform::Compositor::Umbriel) {
                     engine::spawn("umbriel-shortcuts", watch_umbriel_shortcuts);

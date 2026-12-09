@@ -111,14 +111,43 @@ fn stamp(secs: u64) -> String {
 /// Records the state of one subsystem, replacing what was there under `key`.
 pub fn set(key: &str, label: &str, level: Level, text: impl Into<String>, remedy: impl Into<String>) {
     let entry = Entry { key: key.into(), label: label.into(), level, text: text.into(), remedy: remedy.into(), at: now() };
-    let Ok(mut list) = ENTRIES.lock() else { return };
-    match list.iter_mut().find(|e| e.key == key) {
-        Some(old) if old.level == entry.level && old.text == entry.text && old.remedy == entry.remedy => return,
+    if store(&entry) {
+        log_entry(&entry);
+    }
+}
+
+/// Puts `entry` in the list; `false` when it was already there unchanged.
+fn store(entry: &Entry) -> bool {
+    let Ok(mut list) = ENTRIES.lock() else { return false };
+    match list.iter_mut().find(|e| e.key == entry.key) {
+        Some(old) if old.level == entry.level && old.text == entry.text && old.remedy == entry.remedy => return false,
         Some(old) => *old = entry.clone(),
         None => list.push(entry.clone()),
     }
     drop(list);
     REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    true
+}
+
+/// A warning about something that usually sorts itself out within moments (portal hotkeys
+/// waiting for their first press or for the desktop's approval): shown in Settings → System at
+/// once, but written to the log only if it is still the state after `grace`.
+pub fn warn_unless_settled(key: &str, label: &str, text: impl Into<String>, remedy: impl Into<String>, grace: std::time::Duration) {
+    let entry = Entry { key: key.into(), label: label.into(), level: Level::Warn, text: text.into(), remedy: remedy.into(), at: now() };
+    if !store(&entry) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("status-grace".into()).spawn(move || {
+        std::thread::sleep(grace);
+        let unchanged = ENTRIES.lock().is_ok_and(|list| list.iter().any(|e| e.key == entry.key && e.level == entry.level && e.text == entry.text && e.at == entry.at));
+        if unchanged {
+            log_entry(&entry);
+        }
+    });
+}
+
+fn log_entry(entry: &Entry) {
+    let (level, label) = (entry.level, &entry.label);
     let tag = match level {
         Level::Ok => "ok",
         Level::Warn => "warning",
