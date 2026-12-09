@@ -589,7 +589,7 @@ fn tooltip(n: &TreeNodeView, at: [f32; 2], size: [f32; 2]) -> El {
         -1 => what.push("only in the stage compared with".into()),
         _ => {}
     }
-    let mut card = col().w(width).padding(10.0).gap(3.0).radius(8.0).fill(p.bg).border(1.0, p.border_strong).shadow(0.0, 18.0, p.shadow)
+    let mut card = col().w(width).padding(10.0).gap(3.0).radius(theme::R).fill(p.bg).border(1.0, p.border_strong).shadow(0.0, 18.0, p.shadow)
         .child(text(n.name.clone()).font(theme::BODY_STRONG).color(if n.taken { p.accent } else { p.text }).wrap())
         .child(text(what.join(" · ")).font(theme::CAPTION).color(p.faint).wrap());
     let mut lines = 3;
@@ -742,7 +742,7 @@ fn spec_menu(s: &TreeState, height: f32) -> El {
         }
         list = list.child(line);
     }
-    col().key("tree-menu").w(360.0).max_h((height - 24.0).max(120.0)).radius(8.0).fill(p.bg).border(1.0, p.border_strong).shadow(0.0, 18.0, p.shadow).clip_rounded(8.0)
+    col().key("tree-menu").w(360.0).max_h((height - 24.0).max(120.0)).radius(theme::R).fill(p.bg).border(1.0, p.border_strong).shadow(0.0, 18.0, p.shadow).clip_rounded(theme::R)
         .child(row().w_full().px(10.0).py(7.0).fill(p.surface).child(theme::caption(if compare { "Compare with" } else { "Tree stage" })))
         .child(col().w_full().shrink().min_h(0.0).scroll(ScrollSpec::default()).child(list))
         .pin(Some(if compare { 240.0 } else { 150.0 }), Some(6.0), None, None)
@@ -770,7 +770,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
         // Every stage is in the menu, however many there are and however long their titles.
         let title = v.specs.get(v.spec).cloned().unwrap_or_default();
         head = head.child(
-            row().key("tree-spec").h(28.0).px(10.0).gap(6.0).center_y().max_w(230.0).shrink().min_w(60.0).radius(7.0).fill(p.bg).border(1.0, if s.menu == Menu::Specs { p.accent } else { p.border }).hover_fill(p.raised)
+            row().key("tree-spec").h(28.0).px(10.0).gap(6.0).center_y().max_w(230.0).shrink().min_w(60.0).radius(theme::R).fill(p.bg).border(1.0, if s.menu == Menu::Specs { p.accent } else { p.border }).hover_fill(p.raised)
                 .cursor(rune::Cursor::Pointer).role("button").label(format!("Tree stage: {title}")).help("Choose which of the build's tree stages to show ([ and ] step through them)")
                 .on_press(|s: &mut TreeState| s.menu = if s.menu == Menu::Specs { Menu::None } else { Menu::Specs })
                 .child(text(title).font(theme::SMALL_STRONG).color(p.text).truncate().shrink().min_w(0.0))
@@ -781,7 +781,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
             None => "Compare".to_owned(),
         };
         head = head.child(
-            row().key("tree-compare").h(28.0).px(10.0).center_y().max_w(170.0).shrink().min_w(60.0).radius(7.0).fill(if v.compare.is_some() { p.accent_dim } else { p.bg }).border(1.0, if s.menu == Menu::Compare { p.accent } else { p.border }).hover_fill(p.raised)
+            row().key("tree-compare").h(28.0).px(10.0).center_y().max_w(170.0).shrink().min_w(60.0).radius(theme::R).fill(if v.compare.is_some() { p.accent_dim } else { p.bg }).border(1.0, if s.menu == Menu::Compare { p.accent } else { p.border }).hover_fill(p.raised)
                 .cursor(rune::Cursor::Pointer).role("button").label(label.clone()).help("Mark what this stage adds to and drops from another one")
                 .on_press(|s: &mut TreeState| s.menu = if s.menu == Menu::Compare { Menu::None } else { Menu::Compare })
                 .child(text(label).font(theme::SMALL_STRONG).color(if v.compare.is_some() { p.accent } else { p.muted }).truncate()),
@@ -803,7 +803,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
         }
     }
     head = head.child(
-        el().h(28.0).w(200.0).px(9.0).radius(7.0).fill(p.bg).border(1.0, p.border).center_y().child(
+        el().h(28.0).w(200.0).px(9.0).radius(theme::R).fill(p.bg).border(1.0, p.border).center_y().child(
             text_input(&s.find, theme::BODY).key("tree-find").label("Find a passive").single_line().w_full().color(p.text)
                 .placeholder("Find a passive or a stat ( / )", p.faint).on_edit(|s: &mut TreeState| &mut s.find)
                 .on_input_change(|s: &mut TreeState, _| {
@@ -893,7 +893,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
 
     // Framing and zoom, on the drawing like a map's controls.
     let centre = [size[0] / 2.0, size[1] / 2.0];
-    let mut nav = row().gap(4.0).center_y().padding(4.0).radius(8.0).fill(p.bg.alpha(0.86)).border(1.0, p.border)
+    let mut nav = row().gap(4.0).center_y().padding(4.0).radius(theme::R).fill(p.bg.alpha(0.86)).border(1.0, p.border)
         .child(theme::button("Build", Btn::Normal).key("tree-fit").help("Frame the passives this build takes (B)").on_press(|s: &mut TreeState| s.zoom = 0.0));
     if let Some(b) = v.ascendancy {
         nav = nav.child(theme::button("Ascendancy", Btn::Normal).key("tree-asc").help("Frame the build's ascendancy (A)").on_press(move |s: &mut TreeState| s.frame_on(b)));
@@ -907,14 +907,14 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
         .child(theme::button("+", Btn::Ghost).key("tree-in").label("Zoom in").on_press(move |s: &mut TreeState| zoom_about(s, size, centre, 1.4)));
     stage = stage.child(nav.pin(None, Some(10.0), Some(10.0), None));
 
-    let mut foot = row().gap(14.0).center_y().px(10.0).h(26.0).radius(8.0).fill(p.bg.alpha(0.86)).border(1.0, p.border).child(legend(v));
+    let mut foot = row().gap(14.0).center_y().px(10.0).h(26.0).radius(theme::R).fill(p.bg.alpha(0.86)).border(1.0, p.border).child(legend(v));
     foot = foot.child(text("Drag to pan · scroll to zoom · / finds · Enter next match · arrows pan · Esc closes").font(theme::SMALL).color(p.faint));
     stage = stage.child(foot.pin(Some(10.0), None, None, Some(10.0)));
     // With the lists hidden the first note still has to be seen; the rest are in the lists. It
     // sits above the legend, which takes the whole bottom edge on a narrow window.
     if !side && !v.notes.is_empty() && !v.nodes.is_empty() {
         let more = if v.notes.len() > 1 { format!(" (+{} more under Lists)", v.notes.len() - 1) } else { String::new() };
-        stage = stage.child(el().px(10.0).py(5.0).w((size[0] - 20.0).clamp(120.0, 520.0)).radius(8.0).fill(p.bg.alpha(0.86)).border(1.0, p.border).child(text(format!("{}{more}", v.notes[0])).font(theme::SMALL).color(p.warn).wrap().w_full()).pin(None, None, Some(10.0), Some(44.0)));
+        stage = stage.child(el().px(10.0).py(5.0).w((size[0] - 20.0).clamp(120.0, 520.0)).radius(theme::R).fill(p.bg.alpha(0.86)).border(1.0, p.border).child(text(format!("{}{more}", v.notes[0])).font(theme::SMALL).color(p.warn).wrap().w_full()).pin(None, None, Some(10.0), Some(44.0)));
     }
 
     let mut body = row().w_full().h(size[1]);
@@ -928,7 +928,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
             .child(el().key("tree-menu-shade").size(outer[0], size[1]).pin(Some(0.0), Some(0.0), None, None).on_press(|s: &mut TreeState| s.menu = Menu::None))
             .child(spec_menu(s, size[1]));
     }
-    let frame = col().key("tree").size(outer[0], outer[1]).radius(12.0).fill(p.bg).border(1.0, p.border_strong).clip_rounded(12.0).shadow(0.0, 40.0, p.shadow).child(head).child(body);
+    let frame = col().key("tree").size(outer[0], outer[1]).radius(theme::R + 1.0).fill(p.bg).border(1.0, p.border_strong).clip_rounded(theme::R + 1.0).shadow(0.0, 40.0, p.shadow).child(head).child(body);
     el().w_full().h_full().center().fill(Color::BLACK.alpha(0.55)).child(frame)
 }
 

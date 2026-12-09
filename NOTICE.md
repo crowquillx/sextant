@@ -312,3 +312,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Cinzel
+
+- Source: https://github.com/NDISCOVER/Cinzel (via https://github.com/google/fonts, `ofl/cinzel/Cinzel[wght].ttf`)
+- License: SIL Open Font License 1.1, in full at `crates/sextant/assets/fonts/Cinzel-OFL.txt`
+- Used for: the display face of titles, tabs, buttons and captions, bundled as
+  `crates/sextant/assets/fonts/Cinzel.ttf`.
+
+Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)

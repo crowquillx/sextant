@@ -45,7 +45,7 @@ pub fn view(s: &TradesState, _: &mut Cx<TradesState>) -> El {
     }
     if s.overflow > 0 {
         stack = stack.child(
-            el().self_center().px(10.0).h(22.0).center().radius(11.0).fill(p.bg).border(1.0, p.border).opacity(s.opacity)
+            el().self_center().px(10.0).h(22.0).center().radius(theme::R).fill(p.bg).border(1.0, p.border).opacity(s.opacity)
                 .child(text(format!("+{} more", s.overflow)).font(theme::SMALL_STRONG).color(p.muted)),
         );
     }
@@ -65,7 +65,7 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
     let id = c.id;
     let accent = if c.incoming { p.good } else { p.info };
     let mut head = row().w_full().gap(6.0).center_y()
-        .child(el().px(5.0).h(16.0).center().radius(4.0).fill(accent.alpha(0.16)).child(text(if c.incoming { "SELL" } else { "BUY" }).font(theme::CAPTION).color(accent)))
+        .child(el().px(5.0).h(16.0).center().radius(theme::R).fill(accent.alpha(0.16)).child(text(if c.incoming { "SELL" } else { "BUY" }).font(theme::CAPTION).color(accent)))
         .child(text(c.player.clone()).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(c.player.clone()));
     if c.joined {
         let since = if c.joined_at.is_empty() { String::new() } else { format!(" since {}", c.joined_at) };

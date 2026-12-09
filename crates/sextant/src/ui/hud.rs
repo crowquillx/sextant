@@ -188,7 +188,7 @@ pub struct ToastState {
 pub fn toast_view(s: &ToastState, _: &mut Cx<ToastState>) -> El {
     let p = pal();
     let c = theme::tone_color(s.tone);
-    let mut pill = row().key("toast").px(12.0).h(30.0).gap(8.0).center_y().radius(15.0).fill(p.bg).border(1.0, c.alpha(0.5))
+    let mut pill = row().key("toast").px(12.0).h(30.0).gap(8.0).center_y().radius(theme::R + 1.0).fill(p.bg).border(1.0, c.alpha(0.5))
         .shadow(4.0, 16.0, p.shadow);
     pill = pill.child(el().size(7.0, 7.0).radius(3.5).fill(c));
     pill = pill.child(text(s.text.clone()).font(theme::BODY_STRONG).color(p.text).truncate().max_w(520.0));

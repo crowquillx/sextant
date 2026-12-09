@@ -19,6 +19,7 @@ mod price;
 mod session;
 mod trade;
 pub mod translate;
+mod value;
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -556,6 +557,7 @@ impl Engine {
             Cmd::OpenUrl(url) => self.ui.open_url(url),
             Cmd::MarketSearch { text } => self.market_search(text),
             Cmd::ExchangeWith { want, options } => self.market_exchange(want, options),
+            Cmd::TestValue { generation, edits } => self.test_value(generation, edits),
             Cmd::QueryOp { generation, edits, op } => self.query_op(generation, edits, op),
             Cmd::StatSearch { generation, text } => self.stat_search(generation, text),
             Cmd::Listing { generation, row, offer, act } => self.listing_act(generation, row, offer, act),

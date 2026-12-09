@@ -6,7 +6,7 @@ use rune_kit::glyphs;
 
 use super::model::*;
 use super::panel::{PanelState, parse_num};
-use super::theme::{self, Btn, pal};
+use super::theme::{self, Framed, Btn, pal};
 use crate::bus::Cmd;
 
 /// The text fields of one added filter.
@@ -49,7 +49,7 @@ pub enum Picker {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn field(edit: &TextEdit, key: String, placeholder: &'static str, width: f32, max_len: usize, dim: bool, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static) -> El {
     let p = pal();
-    let mut holder = el().h(22.0).px(6.0).radius(5.0).fill(p.surface).border(1.0, p.border).center_y().opacity(if dim { 0.45 } else { 1.0 });
+    let mut holder = el().h(22.0).px(6.0).well().center_y().opacity(if dim { 0.45 } else { 1.0 });
     holder = if width > 0.0 { holder.w(width) } else { holder.grow(1.0).shrink() };
     holder.child(
         text_input(edit, theme::NUM)
@@ -80,7 +80,7 @@ fn num_field(edit: &TextEdit, key: String, placeholder: &'static str, dim: bool,
 /// A small text button inside a row.
 fn link(label: &str, key: String, hint: &str) -> El {
     let p = pal();
-    row().key(key).h(20.0).px(6.0).radius(5.0).center_y().hover_fill(p.raised).cursor(rune::Cursor::Pointer).role("button").label(hint).help(hint).child(text(label).font(theme::SMALL_STRONG).color(p.accent).a11y_hidden())
+    row().key(key).h(20.0).px(6.0).radius(theme::R).center_y().hover_fill(p.raised).cursor(rune::Cursor::Pointer).role("button").label(hint).help(hint).child(text(label).font(theme::SMALL_STRONG).color(p.accent).a11y_hidden())
 }
 
 fn remove_button(key: String, hint: &str) -> El {
@@ -93,7 +93,7 @@ pub(super) fn query_section(s: &PanelState) -> El {
     let mut sec = col().w_full().gap(8.0);
 
     if q.profiles.len() > 1 {
-        let mut seg = row().w_full().padding(2.0).gap(2.0).radius(8.0).fill(p.surface);
+        let mut seg = theme::segments_track().w_full();
         for (i, name) in q.profiles.iter().enumerate() {
             let on = i == q.profile;
             seg = seg.child(
@@ -101,9 +101,7 @@ pub(super) fn query_section(s: &PanelState) -> El {
                     .grow(1.0)
                     .h(24.0)
                     .center()
-                    .radius(6.0)
-                    .fill(if on { p.raised } else { rune::Color::TRANSPARENT })
-                    .hover_fill(p.raised)
+                    .segment(on)
                     .cursor(rune::Cursor::Pointer)
                     .role("tab")
                     .label(name.clone())
@@ -114,7 +112,7 @@ pub(super) fn query_section(s: &PanelState) -> El {
                             s.bus.send(Cmd::Profile { generation: s.generation, profile: i });
                         }
                     })
-                    .child(text(name.clone()).font(theme::SMALL_STRONG).color(if on { p.text } else { p.muted }).a11y_hidden()),
+                    .child(theme::segment_text(name, on)),
             );
         }
         sec = sec.child(seg);
@@ -128,12 +126,20 @@ pub(super) fn query_section(s: &PanelState) -> El {
         const COLLAPSED: usize = 12;
         let limit = if s.show_all_stats { q.stats.len() } else { COLLAPSED.min(q.stats.len()) };
         let mut list = col().w_full().gap(1.0);
+        if s.value.stats.iter().chain(&s.value.ranges).any(|m| m.level > 0) {
+            list = list.child(legend().key("marks-legend"));
+        }
         for i in 0..limit {
             list = list.child(stat_row(s, i));
         }
         if q.stats.len() > COLLAPSED {
             let more = q.stats.len() - COLLAPSED;
-            let label = if s.show_all_stats { "Show fewer".to_owned() } else { format!("Show {more} more") };
+            let key = s.value.stats.iter().skip(COLLAPSED).filter(|m| m.level >= 3).count();
+            let label = match (s.show_all_stats, key) {
+                (true, _) => "Show fewer".to_owned(),
+                (false, 0) => format!("Show {more} more"),
+                (false, _) => format!("Show {more} more, {key} of them important"),
+            };
             list = list.child(
                 row().key("stats-more").h(22.0).px(6.0).center_y().cursor(rune::Cursor::Pointer)
                     .on_press(|s: &mut PanelState| s.show_all_stats = !s.show_all_stats)
@@ -238,10 +244,30 @@ pub(super) fn query_section(s: &PanelState) -> El {
     sec
 }
 
+/// What the marks beside the checkboxes mean.
+fn legend() -> El {
+    let mut line = row().w_full().h(18.0).px(6.0).gap(4.0).center_y();
+    for (level, says) in [(3, "sets the price"), (2, "adds to it"), (1, "minor")] {
+        line = line.child(theme::pips(level)).child(text(says).font(theme::SMALL).color(pal().faint).mr(8.0));
+    }
+    line
+}
+
+/// The mark of one row: how much it matters, and why on hover.
+fn mark(m: Option<&Mark>) -> El {
+    let Some(m) = m.filter(|m| !m.why.is_empty()) else { return theme::pips(0) };
+    let word = match m.level {
+        3 => "Sets the price",
+        2 => "Adds to the price",
+        1 => "Minor",
+        _ => "Hardly matters",
+    };
+    theme::pips(m.level).help(format!("{word}. {}", m.why))
+}
+
 /// A wrapped list of options to pick one from.
 fn option_list(key: &str, options: &[String], selected: Option<usize>, pick: impl Fn(&mut PanelState, usize) + Clone + 'static) -> El {
-    let p = pal();
-    let mut list = row().key(key.to_owned()).w_full().padding(6.0).gaps(4.0, 4.0).flex_wrap().radius(7.0).fill(p.surface).border(1.0, p.border);
+    let mut list = row().key(key.to_owned()).w_full().padding(6.0).gaps(4.0, 4.0).flex_wrap().well();
     for (n, label) in options.iter().enumerate() {
         let pick = pick.clone();
         list = list.child(theme::chip(label, (selected == Some(n)).then_some(true)).key(format!("{key}-{n}")).on_press(move |s: &mut PanelState| pick(s, n)));
@@ -287,7 +313,7 @@ fn stat_row(s: &PanelState, i: usize) -> El {
         p.muted
     };
     let mut label = row().grow(1.0).shrink().gap(6.0).center_y();
-    label = label.child(theme::checkbox(on, r.searchable));
+    label = label.child(theme::checkbox(on, r.searchable)).child(mark(s.value.stats.get(i)));
     label = label.child(el().w(3.0).h(14.0).radius(1.5).fill(theme::kind_color(&r.kind).alpha(if r.searchable { 0.9 } else { 0.3 })).help(r.kind.clone()));
     label = label.child(text(r.text.clone()).font(theme::BODY).color(text_color).truncate().grow(1.0).help_when_truncated(r.text.clone()));
     // The item's own value and the range it could have rolled in.
@@ -314,16 +340,16 @@ fn stat_row(s: &PanelState, i: usize) -> El {
     if r.custom {
         line = line.child(remove_button(format!("stat-{i}-remove"), "Remove this stat from the search").on_press(move |s: &mut PanelState| s.op(QueryOp::RemoveStat(i))));
     }
-    let mut cell = col().key(format!("stat-{i}")).w_full().px(6.0).radius(6.0).hover_fill(p.surface).child(line);
+    let mut cell = col().key(format!("stat-{i}")).w_full().px(6.0).radius(theme::R).hover_fill(p.surface).child(line);
     if !r.searchable {
         let why = if r.reason.is_empty() { "No matching trade filter for this modifier" } else { r.reason.as_str() };
-        cell = cell.child(text(why.to_owned()).font(theme::SMALL).color(p.faint).wrap().pl(29.0).pb(4.0));
+        cell = cell.child(text(why.to_owned()).font(theme::SMALL).color(p.faint).wrap().pl(60.0).pb(4.0));
     } else if s.query.groups.len() > 1 {
         // Which group the stat counts in, and its weight where the group weighs its stats.
         let groups = s.query.groups.len();
         let g = r.group.min(groups - 1);
         let name = if g == 0 { "All of (default)".to_owned() } else { format!("Group {} · {}", g + 1, s.query.groups[g].label) };
-        let mut sub = row().w_full().gap(6.0).center_y().pl(23.0).pb(4.0).child(
+        let mut sub = row().w_full().gap(6.0).center_y().pl(60.0).pb(4.0).child(
             theme::chip(&name, (g > 0).then_some(true)).key(format!("stat-{i}-group")).help("Click to move this stat to the next group").on_press(move |s: &mut PanelState| s.op(QueryOp::StatGroup { stat: i, group: (g + 1) % groups })),
         );
         if s.query.groups[g].weighted {
@@ -341,7 +367,7 @@ fn group_row(s: &PanelState, g: usize) -> El {
     let kinds = s.query.group_kinds.len().max(1);
     let kind = r.kind;
     let members = s.query.stats.iter().filter(|x| x.group == g).count();
-    let mut line = row().key(format!("group-{g}")).w_full().h(26.0).px(6.0).gap(6.0).center_y().radius(6.0).hover_fill(p.surface)
+    let mut line = row().key(format!("group-{g}")).w_full().h(26.0).px(6.0).gap(6.0).center_y().radius(theme::R).hover_fill(p.surface)
         .child(
             row().gap(6.0).center_y().cursor(rune::Cursor::Pointer).on_press(move |s: &mut PanelState| s.query.groups[g].enabled = !s.query.groups[g].enabled)
                 .child(theme::checkbox(r.enabled, true))
@@ -376,6 +402,7 @@ fn range_row(s: &PanelState, i: usize) -> El {
             r.enabled = !r.enabled;
         })
         .child(theme::checkbox(r.enabled, true))
+        .child(mark(s.value.ranges.get(i)))
         .child(el().w(3.0).h(14.0))
         .child(text(r.label.clone()).font(theme::BODY).color(if r.enabled { p.text } else { p.muted }).truncate().grow(1.0));
     row()
@@ -385,7 +412,7 @@ fn range_row(s: &PanelState, i: usize) -> El {
         .px(6.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(theme::R)
         .hover_fill(p.surface)
         .child(label)
         .child(num_field(min, format!("range-{i}-min"), "min", !r.enabled, edit_access(move |s: &mut PanelState| &mut s.range_edits[i].0)))
@@ -402,11 +429,11 @@ fn filter_row(s: &PanelState, i: usize) -> El {
     if !f.tip.is_empty() {
         name = name.help(f.tip.clone());
     }
-    let mut label = row().grow(1.0).shrink().gap(6.0).center_y().cursor(rune::Cursor::Pointer).on_press(move |s: &mut PanelState| s.query.filters[i].enabled = !s.query.filters[i].enabled).child(theme::checkbox(f.enabled, true)).child(el().w(3.0).h(14.0)).child(name);
+    let mut label = row().grow(1.0).shrink().gap(6.0).center_y().cursor(rune::Cursor::Pointer).on_press(move |s: &mut PanelState| s.query.filters[i].enabled = !s.query.filters[i].enabled).child(theme::checkbox(f.enabled, true)).child(theme::pips(0)).child(el().w(3.0).h(14.0)).child(name);
     if let Some(v) = f.item_value {
         label = label.child(text(fmt_amount(v)).font(theme::SMALL).color(p.faint).help("This item's own value"));
     }
-    let mut line = row().key(format!("filter-{}-{}-{i}", f.group, f.id)).w_full().min_h(26.0).px(6.0).gap(6.0).center_y().radius(6.0).hover_fill(p.surface).child(label);
+    let mut line = row().key(format!("filter-{}-{}-{i}", f.group, f.id)).w_full().min_h(26.0).px(6.0).gap(6.0).center_y().radius(theme::R).hover_fill(p.surface).child(label);
     let min_max = |line: El| {
         line.child(num_field(&e.min, format!("filter-{i}-min"), "min", dim, edit_access(move |s: &mut PanelState| &mut s.filter_edits[i].min)))
             .child(num_field(&e.max, format!("filter-{i}-max"), "max", dim, edit_access(move |s: &mut PanelState| &mut s.filter_edits[i].max)))
@@ -446,7 +473,7 @@ fn price_row(s: &PanelState) -> El {
 /// A search box that does not start a trade search on Enter.
 fn finder(edit: &TextEdit, key: &'static str, placeholder: &'static str, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static, changed: fn(&mut PanelState)) -> El {
     let p = pal();
-    el().w_full().h(24.0).px(8.0).radius(6.0).fill(p.surface).border(1.0, p.border).center_y().child(
+    el().w_full().h(24.0).px(8.0).well().center_y().child(
         text_input(edit, theme::BODY)
             .key(key)
             .label(placeholder)
@@ -467,7 +494,7 @@ fn finder(edit: &TextEdit, key: &'static str, placeholder: &'static str, access:
 
 fn hit_row(key: String, label: String, note: String, kind: Option<&str>) -> El {
     let p = pal();
-    let mut line = row().key(key).w_full().min_h(22.0).px(6.0).gap(6.0).center_y().radius(5.0).hover_fill(p.raised).cursor(rune::Cursor::Pointer).role("button").label(label.clone());
+    let mut line = row().key(key).w_full().min_h(22.0).px(6.0).gap(6.0).center_y().radius(theme::R).hover_fill(p.raised).cursor(rune::Cursor::Pointer).role("button").label(label.clone());
     if let Some(kind) = kind {
         line = line.child(el().w(3.0).h(12.0).radius(1.5).fill(theme::kind_color(kind)));
     }
@@ -484,7 +511,7 @@ fn add_stat(s: &PanelState) -> El {
         s.bus.send(Cmd::StatSearch { generation: s.generation, text: s.stat_search.text.trim().to_owned() });
     }));
     if !s.stat_hits.is_empty() {
-        let mut list = col().w_full().padding(3.0).radius(7.0).border(1.0, p.border);
+        let mut list = col().w_full().padding(3.0).radius(theme::R).border(1.0, p.border);
         for (n, h) in s.stat_hits.iter().enumerate() {
             let id = h.id.clone();
             list = list.child(hit_row(format!("stat-hit-{n}"), h.text.clone(), h.kind.clone(), Some(&h.kind)).on_press(move |s: &mut PanelState| s.op(QueryOp::AddStat(id.clone()))));
@@ -523,7 +550,7 @@ fn add_filter(s: &PanelState) -> El {
     let typed = s.filter_search.text.trim();
     let hits = filter_matches(&s.filter_catalog, typed);
     if !hits.is_empty() {
-        let mut list = col().w_full().padding(3.0).radius(7.0).border(1.0, p.border);
+        let mut list = col().w_full().padding(3.0).radius(theme::R).border(1.0, p.border);
         for (n, h) in hits.into_iter().enumerate() {
             let (group, id) = (h.group.clone(), h.id.clone());
             list = list.child(hit_row(format!("filter-hit-{n}"), h.label.clone(), h.section.clone(), None).on_press(move |s: &mut PanelState| {
@@ -553,7 +580,7 @@ pub(super) fn results(s: &PanelState, market: bool) -> El {
         c = c.child(histogram(v));
     }
     if !v.listings.is_empty() {
-        let mut list = col().w_full().radius(8.0).border(1.0, p.border).clip_rounded(8.0);
+        let mut list = col().w_full().radius(theme::R).border(1.0, p.border).clip_rounded(theme::R);
         for (i, l) in v.listings.iter().enumerate() {
             list = list.child(listing_row(l, i, market, open == Some(i)));
         }

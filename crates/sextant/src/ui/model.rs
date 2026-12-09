@@ -449,6 +449,62 @@ pub struct Estimate {
     pub trend: Vec<f32>,
     /// Further lines under the estimate: what drives it, a warning from the source.
     pub notes: Vec<String>,
+    /// What the source says the price comes from: stat, share of it (0–1).
+    pub parts: Vec<(String, f32)>,
+}
+
+/// How much one row of the search matters to the price.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mark {
+    /// 3: sets the price, 2: adds to it, 1: minor, 0: does not matter.
+    pub level: u8,
+    pub why: String,
+    /// The market was asked; otherwise it is a rule of thumb.
+    pub measured: bool,
+}
+
+/// How far an estimate can be trusted, worst first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Certainty {
+    Low,
+    Medium,
+    High,
+}
+
+/// One thing the price comes from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Driver {
+    pub label: String,
+    /// Length of its bar, 0–1.
+    pub share: f32,
+    pub note: String,
+    pub why: String,
+}
+
+/// The market test of the open search.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TestView {
+    pub possible: bool,
+    /// Rows tested so far, of how many, while it runs.
+    pub progress: Option<(usize, usize)>,
+    /// The drivers are what the test found.
+    pub measured: bool,
+    pub note: String,
+}
+
+/// Why the item is worth what the estimates say.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ValueView {
+    /// One per row of [`QueryView::stats`] and [`QueryView::ranges`].
+    pub stats: Vec<Mark>,
+    pub ranges: Vec<Mark>,
+    pub certainty: Option<Certainty>,
+    /// Why it is (not) certain; the main reason first.
+    pub reasons: Vec<String>,
+    /// How the trade estimate was worked out, a sentence each.
+    pub how: Vec<String>,
+    pub drivers: Vec<Driver>,
+    pub test: TestView,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

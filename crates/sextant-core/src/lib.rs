@@ -22,6 +22,7 @@ pub mod category;
 pub mod data;
 pub mod filters;
 pub mod game;
+pub mod importance;
 pub mod item;
 pub mod links;
 pub mod map_danger;
@@ -45,6 +46,7 @@ pub use category::{category_table, trade_category};
 pub use data::{DataError, GameData, ItemEntry, StatEntry, StaticEntry};
 pub use filters::{FilterDef, FilterGroupDef, FilterKind, FilterOption, FilterSchema, FilterValue, SocketFilter, TradeFilter};
 pub use game::Game;
+pub use importance::{Importance, range_importance, stat_importance};
 pub use item::{
     Affix, ClusterJewelInfo, DamageRange, Defences, DpsSummary, FlaskInfo, FlaskKind, GemInfo, HeistInfo, Influence, ItemFlags, LogbookArea, MapInfo,
     ModInfo, ModKind, Modifier, ParseError, ParsedItem, PriceNote, Property, Rarity, Requirements, RollRange, Sockets, StackSize, WeaponStats,

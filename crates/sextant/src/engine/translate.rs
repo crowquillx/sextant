@@ -15,10 +15,10 @@ use crate::ui::model::*;
 /// Numeric filters: id, label, field.
 macro_rules! range_table {
     ($($id:literal, $label:literal, $field:ident;)*) => {
-        fn range_fields(f: &MiscFilters) -> Vec<(&'static str, &'static str, CoreRange)> {
+        pub(super) fn range_fields(f: &MiscFilters) -> Vec<(&'static str, &'static str, CoreRange)> {
             vec![$(($id, $label, f.$field)),*]
         }
-        fn set_range(f: &mut MiscFilters, id: &str, r: CoreRange) {
+        pub(super) fn set_range(f: &mut MiscFilters, id: &str, r: CoreRange) {
             match id { $($id => f.$field = r,)* _ => {} }
         }
     };
@@ -98,12 +98,14 @@ pub fn listed_within_from(s: &str) -> Option<ListedWithin> {
 }
 
 /// The listing status a search starts with: the `status` key when it names one, else what the
-/// two older switches say.
+/// two older switches say. Sellers one can buy from now are those online *and* those selling by
+/// instant buyout: the site's "online" alone leaves out every instant buyout listing, which is
+/// most of the market and its cheap end.
 pub fn status_from(status: &str, online_only: bool, instant_only: bool) -> ListingStatus {
     ListingStatus::from_option(status.trim().to_lowercase().as_str()).unwrap_or(if instant_only {
         ListingStatus::Securable
     } else if online_only {
-        ListingStatus::Online
+        ListingStatus::Available
     } else {
         ListingStatus::Any
     })

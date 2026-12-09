@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rune::{AppHandle, AudioClip, AudioClipPlayer, Cx, El, ScrollSpec, TextEdit, Tx, col, edit_access, el, row, spacer, text, text_input};
 
 use super::model::AccountView;
-use super::theme::{self, Btn, pal};
+use super::theme::{self, Framed, Btn, pal};
 use crate::action::Action;
 use crate::bus::{Bus, Cmd};
 use crate::config::{Config, GameChoice, HotkeyBackend};
@@ -841,7 +841,7 @@ fn input(s: &SettingsState, f: F, width: f32, placeholder: &'static str) -> El {
         .on_edit(edit_access(move |s: &mut SettingsState| s.field_mut(f)))
         .on_submit(|s: &mut SettingsState, _| s.save());
     let field = if f == F::TgToken { field.secure() } else { field };
-    let mut wrap = el().h(28.0).px(9.0).radius(7.0).fill(p.surface).border(1.0, p.border).center_y().child(field);
+    let mut wrap = el().h(28.0).px(9.0).well().center_y().child(field);
     wrap = if width > 0.0 { wrap.w(width) } else { wrap.grow(1.0).shrink().min_w(0.0) };
     wrap
 }
@@ -890,7 +890,7 @@ fn list_editor(s: &SettingsState, l: L) -> El {
                 .placeholder(placeholder, p.faint)
                 .on_edit(edit_access(move |s: &mut SettingsState| &mut list_rows_mut(s, l)[i].cells[n]))
                 .on_submit(|s: &mut SettingsState, _| s.save());
-            let wrap = el().h(28.0).px(9.0).radius(7.0).fill(p.surface).border(1.0, p.border).center_y().child(field);
+            let wrap = el().h(28.0).px(9.0).well().center_y().child(field);
             line = line.child(if width > 0.0 { wrap.w(width) } else { wrap.grow(1.0).shrink().min_w(0.0) });
         }
         if let Some(flag) = spec.flag {
@@ -921,8 +921,7 @@ fn list_editor(s: &SettingsState, l: L) -> El {
 }
 
 fn segmented(key: &str, options: &[(&'static str, &'static str)], current: &str, set: fn(&mut Config, &'static str)) -> El {
-    let p = pal();
-    let mut seg = row().padding(2.0).gap(2.0).radius(8.0).fill(p.surface).border(1.0, p.border);
+    let mut seg = theme::segments_track();
     for (value, label) in options.iter().copied() {
         let on = value == current;
         seg = seg.child(
@@ -930,9 +929,7 @@ fn segmented(key: &str, options: &[(&'static str, &'static str)], current: &str,
                 .h(24.0)
                 .px(10.0)
                 .center()
-                .radius(6.0)
-                .fill(if on { p.raised } else { rune::Color::TRANSPARENT })
-                .hover_fill(p.raised)
+                .segment(on)
                 .cursor(rune::Cursor::Pointer)
                 .role("radio")
                 .label(label)
@@ -941,7 +938,7 @@ fn segmented(key: &str, options: &[(&'static str, &'static str)], current: &str,
                     set(&mut s.draft, value);
                     s.status = None;
                 })
-                .child(text(label).font(theme::SMALL_STRONG).color(if on { p.text } else { p.muted }).a11y_hidden()),
+                .child(theme::segment_text(label, on)),
         );
     }
     seg
@@ -1149,9 +1146,9 @@ fn hotkeys(s: &SettingsState) -> El {
             .on_submit(|s: &mut SettingsState, _| s.save());
         let recording = s.recording == Some(i);
         let slot = if recording {
-            el().w(150.0).h(28.0).px(9.0).radius(7.0).fill(p.accent_dim).border(1.0, p.accent).center_y().child(text("Press the keys… Esc cancels").font(theme::SMALL).color(p.text).truncate())
+            el().w(150.0).h(28.0).px(9.0).radius(theme::R).fill(p.accent_dim).border(1.0, p.accent).center_y().child(text("Press the keys… Esc cancels").font(theme::SMALL).color(p.text).truncate())
         } else {
-            el().w(150.0).h(28.0).px(9.0).radius(7.0).fill(p.surface).border(1.0, p.border).center_y().child(field)
+            el().w(150.0).h(28.0).px(9.0).well().center_y().child(field)
         };
         c = c.child(
             line()
@@ -1219,7 +1216,7 @@ fn price(s: &SettingsState) -> El {
             "Which listings a search starts with. “From the switches” follows the two switches below.",
             segmented("sellers", &[("", "From the switches"), ("available", "Buyout + in person"), ("securable", "Instant buyout"), ("onlineleague", "Online in league"), ("online", "Online"), ("any", "Anyone")], sellers, |c, v| c.price_check.status = v.into()),
         ))
-        .child(toggle("Online sellers only", "", d, |c| &mut c.price_check.online_only))
+        .child(toggle("Only what can be bought now", "Instant buyout, and sellers who are online. Off adds sellers who are offline.", d, |c| &mut c.price_check.online_only))
         .child(toggle("Instant buyout only", "Listings you can buy without waiting for the seller.", d, |c| &mut c.price_check.instant_buyout_only))
         .child(choice_row(
             "Listed within",
@@ -1393,7 +1390,7 @@ fn rule_errors(s: &SettingsState) -> El {
 
 fn mono_block(key: &str, content: &str) -> El {
     let p = pal();
-    el().key(key.to_owned()).w_full().padding(10.0).radius(8.0).fill(p.surface).border(1.0, p.border).child(
+    el().key(key.to_owned()).w_full().padding(10.0).well().child(
         text(content.to_owned()).font(theme::SMALL.mono()).color(p.muted).wrap().selectable(true),
     )
 }
@@ -1418,7 +1415,7 @@ fn plain_input(key: &'static str, edit: &TextEdit, placeholder: &'static str, se
         .on_edit(edit_access(access))
         .on_submit(|s: &mut SettingsState, _| s.sign_in());
     let field = if secure { field.secure() } else { field };
-    el().h(28.0).px(9.0).radius(7.0).fill(p.surface).border(1.0, p.border).center_y().grow(1.0).shrink().min_w(0.0).child(field)
+    el().h(28.0).px(9.0).well().center_y().grow(1.0).shrink().min_w(0.0).child(field)
 }
 
 fn account(s: &SettingsState) -> El {
@@ -1513,7 +1510,7 @@ fn health(s: &SettingsState) -> El {
             body = body.child(text(e.remedy.clone()).font(theme::SMALL).color(if e.level == Level::Ok { p.faint } else { p.text }).wrap().selectable(true));
         }
         c = c.child(
-            row().key(format!("health-{}", e.key)).w_full().gap(10.0).padding(8.0).radius(6.0).fill(p.surface).border(1.0, p.border)
+            row().key(format!("health-{}", e.key)).w_full().gap(10.0).padding(8.0).well()
                 .child(el().size(8.0, 8.0).radius(4.0).mt(5.0).fill(color))
                 .child(body),
         );
@@ -1594,7 +1591,7 @@ fn system(s: &SettingsState) -> El {
     let mut c = col().w_full().gap(8.0);
     if s.first_run {
         c = c.child(
-            col().w_full().gap(4.0).padding(12.0).radius(8.0).fill(pal().accent_dim).border(1.0, pal().accent)
+            col().w_full().gap(4.0).padding(12.0).radius(theme::R).fill(pal().accent_dim).border(1.0, pal().accent)
                 .child(text("Sextant is running").font(theme::TITLE).color(pal().text))
                 .child(text("It has no window of its own: it lives in the tray and draws over the game. Below is what works on this desktop and what needs setting up. Pick your league on the game's page, then hover an item in the game and press the price-check hotkey (Hotkeys page).").font(theme::SMALL).color(pal().muted).wrap()),
         );
@@ -1654,16 +1651,14 @@ fn view_in(s: &SettingsState, _: &mut Cx<SettingsState>) -> El {
                 .px(8.0)
                 .gap(7.0)
                 .center_y()
-                .radius(6.0)
-                .fill(if on { p.raised } else { rune::Color::TRANSPARENT })
-                .hover_fill(p.raised)
+                .segment(on)
                 .cursor(rune::Cursor::Pointer)
                 .role("tab")
                 .label(label)
                 .checked(on)
                 .on_press(move |s: &mut SettingsState| s.section = section)
                 .children(dot)
-                .child(text(label).font(if on { theme::BODY_STRONG } else { theme::BODY }).color(if on { p.text } else { p.muted }).a11y_hidden())
+                .child(theme::segment_text(label, on))
                 .children((section == Section::System).then(|| s.health.iter().map(|e| e.level).max()).flatten().filter(|l| *l != crate::status::Level::Ok).map(|l| {
                     el().size(7.0, 7.0).radius(3.5).fill(if l == crate::status::Level::Error { p.bad } else { p.warn })
                 })),

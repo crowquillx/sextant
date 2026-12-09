@@ -651,7 +651,7 @@ fn scaled(value: f64, fraction: f64) -> f64 {
     }
 }
 
-fn is_weapon_damage_mod(text: &str) -> bool {
+pub(crate) fn is_weapon_damage_mod(text: &str) -> bool {
     let t = text.to_lowercase();
     (t.starts_with("adds # to # ") && t.ends_with(" damage"))
         || t == "#% increased physical damage"
@@ -662,7 +662,7 @@ fn is_weapon_damage_mod(text: &str) -> bool {
 }
 
 /// Modifiers on armour pieces that only feed the item's own defence numbers.
-fn is_local_defence_mod(text: &str) -> bool {
+pub(crate) fn is_local_defence_mod(text: &str) -> bool {
     let t = text.to_lowercase();
     let t = t.trim_start_matches('+');
     let rest = t.strip_prefix("#% increased ").or_else(|| t.strip_prefix("# to maximum ")).or_else(|| t.strip_prefix("# to "));
@@ -730,7 +730,7 @@ const ROLL_DEFINED_UNIQUES: &[&str] = &[
 ];
 
 /// True when a unique's modifier decides which variant of the unique this is.
-fn defines_unique_variant(item: &ParsedItem, m: &Modifier, s: &StatMatch) -> bool {
+pub(crate) fn defines_unique_variant(item: &ParsedItem, m: &Modifier, s: &StatMatch) -> bool {
     if matches!(m.kind, ModKind::Mutated | ModKind::Fractured) || s.option.is_some() {
         return true;
     }

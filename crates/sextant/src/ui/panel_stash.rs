@@ -6,7 +6,7 @@ use rune::{El, TextEdit, col, el, row, spacer, text};
 use super::icons;
 use super::panel::{PanelState, empty_hint};
 use super::panel_tools::{field, list_box, stripe};
-use super::theme::{self, Btn, pal};
+use super::theme::{self, Framed, Btn, pal};
 use crate::bus::Cmd;
 
 /// What these tabs keep between frames and never send to the engine until asked.
@@ -138,7 +138,7 @@ pub fn stash_tab(s: &PanelState) -> El {
             );
         }
         body = body.child(
-            col().key("stash-gaps").w_full().padding(10.0).gap(6.0).radius(8.0).fill(p.warn.alpha(0.08)).border(1.0, p.warn.alpha(0.5))
+            col().key("stash-gaps").w_full().padding(10.0).gap(6.0).radius(theme::R).fill(p.warn.alpha(0.08)).border(1.0, p.warn.alpha(0.5))
                 .child(text(if v.partial { "This reading is partial: the total leaves these out" } else { "Not part of this reading" }).font(theme::SMALL_STRONG).color(p.warn).wrap())
                 .child(list),
         );
@@ -215,7 +215,7 @@ pub fn stash_tab(s: &PanelState) -> El {
             let mut tabs = row().w_full().flex_wrap().gaps(6.0, 6.0);
             for (name, value) in &v.tabs {
                 tabs = tabs.child(
-                    row().h(22.0).px(8.0).gap(6.0).center_y().radius(6.0).fill(p.surface).border(1.0, p.border)
+                    row().h(22.0).px(8.0).gap(6.0).center_y().well()
                         .child(text(name.clone()).font(theme::SMALL).color(p.muted))
                         .child(text(value.clone()).font(theme::SMALL_STRONG).color(p.text)),
                 );

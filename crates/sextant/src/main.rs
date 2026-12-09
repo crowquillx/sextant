@@ -77,6 +77,7 @@ Usage: sextant [command]
 ";
 
 fn main() {
+    ui::theme::load_fonts();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
         None | Some("run") => run(),

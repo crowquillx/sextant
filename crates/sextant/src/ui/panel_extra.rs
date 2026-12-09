@@ -5,7 +5,7 @@ use rune::{El, TextEdit, col, edit_access, el, row, text, text_input};
 use super::icons;
 use super::model::*;
 use super::panel::{PanelState, empty_hint};
-use super::theme::{self, pal};
+use super::theme::{self, Framed, pal};
 use crate::bus::Cmd;
 
 pub use super::theme::game_color;
@@ -13,7 +13,7 @@ pub use super::theme::game_color;
 /// A small `PoE 1` / `PoE 2` label in the game's colour.
 pub fn game_badge(poe2: bool) -> El {
     let c = game_color(poe2);
-    el().h(16.0).px(5.0).center().radius(4.0).fill(c.alpha(0.16)).child(text(if poe2 { "PoE 2" } else { "PoE 1" }).font(theme::SMALL_STRONG).color(c))
+    el().h(16.0).px(5.0).center().radius(theme::R).fill(c.alpha(0.16)).child(text(if poe2 { "PoE 2" } else { "PoE 1" }).font(theme::SMALL_STRONG).color(c))
 }
 
 /// The top of the panel: which game this is, and the way to the other one. Each side names the
@@ -36,14 +36,14 @@ pub fn game_bar(s: &PanelState) -> El {
             .role("tab")
             .label(name)
             .checked(on)
-            .child(text(name).font(theme::BODY_STRONG).color(if on { c } else { p.faint }).truncate().a11y_hidden())
+            .child(text(name).font(theme::LABEL).color(if on { c } else { p.faint }).truncate().a11y_hidden())
             .child(text(league).font(theme::SMALL).color(if on { p.muted } else { p.faint }).truncate().a11y_hidden());
         if !on {
             cell = cell.hover_fill(c.alpha(0.08)).cursor(rune::Cursor::Pointer).help(format!("Switch to {name}")).on_press(move |s: &mut PanelState| s.bus.send(Cmd::SetGame(this)));
         }
         cell
     };
-    let mut bar = row().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.border);
+    let mut bar = row().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.border_strong.alpha(0.6));
     // With one game in use the other is simply not there.
     if !s.single || !s.poe2 {
         bar = bar.child(side(false));
@@ -57,7 +57,7 @@ pub fn game_bar(s: &PanelState) -> El {
 /// A small text button for a list row.
 fn row_action(label: &str, key: String, hint: &str) -> El {
     let p = pal();
-    row().key(key).h(20.0).px(6.0).radius(5.0).center_y().hover_fill(p.raised).cursor(rune::Cursor::Pointer).role("button").label(hint)
+    row().key(key).h(20.0).px(6.0).radius(theme::R).center_y().hover_fill(p.raised).cursor(rune::Cursor::Pointer).role("button").label(hint)
         .child(text(label).font(theme::SMALL).color(p.muted).a11y_hidden())
 }
 
@@ -68,7 +68,7 @@ fn saved_rename(id: u64, edit: &TextEdit) -> El {
             s.bus.send(Cmd::RenameSaved { id, name: edit.text.clone() });
         }
     };
-    row().key(format!("saved-{id}-rename")).w_full().h(26.0).px(8.0).gap(6.0).center_y().radius(6.0).fill(p.surface).border(1.0, p.accent)
+    row().key(format!("saved-{id}-rename")).w_full().h(26.0).px(8.0).gap(6.0).center_y().radius(theme::R).fill(p.surface).border(1.0, p.accent)
         .child(
             text_input(edit, theme::BODY)
                 .key(format!("saved-{id}-name"))
@@ -108,7 +108,7 @@ pub fn saved_searches(s: &PanelState) -> El {
                 .px(8.0)
                 .gap(6.0)
                 .center_y()
-                .radius(6.0)
+                .radius(theme::R)
                 .hover_fill(p.surface)
                 .cursor(rune::Cursor::Pointer)
                 .role("button")
@@ -179,7 +179,7 @@ pub fn trends_tab(s: &PanelState) -> El {
             refresh_trends(s);
         }));
     }
-    let filter = el().key("trends-filter-box").w_full().h(28.0).px(9.0).radius(7.0).fill(p.surface).border(1.0, p.border).center_y().child(
+    let filter = el().key("trends-filter-box").w_full().h(28.0).px(9.0).well().center_y().child(
         text_input(&s.trends_filter, theme::BODY)
             .key("trend-filter")
             .label("Filter by name")
@@ -196,7 +196,7 @@ pub fn trends_tab(s: &PanelState) -> El {
             .on_input_change(|s: &mut PanelState, _| refresh_trends(s)),
     );
     body = body.child(chips.key("trends-chips")).child(filter);
-    let mut list = col().w_full().radius(8.0).border(1.0, p.border).clip_rounded(8.0);
+    let mut list = col().w_full().radius(theme::R).border(1.0, p.border).clip_rounded(theme::R);
     for (i, r) in v.rows.iter().enumerate() {
         let mut line = row().key(format!("trend-{i}")).w_full().min_h(30.0).px(8.0).py(4.0).gap(8.0).center_y().fill(if i % 2 == 1 { p.surface.alpha(0.5) } else { rune::Color::TRANSPARENT });
         line = line.child(icons::icon(&r.icon, 22.0).unwrap_or_else(|| el().size(22.0, 22.0)));

@@ -6,13 +6,12 @@ use rune::{El, TextEdit, Tx, col, el, row, spacer, text, text_input};
 use super::icons;
 use super::model::*;
 use super::panel::{PanelState, Tab, empty_hint};
-use super::theme::{self, Btn, pal};
+use super::theme::{self, Framed, Btn, pal};
 use crate::bus::Cmd;
 
 /// A row of mutually exclusive choices inside a tab.
 pub fn segments(key: &'static str, labels: &[&str], current: usize, pick: fn(&mut PanelState, usize)) -> El {
-    let p = pal();
-    let mut seg = row().padding(2.0).gap(2.0).radius(8.0).fill(p.surface).border(1.0, p.border);
+    let mut seg = theme::segments_track();
     for (i, label) in labels.iter().enumerate() {
         let on = i == current;
         seg = seg.child(
@@ -20,15 +19,13 @@ pub fn segments(key: &'static str, labels: &[&str], current: usize, pick: fn(&mu
                 .h(24.0)
                 .px(10.0)
                 .center()
-                .radius(6.0)
-                .fill(if on { p.raised } else { rune::Color::TRANSPARENT })
-                .hover_fill(p.raised)
+                .segment(on)
                 .cursor(rune::Cursor::Pointer)
                 .role("radio")
                 .label(*label)
                 .checked(on)
                 .on_press(move |s: &mut PanelState| pick(s, i))
-                .child(text(*label).font(theme::SMALL_STRONG).color(if on { p.text } else { p.muted }).a11y_hidden()),
+                .child(theme::segment_text(label, on)),
         );
     }
     seg
@@ -53,7 +50,7 @@ pub(super) fn field(edit: &TextEdit, key: &'static str, placeholder: &'static st
     if let Some(change) = change {
         input = input.on_input_change(move |s: &mut PanelState, _| change(s));
     }
-    el().h(28.0).px(9.0).radius(7.0).fill(p.surface).border(1.0, p.border).center_y().grow(1.0).shrink().min_w(0.0).child(input)
+    el().h(28.0).px(9.0).well().center_y().grow(1.0).shrink().min_w(0.0).child(input)
 }
 
 pub(super) fn copy_button(key: String, what: String, label: &'static str) -> El {
@@ -65,7 +62,7 @@ pub(super) fn copy_button(key: String, what: String, label: &'static str) -> El 
 
 pub(super) fn list_box() -> El {
     let p = pal();
-    col().w_full().radius(8.0).border(1.0, p.border).clip_rounded(8.0)
+    col().w_full().radius(theme::R).border(1.0, p.border).clip_rounded(theme::R)
 }
 
 pub(super) fn stripe(i: usize) -> rune::Color {
@@ -226,7 +223,7 @@ fn library(s: &PanelState) -> El {
     let mut body = col().w_full().gap(12.0).child(import_row(s));
     if let Some(name) = &v.undo {
         body = body.child(
-            row().key("build-undo").w_full().min_h(30.0).px(10.0).gap(8.0).center_y().radius(8.0).fill(p.surface).border(1.0, p.border)
+            row().key("build-undo").w_full().min_h(30.0).px(10.0).gap(8.0).center_y().well()
                 .child(text(format!("Removed {name}")).font(theme::SMALL).color(p.muted).truncate().grow(1.0).shrink())
                 .child(theme::button("Undo", Btn::Normal).key("build-undo-go").help("Puts the build back where it was").on_press(|s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Restore))),
         );
@@ -383,7 +380,7 @@ fn rarity_item(r: Rarity) -> rune::Color {
 fn duplicate_card(d: &DuplicateView) -> El {
     let p = pal();
     use crate::bus::{BuildCmd, DuplicateChoice};
-    col().key("build-duplicate").w_full().padding(12.0).gap(8.0).radius(8.0).fill(p.surface).border(1.0, p.warn.alpha(0.6))
+    col().key("build-duplicate").w_full().padding(12.0).gap(8.0).radius(theme::R).fill(p.surface).border(1.0, p.warn.alpha(0.6))
         .child(text(format!("“{}” is already in your builds", if d.existing.is_empty() { d.name.as_str() } else { d.existing.as_str() })).font(theme::BODY_STRONG).color(p.text).wrap())
         .child(text(format!("What you just imported ({}) is the same build, or comes from the same link or character. Update the saved one, or keep this as a second copy?", d.name)).font(theme::SMALL).color(p.muted).wrap())
         .child(
@@ -397,7 +394,7 @@ fn duplicate_card(d: &DuplicateView) -> El {
 /// What an export wrote, assumed and left out.
 fn export_card(x: &ExportView) -> El {
     let p = pal();
-    let mut c = col().key("build-export-report").w_full().padding(10.0).gap(6.0).radius(8.0).border(1.0, if x.ok { p.good.alpha(0.5) } else { p.bad.alpha(0.6) })
+    let mut c = col().key("build-export-report").w_full().padding(10.0).gap(6.0).radius(theme::R).border(1.0, if x.ok { p.good.alpha(0.5) } else { p.bad.alpha(0.6) })
         .child(text(x.headline.clone()).font(theme::SMALL_STRONG).color(if x.ok { p.text } else { p.bad }).wrap().selectable(true));
     if !x.counts.is_empty() {
         let mut grid = row().w_full().gaps(14.0, 4.0).flex_wrap();
@@ -420,7 +417,7 @@ fn export_card(x: &ExportView) -> El {
 
 fn gear_card(it: &BuildItemView, key: String, details: bool) -> El {
     let p = pal();
-    let mut c = col().key(key.clone()).w_full().padding(10.0).gap(3.0).radius(8.0).border(1.0, p.border)
+    let mut c = col().key(key.clone()).w_full().padding(10.0).gap(3.0).radius(theme::R).border(1.0, p.border)
         .child(row().w_full().gap(6.0).child(text(if it.name.is_empty() { it.base.clone() } else { it.name.clone() }).font(theme::BODY_STRONG).color(rarity_item(it.rarity)).truncate().grow(1.0).shrink()).child(text(it.slot.clone()).font(theme::SMALL).color(p.faint)));
     if !it.base.is_empty() && it.base != it.name && !it.name.is_empty() {
         c = c.child(text(it.base.clone()).font(theme::SMALL).color(p.muted).truncate());
@@ -603,7 +600,7 @@ pub fn build_tab(s: &PanelState) -> El {
                 }
             }
             if !v.upcoming.is_empty() {
-                body = body.child(col().key("build-upcoming").w_full().padding(10.0).gap(3.0).radius(8.0).fill(p.surface).border(1.0, p.info.alpha(0.4))
+                body = body.child(col().key("build-upcoming").w_full().padding(10.0).gap(3.0).radius(theme::R).fill(p.surface).border(1.0, p.info.alpha(0.4))
                     .child(theme::caption(&match v.level {
                         Some(l) => format!("Gems to pick up around level {l}"),
                         None => "Gems to pick up".to_owned(),
@@ -615,7 +612,7 @@ pub fn build_tab(s: &PanelState) -> El {
                 body = body.child(text("This build lists no skills.").font(theme::SMALL).color(p.muted));
             }
             for (i, sk) in v.skills.iter().enumerate() {
-                let mut c = col().key(format!("skill-{i}")).w_full().padding(10.0).gap(4.0).radius(8.0).border(1.0, if sk.main { p.accent.alpha(0.5) } else { p.border }).opacity(if sk.disabled { 0.6 } else { 1.0 });
+                let mut c = col().key(format!("skill-{i}")).w_full().padding(10.0).gap(4.0).radius(theme::R).border(1.0, if sk.main { p.accent.alpha(0.5) } else { p.border }).opacity(if sk.disabled { 0.6 } else { 1.0 });
                 let mut title = row().w_full().gaps(6.0, 3.0).flex_wrap().center_y().child(text(sk.label.clone()).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink());
                 if sk.main {
                     title = title.child(theme::tag(&Tag::new("main", Tone::Accent)));
@@ -687,7 +684,7 @@ pub fn build_tab(s: &PanelState) -> El {
             }
             for (i, (title, detail, notes)) in v.trees.iter().enumerate() {
                 let on = i == v.spec;
-                let mut c = col().key(format!("tree-{i}")).w_full().padding(10.0).gap(3.0).radius(8.0).border(1.0, if on && v.trees.len() > 1 { p.accent.alpha(0.5) } else { p.border }).hover_fill(p.surface).cursor(rune::Cursor::Pointer).role("button").label(format!("Open the tree at {title}"))
+                let mut c = col().key(format!("tree-{i}")).w_full().padding(10.0).gap(3.0).radius(theme::R).border(1.0, if on && v.trees.len() > 1 { p.accent.alpha(0.5) } else { p.border }).hover_fill(p.surface).cursor(rune::Cursor::Pointer).role("button").label(format!("Open the tree at {title}"))
                     .on_press(move |s: &mut PanelState| {
                         s.bus.send(Cmd::TreeSpec(i));
                         s.bus.send(Cmd::TreeOpen);
@@ -791,7 +788,7 @@ fn regex_section(s: &PanelState) -> El {
         return body.child(empty_hint(&["No modifier list yet", why]));
     }
     let over = v.len > v.limit;
-    let mut out = col().w_full().padding(10.0).gap(6.0).radius(8.0).fill(p.surface).border(1.0, if over { p.bad.alpha(0.6) } else { p.border });
+    let mut out = col().w_full().padding(10.0).gap(6.0).radius(theme::R).fill(p.surface).border(1.0, if over { p.bad.alpha(0.6) } else { p.border });
     out = out.child(if v.result.is_empty() {
         text("Click a modifier once to avoid it, twice to require it.").font(theme::SMALL).color(p.muted).wrap()
     } else {
@@ -1101,7 +1098,7 @@ fn map_check_section(s: &PanelState) -> El {
 
     // What the build suggests, with reasons; nothing changes until it is applied.
     if !v.suggestion.is_empty() || !v.suggestion_note.is_empty() {
-        let mut block = col().key("profile-suggestion").w_full().padding(10.0).gap(6.0).radius(8.0).fill(p.surface).border(1.0, p.border);
+        let mut block = col().key("profile-suggestion").w_full().padding(10.0).gap(6.0).well();
         let mut title = row().w_full().gap(8.0).center_y().child(theme::caption("Suggested by the build")).child(spacer());
         if !v.suggestion.is_empty() {
             title = title.child(theme::button(&format!("Apply {}", v.suggestion.len()), Btn::Primary).key("profile-apply").help("Takes these ratings into the profile; everything else in it stays").on_press(|s: &mut PanelState| s.bus.send(Cmd::ProfileApplySuggestion)));
@@ -1197,7 +1194,7 @@ fn map_check_section(s: &PanelState) -> El {
             let on = r.state == state;
             let label = if state == 0 { format!("Built-in: {}", r.default) } else { word.to_owned() };
             let c = state_color(state);
-            let mut pick = el().key(format!("profile-rule-{}-{state}", r.id)).h(20.0).px(7.0).center().radius(6.0).fill(if on { c.alpha(0.16) } else { rune::Color::TRANSPARENT }).border(1.0, if on { c.alpha(0.7) } else { p.border }).role("radio").label(label.clone()).checked(on).child(text(label).font(theme::CAPTION).color(if on { c } else { p.faint }).a11y_hidden());
+            let mut pick = el().key(format!("profile-rule-{}-{state}", r.id)).h(20.0).px(7.0).center().radius(theme::R).fill(if on { c.alpha(0.16) } else { rune::Color::TRANSPARENT }).border(1.0, if on { c.alpha(0.7) } else { p.border }).role("radio").label(label.clone()).checked(on).child(text(label).font(theme::CAPTION).color(if on { c } else { p.faint }).a11y_hidden());
             if editable {
                 let id = r.id.clone();
                 pick = pick.hover_border(p.border_strong).cursor(rune::Cursor::Pointer).on_press(move |s: &mut PanelState| s.bus.send(Cmd::ProfileRule { id: id.clone(), state }));
@@ -1223,7 +1220,7 @@ pub fn map_check(item: &ItemView) -> Option<El> {
     let c = theme::tone_color(m.tone);
     let mut body = col().key("map-check").w_full().gap(6.0).child(theme::caption("Map check"));
     body = body.child(
-        col().w_full().px(10.0).py(8.0).gap(2.0).radius(7.0).fill(c.alpha(0.1)).border(1.0, c.alpha(0.5))
+        col().w_full().px(10.0).py(8.0).gap(2.0).radius(theme::R).fill(c.alpha(0.1)).border(1.0, c.alpha(0.5))
             .child(text(m.headline.clone()).key("map-check-headline").font(theme::BODY_STRONG).color(if m.tone == Tone::Neutral { p.text } else { c }).wrap())
             .child(if m.profile.is_empty() { el() } else { text(m.profile.clone()).font(theme::SMALL).color(p.faint).wrap() }),
     );
@@ -1231,7 +1228,7 @@ pub fn map_check(item: &ItemView) -> Option<El> {
         let mut out = col().w_full().gap(4.0);
         for (i, w) in list.iter().enumerate() {
             let c = theme::tone_color(w.tone);
-            let mut line = col().key(format!("map-{key}-{i}")).w_full().px(10.0).py(7.0).gap(2.0).radius(7.0).fill(c.alpha(0.1)).border_sides([0.0, 0.0, 0.0, 3.0], c)
+            let mut line = col().key(format!("map-{key}-{i}")).w_full().px(10.0).py(7.0).gap(2.0).radius(theme::R).fill(c.alpha(0.1)).border_sides([0.0, 0.0, 0.0, 3.0], c)
                 .child(text(w.text.clone()).font(theme::BODY_STRONG).color(p.text).wrap());
             let under = if w.note.is_empty() { w.label.clone() } else { format!("{} · {}", w.label, w.note) };
             if !under.is_empty() {
@@ -1248,7 +1245,7 @@ pub fn map_check(item: &ItemView) -> Option<El> {
         body = body.child(theme::caption("Wanted")).child(lines(&m.good, "good"));
     }
     if !m.unknown.is_empty() {
-        let mut block = col().key("map-unknown").w_full().px(10.0).py(7.0).gap(3.0).radius(7.0).border(1.0, p.border_strong)
+        let mut block = col().key("map-unknown").w_full().px(10.0).py(7.0).gap(3.0).radius(theme::R).border(1.0, p.border_strong)
             .child(text(format!("Not checked · {}", m.unknown.len())).font(theme::SMALL_STRONG).color(p.text))
             .child(text("Sextant does not know these modifiers, so it cannot say whether they are safe. Read them yourself.").font(theme::SMALL).color(p.muted).wrap());
         for t in &m.unknown {

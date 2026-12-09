@@ -493,7 +493,7 @@ pub fn exchange_rows(listings: &[ExchangeListing], now: i64, wanted: Option<u32>
 }
 
 /// The price summary of a result set.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
     pub median: Money,
     pub low: f64,
@@ -502,6 +502,53 @@ pub struct Summary {
     pub histogram: Vec<(String, u32)>,
     /// Prices that could not be compared and were left out, in words.
     pub note: Option<String>,
+    /// The prices counted, cheapest first, in the estimate's currency.
+    pub prices: Vec<f64>,
+    /// How many of them, from the bottom, the estimate is the middle of, and their range.
+    pub cheap: usize,
+    pub cheap_range: (f64, f64),
+    /// How many were converted from another currency.
+    pub converted: usize,
+    /// What was left out and why, in words.
+    pub dropped: Vec<String>,
+}
+
+/// What one listing asks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub money: Money,
+    pub seller: String,
+    /// Seconds since it was listed or last repriced.
+    pub age: Option<i64>,
+    /// It can be bought without the seller.
+    pub instant: bool,
+}
+
+/// In-person listings nobody took for this long are asking too much, or the seller does not answer.
+const STALE: i64 = 14 * 86_400;
+
+/// Summarises listings: one price per seller, as someone with ten copies (or ten bait listings)
+/// is still one opinion, and without listings that have sat there for weeks.
+pub fn summarize_asks(asks: &[Ask], rates: Option<&Rates>) -> Option<Summary> {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    // Cheapest first, as the trade site sends them: the first of a seller is their cheapest.
+    let one_each: Vec<&Ask> = asks.iter().filter(|a| a.seller.is_empty() || seen.insert(&a.seller)).collect();
+    let repeats = asks.len() - one_each.len();
+    let stale = |a: &&Ask| !a.instant && a.age.is_some_and(|age| age > STALE);
+    let fresh: Vec<&Ask> = one_each.iter().copied().filter(|a| !stale(a)).collect();
+    let (kept, old) = if fresh.len() >= 5 { (&fresh, one_each.len() - fresh.len()) } else { (&one_each, 0) };
+    let prices: Vec<Money> = kept.iter().map(|a| a.money.clone()).collect();
+    let mut s = summarize(&prices, rates)?;
+    let mut dropped = Vec::new();
+    if repeats > 0 {
+        dropped.push(format!("{repeats} more by sellers already counted"));
+    }
+    if old > 0 {
+        dropped.push(format!("{old} listed over two weeks ago and never sold"));
+    }
+    dropped.append(&mut s.dropped);
+    s.dropped = dropped;
+    Some(s)
 }
 
 /// Summarises prices in one currency. With exchange rates every price is converted into the
@@ -534,6 +581,7 @@ pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
         }
     };
     let note = converted.note();
+    let from_others = converted.values.len();
     values.extend(converted.values);
     values.retain(|v| v.is_finite() && *v > 0.0);
     if values.is_empty() {
@@ -543,7 +591,7 @@ pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
     // Price fixers sit alone far below everyone else: a listing well under both the next one
     // and the one three places up is dropped. Real cheap listings come in clusters and survive.
     let mut start = 0;
-    while values.len() - start >= 5 && start < values.len() / 4 + 1 && values[start] < values[start + 1] * 0.6 && values[start] < values[start + 3] * 0.4 {
+    while values.len() - start >= 5 && start < (values.len() / 5).max(1) && values[start] < values[start + 1] * 0.6 && values[start] < values[start + 3] * 0.4 {
         start += 1;
     }
     // The same at the other end: a lone listing over three times the price three places down
@@ -555,7 +603,8 @@ pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
     let kept = &values[start..end];
     // Buyers take the cheap end, so the estimate is the middle of the cheaper half.
     let cheap = &kept[..kept.len().div_ceil(2).max(kept.len().min(5))];
-    let median = cheap[cheap.len() / 2];
+    // With only a handful, the lower of the two in the middle: one hopeful seller is half of them.
+    let median = cheap[if kept.len() < 8 { (cheap.len() - 1) / 2 } else { cheap.len() / 2 }];
     let (low, high) = (kept[0], kept[kept.len() - 1]);
 
     let mut histogram = Vec::new();
@@ -576,7 +625,26 @@ pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
             histogram.push((label, *n));
         }
     }
-    Some(Summary { median: Money { amount: median, currency: unit }, low, high, sample: kept.len(), histogram, note })
+    let mut dropped = Vec::new();
+    if start > 0 {
+        dropped.push(format!("{start} far below the rest, likely bait"));
+    }
+    if end < values.len() {
+        dropped.push(format!("{} far above the rest", values.len() - end));
+    }
+    Some(Summary {
+        median: Money { amount: median, currency: unit },
+        low,
+        high,
+        sample: kept.len(),
+        histogram,
+        note,
+        prices: kept.to_vec(),
+        cheap: cheap.len(),
+        cheap_range: (cheap[0], cheap[cheap.len() - 1]),
+        converted: from_others,
+        dropped,
+    })
 }
 
 #[cfg(test)]
@@ -647,5 +715,27 @@ mod tests {
     #[test]
     fn summary_of_nothing() {
         assert!(summarize(&[], None).is_none());
+    }
+
+    fn ask(v: f64, seller: &str, days: i64, instant: bool) -> Ask {
+        Ask { money: m(v, "chaos"), seller: seller.into(), age: Some(days * 86_400), instant }
+    }
+
+    #[test]
+    fn a_seller_counts_once_and_old_listings_do_not() {
+        let mut asks = vec![ask(5.0, "a", 0, true), ask(5.0, "a", 0, true), ask(5.5, "a", 0, true)];
+        asks.extend([ask(8.0, "b", 60, false), ask(9.0, "c", 60, true)]);
+        asks.extend(["d", "e", "f"].map(|s| ask(10.0, s, 1, false)));
+        let s = summarize_asks(&asks, None).unwrap();
+        // b has waited two months for someone to whisper; c can be bought right now.
+        assert_eq!(s.prices, vec![5.0, 9.0, 10.0, 10.0, 10.0]);
+        assert_eq!(s.dropped, vec!["2 more by sellers already counted", "1 listed over two weeks ago and never sold"]);
+        assert_eq!((s.cheap, s.sample), (5, 5));
+    }
+
+    #[test]
+    fn old_listings_are_better_than_none() {
+        let asks = [ask(5.0, "a", 60, false), ask(6.0, "b", 60, false)];
+        assert_eq!(summarize_asks(&asks, None).unwrap().sample, 2);
     }
 }

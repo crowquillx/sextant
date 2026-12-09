@@ -68,6 +68,8 @@ fn results(listings: Vec<Listing>, search: SearchResult, fetched: usize) -> Resu
         wanted: None,
         confirm: None,
         fetch_note: None,
+        body: None,
+        summary: None,
     }
 }
 
@@ -505,20 +507,175 @@ fn poeprices_answers_keep_their_caveats() {
     let sure = sextant_net::poeprices::parse_estimate(&read("testdata/net/poeprices_sample.json")).unwrap();
     let card = poeprices_estimate(&sure).expect("a prediction");
     assert!(card.detail.starts_with("confidence "));
-    assert!(card.notes.iter().any(|n| n.starts_with("Driven by: ")), "the explanation is shown: {:?}", card.notes);
+    assert!(!card.parts.is_empty(), "the explanation is kept");
 
     let unsure = sextant_net::poeprices::parse_estimate(&read("testdata/net/poeprices_warning_exalt.json")).unwrap();
     let card = poeprices_estimate(&unsure).unwrap();
     assert_eq!(card.tone, Tone::Warn);
     assert!(card.detail.contains("unreliable"), "{}", card.detail);
     assert!(card.notes.iter().any(|n| n.contains("Low confidence: few similar items")), "{:?}", card.notes);
-    assert!(card.notes.iter().any(|n| n.contains("41%") && n.contains("Lightning Resistance")), "{:?}", card.notes);
+    assert!(card.parts[0].0.contains("Lightning Resistance") && (card.parts[0].1 - 0.41).abs() < 1e-3, "{:?}", card.parts);
 }
 
 #[test]
 fn a_stack_is_valued_as_a_stack() {
-    let s = Summary { median: Money { amount: 150.0, currency: "chaos".into() }, low: 148.0, high: 155.0, sample: 8, histogram: Vec::new(), note: None };
+    let s = Summary { median: Money { amount: 150.0, currency: "chaos".into() }, low: 148.0, high: 155.0, sample: 8, ..Summary::default() };
     let e = trade_estimate(&s, 8, Some(12));
     assert!(e.detail.starts_with("stack of 12 ≈ 1800"), "{}", e.detail);
     assert!(!trade_estimate(&s, 8, None).detail.contains("stack"));
+}
+
+// ---- why the price is what it is ----------------------------------------------------------------------
+
+/// A Path of Exile 2 item opened for a price check, as the engine does it.
+fn check2(name: &str) -> Check {
+    let data = data(Game::Poe2);
+    let item = parse_item(&read(&format!("testdata/items/poe2/{name}")), Game::Poe2, &data).unwrap();
+    let defaults = QueryDefaults { status: translate::status_from("", true, false), ..QueryDefaults::default() };
+    let mut query = PriceQuery::suggest(&item, Profile::QuickPrice, &defaults);
+    crate::engine::value::tick_key_rows(&item, &mut query);
+    let view = translate::query_view(Some(&item), &query, &ViewCtx { schema: None, data: Some(&data), pinned: &[] });
+    Check { generation: 1, game: Game::Poe2, league: "Standard".into(), item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None }
+}
+
+#[test]
+fn searches_start_with_everything_that_can_be_bought_now() {
+    // "online" at the trade site leaves out every instant buyout listing.
+    assert_eq!(translate::status_from("", true, false), ListingStatus::Available);
+    assert_eq!(translate::status_from("online", true, false), ListingStatus::Online, "unless asked for by name");
+    assert_eq!(translate::status_from("", true, true), ListingStatus::Securable);
+    assert_eq!(translate::status_from("", false, false), ListingStatus::Any);
+}
+
+#[test]
+fn quick_search_ticks_what_sets_the_price() {
+    let c = check2("boot_victory_hoof.txt");
+    let speed = c.query.stats.iter().find(|s| s.text == "#% increased Movement Speed" && s.id.starts_with("explicit")).expect("boots with movement speed");
+    assert!(speed.enabled, "a copy without tiers still searches for movement speed");
+}
+
+#[test]
+fn quick_search_leaves_out_top_rolls_nobody_pays_for() {
+    // A best-tier thorns roll, searched for, finds one belt at 160 divines; hundreds go for 30 exalted.
+    let c = check2("accessory_gloom_lash.txt");
+    assert!(c.query.stats.iter().any(|s| s.text.contains("Thorns")));
+    assert!(c.query.stats.iter().all(|s| !s.enabled || !s.text.contains("Thorns")));
+}
+
+#[test]
+fn a_lone_listing_is_not_a_market() {
+    let one = Summary { median: Money { amount: 160.0, currency: "divine".into() }, low: 160.0, high: 160.0, sample: 1, ..Summary::default() };
+    let e = trade_estimate(&one, 1, None);
+    assert_eq!((e.tone, e.detail.as_str()), (Tone::Warn, "only 1 seller asking"));
+
+    let mut c = check2("accessory_gloom_lash.txt");
+    let mut r = results(fetched("poe1_fetch.json"), search(), 10);
+    results_view(&mut r, None, true);
+    c.results = Some(r);
+    c.similar = Some((Money { amount: 30.0, currency: "exalted".into() }, 443));
+    let v = crate::engine::value::value_view(&c);
+    assert_eq!(v.certainty, Some(Certainty::Low));
+    assert!(v.reasons[0].starts_with("443 items a little worse than yours go from ≈ 30 ex"), "{:?}", v.reasons);
+}
+
+#[test]
+fn every_row_of_the_editor_gets_a_mark() {
+    let c = check2("boot_victory_hoof.txt");
+    let v = crate::engine::value::value_view(&c);
+    assert_eq!((v.stats.len(), v.ranges.len()), (c.view.stats.len(), c.view.ranges.len()));
+    assert!(v.drivers.iter().any(|d| d.label == "25% increased Movement Speed"), "{:?}", v.drivers);
+    assert!(v.test.possible);
+    assert_eq!(v.certainty, None, "nothing has been searched yet");
+}
+
+#[test]
+fn the_explanation_follows_the_listings() {
+    let mut c = check2("boot_victory_hoof.txt");
+    let mut r = results(fetched("poe1_fetch.json"), search(), 10);
+    results_view(&mut r, None, true);
+    assert!(r.summary.is_some());
+    r.total = 50_000;
+    c.results = Some(r);
+    let v = crate::engine::value::value_view(&c);
+    assert!(v.certainty.is_some_and(|x| x < Certainty::High), "{v:?}");
+    assert!(v.reasons.iter().any(|r| r.contains("Over a thousand listings")), "{:?}", v.reasons);
+    assert!(v.how.iter().any(|h| h.starts_with("10,000 or more listings match")) && v.how.iter().any(|h| h.starts_with("Prices counted: ")), "{:?}", v.how);
+
+    let r = c.results.as_mut().unwrap();
+    (r.total, r.summary, r.listings) = (0, None, Vec::new());
+    let v = crate::engine::value::value_view(&c);
+    assert_eq!(v.certainty, None);
+    assert!(v.reasons[0].starts_with("Nothing like it is listed"));
+}
+
+#[test]
+fn a_market_test_replaces_the_rule_of_thumb() {
+    use crate::engine::value::{Part, Tested};
+    let mut c = check2("boot_victory_hoof.txt");
+    let i = c.query.stats.iter().position(|s| s.text == "#% increased Movement Speed" && s.enabled).unwrap();
+    let ex = |amount: f64| Money { amount, currency: "exalted".into() };
+    c.test.parts = vec![(Part::Stat(0), "resistance".into()), (Part::Stat(i), "speed".into())];
+    c.test.baseline = Some(ex(50.0));
+    c.test.done = vec![
+        Tested { part: Part::Stat(0), label: "resistance".into(), price: Some(ex(49.0)), total: 900, drop: Some(0.02) },
+        Tested { part: Part::Stat(i), label: "speed".into(), price: Some(ex(10.0)), total: 4000, drop: Some(0.8) },
+    ];
+    let v = crate::engine::value::value_view(&c);
+    assert!(v.test.measured && v.stats[i].measured);
+    assert_eq!((v.stats[0].level, v.stats[i].level), (0, 3));
+    assert_eq!(v.stats[i].why, "Tested: without it, items like this go for ≈ 10 ex instead of 50 ex");
+    assert_eq!(v.drivers.iter().map(|d| (d.label.as_str(), d.note.as_str())).collect::<Vec<_>>(), [("speed", "−80% · ≈ 10 ex without"), ("resistance", "no difference")]);
+}
+
+#[test]
+fn a_search_that_finds_nothing_gives_way_a_little() {
+    let c = check2("boot_victory_hoof.txt");
+    let n = c.query.stats.iter().filter(|s| s.enabled).count();
+    let wide = crate::engine::value::widen(&c.query).expect("several boxes ticked").to_trade_json();
+    let groups = wide["query"]["stats"].as_array().unwrap();
+    let count = groups.iter().find(|g| g["type"] == "count").expect("a count group");
+    assert_eq!(count["value"]["min"].as_f64(), Some((n - 1) as f64));
+    assert_eq!(count["filters"].as_array().unwrap().len(), n);
+    let mut one = c.query.clone();
+    one.stats.iter_mut().for_each(|s| s.enabled = false);
+    assert!(crate::engine::value::widen(&one).is_none());
+}
+
+/// Prices the items in `SEXTANT_LIVE` (fixture names, comma separated) on the live market.
+#[test]
+#[ignore = "uses the network"]
+fn live_price_check() {
+    let cfg = sextant_net::ClientConfig { user_agent: "Mozilla/5.0 (X11; Linux x86_64) price-overlay".into(), ..Default::default() };
+    let client = TradeClient::new(Game::Poe2, cfg).unwrap();
+    for name in std::env::var("SEXTANT_LIVE").unwrap_or_else(|_| "boot_victory_hoof.txt".into()).split(',') {
+        let mut c = check2(name);
+        println!("\n== {} ==", c.item.display_name());
+        for s in c.query.stats.iter().filter(|s| s.enabled) {
+            println!("  ticked: {} min {:?}", s.text, s.min);
+        }
+        let body = c.query.to_trade_json();
+        let f = run_search(&client, &c.league, &Body::Search(body.clone()), 20).unwrap();
+        let (total, search) = (f.search.total, f.search);
+        let mut r = results(f.listings, search, f.fetched);
+        (r.game, r.body, r.total) = (Game::Poe2, Some(body), total);
+        let (_, summary) = results_view(&mut r, None, true);
+        c.results = Some(r);
+        let v = crate::engine::value::value_view(&c);
+        println!("  estimate {:?} of {total}\n  {:?}\n  {:#?}\n  {:#?}", summary.map(|s| s.median), v.certainty, v.reasons, v.how);
+        for (s, m) in c.view.stats.iter().zip(&v.stats) {
+            println!("  {} {} {} | {}", if s.enabled { "x" } else { " " }, m.level, s.text, m.why);
+        }
+        let alive = std::sync::Arc::new(());
+        for (i, s) in c.query.stats.iter().enumerate().filter(|(_, s)| s.enabled).take(5) {
+            use crate::engine::value::{Part, asks, wait_for_room, without};
+            let start = Instant::now();
+            assert!(wait_for_room(&client, &std::sync::Arc::downgrade(&alive)));
+            let f = run_search(&client, &c.league, &Body::Search(without(&c.query, &Part::Stat(i)).to_trade_json()), 10).unwrap();
+            println!("  without {}: {} listings, {:?} after {:?}", s.text, f.search.total, summarize_asks(&asks(&f.listings, unix_now()), None).map(|s| s.median), start.elapsed());
+        }
+        if v.certainty == Some(Certainty::Low) {
+            let w = run_search(&client, &c.league, &Body::Search(crate::engine::value::widen(&c.query).unwrap().to_trade_json()), 10).unwrap();
+            println!("  similar: {} {:?}", w.search.total, crate::engine::listing::summarize_asks(&crate::engine::value::asks(&w.listings, unix_now()), None).map(|s| s.median));
+        }
+    }
 }

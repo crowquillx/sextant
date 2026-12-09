@@ -538,6 +538,16 @@ impl Engine {
     }
 }
 
+/// The game a status row is about, read from its key: `log.Path of Exile 2`,
+/// `prices.Path of Exile`, `sales.poe1`, `state.log-state-poe2.json`. The stash tracker and
+/// poeprices.info exist only for Path of Exile.
+pub(super) fn status_game(key: &str) -> Option<Game> {
+    if matches!(key, "stash.read" | "poeprices") {
+        return Some(Game::Poe1);
+    }
+    key.split(['.', '-']).find_map(|part| Game::ALL.into_iter().find(|g| part == g.label() || part == g.short()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,14 +682,3 @@ mod tests {
         assert!(architect < divine, "7.2 divines come before one");
     }
 }
-
-/// The game a status row is about, read from its key: `log.Path of Exile 2`,
-/// `prices.Path of Exile`, `sales.poe1`, `state.log-state-poe2.json`. The stash tracker and
-/// poeprices.info exist only for Path of Exile.
-pub(super) fn status_game(key: &str) -> Option<Game> {
-    if matches!(key, "stash.read" | "poeprices") {
-        return Some(Game::Poe1);
-    }
-    key.split(['.', '-']).find_map(|part| Game::ALL.into_iter().find(|g| part == g.label() || part == g.short()))
-}
-

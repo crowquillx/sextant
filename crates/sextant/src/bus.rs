@@ -112,6 +112,8 @@ pub enum Cmd {
     ExchangeWith { want: String, options: crate::ui::model::ExchangeOptions },
     /// Change the shape of the search being edited (add a stat, a group, a filter...).
     QueryOp { generation: u64, edits: QueryEdits, op: crate::ui::model::QueryOp },
+    /// Find out what each ticked row of the search is worth, by searching again without it.
+    TestValue { generation: u64, edits: QueryEdits },
     /// Look for stats to add to the search, by text.
     StatSearch { generation: u64, text: String },
     /// Act on a listing: travel, whisper, confirm, open on the site. `generation` is

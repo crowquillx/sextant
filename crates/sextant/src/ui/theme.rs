@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use rune::{Color, El, Icon, TextStyle, el, icon, row, text};
+use rune::{Color, El, Family, Icon, Shape, TextStyle, el, icon, row, text};
 
 use super::model::{Money, Rarity, Tag, Tone, currency_short, fmt_amount};
 
@@ -111,9 +111,9 @@ fn build(k: Skinned) -> Pal {
         raised: hex(k.raised),
         border: hex(k.border),
         border_strong: hex(k.border_strong),
-        text: hex("#ebe7dc"),
-        muted: hex("#a09c91"),
-        faint: hex("#6d6a63"),
+        text: hex("#e8dfca"),
+        muted: hex("#a69a82"),
+        faint: hex("#6f6656"),
         accent: hex(k.accent),
         accent_dim: hex(k.accent).alpha(0.16),
         on_accent: hex(k.on_accent),
@@ -125,17 +125,17 @@ fn build(k: Skinned) -> Pal {
     }
 }
 
-/// Path of Exile is gold on warm black, Path of Exile 2 crimson on red-black, after their logos,
-/// so a glance at any overlay says which game it is speaking for. Settings belong to neither
-/// and are bone on slate.
+/// Every overlay is cut the way the games cut their windows, in the colour of the game's logo:
+/// gold on warm black for Path of Exile, crimson on red-black for Path of Exile 2, so a glance
+/// says which game it is speaking for. Settings belong to neither and are gold on stone.
 pub fn pal() -> &'static Pal {
     static PALS: OnceLock<[Pal; 6]> = OnceLock::new();
     let pals = PALS.get_or_init(|| {
         let base = [
-            build(Skinned { bg: "#12131a", surface: "#1a1c25", raised: "#242733", border: "#2c2f3d", border_strong: "#434859", accent: "#cfc9ba", on_accent: "#15151a", bad: "#ef6a5e" }),
-            build(Skinned { bg: "#14130f", surface: "#1d1b16", raised: "#29261f", border: "#353127", border_strong: "#51493a", accent: "#d9b25f", on_accent: "#17130a", bad: "#ef6a5e" }),
+            build(Skinned { bg: "#141311", surface: "#1d1b18", raised: "#29261f", border: "#3a342a", border_strong: "#6a5a3e", accent: "#d2ae6a", on_accent: "#1a1308", bad: "#ef6a5e" }),
+            build(Skinned { bg: "#100d09", surface: "#1a1610", raised: "#272017", border: "#3b3122", border_strong: "#6b5634", accent: "#cfa75e", on_accent: "#1a1308", bad: "#ef6a5e" }),
             // Errors are a pale coral here so they are not mistaken for the crimson chrome.
-            build(Skinned { bg: "#150f10", surface: "#1f1618", raised: "#2b1f21", border: "#3a2a2d", border_strong: "#584044", accent: "#de3f4a", on_accent: "#fff3f0", bad: "#ff9d8c" }),
+            build(Skinned { bg: "#120c0d", surface: "#1d1416", raised: "#2a1c1f", border: "#3d2a2d", border_strong: "#6b4247", accent: "#de3f4a", on_accent: "#fff3f0", bad: "#ff9d8c" }),
         ];
         let [a, b, c] = base.clone();
         let [d, e, f] = base.map(color_blind);
@@ -150,14 +150,32 @@ pub fn pal() -> &'static Pal {
         }]
 }
 
-pub const TITLE: TextStyle = TextStyle::new(15.0, 650.0).lh(19.0);
+/// The engraved capitals both games letter their menus, titles and item names in. Cinzel's lower
+/// case is drawn as small capitals, as the games' Fontin SmallCaps is.
+pub const DISPLAY: Family = Family::Named("Cinzel");
+
+/// Registers the bundled display face. Call once, before any window opens.
+pub fn load_fonts() {
+    let families = rune::text::add_font(&include_bytes!("../../assets/fonts/Cinzel.ttf")[..]);
+    debug_assert!(families.iter().any(|f| f == "Cinzel"), "the bundled Cinzel did not load: {families:?}");
+}
+
+pub const TITLE: TextStyle = TextStyle::new(16.0, 650.0).lh(20.0).family(DISPLAY).tracking(0.3);
 pub const BODY: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
 pub const BODY_STRONG: TextStyle = TextStyle::new(12.5, 600.0).lh(17.0);
 pub const SMALL: TextStyle = TextStyle::new(11.0, 450.0).lh(14.0);
 pub const SMALL_STRONG: TextStyle = TextStyle::new(11.0, 650.0).lh(14.0);
-pub const CAPTION: TextStyle = TextStyle::new(10.0, 650.0).lh(13.0).tracking(0.5);
+pub const CAPTION: TextStyle = TextStyle::new(10.5, 700.0).lh(13.0).family(DISPLAY).tracking(0.8);
+/// Tabs, buttons and other labels set in the display face.
+pub const LABEL: TextStyle = TextStyle::new(12.5, 650.0).lh(16.0).family(DISPLAY).tracking(0.3);
+pub const LABEL_SMALL: TextStyle = TextStyle::new(11.0, 700.0).lh(14.0).family(DISPLAY).tracking(0.4);
 pub const NUM: TextStyle = TextStyle::new(12.5, 550.0).lh(17.0).features("tnum");
 pub const BIG_NUM: TextStyle = TextStyle::new(20.0, 700.0).lh(24.0).features("tnum");
+
+/// Menu lettering: the accent a step brighter, as it has to be read against a dark plate.
+pub fn lettering() -> Color {
+    pal().accent.brightness(1.12)
+}
 
 pub fn rarity_color(r: Rarity) -> Color {
     match r {
@@ -210,26 +228,55 @@ pub fn currency_color(id: &str) -> Color {
     }
 }
 
-/// The floating card every overlay panel is drawn in.
+/// The radius of everything boxed: the games' frames are cut square, softened only at the corner.
+pub const R: f32 = 2.0;
+
+/// The floating card every overlay panel is drawn in: a near-black plate in a bronze frame lit
+/// from above, with a second hairline inside it and a gold stud at each corner, as the games
+/// frame their windows.
 pub fn card() -> El {
     let p = pal();
+    let lit = p.accent.alpha(0.55);
+    let dark = p.border_strong.alpha(0.7);
+    let inner = p.accent.alpha(0.14);
+    let stud = p.accent.alpha(0.85);
     rune::col()
         .hit()
         .fill(p.bg)
-        .radius(12.0)
-        .border(1.0, p.border)
+        .gradient(p.surface.alpha(0.6), p.bg.alpha(0.0))
+        .radius(R + 1.0)
+        .border_gradient(1.0, lit, dark)
+        .shape_with(move |[w, h], _| frame(w, h, inner, stud))
         .shadow(8.0, 28.0, p.shadow)
-        .shadow(1.0, 3.0, Color::BLACK.alpha(0.5))
+        .shadow(1.0, 3.0, Color::BLACK.alpha(0.6))
 }
 
-/// A small rounded label.
+/// The inner hairline of a [`card`] and its corner studs.
+fn frame(w: f32, h: f32, line: Color, stud: Color) -> Shape {
+    let i = 3.5;
+    let mut s = Shape::new().stroke_with(vec![[i, i], [w - i, i], [w - i, h - i], [i, h - i]], true, 1.0, rune::LineCap::Butt, line);
+    for [x, y] in [[i, i], [w - i, i], [w - i, h - i], [i, h - i]] {
+        let d = 3.0;
+        s = s.fill(vec![[x, y - d], [x + d, y], [x, y + d], [x - d, y]], stud);
+    }
+    s
+}
+
+/// A gold rule that fades out at both ends, under headings and between sections.
+pub fn rule() -> El {
+    let c = pal().accent;
+    el().w_full().h(1.0).linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, c.alpha(0.0)), (0.2, c.alpha(0.45)), (0.8, c.alpha(0.45)), (1.0, c.alpha(0.0))])
+}
+
+/// A small label.
 pub fn tag(t: &Tag) -> El {
     let c = tone_color(t.tone);
     el().px(6.0)
         .h(18.0)
         .center()
-        .radius(5.0)
-        .fill(c.alpha(0.13))
+        .radius(R)
+        .fill(c.alpha(0.1))
+        .border(1.0, c.alpha(0.28))
         .child(text(t.text.clone()).font(SMALL_STRONG).color(c))
 }
 
@@ -266,26 +313,40 @@ pub enum Btn {
     Ghost,
 }
 
-/// A compact text button. The caller adds `.key(..)` and `.on_press(..)`.
+/// A compact text button, drawn as the games draw their menu buttons: a dark bevelled plate in a
+/// bronze rim with gold lettering. The primary one is the gilded plaque the games put their
+/// window titles on. The caller adds `.key(..)` and `.on_press(..)`.
 pub fn button(label: &str, kind: Btn) -> El {
     let p = pal();
-    let (fill, fg, hover) = match kind {
-        Btn::Primary => (p.accent, p.on_accent, p.accent.brightness(1.12)),
-        Btn::Normal => (p.raised, p.text, p.border_strong),
-        Btn::Ghost => (Color::TRANSPARENT, p.muted, p.raised),
-    };
-    el().h(26.0)
-        .px(10.0)
+    let b = el().h(26.0)
+        .px(11.0)
         .center()
-        .radius(7.0)
-        .fill(fill)
-        .hover_fill(hover)
+        .radius(R)
         .press_scale(0.97)
         .cursor(rune::Cursor::Pointer)
         .focusable(true)
         .role("button")
-        .label(label)
-        .child(text(label).font(BODY_STRONG).color(fg).a11y_hidden())
+        .label(label);
+    let (b, fg) = match kind {
+        Btn::Primary => (
+            b.fill(p.accent)
+                .gradient(p.accent.brightness(1.3), p.accent.brightness(0.78))
+                .border_gradient(1.0, p.accent.brightness(1.5), p.accent.brightness(0.5))
+                .hover_fill(p.accent.brightness(1.15))
+                .shadow(0.0, 6.0, p.accent.alpha(0.18)),
+            p.on_accent,
+        ),
+        Btn::Normal => (
+            b.fill(p.raised)
+                .gradient(p.raised.brightness(1.25), p.bg)
+                .border_gradient(1.0, p.border_strong.brightness(1.2), p.border)
+                .hover_fill(p.border_strong)
+                .hover_border(p.accent.alpha(0.7)),
+            lettering(),
+        ),
+        Btn::Ghost => (b.hover_fill(p.raised).hover_border(p.border), p.muted),
+    };
+    b.child(text(label).font(LABEL).color(fg).a11y_hidden())
 }
 
 /// A square icon button.
@@ -293,7 +354,7 @@ pub fn icon_button(i: &'static Icon, label: &str) -> El {
     let p = pal();
     el().size(24.0, 24.0)
         .center()
-        .radius(6.0)
+        .radius(R)
         .hover_fill(p.raised)
         .press_scale(0.94)
         .cursor(rune::Cursor::Pointer)
@@ -306,13 +367,37 @@ pub fn icon_button(i: &'static Icon, label: &str) -> El {
 /// The tick box used by stat rows. `on` draws the accent fill and a check mark.
 pub fn checkbox(on: bool, enabled: bool) -> El {
     let p = pal();
-    let mut b = el().size(15.0, 15.0).radius(4.0).center();
+    let mut b = el().size(15.0, 15.0).radius(R).center();
     if on {
-        b = b.fill(p.accent).child(icon(&rune_kit::glyphs::CHECK_SMALL, 11.0).color(p.on_accent));
+        b = b.fill(p.accent).gradient(p.accent.brightness(1.25), p.accent.brightness(0.8)).border(1.0, p.accent.brightness(0.6)).child(icon(&rune_kit::glyphs::CHECK_SMALL, 11.0).color(p.on_accent));
     } else {
-        b = b.border(1.2, if enabled { p.border_strong } else { p.border });
+        b = b.fill(Color::BLACK.alpha(0.3)).border(1.0, if enabled { p.border_strong } else { p.border });
     }
     b
+}
+
+/// The colour of the importance marks. Gold in both games: crimson marks would read as warnings.
+pub fn mark_color() -> Color {
+    hex("#e2bd72")
+}
+
+/// Width of [`pips`], for rows that have none to line up with those that do.
+pub const PIPS: f32 = 24.0;
+
+/// How much a row matters, as up to three lozenges. The width is the same for every level.
+pub fn pips(level: u8) -> El {
+    let c = mark_color();
+    el().size(PIPS, 15.0).shape_with(move |[_, h], _| {
+        let mut s = Shape::new();
+        if level == 0 {
+            return s;
+        }
+        for i in 0..3u8 {
+            let (x, y, d) = (4.0 + 8.0 * f32::from(i), h / 2.0, 3.4);
+            s = s.fill(vec![[x, y - d], [x + d, y], [x, y + d], [x - d, y]], if i < level { c } else { c.alpha(0.16) });
+        }
+        s
+    })
 }
 
 /// A selectable pill. Three visual states: off, on, and "no" (explicitly excluded).
@@ -330,7 +415,7 @@ pub fn chip(label: &str, state: Option<bool>) -> El {
     el().h(22.0)
         .px(8.0)
         .center()
-        .radius(11.0)
+        .radius(R)
         .fill(fill)
         .border(1.0, border)
         .hover_border(p.border_strong)
@@ -343,6 +428,19 @@ pub fn chip(label: &str, state: Option<bool>) -> El {
 /// A one-pixel separator across the panel.
 pub fn divider() -> El {
     el().w_full().h(1.0).fill(pal().border)
+}
+
+/// What marks the chosen tab along the top of a panel: a gold rule fading at its ends, with a
+/// faint glow rising from it. It pins itself to the bottom of the tab, under the label.
+pub fn tab_marker(on: bool) -> El {
+    let c = pal().accent;
+    let m = el().h(14.0).pin(Some(2.0), None, Some(2.0), Some(0.0));
+    if !on {
+        return m;
+    }
+    m.linear_gradient(0.0, [(0.0, c.alpha(0.18)), (1.0, c.alpha(0.0))]).child(
+        el().h(1.5).w_full().pin(Some(0.0), None, Some(0.0), Some(0.0)).linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, c.alpha(0.0)), (0.15, c), (0.85, c), (1.0, c.alpha(0.0))]),
+    )
 }
 
 /// A tiny sparkline from points (oldest first), drawn as bars so it needs no path geometry.
@@ -387,3 +485,40 @@ pub static ICON_SWAP: Icon = Icon {
     body: r#"<path d="M3 5.5H13M10.5 3L13 5.5L10.5 8M13 10.5H3M5.5 8L3 10.5L5.5 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+
+/// The games' box styles, applied to any element.
+pub trait Framed {
+    /// A sunken well for fields and grouped rows: darker than what it sits on, its edge shaded at
+    /// the top, like the games' item slots and text boxes.
+    fn well(self) -> El;
+    /// One choice of a segmented control: the chosen one a raised bronze plate.
+    fn segment(self, on: bool) -> El;
+}
+
+impl Framed for El {
+    fn well(self) -> El {
+        let p = pal();
+        self.radius(R).fill(Color::BLACK.alpha(0.32)).border_gradient(1.0, Color::BLACK.alpha(0.6), p.border)
+    }
+
+    fn segment(self, on: bool) -> El {
+        let p = pal();
+        let e = self.radius(R).hover_fill(p.raised);
+        if on {
+            e.fill(p.raised).gradient(p.raised.brightness(1.3), p.bg).border_gradient(1.0, p.accent.alpha(0.6), p.border_strong)
+        } else {
+            e.fill(Color::TRANSPARENT)
+        }
+    }
+}
+
+/// The lettering of a [`Framed::segment`].
+pub fn segment_text(label: &str, on: bool) -> El {
+    let p = pal();
+    text(label).font(LABEL_SMALL).color(if on { lettering() } else { p.muted }).a11y_hidden()
+}
+
+/// The track a row of [`Framed::segment`]s sits in.
+pub fn segments_track() -> El {
+    row().padding(2.0).gap(2.0).well()
+}

@@ -54,7 +54,7 @@ fn layout(key: &str) -> Option<El> {
     if w == 0 || h == 0 {
         return None;
     }
-    Some(el().w_full().aspect_ratio(w as f32 / h as f32).radius(6.0).pixels_fit(&pixels, rune::SurfaceFit::Fit))
+    Some(el().w_full().aspect_ratio(w as f32 / h as f32).radius(theme::R).pixels_fit(&pixels, rune::SurfaceFit::Fit))
 }
 
 // ------------------------------------------------------------------ shared pieces
@@ -105,7 +105,7 @@ fn note(s: &str) -> El {
 
 fn banner(s: &str, tone: Tone) -> El {
     let c = theme::tone_color(tone);
-    el().w_full().padding(9.0).radius(8.0).fill(c.alpha(0.1)).border(1.0, c.alpha(0.45)).child(text(s.to_owned()).font(theme::SMALL_STRONG).color(c).wrap().grow(1.0).shrink().min_w(0.0))
+    el().w_full().padding(9.0).radius(theme::R).fill(c.alpha(0.1)).border(1.0, c.alpha(0.45)).child(text(s.to_owned()).font(theme::SMALL_STRONG).color(c).wrap().grow(1.0).shrink().min_w(0.0))
 }
 
 fn section(title: &str) -> El {
@@ -164,7 +164,7 @@ fn gem_lookup(s: &PanelState) -> El {
 
 fn current_step(v: &GuidePanelView) -> El {
     let p = pal();
-    let mut card = col().w_full().padding(11.0).gap(8.0).radius(10.0).fill(p.surface).border(1.0, p.border_strong);
+    let mut card = col().w_full().padding(11.0).gap(8.0).radius(theme::R).fill(p.surface).border(1.0, p.border_strong);
     let mut head = row().w_full().gap(6.0).center_y().flex_wrap().child(text(v.zone.clone()).font(theme::TITLE).color(p.text).wrap().shrink().min_w(0.0));
     for t in &v.tags {
         head = head.child(theme::tag(t));
@@ -541,7 +541,7 @@ pub fn trades_section(s: &PanelState) -> El {
             let c = if dir == "SELL" { p.good } else { p.info };
             list = list.child(
                 row().w_full().min_h(34.0).px(8.0).py(4.0).gap(8.0).items_start().fill(stripe(i))
-                    .child(el().px(5.0).h(16.0).center().radius(4.0).fill(c.alpha(0.16)).child(text(dir.clone()).font(theme::CAPTION).color(c)))
+                    .child(el().px(5.0).h(16.0).center().radius(theme::R).fill(c.alpha(0.16)).child(text(dir.clone()).font(theme::CAPTION).color(c)))
                     .child(
                         col().grow(1.0).shrink().min_w(0.0)
                             .child(text(format!("{player} · {item}")).font(theme::BODY).color(p.text).truncate())
@@ -562,7 +562,7 @@ pub fn trades_section(s: &PanelState) -> El {
         for (i, name) in v.ignored.iter().cloned().enumerate() {
             let label = name.clone();
             chips = chips.child(
-                row().key(format!("ignored-{i}")).h(24.0).pl(9.0).pr(3.0).gap(4.0).center_y().radius(12.0).border(1.0, p.border)
+                row().key(format!("ignored-{i}")).h(24.0).pl(9.0).pr(3.0).gap(4.0).center_y().radius(theme::R + 1.0).border(1.0, p.border)
                     .child(text(label).font(theme::SMALL_STRONG).color(p.text))
                     .child(theme::icon_button(&rune_kit::glyphs::CLOSE, "Stop ignoring").key(format!("ignored-{i}-remove")).size(18.0, 18.0).on_press(move |s: &mut PanelState| s.bus.send(Cmd::Unignore(name.clone())))),
             );

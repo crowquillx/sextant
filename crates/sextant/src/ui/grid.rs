@@ -78,7 +78,7 @@ pub fn view(s: &GridState, cx: &mut Cx<GridState>) -> El {
     let found = frame(v, at);
     if let Some([x, y, w, h]) = found {
         root = root.child(
-            el().key("stash-cell").size(w + 6.0, h + 6.0).radius(5.0).border(3.0, s.color).fill(s.color.alpha(0.14))
+            el().key("stash-cell").size(w + 6.0, h + 6.0).radius(theme::R).border(3.0, s.color).fill(s.color.alpha(0.14))
                 .shadow(0.0, 14.0, s.color.alpha(0.55))
                 .pin(Some(x - 3.0), Some(y - 3.0), None, None),
         );
@@ -91,7 +91,7 @@ pub fn view(s: &GridState, cx: &mut Cx<GridState>) -> El {
     if !label.is_empty() && (found.is_some() || !v.note.is_empty()) {
         root = root.child(
             col().pin(Some(ox), Some((oy - 30.0).max(0.0)), None, None).child(
-                el().key("stash-label").px(8.0).h(24.0).center().radius(6.0).fill(theme::pal().bg).border(1.0, s.color.alpha(0.6))
+                el().key("stash-label").px(8.0).h(24.0).center().radius(theme::R).fill(theme::pal().bg).border(1.0, s.color.alpha(0.6))
                     .child(text(label).font(theme::SMALL_STRONG).color(s.color)),
             ),
         );

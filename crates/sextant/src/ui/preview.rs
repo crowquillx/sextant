@@ -18,6 +18,9 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
             let spec = AppSpec {
                 scenes: &[
                     ("rare", |_| {}),
+                    ("why", |s: &mut PanelState| s.value_open = true),
+                    ("why-tested", mock_tested),
+                    ("why-poe2", |s| { let (item, query, value, est) = (s.item.clone().unwrap(), s.query.clone(), s.value.clone(), s.estimates.clone()); s.switch_game(true); s.tab = Tab::Price; s.single = true; s.set_item(1, item, query); s.value = value; s.estimates = est; s.leagues = ["Covens".into(), "Standard".into()]; }),
                     ("unique", |s| *s = mock_panel_unique()),
                     ("inspect", |s| s.tab = Tab::Inspect),
                     ("map", |s| { *s = mock_panel_map(); s.tab = Tab::Inspect; }),
@@ -320,10 +323,41 @@ pub fn mock_panel_rare() -> PanelState {
     s.set_item(1, item, query);
     s.search = mock_search();
     s.estimates = vec![
-        Estimate { source: "Trade".into(), value: "≈ 55 chaos".into(), detail: "median of 20 · 45–80".into(), tone: Tone::Accent, trend: vec![], notes: vec![] },
-        Estimate { source: "poeprices.info".into(), value: "48–62 c".into(), detail: "confidence 81%".into(), tone: Tone::Neutral, trend: vec![], notes: vec![] },
+        Estimate { source: "Trade".into(), value: "≈ 55 chaos".into(), detail: "median of 20 · 45–80".into(), tone: Tone::Accent, trend: vec![], parts: vec![], notes: vec![] },
+        Estimate { source: "poeprices.info".into(), value: "48–62 c".into(), detail: "confidence 81%".into(), tone: Tone::Neutral, trend: vec![], parts: vec![("+# total maximum Life".into(), 0.46), ("+#% total Elemental Resistance".into(), 0.31)], notes: vec![] },
     ];
+    let mark = |level: u8, why: &str| Mark { level, why: why.into(), measured: false };
+    s.value = ValueView {
+        stats: vec![mark(3, "Life is wanted on every character; a high total"), mark(2, "Elemental resistance is needed on every character"), mark(1, "Already counted in the item's defences"), mark(1, "Already counted in “total Elemental Resistance”"), mark(3, "Skill levels are among the best-paid modifiers"), mark(1, "A bench craft, which anyone can add"), Mark::default()],
+        ranges: vec![mark(1, "Rarely matters"), mark(3, "Six links are worth a lot on their own")],
+        certainty: Some(Certainty::Medium),
+        reasons: vec!["Few of the listings have “+1 to Level of Socketed Support Gems”, which yours has. Tick it for a closer price.".into(), "Sellers disagree: even the cheaper half asks from 45 to 85 chaos.".into()],
+        how: vec![
+            "Searched the trade site for Astral Plate with the 5 ticked boxes, listings sold by instant buyout or by sellers who are online.".into(),
+            "83 match. The cheapest 20 were looked at.".into(),
+            "Prices counted: 45, 50, 52, 55, 55, 60, 62, 70, 72, 75, … chaos.".into(),
+            "The estimate is the middle of the cheapest 8, since buyers start from the bottom.".into(),
+            "Left out: 3 more by sellers already counted, 1 far below the rest, likely bait.".into(),
+        ],
+        drivers: vec![
+            Driver { label: "Linked sockets 6".into(), share: 0.9, note: String::new(), why: String::new() },
+            Driver { label: "+1 to Level of Socketed Support Gems".into(), share: 0.8, note: "not ticked".into(), why: String::new() },
+            Driver { label: "+124 total to maximum Life".into(), share: 0.8, note: String::new(), why: String::new() },
+            Driver { label: "+117% total Elemental Resistance".into(), share: 0.52, note: String::new(), why: String::new() },
+        ],
+        test: TestView { possible: true, ..Default::default() },
+    };
     s
+}
+
+/// The rare after its price was tested on the market.
+fn mock_tested(s: &mut PanelState) {
+    s.value_open = true;
+    s.value.certainty = Some(Certainty::High);
+    s.value.reasons = vec!["14 prices close together.".into()];
+    s.value.test.measured = true;
+    let d = |label: &str, share: f32, note: &str| Driver { label: label.into(), share, note: note.into(), why: "312 listings match without it".into() };
+    s.value.drivers = vec![d("Linked sockets 6", 0.78, "−78% · ≈ 12 chaos without"), d("+1 to Level of Socketed Support Gems", 0.44, "−44% · ≈ 31 chaos without"), d("+124 total to maximum Life", 0.11, "−11% · ≈ 49 chaos without"), d("+117% total Elemental Resistance", 0.0, "no difference")];
 }
 
 pub fn mock_panel_unique() -> PanelState {
@@ -348,8 +382,8 @@ pub fn mock_panel_unique() -> PanelState {
     };
     s.set_item(2, item, query);
     s.estimates = vec![
-        Estimate { source: "poe.ninja".into(), value: "38.5 div".into(), detail: "214 listed · 7-day −6%".into(), tone: Tone::Accent, trend: vec![44.0, 43.5, 42.0, 41.0, 41.5, 40.0, 38.5], notes: vec![] },
-        Estimate { source: "Trade".into(), value: "≈ 37 div".into(), detail: "median of 20 · 35–45".into(), tone: Tone::Neutral, trend: vec![], notes: vec![] },
+        Estimate { source: "poe.ninja".into(), value: "38.5 div".into(), detail: "214 listed · 7-day −6%".into(), tone: Tone::Accent, trend: vec![44.0, 43.5, 42.0, 41.0, 41.5, 40.0, 38.5], parts: vec![], notes: vec![] },
+        Estimate { source: "Trade".into(), value: "≈ 37 div".into(), detail: "median of 20 · 35–45".into(), tone: Tone::Neutral, trend: vec![], parts: vec![], notes: vec![] },
     ];
     let mut search = mock_search();
     for (i, l) in search.listings.iter_mut().enumerate() {
@@ -1148,8 +1182,8 @@ pub fn mock_search_detailed() -> SearchView {
 /// Price data that is old, incomplete and unsure of itself.
 fn mock_price_trouble(s: &mut PanelState) {
     s.estimates = vec![
-        Estimate { source: "poe.ninja".into(), value: "≈ 55 chaos".into(), detail: "2-socket variant · 31 listed · low confidence".into(), tone: Tone::Warn, trend: vec![60.0, 58.0, 57.0, 55.0], notes: vec!["poe.ninja lists several variants of this item at different prices and nothing here tells them apart: this is a guess.".into(), "These prices are 5h 10m old; refreshing them failed.".into()] },
-        Estimate { source: "poeprices.info".into(), value: "48–62 c".into(), detail: "confidence 41% · unreliable".into(), tone: Tone::Warn, trend: vec![], notes: vec!["poeprices.info warns: Low confidence score, the price may be inaccurate".into(), "Driven by: 46% (pseudo) +# total maximum Life · 31% (pseudo) +#% total Elemental Resistance".into()] },
+        Estimate { source: "poe.ninja".into(), value: "≈ 55 chaos".into(), detail: "2-socket variant · 31 listed · low confidence".into(), tone: Tone::Warn, trend: vec![60.0, 58.0, 57.0, 55.0], parts: vec![], notes: vec!["poe.ninja lists several variants of this item at different prices and nothing here tells them apart: this is a guess.".into(), "These prices are 5h 10m old; refreshing them failed.".into()] },
+        Estimate { source: "poeprices.info".into(), value: "48–62 c".into(), detail: "confidence 41% · unreliable".into(), tone: Tone::Warn, trend: vec![], parts: vec![], notes: vec!["poeprices.info warns: Low confidence score, the price may be inaccurate".into(), "Driven by: 46% (pseudo) +# total maximum Life · 31% (pseudo) +#% total Elemental Resistance".into()] },
     ];
     s.price_footer = ("poe.ninja · Covens · prices 5h 10m old · out of date: refreshing failed (poe.ninja is unreachable) · failed to download: SkillGem (HTTP 500) · no data for: Memory".into(), Tone::Warn);
 }
@@ -1166,7 +1200,7 @@ pub fn mock_panel_bulk() -> PanelState {
     };
     s.set_item(4, item, query);
     s.search = mock_exchange();
-    s.estimates = vec![Estimate { source: "poe.ninja".into(), value: "≈ 152 chaos".into(), detail: "stack of 12 ≈ 1824 chaos · 4,120 listed".into(), tone: Tone::Good, trend: vec![148.0, 149.0, 151.0, 150.0, 152.0], notes: vec![] }];
+    s.estimates = vec![Estimate { source: "poe.ninja".into(), value: "≈ 152 chaos".into(), detail: "stack of 12 ≈ 1824 chaos · 4,120 listed".into(), tone: Tone::Good, trend: vec![148.0, 149.0, 151.0, 150.0, 152.0], parts: vec![], notes: vec![] }];
     s.price_footer = ("poe.ninja · Covens · prices 12m old".into(), Tone::Neutral);
     s
 }

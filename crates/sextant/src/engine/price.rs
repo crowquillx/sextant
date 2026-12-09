@@ -13,7 +13,7 @@ use sextant_net::secrets::Secret;
 use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, Listing, LookupHints, NetError, OnlineStatus, PriceEstimate, PriceIndex, PricedItem, Rates, SearchResult, TradeClient, TravelOutcome, is_private_league};
 use sextant_platform::Modifiers;
 
-use super::listing::{RowOpts, Summary, exchange_rows, fmt_span, listing_rows, row_action, summarize};
+use super::listing::{RowOpts, Summary, exchange_rows, fmt_span, listing_rows, row_action, summarize, summarize_asks};
 use super::translate::ViewCtx;
 use super::{Engine, translate};
 use crate::action::Action;
@@ -29,6 +29,10 @@ pub enum Done {
     /// More listings of a search: how many ids were asked for, and what came back.
     More { market: bool, generation: u64, asked: usize, result: FetchMany },
     Estimate { generation: u64, result: Result<PriceEstimate, String> },
+    /// One search of a market test (see [`super::value`]); `None` when there was no room for it.
+    Tested { alive: std::sync::Weak<()>, index: usize, result: Result<Option<Found>, NetError> },
+    /// Items a little worse than the open check's, whose search was `of`.
+    Similar { generation: u64, of: Value, found: Found },
     Leagues { game: Game, names: Vec<String> },
     /// The trade site's filter list, and whether it is an old copy.
     Filters { game: Game, result: Result<(Box<FilterSchema>, bool), String> },
@@ -122,6 +126,10 @@ pub struct Results {
     pub confirm: Option<String>,
     /// Why the last fetch stopped early.
     pub fetch_note: Option<String>,
+    /// The search that found this, as it was sent (item searches only).
+    pub body: Option<Value>,
+    /// The prices of what is loaded.
+    pub summary: Option<Summary>,
 }
 
 /// The item currently in the price panel.
@@ -135,6 +143,13 @@ pub struct Check {
     pub results: Option<Results>,
     /// Filters the user added that hold no value yet (see [`translate::ViewCtx`]).
     pub pinned: Vec<String>,
+    /// The last search sent.
+    pub searched: Option<Value>,
+    pub test: super::value::Test,
+    /// Start a market test as soon as the running search is back.
+    pub test_pending: bool,
+    /// What items a little worse go for, when next to nothing matched the search itself.
+    pub similar: Option<(Money, u64)>,
 }
 
 /// State of the price features that is not tied to one search.
@@ -169,7 +184,7 @@ impl PriceState {
     }
 }
 
-fn run_search(client: &TradeClient, league: &str, body: &Body, count: usize) -> Result<Found, NetError> {
+pub(super) fn run_search(client: &TradeClient, league: &str, body: &Body, count: usize) -> Result<Found, NetError> {
     match body {
         Body::Exchange(b) => {
             let r = client.exchange(league, b)?;
@@ -187,7 +202,7 @@ fn run_search(client: &TradeClient, league: &str, body: &Body, count: usize) -> 
     }
 }
 
-fn unix_now() -> i64 {
+pub(super) fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
@@ -223,18 +238,17 @@ fn site_url(r: &Results) -> String {
 fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) -> (SearchView, Option<Summary>) {
     let now = unix_now();
     let opts = RowOpts { direct_whisper, confirm: r.confirm.as_deref(), league: &r.league };
-    let (rows, prices): (Vec<ListingRow>, Vec<Money>) = if r.bulk {
+    let (rows, summary): (Vec<ListingRow>, Option<Summary>) = if r.bulk {
         let rows = exchange_rows(&r.exchange, now, r.wanted, opts);
-        let prices = rows.iter().filter_map(|row| row.price.clone()).collect();
-        (rows, prices)
+        let prices: Vec<Money> = rows.iter().filter_map(|row| row.price.clone()).collect();
+        let summary = summarize(&prices, rates);
+        (rows, summary)
     } else {
         let (rows, index) = listing_rows(&r.listings, now, opts);
         r.row_index = index;
-        // A listing that is gone is no longer part of the market.
-        let prices = r.listings.iter().filter(|l| !l.gone).filter_map(|l| l.price.as_ref()).map(|p| Money { amount: p.amount, currency: p.currency.clone() }).collect();
-        (rows, prices)
+        (rows, summarize_asks(&super::value::asks(&r.listings, now), rates))
     };
-    let summary = summarize(&prices, rates);
+    r.summary = summary.clone();
     let mut notes: Vec<(String, Tone)> = Vec::new();
     if r.search.inexact {
         notes.push(("The trade site relaxed this search: not every listing matches every filter.".into(), Tone::Warn));
@@ -269,16 +283,21 @@ fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) ->
     (view, summary)
 }
 
+/// The estimate card of the trade search.
+const TRADE: &str = "Trade";
+
 fn trade_estimate(s: &Summary, total: u64, stack: Option<u32>) -> Estimate {
     let cur = currency_short(&s.median.currency).to_owned();
-    let mut detail = if s.low == s.high { format!("{} of {total} listings", s.sample) } else { format!("{}–{} {cur} · {} of {total} listings", fmt_amount(s.low), fmt_amount(s.high), s.sample) };
+    let mut detail = if s.sample < 3 { format!("only {} asking", if s.sample == 1 { "1 seller".to_owned() } else { format!("{} sellers", s.sample) }) } else if s.low == s.high { format!("{} of {total} listings", s.sample) } else { format!("{}–{} {cur} · {} of {total} listings", fmt_amount(s.low), fmt_amount(s.high), s.sample) };
     if let Some(n) = stack.filter(|n| *n > 1) {
         detail = format!("stack of {n} ≈ {} {cur} · {detail}", fmt_amount(s.median.amount * f64::from(n)));
     }
-    Estimate { source: "Trade".into(), value: format!("≈ {} {cur}", fmt_amount(s.median.amount)), detail, tone: Tone::Accent, trend: Vec::new(), notes: Vec::new() }
+    // One or two asking prices nobody has paid are a wish, not a market.
+    let tone = if s.sample < 3 { Tone::Warn } else { Tone::Accent };
+    Estimate { source: TRADE.into(), value: format!("≈ {} {cur}", fmt_amount(s.median.amount)), detail, tone, ..Estimate::default() }
 }
 
-fn upsert(list: &mut Vec<Estimate>, e: Estimate) {
+pub(super) fn upsert(list: &mut Vec<Estimate>, e: Estimate) {
     match list.iter_mut().find(|x| x.source == e.source) {
         Some(slot) => *slot = e,
         None => list.push(e),
@@ -374,6 +393,7 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
         tone: if low || found.ambiguous || prices.stale { Tone::Warn } else { Tone::Good },
         trend: entry.sparkline.iter().flatten().map(|v| *v as f32).collect(),
         notes,
+        parts: Vec::new(),
     })
 }
 
@@ -388,10 +408,7 @@ pub fn poeprices_estimate(e: &PriceEstimate) -> Option<Estimate> {
     if let Some(w) = e.warning.as_deref().filter(|w| !w.trim().is_empty()) {
         notes.push(format!("poeprices.info warns: {}", w.trim()));
     }
-    let drivers: Vec<String> = e.explanation_percent().into_iter().filter(|(_, share)| *share >= 1.0).take(5).map(|(stat, share)| format!("{share:.0}% {stat}")).collect();
-    if !drivers.is_empty() {
-        notes.push(format!("Driven by: {}", drivers.join(" · ")));
-    }
+    let parts = e.explanation_percent().into_iter().filter(|(_, share)| *share >= 1.0).take(5).map(|(stat, share)| (stat.trim_start_matches("(pseudo) ").to_owned(), (share / 100.0) as f32)).collect();
     Some(Estimate {
         source: "poeprices.info".into(),
         value: format!("{}–{} {cur}", fmt_amount(e.min), fmt_amount(e.max)),
@@ -399,6 +416,7 @@ pub fn poeprices_estimate(e: &PriceEstimate) -> Option<Estimate> {
         tone: if low { Tone::Warn } else { Tone::Info },
         trend: Vec::new(),
         notes,
+        parts,
     })
 }
 
@@ -462,6 +480,8 @@ impl Engine {
             Done::More { market, generation, asked, result } => self.on_more(market, generation, asked, result),
             Done::Acted { market, generation, listing, seller, confirmed, result } => self.on_acted(market, generation, listing, seller, confirmed, result),
             Done::Refetched { market, generation, row, act, listing, result } => self.on_refetched(market, generation, row, act, listing, result),
+            Done::Tested { alive, index, result } => self.on_tested(alive, index, result),
+            Done::Similar { generation, of, found } => self.on_similar(generation, &of, &found),
             Done::Estimate { generation, result } => {
                 let outcome = match result {
                     Ok(e) => poeprices_estimate(&e).ok_or_else(|| "poeprices.info has no estimate for this item.".to_owned()),
@@ -495,7 +515,7 @@ impl Engine {
     // ---- session, leagues, filter list -------------------------------------------------------
 
     /// Text of a network error, safe to show: the session never appears in it.
-    fn net_text(&self, e: &NetError) -> String {
+    pub(super) fn net_text(&self, e: &NetError) -> String {
         scrub_secret(error_text(e), self.session.as_ref().map(Secret::expose))
     }
 
@@ -531,7 +551,7 @@ impl Engine {
     }
 
     /// The trade site refused the session: stop sending it, and say so once.
-    fn trade_session_refused(&mut self) {
+    pub(super) fn trade_session_refused(&mut self) {
         self.drop_trade_session();
         // The stash and merchant pages use the same cookie on the same site: it is gone there too.
         self.session_refused("pathofexile.com no longer accepts the stored session (POESESSID). Sign in again.");
@@ -773,6 +793,9 @@ impl Engine {
             q.filters.item_level.enabled = true;
             q.filters.item_level.min = Some(f64::from(l));
         }
+        if profile == Profile::QuickPrice {
+            super::value::tick_key_rows(item, &mut q);
+        }
         q
     }
 
@@ -801,6 +824,7 @@ impl Engine {
                 s.set_query(view);
             }
         });
+        self.push_value();
     }
 
     /// Shows a one-line message in the panel instead of an item.
@@ -907,7 +931,8 @@ impl Engine {
                 bus.post(Msg::Done(Done::Estimate { generation, result }));
             });
         }
-        self.check = Some(Check { generation, game, league, item, query, view, results: None, pinned: Vec::new() });
+        self.check = Some(Check { generation, game, league, item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None });
+        self.push_value();
         self.refresh_modref();
         self.show_panel(false);
         if self.cfg.price_check.auto_search {
@@ -915,7 +940,7 @@ impl Engine {
         }
     }
 
-    fn set_status(&self, market: bool, generation: u64, status: SearchStatus) {
+    pub(super) fn set_status(&self, market: bool, generation: u64, status: SearchStatus) {
         self.ui.update_panel(move |s| {
             if market {
                 s.market.status = status;
@@ -955,7 +980,21 @@ impl Engine {
         });
     }
 
-    fn run_check_search(&mut self) {
+    pub(super) fn run_check_search(&mut self) {
+        let Some(c) = self.check.as_mut() else { return };
+        // What was found out about another search does not hold for this one.
+        let sent = (!c.query.is_exchange()).then(|| c.query.to_trade_json());
+        if c.searched != sent {
+            c.searched = sent;
+            c.test = Default::default();
+            c.similar = None;
+            let generation = c.generation;
+            self.ui.update_panel(move |s| {
+                if s.generation == generation {
+                    s.estimates.retain(|e| e.source != super::value::SIMILAR);
+                }
+            });
+        }
         let Some(c) = &self.check else { return };
         let body = if c.query.is_exchange() { c.query.to_exchange_json().map(Body::Exchange) } else { Some(Body::Search(c.query.to_trade_json())) };
         let (generation, game, league) = (c.generation, c.game, c.league.clone());
@@ -996,6 +1035,8 @@ impl Engine {
         }
         let (schema, data) = (self.px.schema[game as usize].clone(), self.g(game).data.clone());
         let c = self.check.as_mut().expect("checked above");
+        // Its rows are counted from the top, and some are about to move.
+        c.test = Default::default();
         let mut pinned = std::mem::take(&mut c.pinned);
         let result = translate::apply_op(&mut c.query, &op, &ViewCtx { schema: schema.as_deref(), data: data.as_deref(), pinned: &[] }, &mut pinned);
         c.pinned = pinned;
@@ -1034,6 +1075,7 @@ impl Engine {
         let c = self.check.as_mut().expect("checked above");
         c.query = query;
         c.pinned.clear();
+        c.test = Default::default();
         self.rebuild_check_view(game, false);
         if self.cfg.price_check.auto_search {
             self.run_check_search();
@@ -1068,9 +1110,15 @@ impl Engine {
                 s.search = view;
                 if let Some(e) = estimate {
                     upsert(&mut s.estimates, e);
+                } else {
+                    // The last search's number is not this one's.
+                    s.estimates.retain(|e| e.source != TRADE);
                 }
             }
         });
+        if !market {
+            self.push_value();
+        }
     }
 
     fn on_found(&mut self, market: bool, generation: u64, result: Result<Found, NetError>) {
@@ -1090,6 +1138,9 @@ impl Engine {
                 };
                 if matches!(e, NetError::SessionExpired) {
                     self.trade_session_refused();
+                }
+                if let Some(c) = self.check.as_mut().filter(|_| !market) {
+                    c.test_pending = false;
                 }
                 return self.set_status(market, generation, status);
             }
@@ -1117,6 +1168,8 @@ impl Engine {
             wanted: found.wanted,
             confirm: None,
             fetch_note,
+            body: if market { None } else { self.check.as_ref().and_then(|c| c.searched.clone()) },
+            summary: None,
         };
         if market {
             self.market = Some(results);
@@ -1124,6 +1177,12 @@ impl Engine {
             c.results = Some(results);
         }
         self.push_results(market, generation, wait);
+        if !market {
+            self.look_for_similar();
+            if self.check.as_ref().is_some_and(|c| c.test_pending) {
+                self.start_test();
+            }
+        }
     }
 
     /// Loads the next listings of a search; `generation` is `u64::MAX` for the Market tab.

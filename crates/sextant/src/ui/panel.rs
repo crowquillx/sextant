@@ -5,7 +5,7 @@ use rune_kit::glyphs;
 
 use super::model::*;
 use super::panel_query::{FilterFields, Picker, field, query_section, results};
-use super::theme::{self, Btn, pal};
+use super::theme::{self, Framed, Btn, pal};
 use crate::bus::{Bus, Cmd};
 
 pub const PANEL_WIDTH: f32 = 448.0;
@@ -55,6 +55,10 @@ pub struct PanelState {
     pub(super) filter_search: TextEdit,
     pub search: SearchView,
     pub estimates: Vec<Estimate>,
+    /// Why the item is worth that.
+    pub value: ValueView,
+    /// "Why this price?" is unfolded. Stays as it is from one item to the next.
+    pub value_open: bool,
     /// What the price sources said instead of a price: key, text, tone.
     pub est_notes: Vec<(String, String, Tone)>,
     /// Where the prices come from and how old they are.
@@ -138,6 +142,8 @@ impl PanelState {
             filter_search: TextEdit::new(""),
             search: SearchView::default(),
             estimates: Vec::new(),
+            value: ValueView::default(),
+            value_open: false,
             est_notes: Vec::new(),
             price_footer: (String::new(), Tone::Neutral),
             open_rows: [None, None],
@@ -231,6 +237,7 @@ impl PanelState {
         self.search = SearchView::default();
         self.estimates.clear();
         self.est_notes.clear();
+        self.value = ValueView::default();
         self.show_all_stats = false;
         self.show_more = false;
         self.open_rows[0] = None;
@@ -448,7 +455,7 @@ fn view_in(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
     let (_, window_h) = cx.window_size();
     // The keyboard follows the pointer out: leaving the panel returns it to the game.
     // Opaque whatever the overlay opacity: what the game draws behind must never show through text.
-    let mut card = theme::card().key("panel").w(PANEL_WIDTH).max_h(window_h).clip_rounded(12.0).on_hover_change(|s: &mut PanelState, inside, tx| {
+    let mut card = theme::card().key("panel").w(PANEL_WIDTH).max_h(window_h).clip_rounded(theme::R + 1.0).on_hover_change(|s: &mut PanelState, inside, tx| {
         if !inside {
             s.give_keys_back(tx);
         }
@@ -558,13 +565,12 @@ fn tabs(s: &PanelState) -> El {
                     _ => {}
                 }
             })
-            .child(text(label).font(theme::BODY_STRONG).color(if on { p.text } else { p.muted }).a11y_hidden())
-            .child(el().h(2.0).w_full().radius(1.0).fill(if on { p.accent } else { rune::Color::TRANSPARENT }).pin(Some(8.0), None, Some(8.0), Some(0.0)))
+            .child(theme::tab_marker(on))
+            .child(text(label).font(theme::LABEL).color(if on { theme::lettering() } else { p.muted }).a11y_hidden())
     };
     let tabs = row()
         .w_full()
         .px(4.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
         .child(tab("Price", Tab::Price))
         .child(tab("Inspect", Tab::Inspect))
         .child(tab("Market", Tab::Market))
@@ -572,7 +578,8 @@ fn tabs(s: &PanelState) -> El {
         .child(tab("Tools", Tab::Tools));
     // Merchant sales are both games'; the stash tracker needs the stash API only Path of Exile has.
     let tabs = tabs.child(tab("Sales", Tab::Sales));
-    if s.poe2 { tabs } else { tabs.child(tab("Stash", Tab::Stash)) }
+    let tabs = if s.poe2 { tabs } else { tabs.child(tab("Stash", Tab::Stash)) };
+    col().w_full().child(tabs).child(theme::rule())
 }
 
 /// Search and History are the two views of the Market tab.
@@ -594,7 +601,7 @@ fn notice(s: &PanelState) -> Option<El> {
         row()
             .w_full()
             .padding(10.0)
-            .radius(8.0)
+            .radius(theme::R)
             .fill(c.alpha(0.1))
             .border(1.0, c.alpha(0.3))
             .child(text(msg.clone()).font(theme::BODY).color(pal().text).wrap().grow(1.0).shrink()),
@@ -643,6 +650,9 @@ fn price_tab(s: &PanelState) -> El {
     if any {
         body = body.child(notes.key("price-notes"));
     }
+    if let Some(why) = why_section(s) {
+        body = body.child(why.key("price-why"));
+    }
     body = body.child(query_section(s).key("price-query"));
     body = body.child(actions(s).key("price-actions"));
     body = body.child(results(s, false).key("price-results"));
@@ -659,19 +669,139 @@ fn sourced_note(source: &str, note: &str) -> String {
     if opens_with_source { note.to_owned() } else { format!("{source}: {note}") }
 }
 
+/// Four cards do not fit side by side.
 fn estimates(s: &PanelState) -> El {
+    let per_row = if s.estimates.len() > 3 { 2 } else { 3 };
+    let mut c = col().w_full().gap(8.0);
+    for cards in s.estimates.chunks(per_row) {
+        c = c.child(estimate_cards(cards));
+    }
+    c
+}
+
+/// "Why this price?": a line saying how sure the estimate is, which unfolds into what the price
+/// comes from and how it was worked out.
+fn why_section(s: &PanelState) -> Option<El> {
+    let p = pal();
+    let v = &s.value;
+    if s.search.status == SearchStatus::Loading && v.certainty.is_none() && v.drivers.is_empty() {
+        return None;
+    }
+    if v.reasons.is_empty() && v.drivers.is_empty() && s.estimates.is_empty() {
+        return None;
+    }
+    let open = s.value_open;
+    let (word, tone) = match v.certainty {
+        Some(Certainty::High) => ("Good estimate", Tone::Good),
+        Some(Certainty::Medium) => ("Fair estimate", Tone::Warn),
+        Some(Certainty::Low) => ("Rough guess", Tone::Bad),
+        None => ("", Tone::Neutral),
+    };
+    let mut head = row().key("why-toggle").w_full().h(24.0).gap(6.0).center_y().cursor(rune::Cursor::Pointer).role("button").focusable(true).label("Why this price?").checked(open)
+        .on_press(|s: &mut PanelState| s.value_open = !s.value_open)
+        .child(icon(if open { &glyphs::CHEVRON_DOWN } else { &glyphs::CHEVRON_RIGHT }, 12.0).color(p.muted))
+        .child(text("Why this price?").font(theme::LABEL).color(theme::lettering()).a11y_hidden())
+        .child(spacer());
+    if !word.is_empty() {
+        head = head.child(theme::tag(&Tag::new(word, tone)));
+    }
+    let mut card = col().w_full().px(10.0).py(6.0).gap(4.0).well().child(head);
+    let small = |t: &str, c: rune::Color| text(t.to_owned()).font(theme::SMALL).color(c).wrap();
+    if !open {
+        // Folded, only what would change the user's mind about the number.
+        if v.certainty != Some(Certainty::High)
+            && let Some(why) = v.reasons.first()
+        {
+            card = card.child(small(why, p.muted).pl(18.0).pb(2.0));
+        }
+        return Some(card);
+    }
+    let mut body = col().w_full().gap(10.0).pl(18.0).pb(6.0);
+    let mut section = |title: &str, key: &'static str, lines: Vec<El>| {
+        let mut sec = col().key(key).w_full().gap(4.0).child(theme::caption(title));
+        for l in lines {
+            sec = sec.child(l);
+        }
+        body = std::mem::replace(&mut body, col()).child(sec);
+    };
+    if !v.reasons.is_empty() {
+        section("How sure is it", "why-sure", v.reasons.iter().map(|r| small(r, p.muted)).collect());
+    }
+    if !v.drivers.is_empty() || v.test.possible {
+        let mut lines: Vec<El> = Vec::new();
+        for (i, d) in v.drivers.iter().enumerate() {
+            lines.push(driver_row(&d.label, d.share, &d.note, &d.why).key(format!("driver-{i}")));
+        }
+        if !v.test.measured {
+            lines.push(small("A rule of thumb from what buyers usually look for. The test searches again without each ticked box in turn, to see what the price does.", p.faint));
+        }
+        lines.push(test_line(s).key("why-test"));
+        section(if v.test.measured { "What each box adds" } else { "What it comes from" }, "why-drivers", lines);
+    }
+    if let Some(e) = s.estimates.iter().find(|e| !e.parts.is_empty()) {
+        let rows = e.parts.iter().enumerate().map(|(i, (stat, share))| driver_row(stat, *share, &format!("{:.0}%", share * 100.0), "").key(format!("part-{i}"))).collect();
+        section(&format!("What {} says", e.source), "why-parts", rows);
+    }
+    let mut how: Vec<El> = v.how.iter().map(|h| small(h, p.muted)).collect();
+    for e in &s.estimates {
+        match e.source.as_str() {
+            "poe.ninja" => how.push(small("poe.ninja: the going rate in the whole league, refreshed every half hour.", p.muted)),
+            "poeprices.info" => how.push(small("poeprices.info: a machine's guess from what similar rares are listed for.", p.muted)),
+            _ => {}
+        }
+    }
+    if !how.is_empty() {
+        section("How it was worked out", "why-how", how);
+    }
+    Some(card.child(body))
+}
+
+/// A thing the price comes from, with how much of it as a bar.
+fn driver_row(label: &str, share: f32, note: &str, why: &str) -> El {
+    let p = pal();
+    let mut top = row().w_full().gap(8.0).center_y().child(text(label.to_owned()).font(theme::BODY).color(p.text).truncate().grow(1.0).shrink().help_when_truncated(label.to_owned()));
+    if !note.is_empty() {
+        top = top.child(text(note.to_owned()).font(theme::SMALL_STRONG).color(p.muted));
+    }
+    let bar = el().w_full().h(3.0).radius(1.5).fill(p.raised).child(el().h(3.0).w_frac(share.clamp(0.01, 1.0)).radius(1.5).fill(theme::mark_color()));
+    let mut r = col().w_full().gap(3.0).pb(2.0).child(top).child(bar);
+    if !why.is_empty() {
+        r = r.help(why.to_owned());
+    }
+    r
+}
+
+/// The button of the market test, and what it is doing.
+fn test_line(s: &PanelState) -> El {
+    let p = pal();
+    let t = &s.value.test;
+    let says = match t.progress {
+        Some((done, of)) => format!("Testing {} of {of}…", (done + 1).min(of)),
+        None => t.note.clone(),
+    };
+    let mut line = row().w_full().gap(8.0).center_y();
+    if t.possible && t.progress.is_none() && s.search.status != SearchStatus::Loading {
+        line = line.child(
+            theme::button(if t.measured { "Test again" } else { "Test on the market" }, Btn::Normal)
+                .key("test-value")
+                .help("Up to five searches, about twenty seconds")
+                .on_press(|s: &mut PanelState| s.bus.send(Cmd::TestValue { generation: s.generation, edits: s.edits() })),
+        );
+    }
+    line.child(text(says).font(theme::SMALL).color(p.muted).wrap().grow(1.0).shrink())
+}
+
+fn estimate_cards(cards: &[Estimate]) -> El {
     let p = pal();
     let mut r = row().w_full().gap(8.0);
-    for e in &s.estimates {
+    for e in cards {
         let c = theme::tone_color(e.tone);
         let mut card = col()
             .grow(1.0)
             .shrink()
             .padding(10.0)
             .gap(3.0)
-            .radius(9.0)
-            .fill(p.surface)
-            .border(1.0, p.border)
+            .well()
             .child(theme::caption(&e.source));
         let mut line = row().w_full().gap(8.0).items_end().child(text(e.value.clone()).font(theme::BIG_NUM).color(if e.tone == Tone::Neutral { p.text } else { c }));
         if e.trend.len() > 2 {
@@ -762,7 +892,7 @@ fn inspect_tab(s: &PanelState) -> El {
         let mut list = col().w_full().gap(4.0);
         for w in &item.warnings {
             let c = theme::tone_color(w.tone);
-            let mut line = col().w_full().px(10.0).py(7.0).gap(2.0).radius(7.0).fill(c.alpha(0.1)).border_sides([0.0, 0.0, 0.0, 3.0], c)
+            let mut line = col().w_full().px(10.0).py(7.0).gap(2.0).radius(theme::R).fill(c.alpha(0.1)).border_sides([0.0, 0.0, 0.0, 3.0], c)
                 .child(text(w.text.clone()).font(theme::BODY_STRONG).color(p.text).wrap());
             if !w.note.is_empty() {
                 line = line.child(text(w.note.clone()).font(theme::SMALL).color(c).wrap());
@@ -772,7 +902,7 @@ fn inspect_tab(s: &PanelState) -> El {
         body = body.child(col().key("inspect-warnings").w_full().gap(6.0).child(theme::caption("Modifier warnings")).child(list));
     }
     if !item.props.is_empty() {
-        let mut grid = col().w_full().radius(8.0).border(1.0, p.border).clip_rounded(8.0);
+        let mut grid = col().w_full().radius(theme::R).border(1.0, p.border).clip_rounded(theme::R);
         for (i, (k, v)) in item.props.iter().enumerate() {
             grid = grid.child(
                 row().w_full().h(25.0).px(10.0).center_y().fill(if i % 2 == 1 { p.surface.alpha(0.55) } else { rune::Color::TRANSPARENT })
@@ -840,9 +970,7 @@ fn market_field(edit: &TextEdit, key: &'static str, placeholder: &'static str, a
         .shrink()
         .h(28.0)
         .px(9.0)
-        .radius(7.0)
-        .fill(p.surface)
-        .border(1.0, p.border)
+        .well()
         .center_y()
         .child(text_input(edit, theme::BODY).key(key).label(placeholder).single_line().w_full().color(p.text).placeholder(placeholder, p.faint).on_edit(access)
             .on_focus_change(|s: &mut PanelState, on, _| {
