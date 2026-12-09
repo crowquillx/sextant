@@ -701,7 +701,8 @@ impl Engine {
             links,
             sheet_groups: sheet_groups(sextant_core::sheets(self.active)),
             sheet_query: self.tools.sheet_query.clone(),
-            sheet_hits: sheet_hits(self.active, &self.tools.sheet_query),
+            // The other game's sheets only when both games are shown.
+            sheet_hits: sheet_hits(self.active, &self.tools.sheet_query).into_iter().filter(|h| self.shows(if h.poe2 { Game::Poe2 } else { Game::Poe1 })).collect(),
             profile: self.profile_section(),
         }
     }

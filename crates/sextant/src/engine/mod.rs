@@ -135,6 +135,9 @@ pub struct Engine {
     own_focused: bool,
     /// The last game window seen focused (geometry, output).
     window: Option<WindowInfo>,
+    /// Whether the active game is known to be the one played: from its window, from last time,
+    /// or from settings. Until it is, the most recently written log decides.
+    game_settled: bool,
     in_game: bool,
     /// Master switch (toggle-overlay).
     enabled: bool,
@@ -287,10 +290,15 @@ impl Engine {
             Err(e) => crate::status::warn("focus", "Game window tracking", format!("Unavailable: {e}"), ASSUMED_REMEDY),
         }
 
-        let active = match cfg.general.game {
-            GameChoice::Poe1 => Game::Poe1,
-            GameChoice::Poe2 => Game::Poe2,
-            GameChoice::Auto => window.as_ref().and_then(|w| w.game_with(&matcher)).map(core_game).unwrap_or(Game::Poe1),
+        let (active, game_settled) = match cfg.general.game {
+            GameChoice::Poe1 => (Game::Poe1, true),
+            GameChoice::Poe2 => (Game::Poe2, true),
+            // The game in front, else the one played last time; failing both, the logs decide
+            // once they are found (see `pick_game_from_logs`).
+            GameChoice::Auto | GameChoice::Both => match window.as_ref().and_then(|w| w.game_with(&matcher)).map(core_game).or_else(keep::kept_game) {
+                Some(game) => (game, true),
+                None => (Game::Poe1, false),
+            },
         };
         let cache = Arc::new(DataCache::new(Config::cache_dir()));
         let in_game = !focus_tracked || window.is_some();
@@ -305,6 +313,7 @@ impl Engine {
             focus_tracked,
             own_focused: false,
             window,
+            game_settled,
             in_game,
             enabled: true,
             active,
@@ -457,10 +466,17 @@ impl Engine {
         self.apply_config();
         self.load_leagues();
         for game in Game::ALL {
-            self.recheck_league(game);
+            // The game not played needs no league until it is.
+            if self.game_settled && self.shows(game) {
+                self.recheck_league(game);
+            }
         }
-        self.ensure_data(self.active);
-        self.refresh_prices(self.active);
+        // Until the logs say which game was played last, the other's data would be fetched
+        // for nothing (see `pick_game_from_logs`).
+        if self.game_settled {
+            self.ensure_data(self.active);
+            self.refresh_prices(self.active);
+        }
         self.restore_logs();
         self.restore_kept();
         self.apply_guide_config();
@@ -468,7 +484,10 @@ impl Engine {
         self.push_log_facts();
         self.refresh_trades();
         self.refresh_hud();
-        self.sync_game();
+        // Market history and the rest load for the game synced: wait for the right one.
+        if self.game_settled {
+            self.sync_game();
+        }
         self.open_secrets();
         let mut next_tick = Instant::now() + Duration::from_secs(1);
         loop {
@@ -769,11 +788,12 @@ impl Engine {
         match ev {
             TrackerEvent::Changed(Some(w)) => match w.game_with(&self.matcher).map(core_game).filter(|g| self.plays(*g)) {
                 Some(game) => {
+                    self.game_settled = true;
                     let moved = self.window.as_ref().map(|old| (old.geometry, &old.output)) != Some((w.geometry, &w.output));
                     self.ui.target_output(w.output.as_deref());
                     self.window = Some(w);
                     self.in_game = true;
-                    if self.cfg.general.game == GameChoice::Auto && game != self.active {
+                    if self.cfg.general.game.follows_focus() && game != self.active {
                         self.set_active(game);
                     }
                     if moved {
@@ -810,6 +830,8 @@ impl Engine {
     fn set_active(&mut self, game: Game) {
         if game != self.active {
             self.swap_workspace();
+            // Not looked up at start while the other game was played.
+            self.recheck_league(game);
         }
         self.active = game;
         self.ensure_data(game);
@@ -906,12 +928,12 @@ impl Engine {
         let revision = crate::status::revision();
         if revision != self.status_shown {
             self.status_shown = revision;
-            let list = crate::status::all();
+            let list: Vec<_> = crate::status::all().into_iter().filter(|e| self.status_shown_for(&e.key)).collect();
             self.ui.update_settings(move |s| s.health = list);
         }
         if !self.status_announced {
             self.status_announced = true;
-            let broken: Vec<String> = crate::status::all().into_iter().filter(|e| e.level == crate::status::Level::Error).map(|e| e.label).collect();
+            let broken: Vec<String> = crate::status::all().into_iter().filter(|e| e.level == crate::status::Level::Error && self.status_shown_for(&e.key)).map(|e| e.label).collect();
             if !broken.is_empty() {
                 self.toast(format!("Not working: {}. See Settings → System.", broken.join(", ")), Tone::Bad, 10);
             }
@@ -941,8 +963,9 @@ impl Engine {
             match self.cfg.general.game {
                 GameChoice::Poe1 => self.set_active(Game::Poe1),
                 GameChoice::Poe2 => self.set_active(Game::Poe2),
-                GameChoice::Auto => {}
+                GameChoice::Auto | GameChoice::Both => {}
             }
+            self.sync_game();
             // A game that was turned off stops being watched; one turned on starts.
             self.restart_logs();
         }

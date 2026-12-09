@@ -43,7 +43,7 @@ fn guide(s: &HudState) -> El {
     let v = &s.view;
     let head = row().w_full().gap(6.0).center_y()
         .child(theme::caption("Guide"))
-        .child(super::panel_extra::game_badge(v.poe2))
+        .children(v.show_game.then(|| super::panel_extra::game_badge(v.poe2)))
         .child(text(v.act.clone()).font(theme::SMALL_STRONG).color(p.accent).truncate().shrink().min_w(0.0))
         .child(spacer())
         .child(text(v.progress.clone()).font(theme::SMALL).color(p.faint).help("Step of the route"))

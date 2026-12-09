@@ -6,6 +6,7 @@ use rune::{App, AppSpec, Cx, El, col};
 use super::model::*;
 use super::panel::{self, PanelState, Tab};
 use super::theme::pal;
+use super::settings::SettingsState;
 use super::{grid, hud, trades, tree};
 use crate::bus::Bus;
 
@@ -103,6 +104,21 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("foreign", |s: &mut trades::TradesState| { s.overflow = 0; s.cards.truncate(2); s.cards[0].language = "Korean".into(); s.cards[0].joined_at = "14:02".into(); s.cards[1].language = "Russian".into(); s.cards.push(TradeCard { resend: false, ..s.cards[1].clone() }); s.cards[2].id = 9; s.cards[2].incoming = false; }),
                 ],
                 ..AppSpec::new("Sextant trades preview", (trades::TRADES_WIDTH + 48.0, 520.0), mock_trades, |s, cx| backdrop().child(trades::view(s, cx)))
+            };
+            App::new(spec).args(argv).run();
+            Ok(())
+        }
+        "settings" => {
+            let spec = AppSpec {
+                scenes: &[
+                    ("poe2", |s: &mut SettingsState| s.set_games(false, true)),
+                    ("poe2-general", |s: &mut SettingsState| { s.set_games(false, true); s.preview_page("General"); }),
+                    ("poe2-widgets", |s: &mut SettingsState| { s.set_games(false, true); s.preview_page("Widgets"); }),
+                    ("poe1-price", |s: &mut SettingsState| { s.set_games(true, false); s.preview_page("Price check"); }),
+                    ("poe2-hotkeys", |s: &mut SettingsState| { s.set_games(false, true); s.preview_page("Hotkeys"); }),
+                    ("both", |s: &mut SettingsState| s.set_games(true, true)),
+                ],
+                ..AppSpec::new("Sextant settings preview", (900.0, 700.0), || SettingsState::new(Bus::dead(), crate::config::Config::default()), super::settings::view)
             };
             App::new(spec).args(argv).run();
             Ok(())
@@ -831,6 +847,7 @@ pub fn mock_hud() -> hud::HudState {
     let mut s = hud::HudState::new(Bus::dead());
     s.view = HudView {
         poe2: false,
+        show_game: false,
         show_guide: true,
         show_session: true,
         act: "Act 2".into(),

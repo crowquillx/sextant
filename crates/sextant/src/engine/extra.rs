@@ -189,10 +189,39 @@ impl Engine {
     /// Whether a game is in use. With one game chosen in settings the other does not exist as
     /// far as the overlay is concerned: no switch, no log, no data.
     pub(super) fn plays(&self, game: Game) -> bool {
-        match self.cfg.general.game {
-            GameChoice::Auto => true,
-            GameChoice::Poe1 => game == Game::Poe1,
-            GameChoice::Poe2 => game == Game::Poe2,
+        self.cfg.general.game.plays(game)
+    }
+
+    /// Whether anything of `game` is on screen: its side of the game bar, its settings page, its
+    /// rows in Settings → System. Unless both games are asked for, only the one being played is.
+    pub(super) fn shows(&self, game: Game) -> bool {
+        self.cfg.general.game.shows(game, self.active)
+    }
+
+    /// Whether a row of Settings → System belongs on screen: rows about a game that is not
+    /// shown are left out (see [`status_game`]).
+    pub(super) fn status_shown_for(&self, key: &str) -> bool {
+        status_game(key).is_none_or(|game| self.shows(game))
+    }
+
+    /// A first start with neither game in front: the game whose log was written last is the
+    /// one played. Once only; the game window decides from then on.
+    pub(super) fn pick_game_from_logs(&mut self) {
+        if self.game_settled {
+            return;
+        }
+        self.game_settled = true;
+        let latest = self.logs.located.iter().filter(|l| l.exists && self.plays(l.game)).filter_map(|l| Some((l.modified?, l.game))).max().map(|(_, game)| game);
+        match latest {
+            Some(game) if game != self.active => self.set_active(game),
+            // The guess at start stands: now its data is wanted.
+            _ => {
+                let game = self.active;
+                self.recheck_league(game);
+                self.ensure_data(game);
+                self.refresh_prices(game);
+                self.sync_game();
+            }
         }
     }
 
@@ -234,7 +263,7 @@ impl Engine {
         icons::set_game(poe2);
         crate::ui::theme::set_game(poe2);
         let leagues = [self.league(Game::Poe1), self.league(Game::Poe2)];
-        let single = self.cfg.general.game != GameChoice::Auto;
+        let single = self.cfg.general.game != GameChoice::Both;
         self.ui.update_panel(move |s| {
             s.switch_game(poe2);
             s.game = if poe2 { "PoE 2".into() } else { "PoE 1".into() };
@@ -246,6 +275,10 @@ impl Engine {
             }
         });
         self.ui.update_trades(|_| {});
+        let choice = self.cfg.general.game;
+        self.ui.update_settings(move |s| s.set_games(choice.shows(Game::Poe1, game), choice.shows(Game::Poe2, game)));
+        // The status rows of a game that is not shown are not shown either.
+        self.status_shown = u64::MAX;
         self.push_saved();
         self.preload_icons();
         self.refresh_trends();
@@ -253,8 +286,10 @@ impl Engine {
         self.refresh_sales_view();
         self.push_filter_catalog();
         self.push_price_footer();
-        // A fresh install has no league yet: find the current one.
-        self.ensure_league(game);
+        // A fresh install has no league yet: find the current one (once the game is known).
+        if self.game_settled {
+            self.ensure_league(game);
+        }
     }
 
     /// Opens the panel on one of the tabs that need no hovered item.
@@ -264,7 +299,7 @@ impl Engine {
             "history" => Tab::Trends,
             "build" => Tab::Build,
             "tools" => Tab::Tools,
-            "stash" if poe2 => return self.toast("The stash tracker is Path of Exile's; Path of Exile 2 has Sales instead", Tone::Warn, 4),
+            "stash" if poe2 => return self.toast("Path of Exile 2 has no stash tracker: the game has no stash API. Sales shows what sold.", Tone::Warn, 4),
             "stash" => Tab::Stash,
             "sales" => Tab::Sales,
             "account" => {
@@ -508,6 +543,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn status_rows_are_told_apart_by_game() {
+        assert_eq!(status_game("log.Path of Exile"), Some(Game::Poe1));
+        assert_eq!(status_game("log.Path of Exile 2.language"), Some(Game::Poe2));
+        assert_eq!(status_game("prices.Path of Exile 2"), Some(Game::Poe2));
+        assert_eq!(status_game("sales.poe1"), Some(Game::Poe1));
+        assert_eq!(status_game("state.log-state-poe2.json"), Some(Game::Poe2));
+        assert_eq!(status_game("stash.read"), Some(Game::Poe1));
+        for shared in ["hotkeys", "keys", "clipboard", "focus", "trade.session", "hotkey.command:hideout"] {
+            assert_eq!(status_game(shared), None, "{shared}");
+        }
+    }
+
+    #[test]
     fn categories_read_as_words() {
         assert_eq!(category_label("UniqueArmour"), "Unique Armour");
         assert_eq!(category_label("Currency"), "Currency");
@@ -624,3 +672,14 @@ mod tests {
         assert!(architect < divine, "7.2 divines come before one");
     }
 }
+
+/// The game a status row is about, read from its key: `log.Path of Exile 2`,
+/// `prices.Path of Exile`, `sales.poe1`, `state.log-state-poe2.json`. The stash tracker and
+/// poeprices.info exist only for Path of Exile.
+pub(super) fn status_game(key: &str) -> Option<Game> {
+    if matches!(key, "stash.read" | "poeprices") {
+        return Some(Game::Poe1);
+    }
+    key.split(['.', '-']).find_map(|part| Game::ALL.into_iter().find(|g| part == g.label() || part == g.short()))
+}
+

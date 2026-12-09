@@ -19,7 +19,7 @@ use sextant_log::{
 
 use super::Engine;
 use crate::bus::Msg;
-use crate::config::{Config, GameChoice};
+use crate::config::Config;
 use crate::ui::model::Tone;
 
 /// How much of an existing log is read back at start-up: many hours of play.
@@ -955,6 +955,7 @@ impl Engine {
     fn on_located(&mut self, found: Vec<LogLocation>) {
         self.logs.locating = false;
         self.logs.located = found;
+        self.pick_game_from_logs();
         for game in Game::ALL {
             if !self.plays(game) {
                 if self.g(game).log.tailer.is_some() {
@@ -1257,7 +1258,7 @@ impl Engine {
         if !self.plays(game) {
             return;
         }
-        if !self.focus_tracked && self.cfg.general.game == GameChoice::Auto && game != self.active {
+        if !self.focus_tracked && self.cfg.general.game.follows_focus() && game != self.active {
             // Without focus tracking, the game that is writing its log is the one being played.
             self.set_active(game);
         }

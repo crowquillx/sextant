@@ -509,6 +509,8 @@ pub struct TradeCard {
 pub struct HudView {
     /// The game the guide and session belong to.
     pub poe2: bool,
+    /// Name the game in the guide's heading: only when both games are shown.
+    pub show_game: bool,
     pub show_guide: bool,
     pub show_session: bool,
     pub act: String,

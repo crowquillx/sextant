@@ -121,7 +121,8 @@ impl Engine {
             return;
         }
         let game = self.active;
-        let mut view = HudView { poe2: self.g(game).game == Game::Poe2, show_guide: hud.guide, show_session: hud.session, ..HudView::default() };
+        let show_game = self.cfg.general.game == crate::config::GameChoice::Both;
+        let mut view = HudView { poe2: self.g(game).game == Game::Poe2, show_game, show_guide: hud.guide, show_session: hud.session, ..HudView::default() };
         if hud.guide {
             self.hud_guide(&mut view);
         }

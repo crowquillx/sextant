@@ -36,7 +36,9 @@ pub struct Config {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct General {
-    /// `auto` follows whichever game window is focused; `poe1` / `poe2` pins one.
+    /// `auto` shows the game being played and nothing of the other, switching when the other
+    /// game's window takes focus; `both` shows the two side by side with a switch between them;
+    /// `poe1` / `poe2` pins one.
     pub game: GameChoice,
     /// pathofexile.com account name, for the stash tracker. The session itself is never here.
     pub account: Option<String>,
@@ -64,10 +66,40 @@ pub struct General {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum GameChoice {
+    /// The game being played, and only it.
     #[default]
     Auto,
+    /// Both games, with a switch between them.
+    Both,
     Poe1,
     Poe2,
+}
+
+impl GameChoice {
+    /// Whether the overlay shows `game` while `active` is the game in front.
+    pub fn shows(self, game: sextant_core::Game, active: sextant_core::Game) -> bool {
+        match self {
+            GameChoice::Auto => game == active,
+            GameChoice::Both => true,
+            GameChoice::Poe1 => game == sextant_core::Game::Poe1,
+            GameChoice::Poe2 => game == sextant_core::Game::Poe2,
+        }
+    }
+
+    /// Whether `game` is played at all: watched, switched to, given data. In `Auto` that is
+    /// either game, since the one played can change.
+    pub fn plays(self, game: sextant_core::Game) -> bool {
+        match self {
+            GameChoice::Auto | GameChoice::Both => true,
+            GameChoice::Poe1 => game == sextant_core::Game::Poe1,
+            GameChoice::Poe2 => game == sextant_core::Game::Poe2,
+        }
+    }
+
+    /// Whether the active game follows the focused game window.
+    pub fn follows_focus(self) -> bool {
+        matches!(self, GameChoice::Auto | GameChoice::Both)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -767,6 +799,21 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_game_played_is_shown_unless_both_are_asked_for() {
+        use sextant_core::Game::{Poe1, Poe2};
+        // The default: the game in front, nothing of the other, which still counts as played.
+        assert_eq!(Config::default().general.game, GameChoice::Auto);
+        assert!(GameChoice::Auto.shows(Poe2, Poe2) && !GameChoice::Auto.shows(Poe1, Poe2));
+        assert!(GameChoice::Auto.plays(Poe1) && GameChoice::Auto.follows_focus());
+        assert!(GameChoice::Both.shows(Poe1, Poe2) && GameChoice::Both.shows(Poe2, Poe2));
+        assert!(!GameChoice::Poe2.plays(Poe1) && !GameChoice::Poe2.shows(Poe1, Poe1) && !GameChoice::Poe2.follows_focus());
+        for (text, choice) in [("auto", GameChoice::Auto), ("both", GameChoice::Both), ("poe2", GameChoice::Poe2)] {
+            let cfg: Config = toml::from_str(&format!("[general]\ngame = \"{text}\"\n")).unwrap();
+            assert_eq!(cfg.general.game, choice);
+        }
+    }
 
     #[test]
     fn default_round_trips_through_toml() {

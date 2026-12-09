@@ -415,19 +415,21 @@ fn run() -> i32 {
 
         if !rune::tooling::is_headless() {
             let bus = bus.clone();
-            let spec = TraySpec::new(APP_ID, "Sextant", tray_icon()).tooltip("Sextant: Path of Exile overlay").menu(vec![
+            let mut menu = vec![
                 TrayItem::action("settings", "Settings"),
                 TrayItem::action("toggle-overlay", "Show or hide overlays"),
                 TrayItem::action("market", "Market search"),
                 TrayItem::action("build", "Build"),
                 TrayItem::action("tree", "Passive tree"),
                 TrayItem::action("tools", "Tools"),
-                TrayItem::Separator,
-                TrayItem::action("game:poe1", "Path of Exile"),
-                TrayItem::action("game:poe2", "Path of Exile 2"),
-                TrayItem::Separator,
-                TrayItem::action("quit", "Quit"),
-            ]);
+            ];
+            // A switch between the games only for someone who asked for both; otherwise the
+            // game being played is the only one there is.
+            if cfg.general.game == config::GameChoice::Both {
+                menu.extend([TrayItem::Separator, TrayItem::action("game:poe1", "Path of Exile"), TrayItem::action("game:poe2", "Path of Exile 2")]);
+            }
+            menu.extend([TrayItem::Separator, TrayItem::action("quit", "Quit")]);
+            let spec = TraySpec::new(APP_ID, "Sextant", tray_icon()).tooltip("Sextant: Path of Exile overlay").menu(menu);
             let tray = Tray::new(spec, move |event| match event {
                 TrayEvent::Activate { .. } => bus.send(Cmd::Action(Action::Settings)),
                 TrayEvent::Menu(id) => {

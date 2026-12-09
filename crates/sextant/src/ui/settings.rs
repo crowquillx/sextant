@@ -451,6 +451,9 @@ pub struct SettingsState {
     status: Option<(String, bool)>,
     /// Set on the very first start, for the welcome text.
     first_run: bool,
+    /// Which games have a page and their own options here: only the one being played, unless
+    /// both are asked for (General → Games). From the engine.
+    games: [bool; 2],
     /// Whether the menu entry and the autostart entry exist (checked when the page is built).
     installed: (bool, bool),
     lists: Vec<(L, Vec<ListRow>)>,
@@ -497,6 +500,27 @@ fn proxy_of(cfg: &Config) -> Option<String> {
 }
 
 impl SettingsState {
+    /// Which games are shown; a page of a game that is not shown is left for the one that is.
+    pub fn set_games(&mut self, poe1: bool, poe2: bool) {
+        self.games = [poe1, poe2];
+        match self.section {
+            Section::Game1 if !poe1 => self.section = Section::Game2,
+            Section::Game2 if !poe2 => self.section = Section::Game1,
+            _ => {}
+        }
+    }
+
+    /// Opens a page by its sidebar name (development previews).
+    pub fn preview_page(&mut self, name: &str) {
+        if let Some((section, _)) = GAMES.iter().chain(SECTIONS).find(|(_, label)| label.eq_ignore_ascii_case(name)) {
+            self.section = *section;
+        }
+    }
+
+    fn both_games(&self) -> bool {
+        self.games == [true, true]
+    }
+
     pub fn new(bus: Bus, cfg: Config) -> SettingsState {
         let mut s = SettingsState {
             bus,
@@ -519,6 +543,7 @@ impl SettingsState {
             lists: Vec::new(),
             recording: None,
             first_run: false,
+            games: [true, false],
             installed: (crate::install::menu_entry_installed(), crate::install::autostart_enabled()),
             players: None,
             audio_failed: false,
@@ -949,16 +974,23 @@ fn general(s: &SettingsState) -> El {
     let d = &s.draft;
     let game = match d.general.game {
         GameChoice::Auto => "auto",
+        GameChoice::Both => "both",
         GameChoice::Poe1 => "poe1",
         GameChoice::Poe2 => "poe2",
     };
+    let intro = if s.both_games() {
+        "What both games share, including your pathofexile.com account. Each game's league and log are on its own page."
+    } else {
+        "Settings for every overlay, including your pathofexile.com account. The game's league and log are on its own page."
+    };
     col().w_full().gap(4.0)
-        .child(section_title("General", "What both games share, including your pathofexile.com account. Each game's league and log are on its own page."))
+        .child(section_title("General", intro))
         .child(choice_row(
             "Games",
-            "Both: Sextant follows whichever game is focused. Choose one and the other disappears from the overlay altogether.",
-            segmented("game", &[("auto", "Both"), ("poe1", "Path of Exile only"), ("poe2", "Path of Exile 2 only")], game, |c, v| {
+            "Auto shows only the game you are playing and changes over by itself when you start the other. Both shows the two side by side, with a switch at the top of the panel. PoE 1 or PoE 2 leaves the other game unwatched.",
+            segmented("game", &[("auto", "Auto"), ("both", "Both"), ("poe1", "PoE 1"), ("poe2", "PoE 2")], game, |c, v| {
                 c.general.game = match v {
+                    "both" => GameChoice::Both,
                     "poe1" => GameChoice::Poe1,
                     "poe2" => GameChoice::Poe2,
                     _ => GameChoice::Auto,
@@ -1096,6 +1128,16 @@ fn hotkeys(s: &SettingsState) -> El {
         .child(theme::divider())
         .child(section_title("Keys", ""));
     for (i, (id, describe, edit)) in s.hotkeys.iter().enumerate() {
+        // Keys for what only the game not shown has: left out, unless one is bound already
+        // (so it can still be cleared).
+        let other_game = match id.as_str() {
+            "switch-game" => !s.both_games(),
+            "stash" | "stash-refresh" => !s.games[0],
+            _ => false,
+        };
+        if other_game && edit.text.trim().is_empty() {
+            continue;
+        }
         let field = text_input(edit, theme::NUM)
             .key(format!("hotkey-{id}"))
             .label(describe.clone())
@@ -1193,7 +1235,7 @@ fn price(s: &SettingsState) -> El {
         .child(theme::divider())
         .child(section_title("Estimates", ""))
         .child(toggle("poe.ninja", "Market value for uniques, currency, gems, maps and more.", d, |c| &mut c.price_check.ninja))
-        .child(toggle("poeprices.info", "Machine-learned estimate for rare items (Path of Exile 1). Sends the item text to poeprices.info.", d, |c| &mut c.price_check.poeprices))
+        .children(s.games[0].then(|| toggle("poeprices.info", if s.both_games() { "Machine-learned estimate for rare items (Path of Exile 1). Sends the item text to poeprices.info." } else { "Machine-learned estimate for rare items. Sends the item text to poeprices.info." }, d, |c| &mut c.price_check.poeprices)))
         .child(theme::divider())
         .child(section_title("Copying the item", ""))
         .child(toggle("Advanced copy (Ctrl+Alt+C)", "Includes mod tiers and roll ranges.", d, |c| &mut c.price_check.advanced_copy))
@@ -1298,16 +1340,20 @@ fn widgets(s: &SettingsState) -> El {
         .child(wide_field(s, "Quad tabs", "Names of your quad stash tabs, separated by commas, so highlights land on the right cell.", F::Quad, "Dump, Maps"))
         .child(field_row(s, "Highlight colour", "", F::Color, 110.0, "#ffb347"))
         .child(toggle("Draw the whole grid", "Useful to check that the highlight lines up with your stash.", d, |c| &mut c.stash.show_grid))
-        .child(text("Once the stash tracker has read your stash, tab types, item sizes and the slots of currency-style tabs come from the game's own data and the list of quad tabs above is only a fallback.").font(theme::SMALL).color(pal().faint).wrap())
+        .children(s.games[0].then(|| text("Once the stash tracker has read your stash, tab types, item sizes and the slots of currency-style tabs come from the game's own data and the list of quad tabs above is only a fallback.").font(theme::SMALL).color(pal().faint).wrap()))
         .child(field_row(s, "Shift the highlight right", "Pixels at a window height of 1080; negative moves it left. For when the frame sits beside the cell.", F::GridX, 80.0, "0"))
         .child(field_row(s, "Shift the highlight down", "Pixels at a window height of 1080; negative moves it up.", F::GridY, 80.0, "0"))
         .child(field_row(s, "Highlight grid size", "Percent of the measured stash grid, 50–200. Draw the whole grid to see the effect.", F::GridScale, 80.0, "100"))
-        .child(text("Stash tracker (Path of Exile)").font(theme::BODY_STRONG).color(pal().text).pt(6.0))
-        .child(field_row(s, "Read the stash every", "Minutes, while the game runs; 0 reads only when you press Refresh. At least 10.", F::StashAuto, 80.0, "0"))
-        .child(wide_field(s, "Only these tabs", "Names of the tabs to read and value, separated by commas. Empty reads every tab. A reading of some tabs is never compared with a reading of others.", F::StashOnly, "Every tab"))
-        .child(toggle("Include characters", "Also values what the league's characters wear and carry.", d, |c| &mut c.stash.characters))
+        // Path of Exile 2 has no stash API: the tracker is Path of Exile's alone.
+        .children(s.games[0].then(|| {
+            col().w_full().gap(4.0)
+                .child(text(if s.both_games() { "Stash tracker (Path of Exile)" } else { "Stash tracker" }).font(theme::BODY_STRONG).color(pal().text).pt(6.0))
+                .child(field_row(s, "Read the stash every", "Minutes, while the game runs; 0 reads only when you press Refresh. At least 10.", F::StashAuto, 80.0, "0"))
+                .child(wide_field(s, "Only these tabs", "Names of the tabs to read and value, separated by commas. Empty reads every tab. A reading of some tabs is never compared with a reading of others.", F::StashOnly, "Every tab"))
+                .child(toggle("Include characters", "Also values what the league's characters wear and carry.", d, |c| &mut c.stash.characters))
+        }))
         .child(theme::divider())
-        .child(section_title("Merchant sales", "What sold through your merchant tabs, in both games. Needs a signed-in account (General)."))
+        .child(section_title("Merchant sales", if s.both_games() { "What sold through your merchant tabs, in both games. Needs a signed-in account (General)." } else { "What sold through your merchant tabs. Needs a signed-in account (General)." }))
         .child(field_row(s, "Check for sales every", "Minutes, while the game runs; 0 checks only when the Sales tab is opened. At least 15: the trade site allows few readings.", F::SalesPoll, 80.0, "15"))
         .child(toggle("Tell me when something sold", "A toast naming the item and the price.", d, |c| &mut c.sales.notify))
         .child(toggle("Play a sound when something sold", "", d, |c| &mut c.sales.sound))
@@ -1316,7 +1362,7 @@ fn widgets(s: &SettingsState) -> El {
         .child(theme::divider())
         .child(section_title("Builds", "The Build tab and the passive tree viewer."))
         .child(toggle("Passive icons on the tree", "Downloads the game's passive icon sheets once (a few megabytes per tree version) into Sextant's cache and draws them on the tree. Without them, or while they load, passives are drawn as plain shapes.", d, |c| &mut c.builds.tree_art))
-        .child(wide_field(s, "In-game build planner folder", "Path of Exile 2 reads .build files from Documents/My Games/Path of Exile 2/BuildPlanner. Sextant looks for it in the usual Steam, Wine and Proton places; set it here if yours is elsewhere.", F::PlannerDir, "Found automatically"))
+        .children(s.games[1].then(|| wide_field(s, "In-game build planner folder", "Path of Exile 2 reads .build files from Documents/My Games/Path of Exile 2/BuildPlanner. Sextant looks for it in the usual Steam, Wine and Proton places; set it here if yours is elsewhere.", F::PlannerDir, "Found automatically")))
         .child(theme::divider())
         .child(section_title("Map check", "Dangerous map and waystone mods are flagged on the Inspect tab and marked in the map search builder."))
         .child(toggle("Warn about dangerous map mods", "", d, |c| &mut c.map_check.enabled))
@@ -1378,10 +1424,12 @@ fn plain_input(key: &'static str, edit: &TextEdit, placeholder: &'static str, se
 fn account(s: &SettingsState) -> El {
     let p = pal();
     let a = &s.account;
-    let mut c = col().w_full().gap(8.0).child(section_title(
-        "Account",
-        "One pathofexile.com account covers both games. Only the Path of Exile stash tracker and the merchant sales of both games need it; everything else works signed out.",
-    ));
+    let why = match s.games {
+        [true, true] => "One pathofexile.com account covers both games. Only the Path of Exile stash tracker and the merchant sales of both games need it; everything else works signed out.",
+        [true, false] => "Your pathofexile.com account. Only the stash tracker and merchant sales need it; everything else works signed out.",
+        _ => "Your pathofexile.com account. Only merchant sales need it; everything else works signed out.",
+    };
+    let mut c = col().w_full().gap(8.0).child(section_title("Account", why));
     let (status, color) = if !a.ready {
         ("Opening the secret store…".to_owned(), p.muted)
     } else if a.busy {
@@ -1548,7 +1596,7 @@ fn system(s: &SettingsState) -> El {
         c = c.child(
             col().w_full().gap(4.0).padding(12.0).radius(8.0).fill(pal().accent_dim).border(1.0, pal().accent)
                 .child(text("Sextant is running").font(theme::TITLE).color(pal().text))
-                .child(text("It has no window of its own: it lives in the tray and draws over the game. Below is what works on this desktop and what needs setting up. Pick your league on each game's page, then hover an item in the game and press the price-check hotkey (Hotkeys page).").font(theme::SMALL).color(pal().muted).wrap()),
+                .child(text("It has no window of its own: it lives in the tray and draws over the game. Below is what works on this desktop and what needs setting up. Pick your league on the game's page, then hover an item in the game and press the price-check hotkey (Hotkeys page).").font(theme::SMALL).color(pal().muted).wrap()),
         );
     }
     c = c
@@ -1587,13 +1635,16 @@ fn view_in(s: &SettingsState, _: &mut Cx<SettingsState>) -> El {
     let p = pal();
     let mut nav = col().w(150.0).h_full().padding(10.0).gap(2.0).fill(p.surface).border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .child(text("Sextant").font(theme::TITLE).color(p.accent).px(8.0).pb(10.0).pt(4.0));
-    let entries = GAMES.iter().map(|e| (*e, true)).chain(SECTIONS.iter().map(|e| (*e, false)));
+    // Only the games shown have a page; the rest is shared.
+    let games: Vec<(Section, &str)> = GAMES.iter().enumerate().filter(|(i, _)| s.games[*i]).map(|(_, e)| *e).collect();
+    let shown_games = games.len();
+    let entries = games.into_iter().map(|e| (e, true)).chain(SECTIONS.iter().map(|e| (*e, false)));
     for (n, ((section, label), is_game)) in entries.enumerate() {
         let on = s.section == section;
-        if n == 0 {
-            nav = nav.child(theme::caption("Games").px(8.0).pb(2.0));
-        } else if n == GAMES.len() {
-            nav = nav.child(theme::caption("Both games").px(8.0).pt(12.0).pb(2.0));
+        if n == 0 && shown_games > 0 {
+            nav = nav.child(theme::caption(if shown_games > 1 { "Games" } else { "Game" }).px(8.0).pb(2.0));
+        } else if n == shown_games {
+            nav = nav.child(theme::caption(if shown_games > 1 { "Both games" } else { "Settings" }).px(8.0).pt(12.0).pb(2.0));
         }
         let dot = is_game.then(|| el().size(7.0, 7.0).radius(3.5).fill(theme::game_color(section == Section::Game2)));
         nav = nav.child(

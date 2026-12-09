@@ -81,7 +81,7 @@ pub fn stash_tab(s: &PanelState) -> El {
     let v = &s.stash;
     let mut body = col().padding(14.0).gap(12.0);
     if !v.supported {
-        return body.child(empty_hint(&["Stash tracking is for Path of Exile 1", "Path of Exile 2 has no stash API, so there is nothing to read. Switch the game above to see your PoE 1 stash."]));
+        return body.child(empty_hint(&["No stash tracker in Path of Exile 2", "The game has no stash API, so there is nothing to read. Sales shows what sold through your merchant tabs."]));
     }
     if !v.signed_in {
         return body
