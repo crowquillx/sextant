@@ -2749,6 +2749,10 @@ mod tests {
         assert_eq!(pick_challenge_league(&poe1, Some("xbox")).unwrap().realm.as_deref(), Some("xbox"));
         let poe2 = parse_leagues(&read("trade2_data_leagues.json")).unwrap();
         assert_eq!(pick_challenge_league(&poe2, Some("poe2")).unwrap().id, "Forbidden Rites");
+        // The PoE2 list as served on 8 December 2026: no challenge league is running.
+        let poe2_quiet = parse_leagues(&read("trade2_data_leagues_between_leagues.json")).unwrap();
+        assert_eq!(poe2_quiet.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["Standard", "Hardcore"]);
+        assert_eq!(pick_challenge_league(&poe2_quiet, Some("poe2")).unwrap().id, "Standard");
         // Between leagues only the permanent ones are listed.
         let quiet: Vec<League> = ["Hardcore", "Standard", "Ruthless"].iter().map(|n| League { id: n.to_string(), realm: Some("pc".into()), text: n.to_string() }).collect();
         assert_eq!(pick_challenge_league(&quiet, Some("pc")).unwrap().id, "Standard");

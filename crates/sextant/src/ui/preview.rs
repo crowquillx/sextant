@@ -521,7 +521,8 @@ pub fn mock_session_panel() -> SessionPanelView {
             ("12:24".into(), "%Bog_Ranger: rip".into(), Tone::Neutral),
         ],
         chatter: 5,
-        log: vec![pair("File", "/games/steam/steamapps/common/Path of Exile/logs/Client.txt"), pair("State", "following"), pair("Last line", "Dec 7 12:31 · 4s ago"), pair("Read", "18402 lines, 2210 understood · 3.9 MB in"), pair("Watching by", "file notifications"), pair("At start-up", "Continued from the saved session and caught up on 14 log events written while Sextant was closed.")],
+        log_path: "/home/exile/.local/share/Steam/steamapps/compatdata/238960/pfx/drive_c/users/steamuser/Games/Path of Exile/logs/Client.txt".into(),
+        log: vec![pair("File", "/home/exile/.local/share/Steam/steamapps/compatdata/238960/pfx/drive_c/users/steamuser/Games/Path of Exile/logs/Client.txt"), pair("State", "following"), pair("Last line", "Dec 7 12:31 · 4s ago"), pair("Read", "18402 lines, 2210 understood · 3.9 MB in"), pair("Watching by", "file notifications"), pair("At start-up", "Continued from the saved session and caught up on 14 log events written while Sextant was closed.")],
         log_warning: String::new(),
     }
 }
@@ -735,6 +736,7 @@ pub fn mock_trends() -> TrendsView {
     let row = |name: &str, amount: f64, currency: &str, change: f32, detail: &str| TrendRow {
         name: name.into(),
         value: Some(Money { amount, currency: currency.into() }),
+        base: (currency == "divine").then(|| Money { amount: amount * 186.0, currency: "chaos".into() }),
         change: Some(change),
         trend: (0..7).map(|i| change * i as f32 / 6.0 + if i % 2 == 0 { 1.5 } else { -1.0 }).collect(),
         icon: String::new(),
@@ -751,7 +753,7 @@ pub fn mock_trends() -> TrendsView {
             row("Exalted Orb", 14.5, "chaos", 0.2, ""),
             row("Orb of Annulment", 6.2, "chaos", 4.0, ""),
         ],
-        note: "poe.ninja · Standard · 7-day change · updated 4 min ago".into(),
+        note: "poe.ninja · Standard · 7-day change · sorted by worth in chaos · updated 4 min ago".into(),
     }
 }
 

@@ -213,7 +213,13 @@ pub fn trends_tab(s: &PanelState) -> El {
             line = line.child(c);
         }
         if let Some(m) = &r.value {
-            line = line.child(el().w(84.0).justify_end().child(theme::money(m, false)));
+            // Every number names its unit, and one quoted in divines also gives its worth in the
+            // currency the list is sorted by.
+            let mut worth = col().w(96.0).items_end().gap(1.0).child(theme::money_labeled(m));
+            if let Some(b) = &r.base {
+                worth = worth.child(text(format!("≈ {} {}", fmt_amount(b.amount), currency_short(&b.currency))).font(theme::SMALL).color(p.faint));
+            }
+            line = line.child(worth);
         }
         list = list.child(line);
     }

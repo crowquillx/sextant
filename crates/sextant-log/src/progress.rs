@@ -781,26 +781,44 @@ pub struct Split {
     pub act: u8,
     /// Wall-clock time of the log line.
     pub reached: LogTime,
+    /// Play time of the run when the act was reached, in seconds. `None` in runs saved by
+    /// Sextant 0.1.0, which timed acts by the wall clock (see [`Splits::is_legacy`]).
+    #[serde(default)]
+    pub played: Option<i64>,
 }
 
-/// Speed-run style timing of the campaign: when each act was reached and how long
-/// each took, in wall-clock time of the log (pauses and breaks included).
+/// Speed-run style timing of the campaign: when each act was reached and how long each took,
+/// in play time. Play time follows the log like the session clock does: a silent gap longer
+/// than [`crate::DEFAULT_IDLE_GAP_SECS`] and the time between closing the client and starting it
+/// again are not counted, so a campaign played over several evenings is not timed in months.
 ///
 /// An act counts as reached when the first of its areas is entered (see
 /// [`Splits::act_of_area`]). Acts are only ever recorded in ascending order, so going back to an
-/// earlier act's town changes nothing. Serialisable, so a run survives a restart.
+/// earlier act's town changes nothing. A new character entering the campaign's first area
+/// starts a new run. Serialisable, so a run survives a restart.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Splits {
     game: Game,
     started: Option<LogTime>,
     splits: Vec<Split>,
     finished: Option<LogTime>,
+    /// Play time since the start, up to `last`.
+    #[serde(default)]
+    played: i64,
+    /// The last log line counted; `None` while the client is closed.
+    #[serde(default)]
+    last: Option<LogTime>,
+    /// Play time at the end of the campaign.
+    #[serde(default)]
+    finished_played: Option<i64>,
 }
 
 /// Area id (lower case) to act number, plus the area that ends the campaign.
 struct AreaActs {
     acts: HashMap<String, u8>,
     end_area: Option<String>,
+    /// The campaign's first area: entering it again after act 1 means a new character.
+    first_area: Option<String>,
 }
 
 impl AreaActs {
@@ -818,7 +836,8 @@ impl AreaActs {
             .filter(|s| s.step.town)
             .map(|s| s.step.area_id.to_ascii_lowercase())
             .filter(|id| steps.iter().filter(|s| s.step.area_id.eq_ignore_ascii_case(id)).count() == 1);
-        Self { acts, end_area }
+        let first_area = steps.first().map(|s| s.step.area_id.to_ascii_lowercase());
+        Self { acts, end_area, first_area }
     }
 
     /// The table of a game, built on first use.
@@ -835,7 +854,7 @@ impl AreaActs {
 impl Splits {
     /// An empty run for a game.
     pub fn new(game: Game) -> Self {
-        Self { game, started: None, splits: Vec::new(), finished: None }
+        Self { game, started: None, splits: Vec::new(), finished: None, played: 0, last: None, finished_played: None }
     }
 
     /// Game of the run.
@@ -845,9 +864,38 @@ impl Splits {
 
     /// Forgets everything recorded.
     pub fn reset(&mut self) {
-        self.started = None;
-        self.splits.clear();
-        self.finished = None;
+        *self = Self::new(self.game);
+    }
+
+    /// Whether the run was recorded by the wall clock (Sextant 0.1.0) and should be rebuilt
+    /// from the log rather than continued.
+    pub fn is_legacy(&self) -> bool {
+        self.splits.iter().any(|s| s.played.is_none())
+    }
+
+    /// Counts the time up to `at` as play, unless the gap is too long to be play.
+    fn tick(&mut self, at: LogTime) {
+        if self.started.is_none() || self.finished.is_some() {
+            return;
+        }
+        match self.last {
+            Some(last) => {
+                let gap = at.secs_since(last);
+                if gap > 0 {
+                    if gap <= crate::session::DEFAULT_IDLE_GAP_SECS {
+                        self.played += gap;
+                    }
+                    self.last = Some(at);
+                }
+            }
+            None => self.last = Some(at),
+        }
+    }
+
+    /// Play time up to `now`, counting the time since the last line while it is short.
+    fn played_at(&self, now: LogTime) -> i64 {
+        let since = self.last.map(|last| now.secs_since(last)).filter(|gap| *gap > 0 && *gap <= crate::session::DEFAULT_IDLE_GAP_SECS);
+        self.played + since.unwrap_or(0)
     }
 
     /// When the run started: the first act reached, unless [`Splits::start`] set it.
@@ -873,6 +921,8 @@ impl Splits {
     /// Sets the start of the run explicitly (for example at character creation).
     pub fn start(&mut self, at: LogTime) {
         self.started = Some(at);
+        self.played = 0;
+        self.last = Some(at);
     }
 
     /// Records that `act` was reached at `at`. Returns `true` when that is news: the
@@ -881,8 +931,11 @@ impl Splits {
         if self.finished.is_some() || self.splits.last().is_some_and(|s| s.act >= act) {
             return false;
         }
-        self.started.get_or_insert(at);
-        self.splits.push(Split { act, reached: at });
+        if self.started.is_none() {
+            self.start(at);
+        }
+        self.tick(at);
+        self.splits.push(Split { act, reached: at, played: Some(self.played) });
         true
     }
 
@@ -891,7 +944,9 @@ impl Splits {
         if self.finished.is_some() || self.splits.is_empty() {
             return false;
         }
+        self.tick(at);
         self.finished = Some(at);
+        self.finished_played = Some(self.played);
         true
     }
 
@@ -929,10 +984,29 @@ impl Splits {
         if ev.game != self.game {
             return false;
         }
+        match ev.kind {
+            // The client was started: the time since its last line was not play.
+            EventKind::Connecting { server: ServerKind::Login, .. } => {
+                if self.started.is_some() && self.finished.is_none() {
+                    self.last = Some(ev.time);
+                }
+            }
+            EventKind::ClientExit => {
+                self.tick(ev.time);
+                self.last = None;
+            }
+            _ => self.tick(ev.time),
+        }
         let EventKind::AreaGenerated { area_id, .. } = &ev.kind else { return false };
         let id = crate::area::normalize_area_id(area_id);
-        if AreaActs::get(self.game).end_area.as_deref() == Some(id.to_ascii_lowercase().as_str()) {
+        let lower = id.to_ascii_lowercase();
+        let areas = AreaActs::get(self.game);
+        if areas.end_area.as_deref() == Some(lower.as_str()) {
             return self.finish(ev.time);
+        }
+        // The first area again, after the run got past act 1: another character's campaign.
+        if areas.first_area.as_deref() == Some(lower.as_str()) && (self.finished.is_some() || self.current_act().is_some_and(|act| act > 1)) {
+            self.reset();
         }
         match self.act_of_area(id) {
             Some(act) => self.reach_act(act, ev.time),
@@ -952,7 +1026,7 @@ impl Splits {
     /// Seconds from the start of the run to reaching `act`.
     pub fn secs_to_act(&self, act: u8) -> Option<i64> {
         let split = self.splits.iter().find(|s| s.act == act)?;
-        Some(split.reached.secs_since(self.started?))
+        Some(split.played.unwrap_or_else(|| split.reached.secs_since(self.started.unwrap_or(split.reached))))
     }
 
     /// Seconds spent in `act`: from reaching it to reaching the next recorded act (or
@@ -960,11 +1034,19 @@ impl Splits {
     /// and `None` without a `now`.
     pub fn act_secs(&self, act: u8, now: Option<LogTime>) -> Option<i64> {
         let i = self.splits.iter().position(|s| s.act == act)?;
+        let split = self.splits[i];
+        if let Some(from) = split.played {
+            let end = match self.splits.get(i + 1) {
+                Some(next) => next.played?,
+                None => self.finished_played.or_else(|| now.map(|n| self.played_at(n)))?,
+            };
+            return Some((end - from).max(0));
+        }
         let end = match self.splits.get(i + 1) {
             Some(next) => next.reached,
             None => self.finished.or(now)?,
         };
-        Some(end.secs_since(self.splits[i].reached).max(0))
+        Some(end.secs_since(split.reached).max(0))
     }
 
     /// `(act, seconds)` for every act whose duration is known (see [`Splits::act_secs`]).
@@ -974,7 +1056,11 @@ impl Splits {
 
     /// Seconds from the start to the end of the campaign, or to `now` while it runs.
     pub fn total_secs(&self, now: Option<LogTime>) -> Option<i64> {
-        Some(self.finished.or(now)?.secs_since(self.started?).max(0))
+        self.started?;
+        if self.is_legacy() {
+            return Some(self.finished.or(now)?.secs_since(self.started?).max(0));
+        }
+        self.finished_played.or_else(|| now.map(|n| self.played_at(n)))
     }
 }
 
@@ -1312,6 +1398,50 @@ mod tests {
         assert!(back.splits().is_empty() && back.started().is_none() && back.finished().is_none());
         // The end without any act is not a finish.
         assert!(!enter(&mut back, "12:00:00", "2_11_endgame_town", "Karui Shores"));
+    }
+
+    fn ev_on(game: Game, date: &str, time: &str, payload: &str) -> LogEvent {
+        parse_line(&format!("{date} {time} 1 abc [INFO Client 1] {payload}"), game).unwrap_or_else(|| panic!("unparsed: {payload}"))
+    }
+
+    #[test]
+    fn splits_count_play_time_not_the_days_between_sittings() {
+        let g = Game::Poe1;
+        let area = |id: &str| format!("Generating level 1 area \"{id}\" with seed 1");
+        let mut s = Splits::new(g);
+        assert!(s.feed(&ev_on(g, "2026/02/01", "20:00:00", &area("1_1_1"))));
+        s.feed(&ev_on(g, "2026/02/01", "20:40:00", ": You have entered Lioneye's Watch."));
+        // Closed for the night; started again the next evening.
+        s.feed(&ev_on(g, "2026/02/01", "21:00:00", "Closing game"));
+        s.feed(&ev_on(g, "2026/02/02", "19:00:00", "Async connecting to login.pathofexile.com:20481"));
+        assert!(s.feed(&ev_on(g, "2026/02/02", "19:10:00", &area("1_2_1"))));
+        // Act 1 took the 70 minutes played, not a day.
+        assert_eq!(s.act_secs(1, None), Some(70 * 60));
+        // Away for two hours mid-act (no lines): not counted either.
+        s.feed(&ev_on(g, "2026/02/02", "19:20:00", ": You have entered The Southern Forest."));
+        assert!(s.feed(&ev_on(g, "2026/02/02", "21:20:00", &area("1_3_1"))));
+        assert_eq!(s.act_secs(2, None), Some(10 * 60));
+        assert_eq!(s.total_secs(Some(LogTime::parse("2026/02/02 21:25:00").unwrap())), Some(70 * 60 + 10 * 60 + 5 * 60));
+        // Nine months later a new character walks onto the Twilight Strand: a new run.
+        assert!(s.feed(&ev_on(g, "2026/11/21", "18:00:00", &area("1_1_1"))));
+        assert_eq!(s.splits().iter().map(|x| x.act).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(s.started(), LogTime::parse("2026/11/21 18:00:00"));
+        assert_eq!(s.total_secs(Some(LogTime::parse("2026/11/21 18:10:00").unwrap())), Some(600));
+    }
+
+    #[test]
+    fn runs_saved_by_the_wall_clock_are_recognised() {
+        let mut s = Splits::new(Game::Poe1);
+        s.reach_act(1, t("10:00:00"));
+        assert!(!s.is_legacy());
+        // What Sextant 0.1.0 saved: no play time anywhere.
+        let mut value = serde_json::to_value(&s).unwrap();
+        value["splits"][0].as_object_mut().unwrap().remove("played");
+        for key in ["played", "last", "finished_played"] {
+            value.as_object_mut().unwrap().remove(key);
+        }
+        let old: Splits = serde_json::from_value(value).unwrap();
+        assert!(old.is_legacy());
     }
 
     #[test]

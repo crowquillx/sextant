@@ -75,6 +75,26 @@ pub enum GameChoice {
 pub struct Leagues {
     pub poe1: String,
     pub poe2: String,
+    /// The league was looked up, not typed: it follows the current challenge league, checked at
+    /// each start, so a new league (or the end of one) is picked up without the user.
+    pub auto_poe1: bool,
+    pub auto_poe2: bool,
+}
+
+impl Leagues {
+    /// Whether game `i` (0 for PoE 1, 1 for PoE 2) follows the current league by itself.
+    pub fn is_auto(&self, i: usize) -> bool {
+        if i == 0 { self.auto_poe1 } else { self.auto_poe2 }
+    }
+
+    /// Sets game `i`'s league; `auto` says it was looked up rather than chosen.
+    pub fn set(&mut self, i: usize, name: String, auto: bool) {
+        if i == 0 {
+            (self.poe1, self.auto_poe1) = (name, auto);
+        } else {
+            (self.poe2, self.auto_poe2) = (name, auto);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -340,7 +360,7 @@ impl Default for Config {
         Config {
             general: General::default(),
             // Empty on a fresh install: the engine then picks the current challenge league.
-            leagues: Leagues { poe1: String::new(), poe2: String::new() },
+            leagues: Leagues { poe1: String::new(), poe2: String::new(), ..Leagues::default() },
             hotkeys: Hotkeys::default(),
             price_check: PriceCheck::default(),
             trade: Trade::default(),
@@ -375,7 +395,7 @@ impl Default for General {
 
 impl Default for Leagues {
     fn default() -> Self {
-        Leagues { poe1: "Standard".into(), poe2: "Standard".into() }
+        Leagues { poe1: "Standard".into(), poe2: "Standard".into(), auto_poe1: false, auto_poe2: false }
     }
 }
 
@@ -763,6 +783,18 @@ mod tests {
         assert_eq!(cfg.leagues.poe1, "Standard");
         assert!(cfg.trade.notifications);
         assert!(!cfg.commands.is_empty());
+        assert!(!cfg.leagues.is_auto(1), "a league in an older file counts as chosen");
+    }
+
+    #[test]
+    fn a_looked_up_league_is_remembered_as_such() {
+        let mut leagues = Leagues::default();
+        leagues.set(1, "Covens".into(), true);
+        assert!(leagues.is_auto(1) && !leagues.is_auto(0));
+        let back: Leagues = toml::from_str(&toml::to_string(&leagues).unwrap()).unwrap();
+        assert_eq!(back, leagues);
+        leagues.set(1, "Standard".into(), false);
+        assert!(!leagues.is_auto(1) && leagues.poe2 == "Standard");
     }
 
     #[test]

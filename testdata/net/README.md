@@ -35,6 +35,8 @@ Official trade API (public, no session):
 - `poe1_fetch_cluster.json`, `poe1_fetch_crafted.json`, `poe2_fetch_runes.json`: whole
   `/api/trade(2)/fetch` answers.
 - `../api/leagues_pc.json`: whole `/api/leagues?type=main&realm=pc` answer.
+- `../api/trade2_data_leagues_between_leagues.json`: whole `/api/trade2/data/leagues` answer of
+  8 December 2026, when no PoE2 challenge league was running (only Standard and Hardcore).
 
 Found by the recording run and relied on by the code:
 

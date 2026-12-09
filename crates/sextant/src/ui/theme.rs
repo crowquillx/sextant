@@ -248,6 +248,17 @@ pub fn money(m: &Money, big: bool) -> El {
     }
 }
 
+/// [`money`] with the currency's short name always written out, beside its art once loaded: for
+/// lists where rows are quoted in different currencies.
+pub fn money_labeled(m: &Money) -> El {
+    let c = currency_color(&m.currency);
+    let mut r = row().gap(4.0).center_y().child(text(fmt_amount(m.amount)).font(NUM).color(c));
+    if let Some(icon) = super::icons::currency(&m.currency, 17.0) {
+        r = r.child(icon.help(m.currency.clone()));
+    }
+    r.child(text(currency_short(&m.currency).to_owned()).font(SMALL).color(c.alpha(0.75)))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Btn {
     Primary,

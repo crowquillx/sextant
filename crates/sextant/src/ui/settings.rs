@@ -347,8 +347,9 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
     }
     match f {
         // Empty: the current challenge league is looked up and filled in.
-        F::League1 => cfg.leagues.poe1 = t.to_owned(),
-        F::League2 => cfg.leagues.poe2 = t.to_owned(),
+        // Typed: it stays until changed (no longer follows the current league).
+        F::League1 => cfg.leagues.set(0, t.to_owned(), false),
+        F::League2 => cfg.leagues.set(1, t.to_owned(), false),
         F::Log1 => cfg.general.poe1_log = opt().map(PathBuf::from),
         F::Log2 => cfg.general.poe2_log = opt().map(PathBuf::from),
         F::Proxy => cfg.general.proxy = opt(),
@@ -965,7 +966,7 @@ fn general(s: &SettingsState) -> El {
             }),
         ))
         .child(toggle("Only react while the game is focused", "Hotkeys do nothing and overlays hide in other windows.", d, |c| &mut c.general.require_game_focus))
-        .child(field_row(s, "Overlay opacity", "Percent, 30–100.", F::Opacity, 80.0, "96"))
+        .child(field_row(s, "Overlay opacity", "Percent, 30–100, for the HUD and trade cards. The panel is always opaque.", F::Opacity, 80.0, "96"))
         .child(toggle("Colour-blind palette", "Blue, yellow and vermilion instead of green, amber and red, in every overlay.", d, |c| &mut c.general.color_blind))
         .child(theme::divider())
         .child(wide_field(s, "HTTP proxy", "Optional, for example http://127.0.0.1:8080.", F::Proxy, "None"))

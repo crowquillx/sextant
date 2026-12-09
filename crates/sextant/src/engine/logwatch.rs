@@ -476,8 +476,21 @@ pub struct Fed {
     pub changes: Vec<TradeChange>,
 }
 
+/// A login this long after the last line starts a new session: the player sat down again.
+pub const NEW_SESSION_AFTER_SECS: i64 = 6 * 3600;
+
+/// Whether a session last written to at `last` is over by `now` (a login or Sextant's start).
+pub fn session_is_over(last: Option<LogTime>, now: LogTime) -> bool {
+    last.is_some_and(|last| now.secs_since(last) > NEW_SESSION_AFTER_SECS)
+}
+
 impl Trackers<'_> {
     pub fn feed(&mut self, ev: &LogEvent) -> Fed {
+        let login = matches!(ev.kind, EventKind::Connecting { server: ServerKind::Login, .. });
+        if login && ev.game == self.session.game() && session_is_over(self.session.last_event(), ev.time) {
+            self.session.new_session();
+            self.book.reset_session();
+        }
         let before = area_key(self.session);
         self.session.feed(ev);
         if matches!(ev.kind, EventKind::Connecting { server: ServerKind::Login, .. }) {
@@ -524,7 +537,23 @@ fn same_trade(a: &CompletedTrade, b: &CompletedTrade) -> bool {
 /// the session is rebuilt from the last login, the level history, splits and guide from the
 /// whole tail, and the trade requests from the last login (trades completed in the tail are
 /// added to the history unless it already has them).
-pub fn start_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool) -> (StartUp, Vec<TradeChange>) {
+/// `stale` says the log has not been written to for [`NEW_SESSION_AFTER_SECS`]: the game is
+/// closed and its last session is over, so none is rebuilt or continued from it (the
+/// character, levels, splits and guide still are).
+pub fn start_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bool) -> (StartUp, Vec<TradeChange>) {
+    let (how, changes) = catch_up(t, events, restored, stale);
+    if stale {
+        t.session.new_session();
+        t.book.reset_session();
+    }
+    (how, changes)
+}
+
+fn catch_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bool) -> (StartUp, Vec<TradeChange>) {
+    // Act times saved by 0.1.0 ran on the wall clock: rebuild them from the log.
+    if t.splits.is_legacy() {
+        t.splits.replay(events);
+    }
     if restored
         && let Some((mark, count)) = t.book.marker
         && events.first().is_none_or(|e| e.time < mark)
@@ -545,7 +574,8 @@ pub fn start_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool) -> (S
         }
         return (StartUp::Continued(fed), changes);
     }
-    let since_login = ReplayScope::SinceLastLogin.start_index(events).min(events.len());
+    // An old log's last login was another day: its trade requests are long gone.
+    let since_login = if stale { events.len() } else { ReplayScope::SinceLastLogin.start_index(events).min(events.len()) };
     t.session.replay(events, ReplayScope::SinceLastLogin);
     t.level.replay(events);
     t.splits.replay(events);
@@ -1154,7 +1184,8 @@ impl Engine {
         let ctx = self.g_mut(game);
         let mut trackers = Trackers { session: &mut ctx.session, level: &mut ctx.level, splits: &mut ctx.splits, campaign: &mut ctx.campaign, trades: &mut ctx.tracker, book: &mut ctx.log.book };
         let guide_before = trackers.campaign.clone();
-        let (how, changes) = start_up(&mut trackers, &events, same_log);
+        let stale = idle.as_secs() > NEW_SESSION_AFTER_SECS as u64;
+        let (how, changes) = start_up(&mut trackers, &events, same_log, stale);
         ctx.log.start = match how {
             StartUp::Continued(0) => "Continued from the saved session; nothing was written to the log while Sextant was closed.".to_owned(),
             StartUp::Continued(n) => format!("Continued from the saved session and caught up on {n} log events written while Sextant was closed."),
@@ -1448,7 +1479,7 @@ mod tests {
                 tail.extend(events.iter().cloned());
                 let restored = cut > 0;
                 if restored {
-                    let (how, _) = start_up(&mut second.trackers(), &tail, true);
+                    let (how, _) = start_up(&mut second.trackers(), &tail, true, false);
                     assert_eq!(how, StartUp::Continued(events.len() - cut), "{lang} cut at {cut}");
                     // The filler line is before the marker and must not have been fed.
                     assert_eq!(second.json(), live.json(), "{lang}: restart after {cut} of {} events", events.len());
@@ -1511,7 +1542,7 @@ mod tests {
             live.trackers().feed(ev);
         }
         let mut replayed = Set::new(Game::Poe1);
-        let (how, _) = start_up(&mut replayed.trackers(), &events, false);
+        let (how, _) = start_up(&mut replayed.trackers(), &events, false, false);
         assert_eq!(how, StartUp::Replayed(events.len()));
         let summary = |s: &Set| format!("{:?}", s.session.summary(None));
         assert_eq!(summary(&replayed), summary(&live));
@@ -1537,7 +1568,7 @@ mod tests {
                 live.trackers().feed(ev);
             }
             let mut replayed = Set::new(Game::Poe1);
-            start_up(&mut replayed.trackers(), &events, false);
+            start_up(&mut replayed.trackers(), &events, false, false);
             assert_eq!(replayed.json(), live.json(), "{lang}");
         }
     }
@@ -1546,14 +1577,47 @@ mod tests {
     fn a_replay_does_not_record_a_completed_trade_twice() {
         let events = read_events(SAMPLE, Game::Poe1, StartAt::Beginning).unwrap();
         let mut first = Set::new(Game::Poe1);
-        start_up(&mut first.trackers(), &events, false);
+        start_up(&mut first.trackers(), &events, false, false);
         let done = first.trades.history().len();
         assert!(done > 0, "the sample completes a trade");
         // Next start: the history file is there, the state file is not.
         let mut second = Set::new(Game::Poe1);
         second.trades = TradeTracker::with_history(first.trades.history().to_vec());
-        start_up(&mut second.trackers(), &events, false);
+        start_up(&mut second.trackers(), &events, false, false);
         assert_eq!(second.trades.history().len(), done);
+    }
+
+    #[test]
+    fn an_old_log_is_not_the_current_session() {
+        let events = read_events(SAMPLE, Game::Poe1, StartAt::Beginning).unwrap();
+        let mut live = Set::new(Game::Poe1);
+        start_up(&mut live.trackers(), &events, false, false);
+        assert!(live.session.summary(None).started.is_some());
+        // The same log, last written months ago: no session is rebuilt from it, and no stale
+        // trade request comes back; the character and the act splits still do.
+        let mut old = Set::new(Game::Poe1);
+        start_up(&mut old.trackers(), &events, false, true);
+        let summary = old.session.summary(None);
+        assert!(summary.started.is_none() && summary.duration_secs == 0 && summary.maps_entered == 0, "{summary:?}");
+        assert!(old.trades.requests().is_empty());
+        assert_eq!(old.session.character().map(|c| c.name.clone()), live.session.character().map(|c| c.name.clone()));
+        assert_eq!(old.splits, live.splits);
+    }
+
+    #[test]
+    fn a_login_after_a_long_break_starts_a_new_session() {
+        let line = |date: &str, payload: &str| sextant_log::parse_line(&format!("{date} 1 abc [INFO Client 1] {payload}"), Game::Poe1).unwrap();
+        let mut set = Set::new(Game::Poe1);
+        let mut t = set.trackers();
+        t.feed(&line("2026/11/21 18:00:00", "Async connecting to login.pathofexile.com:20481"));
+        t.feed(&line("2026/11/21 18:00:05", "Generating level 83 area \"MapWorldsMesa\" with seed 1"));
+        t.feed(&line("2026/11/21 18:00:06", ": You have entered Mesa."));
+        t.feed(&line("2026/11/21 18:05:00", "Async connecting to login.pathofexile.com:20481"));
+        assert_eq!(t.session.summary(None).maps_entered, 1, "a relog a few minutes later is the same session");
+        t.feed(&line("2026/12/08 20:00:00", "Async connecting to login.pathofexile.com:20481"));
+        let summary = t.session.summary(None);
+        assert_eq!(summary.maps_entered, 0);
+        assert_eq!(summary.started, sextant_log::LogTime::parse("2026/12/08 20:00:00"));
     }
 
     #[test]
@@ -1562,7 +1626,7 @@ mod tests {
         let mut set = Set::new(Game::Poe1);
         // A marker from before the part of the log that is still readable.
         set.book.marker = Some((LogTime::new(1999, 1, 1, 0, 0, 0), 1));
-        let (how, _) = start_up(&mut set.trackers(), &events, true);
+        let (how, _) = start_up(&mut set.trackers(), &events, true, false);
         assert_eq!(how, StartUp::Replayed(events.len()));
     }
 

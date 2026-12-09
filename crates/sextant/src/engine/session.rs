@@ -403,6 +403,7 @@ impl Engine {
         match (&log.location, &log.status) {
             (Some(loc), Some(st)) => {
                 facts.push(("File".into(), loc.path.display().to_string()));
+                view.log_path = loc.path.display().to_string();
                 facts.push(("State".into(), if st.last_error.is_some() { "cannot be read".into() } else if !st.open { "not created yet".into() } else if st.caught_up { "following".into() } else { "reading the backlog".into() }));
                 if let Some(e) = &st.last_error {
                     facts.push(("Error".into(), e.clone()));
@@ -491,6 +492,10 @@ impl Engine {
         ctx.log.touch();
         self.refresh_hud();
         self.refresh_log_panel();
+        // The HUD's session card shows the pause; without it the hotkey still answers.
+        if !(self.ui.hud_shown() && self.cfg.hud.session) {
+            self.toast(if pause { "Session paused" } else { "Session resumed" }, Tone::Neutral, 3);
+        }
     }
 
     /// A new session from now on: totals, map history and the log view start over. The

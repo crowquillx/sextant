@@ -60,13 +60,40 @@ fn layout(key: &str) -> Option<El> {
 // ------------------------------------------------------------------ shared pieces
 
 fn facts(rows: &[(String, String)]) -> El {
+    facts_with_path(rows, "")
+}
+
+/// Label → value rows. A value never runs out of its box: a long word breaks where it must, and
+/// the row whose value is `path` shows it shortened in the middle, keeping the game's folder and
+/// the file name, with the whole path on hover and a copy button.
+fn facts_with_path(rows: &[(String, String)], path: &str) -> El {
     let p = pal();
     let mut list = list_box();
     for (i, (k, v)) in rows.iter().enumerate() {
+        let value = if !path.is_empty() && v == path {
+            let home = std::env::var("HOME").unwrap_or_default();
+            let shown = home_short(path, &home);
+            let tail = path_tail_len(&shown);
+            col().grow(1.0).shrink().min_w(0.0).gap(4.0)
+                .child(
+                    text(shown)
+                        .key(format!("fact-path-{i}"))
+                        .font(theme::NUM)
+                        .color(p.text)
+                        .wrap_anywhere()
+                        .max_lines(2)
+                        .elide_middle_with(rune::MiddleTruncate::tail(tail))
+                        .help(path.to_owned())
+                        .selectable(true),
+                )
+                .child(row().child(copy_button(format!("fact-path-copy-{i}"), path.to_owned(), "Copy path")))
+        } else {
+            text(v.clone()).font(theme::NUM).color(p.text).wrap_anywhere().grow(1.0).shrink().min_w(0.0).selectable(true)
+        };
         list = list.child(
             row().w_full().min_h(26.0).px(8.0).py(4.0).gap(10.0).items_start().fill(stripe(i))
                 .child(text(k.clone()).font(theme::SMALL).color(p.muted).w(132.0))
-                .child(text(v.clone()).font(theme::NUM).color(p.text).wrap().grow(1.0).shrink().min_w(0.0).selectable(true)),
+                .child(value),
         );
     }
     list
@@ -397,7 +424,7 @@ fn session_overview(s: &PanelState) -> El {
     if !v.log_warning.is_empty() {
         body = body.child(banner(&v.log_warning, Tone::Warn));
     }
-    body.child(section("Game log").child(facts(&v.log)))
+    body.child(section("Game log").child(facts_with_path(&v.log, &v.log_path)))
 }
 
 fn session_maps(s: &PanelState) -> El {

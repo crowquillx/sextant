@@ -6,6 +6,7 @@ mod engine;
 mod install;
 mod ipc;
 mod os;
+mod recover;
 mod status;
 mod store;
 mod ui;
@@ -263,9 +264,15 @@ fn run() -> i32 {
     // Started from the Start Menu or at sign-in: close the console window Windows opened.
     #[cfg(windows)]
     os::win::detach_own_console();
+    // What libwayland and the toolkit print goes to stderr only; keep it in the log too.
+    recover::tee_stderr();
+    let restarted = std::env::var(recover::RESTARTS_ENV).ok();
     let first_run = !Config::path().exists();
     let (cfg, warning) = Config::load();
     status::log(&format!("starting Sextant {}", env!("CARGO_PKG_VERSION")));
+    if restarted.is_some() {
+        status::warn("ui", "Display connection", "Sextant restarted itself after the display connection failed. The cause is in sextant.log, just before this start.", "If this keeps happening, send sextant.log with a bug report.");
+    }
     if let Some(w) = warning {
         status::error("config", "Settings file", format!("{w}. Defaults are in use for this run."), "Fix the file and restart. If you save settings first, the file is kept beside it as config.toml.bad-<time>.");
     }
@@ -281,7 +288,8 @@ fn run() -> i32 {
         HotkeyBackend::Evdev | HotkeyBackend::None => false,
     };
     rune::tooling::set_app_id(APP_ID);
-    rune::run_windows_with(RunOptions { accessory: true }, move |_| {
+    let engine_bus = bus.clone();
+    let result = rune::tooling::try_run_windows_with(RunOptions { accessory: true }, move |_| {
         let spec = AppSpec { min_size: Some((640.0, 420.0)), ..AppSpec::new("Sextant", (800.0, 640.0), || unreachable!("state comes from App::init"), settings::view) };
         let state = SettingsState::new(bus.clone(), cfg.clone());
         let mut app = App::new(spec).init(move || state).windowless().app_id(APP_ID).allow_unmodified_shortcuts().on_key_capture(settings::on_key_capture);
@@ -368,12 +376,14 @@ fn run() -> i32 {
             #[cfg(windows)]
             status::ok("hotkeys", "Hotkeys", format!("{registered} hotkey(s) handed to Windows (RegisterHotKey). Combinations another program holds are listed as errors."));
             #[cfg(not(windows))]
-            status::warn(
-                "hotkeys",
-                "Hotkeys",
-                format!("{registered} hotkey(s) registered with the GlobalShortcuts portal; none has arrived yet."),
-                "Press one in the game. If nothing happens, your compositor wants the keys bound in its own configuration (GNOME and KDE: Settings → Keyboard → Shortcuts; Hyprland: `bind = …, global, dev.sextant.Sextant:<action>`), or set the hotkey backend to evdev in Settings → Hotkeys.",
-            );
+            {
+                let compositor = sextant_platform::env::detect_compositor();
+                status::warn("hotkeys", "Hotkeys", format!("{registered} hotkey(s) registered with the GlobalShortcuts portal; none has arrived yet."), desktop::portal_waiting_remedy(&compositor));
+                // Umbriel says when the user has approved them: no need to wait for a key press.
+                if matches!(compositor, sextant_platform::Compositor::Umbriel) {
+                    engine::spawn("umbriel-shortcuts", watch_umbriel_shortcuts);
+                }
+            }
             // Registration answers arrive after the portal's dialog; collect what it refused.
             let handle = handle.clone();
             engine::spawn("shortcut-errors", move || {
@@ -439,12 +449,65 @@ fn run() -> i32 {
             bus.send(Cmd::Action(Action::Settings));
         }
         let (cfg, bus) = (cfg.clone(), bus.clone());
-        std::thread::Builder::new()
+        let engine = std::thread::Builder::new()
             .name("sextant-engine".into())
             .spawn(move || engine::Engine::new(cfg, ui, bus, rx, portal).run())
             .expect("engine thread");
+        *ENGINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(engine);
         vec![WindowSpec::from_app("settings", app)]
     });
+    // Let the engine save the session, trade history and caches before the process ends.
+    engine_bus.send(Cmd::Shutdown);
+    stop_engine(std::time::Duration::from_secs(5));
     ipc::cleanup();
-    0
+    let Err(error) = result else { return 0 };
+    status::error("ui", "Display connection", format!("The overlay stopped: {error}"), "The lines above this one in sextant.log (marked [stderr]) say why.");
+    if recover::is_display_failure(&error) && recover::display_reachable() {
+        match recover::restart_budget(std::env::var(recover::RESTARTS_ENV).ok().as_deref(), recover::unix_now()) {
+            Some(history) => {
+                status::log("restarting after the display connection failed");
+                let e = recover::restart(&history);
+                status::log(&format!("could not restart: {e}"));
+            }
+            None => status::log("not restarting: the display connection failed three times in ten minutes"),
+        }
+    }
+    1
+}
+
+/// Follows Umbriel's list of Sextant's shortcuts until they are approved (ten minutes at most),
+/// keeping the Hotkeys row in step. A key arriving later is reported by the engine as usual.
+#[cfg(not(windows))]
+fn watch_umbriel_shortcuts() {
+    let Some(client) = sextant_platform::UmbrielClient::detect() else { return };
+    let mut shown = None;
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let Ok(apps) = client.global_shortcuts() else { continue };
+        let Some((level, text, remedy)) = desktop::umbriel_hotkey_status(&apps, APP_ID) else { continue };
+        if shown.as_ref() != Some(&(level, text.clone())) {
+            status::set("hotkeys", "Hotkeys", level, text.clone(), remedy);
+            shown = Some((level, text));
+        }
+        if level == status::Level::Ok {
+            return;
+        }
+    }
+}
+
+/// The engine thread, joined on the way out so it can save.
+static ENGINE: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// Waits up to `limit` for the engine to finish (after `Cmd::Shutdown`).
+fn stop_engine(limit: std::time::Duration) {
+    let Some(engine) = ENGINE.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let deadline = std::time::Instant::now() + limit;
+    while !engine.is_finished() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if engine.is_finished() {
+        let _ = engine.join();
+    } else {
+        status::log("the engine did not stop in time; some state may not be saved");
+    }
 }

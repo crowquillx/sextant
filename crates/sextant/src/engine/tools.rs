@@ -406,6 +406,16 @@ impl Stopwatch {
     pub fn view(&self) -> Option<(String, bool)> {
         self.used.then(|| (super::listing::fmt_clock(self.elapsed().as_secs() as i64), self.running()))
     }
+
+    /// What a toast says right after the stopwatch was started or stopped.
+    pub fn toggled_note(&self) -> String {
+        let at = super::listing::fmt_clock(self.elapsed().as_secs() as i64);
+        match (self.running(), self.banked.is_zero()) {
+            (true, true) => format!("Timer started ({at})"),
+            (true, false) => format!("Timer resumed at {at}"),
+            (false, _) => format!("Timer stopped at {at}"),
+        }
+    }
 }
 
 impl Engine {
@@ -413,11 +423,20 @@ impl Engine {
         self.stopwatch.toggle();
         self.show_session_widget();
         self.refresh_hud();
+        // The stopwatch is shown in the HUD; while that is hidden (the game is not focused, or
+        // the HUD is switched off) the hotkey must still be seen to have done something.
+        if !self.ui.hud_shown() {
+            let note = self.stopwatch.toggled_note();
+            self.toast(note, Tone::Neutral, 3);
+        }
     }
 
     pub(super) fn timer_reset(&mut self) {
         self.stopwatch.reset();
         self.refresh_hud();
+        if !self.ui.hud_shown() {
+            self.toast("Timer reset", Tone::Neutral, 3);
+        }
     }
 
     /// The stopwatch lives in the session widget; using it brings the widget up.
@@ -692,6 +711,20 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::config::{MapCheck as MapSettings, MapRule};
+
+    #[test]
+    fn the_stopwatch_says_what_its_hotkey_did() {
+        let mut w = Stopwatch::default();
+        w.toggle();
+        assert_eq!(w.toggled_note(), "Timer started (00:00)");
+        w.restore(Duration::from_secs(192));
+        assert_eq!(w.toggled_note(), "Timer stopped at 03:12");
+        w.toggle();
+        assert_eq!(w.toggled_note(), "Timer resumed at 03:12");
+        w.reset();
+        w.toggle();
+        assert_eq!(w.toggled_note(), "Timer started (00:00)", "a reset starts from nothing again");
+    }
 
     fn data(game: Game) -> sextant_core::GameData {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/api");

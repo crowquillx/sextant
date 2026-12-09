@@ -83,15 +83,18 @@ pub fn entry_money(game: Game, e: &PriceEntry) -> Option<Money> {
     Some(Money { amount, currency: currency.into() })
 }
 
-/// A sortable worth: divines are scaled by the index's own rate.
-fn entry_worth(game: Game, index: &PriceIndex, e: &PriceEntry) -> f64 {
-    let primary = if game == Game::Poe1 { "chaos" } else { "exalted" };
-    let per_divine = if game == Game::Poe1 { index.rates.chaos_per_divine() } else { index.rates.exalted_per_divine() };
-    e.value
-        .in_currency(primary)
-        .or_else(|| Some(e.value.divine? * per_divine?))
-        .or(e.value.chaos)
-        .unwrap_or(0.0)
+/// The currency a game's prices are added up in: Chaos Orbs, or Exalted Orbs in PoE 2.
+fn base_currency(game: Game) -> &'static str {
+    if game == Game::Poe1 { "chaos" } else { "exalted" }
+}
+
+/// What one unit is worth in the game's base currency, converted with the index's own rates, so
+/// rows quoted in different currencies sort on one scale. `None` when nothing converts: such a
+/// row is never compared with a number in another unit.
+fn entry_worth(game: Game, index: &PriceIndex, e: &PriceEntry) -> Option<f64> {
+    let base = base_currency(game);
+    let unit = |id: &str| e.value.in_currency(id).filter(|v| *v > 0.0);
+    unit(base).or_else(|| ["divine", "chaos", "exalted"].into_iter().find_map(|id| index.rates.convert(unit(id)?, id, base)))
 }
 
 fn entry_detail(e: &PriceEntry) -> String {
@@ -132,7 +135,8 @@ pub fn trends_view(game: Game, index: &PriceIndex, category: usize, filter: &str
         .collect();
     let selected = ids.get(category).copied().unwrap_or_default();
     // Matches in the chosen category first, then the rest, each by worth.
-    rows.sort_by(|a, b| (b.category == selected).cmp(&(a.category == selected)).then_with(|| entry_worth(game, index, b).total_cmp(&entry_worth(game, index, a))));
+    let worth = |e: &PriceEntry| entry_worth(game, index, e).unwrap_or(0.0);
+    rows.sort_by(|a, b| (b.category == selected).cmp(&(a.category == selected)).then_with(|| worth(b).total_cmp(&worth(a))));
     let total = rows.len();
     rows.truncate(TREND_ROWS);
     let mut urls = Vec::new();
@@ -143,9 +147,18 @@ pub fn trends_view(game: Game, index: &PriceIndex, category: usize, filter: &str
             if !icon.is_empty() {
                 urls.push(icon.clone());
             }
+            let value = entry_money(game, e);
+            // A row quoted in another currency also says what it is in the one the list is
+            // sorted by: "1 div" over "1435 ex" must not read as out of order.
+            let base = base_currency(game);
+            let base = match &value {
+                Some(m) if m.currency != base => entry_worth(game, index, e).map(|amount| Money { amount, currency: base.into() }),
+                _ => None,
+            };
             TrendRow {
                 name: e.name.clone(),
-                value: entry_money(game, e),
+                value,
+                base,
                 change: e.change_7d.map(|c| c as f32),
                 trend: e.sparkline.iter().flatten().map(|v| *v as f32).collect(),
                 icon,
@@ -158,7 +171,7 @@ pub fn trends_view(game: Game, index: &PriceIndex, category: usize, filter: &str
             }
         })
         .collect();
-    let mut note = format!("poe.ninja · {} · 7-day change", index.league);
+    let mut note = format!("poe.ninja · {} · 7-day change · sorted by worth in {}", index.league, currency_short(base_currency(game)));
     note.push_str(&match age_mins {
         0 => " · just updated".to_owned(),
         m => format!(" · updated {m} min ago"),
@@ -543,5 +556,71 @@ mod tests {
         assert_eq!(v.rows.len(), 1);
         let (v, _) = trends_view(Game::Poe1, &index, 9, "", 0);
         assert_eq!(v.category, 1);
+    }
+
+    fn poe2_entry(name: &str, divine: f64, per_divine: f64) -> PriceEntry {
+        PriceEntry {
+            name: name.into(),
+            category: "Currency".into(),
+            value: sextant_net::ninja::PriceValue { chaos: None, divine: Some(divine), exalted: Some(divine * per_divine) },
+            ..PriceEntry::default()
+        }
+    }
+
+    #[test]
+    fn poe2_history_names_its_units_and_sorts_on_one_scale() {
+        // What the tester saw: one Divine Orb above 1435 Exalted Orbs. Right while a divine is
+        // worth more than that, and then the row says so in exalts.
+        for (per_divine, first) in [(1500.0, "Divine Orb"), (300.0, "Perfect Jeweller's Orb")] {
+            let mut index = PriceIndex::new(Game::Poe2, "Standard");
+            index.rates = sextant_net::ninja::Rates { primary: "divine".into(), per_primary: [("exalted".to_owned(), per_divine)].into() };
+            index.entries = vec![poe2_entry("Divine Orb", 1.0, per_divine), poe2_entry("Perfect Jeweller's Orb", 1435.0 / per_divine, per_divine)];
+            let (v, _) = trends_view(Game::Poe2, &index, 0, "", 0);
+            assert_eq!(v.rows[0].name, first, "at {per_divine} ex a divine");
+            let divine = v.rows.iter().find(|r| r.name == "Divine Orb").unwrap();
+            assert_eq!(divine.value, Some(Money { amount: 1.0, currency: "divine".into() }));
+            assert_eq!(divine.base, Some(Money { amount: per_divine, currency: "exalted".into() }), "a row in divines gives its worth in exalts");
+            assert!(v.note.contains("sorted by worth in ex"), "{}", v.note);
+        }
+        let mut index = PriceIndex::new(Game::Poe2, "Standard");
+        index.entries = vec![poe2_entry("Perfect Jeweller's Orb", 0.5, 300.0)];
+        let (v, _) = trends_view(Game::Poe2, &index, 0, "", 0);
+        assert_eq!(v.rows[0].value, Some(Money { amount: 150.0, currency: "exalted".into() }));
+        assert_eq!(v.rows[0].base, None, "already in the currency the list is sorted by");
+    }
+
+    #[test]
+    fn poe2_history_from_real_ninja_data_is_in_order() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/net");
+        let json = std::fs::read_to_string(root.join("ninja_poe2_exchange_currency.json")).unwrap();
+        let mut index = PriceIndex::new(Game::Poe2, "Standard");
+        index.add_exchange_overview("Currency", &json).unwrap();
+        let per_divine = index.rates.exalted_per_divine().unwrap();
+        let (v, _) = trends_view(Game::Poe2, &index, 0, "", 0);
+        assert!(v.rows.len() > 20);
+        let in_exalts = |r: &TrendRow| {
+            let m = r.value.as_ref().unwrap();
+            match m.currency.as_str() {
+                "exalted" => m.amount,
+                "divine" => m.amount * per_divine,
+                other => panic!("{} is quoted in {other}", r.name),
+            }
+        };
+        for pair in v.rows.windows(2) {
+            assert!(in_exalts(&pair[0]) >= in_exalts(&pair[1]) * 0.999, "{} before {}", pair[0].name, pair[1].name);
+        }
+        for r in &v.rows {
+            let m = r.value.as_ref().unwrap();
+            match &r.base {
+                Some(b) => {
+                    assert_eq!((m.currency.as_str(), b.currency.as_str()), ("divine", "exalted"), "{}", r.name);
+                    assert!((b.amount - m.amount * per_divine).abs() < 1e-6 * b.amount.max(1.0), "{}", r.name);
+                }
+                None => assert_eq!(m.currency, "exalted", "{}", r.name),
+            }
+        }
+        let divine = v.rows.iter().position(|r| r.name == "Divine Orb").unwrap();
+        let architect = v.rows.iter().position(|r| r.name == "Architect's Orb").unwrap();
+        assert!(architect < divine, "7.2 divines come before one");
     }
 }

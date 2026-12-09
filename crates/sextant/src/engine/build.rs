@@ -828,19 +828,36 @@ pub fn with_shown_active(b: &Build, shown: &Shown) -> Build {
     out
 }
 
-/// The league whose numbers to show: the one being played, else the busiest softcore one.
+/// The league whose numbers to show: the one being played (it is the user's own choice, even a
+/// private one), else the busiest public softcore challenge league, else the busiest public
+/// softcore league, else the busiest public one. A private league (`Name (PL12345)`) is never
+/// picked in place of the league being played: between challenge leagues poe.ninja has
+/// statistics for nothing but private leagues, and one of a few thousand players is no meta.
 fn meta_league<'a>(leagues: &'a [LeagueMeta], playing: &str) -> Option<&'a LeagueMeta> {
     let with = |l: &&LeagueMeta| !l.entries.is_empty();
-    leagues
-        .iter()
-        .filter(with)
-        .find(|l| l.league.eq_ignore_ascii_case(playing))
-        .or_else(|| leagues.iter().filter(with).filter(|l| !l.hardcore).max_by_key(|l| l.total))
-        .or_else(|| leagues.iter().find(with))
+    let playing = playing.trim();
+    if let Some(own) = leagues.iter().filter(with).find(|l| l.league.eq_ignore_ascii_case(playing)) {
+        return Some(own);
+    }
+    let public = || leagues.iter().filter(with).filter(|l| !sextant_net::is_private_league(&l.league));
+    public()
+        .filter(|l| !l.hardcore && l.category == 0)
+        .max_by_key(|l| l.total)
+        .or_else(|| public().filter(|l| !l.hardcore).max_by_key(|l| l.total))
+        .or_else(|| public().max_by_key(|l| l.total))
 }
 
+/// The most played archetypes and the line saying where they come from. When poe.ninja has no
+/// statistics for any league that may be shown, the rows are empty and the line says so.
 pub fn meta_rows(leagues: &[LeagueMeta], playing: &str) -> Option<(Vec<MetaRow>, String)> {
-    let league = meta_league(leagues, playing)?;
+    if leagues.is_empty() {
+        return None;
+    }
+    let playing = playing.trim();
+    let Some(league) = meta_league(leagues, playing) else {
+        let which = if playing.is_empty() { "any public league".to_owned() } else { format!("{playing} or any other public league") };
+        return Some((Vec::new(), format!("poe.ninja has no build statistics for {which} right now (private leagues are left out).")));
+    };
     let rows = league
         .entries
         .iter()
@@ -854,7 +871,11 @@ pub fn meta_rows(leagues: &[LeagueMeta], playing: &str) -> Option<(Vec<MetaRow>,
         i -= 3;
         total.insert(i, ',');
     }
-    Some((rows, format!("poe.ninja · {} · {total} characters", league.league)))
+    let mut note = format!("poe.ninja · {} · {total} characters", league.league);
+    if !playing.is_empty() && !league.league.eq_ignore_ascii_case(playing) {
+        note.push_str(&format!(" (no statistics for {playing})"));
+    }
+    Some((rows, note))
 }
 
 impl Engine {
@@ -1889,6 +1910,43 @@ mod tests {
         assert!(!rows.is_empty() && rows.len() <= META_ROWS);
         assert!(note.starts_with("poe.ninja · "));
         assert!(rows[0].url.starts_with("https://poe.ninja/poe1/builds/"));
+    }
+
+    /// poe.ninja's PoE2 build index as served on 8 December 2026, between challenge leagues:
+    /// Standard and the old challenge leagues have no statistics, only private leagues do.
+    #[test]
+    fn popular_builds_never_come_from_a_private_league() {
+        let leagues = sextant_net::builds::parse_build_index(Game::Poe2, &fixture("ninja_poe2_build_index_state_between_leagues.json")).unwrap();
+        assert!(leagues.iter().any(|l| l.league == "Full Release Stallathon (PL88398)" && !l.entries.is_empty()));
+        // Neither the league being played nor any other public league has numbers: say so.
+        for playing in ["Standard", "", "Forbidden Rites"] {
+            let (rows, note) = meta_rows(&leagues, playing).unwrap();
+            assert!(rows.is_empty(), "{playing}: {rows:?}");
+            assert!(!note.contains("PL8") && note.contains("no build statistics"), "{note}");
+        }
+        assert!(meta_rows(&leagues, "Standard").unwrap().1.contains("for Standard or any other public league"));
+        // Someone playing in that private league sees its own numbers.
+        let (rows, note) = meta_rows(&leagues, "Full Release Stallathon (PL88398)").unwrap();
+        assert!(!rows.is_empty());
+        assert_eq!(note, "poe.ninja · Full Release Stallathon (PL88398) · 1,553 characters");
+        // Once a public league has numbers it is the one shown, and the note says why.
+        let mut with_public = leagues.clone();
+        let rites = with_public.iter_mut().find(|l| l.league == "Forbidden Rites").unwrap();
+        rites.entries = leagues.iter().find(|l| l.league == "Full Release Stallathon (PL88398)").unwrap().entries.clone();
+        let (rows, note) = meta_rows(&with_public, "Standard").unwrap();
+        assert!(rows[0].url.starts_with("https://poe.ninja/poe2/builds/forbiddenrites"));
+        assert_eq!(note, "poe.ninja · Forbidden Rites · 124,083 characters (no statistics for Standard)");
+        assert!(meta_rows(&[], "Standard").is_none());
+    }
+
+    #[test]
+    fn popular_builds_prefer_the_softcore_challenge_league() {
+        let leagues = sextant_net::builds::parse_build_index(Game::Poe2, &fixture("ninja_poe2_build_index_state.json")).unwrap();
+        let (_, note) = meta_rows(&leagues, "Forbidden Rites").unwrap();
+        assert!(note.starts_with("poe.ninja · Forbidden Rites · "), "{note}");
+        // Standard has no row in this index: the busiest softcore challenge league stands in.
+        let (_, note) = meta_rows(&leagues, "Standard").unwrap();
+        assert!(note.starts_with("poe.ninja · Runes of Aldur · 124,121 characters (no statistics for Standard)"), "{note}");
     }
 
     #[test]

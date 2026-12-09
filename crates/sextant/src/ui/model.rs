@@ -661,6 +661,9 @@ pub struct SessionPanelView {
     pub chatter: usize,
     /// The log file: label → value.
     pub log: Vec<(String, String)>,
+    /// The log file's full path, when it was found: the row of `log` with this value is shown
+    /// shortened in the middle, with the whole path on hover and a copy button.
+    pub log_path: String,
     /// Problems with the log (unsupported language, not found).
     pub log_warning: String,
 }
@@ -722,6 +725,9 @@ pub struct GridView {
 pub struct TrendRow {
     pub name: String,
     pub value: Option<Money>,
+    /// The same worth in the game's base currency (chaos, exalted), which the list is sorted
+    /// by, when `value` is quoted in another one (divines).
+    pub base: Option<Money>,
     /// Seven-day change in percent.
     pub change: Option<f32>,
     /// Seven-day sparkline, oldest first.
@@ -1291,9 +1297,39 @@ pub fn currency_short(id: &str) -> &str {
     }
 }
 
+/// A path as short as it can be said: the home folder becomes `~`.
+pub fn home_short(path: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.starts_with('/') || rest.starts_with('\\')) => format!("~{rest}"),
+        _ => path.to_owned(),
+    }
+}
+
+/// How many characters at the end of a path must survive any shortening: from the game's own
+/// folder (`Path of Exile 2/logs/Client.txt`) on, or else the file and its folder.
+pub fn path_tail_len(path: &str) -> usize {
+    let parts: Vec<&str> = path.split(['/', '\\']).collect();
+    let from = parts.iter().rposition(|p| p.to_ascii_lowercase().starts_with("path of exile")).unwrap_or(parts.len().saturating_sub(2));
+    parts[from..].join("/").chars().count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_path_keeps_the_game_folder_and_the_file() {
+        let steam = "/home/tan/.local/share/Steam/steamapps/common/Path of Exile 2/logs/Client.txt";
+        assert_eq!(home_short(steam, "/home/tan"), "~/.local/share/Steam/steamapps/common/Path of Exile 2/logs/Client.txt");
+        assert_eq!(home_short(steam, "/home/tan/"), "~/.local/share/Steam/steamapps/common/Path of Exile 2/logs/Client.txt");
+        assert_eq!(home_short(steam, "/home/ta"), steam, "only a whole folder is the home folder");
+        assert_eq!(home_short(steam, ""), steam);
+        assert_eq!(path_tail_len(steam), "Path of Exile 2/logs/Client.txt".len());
+        assert_eq!(path_tail_len(r"C:\Program Files (x86)\Grinding Gear Games\Path of Exile\logs\Client.txt"), "Path of Exile/logs/Client.txt".len());
+        assert_eq!(path_tail_len("/games/poe/logs/Client.txt"), "logs/Client.txt".len(), "an unusual folder keeps the file and its folder");
+        assert_eq!(path_tail_len("Client.txt"), "Client.txt".len());
+    }
 
     #[test]
     fn amounts_are_compact() {

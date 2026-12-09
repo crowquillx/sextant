@@ -69,7 +69,6 @@ pub struct PanelState {
     pub notice: Option<(String, Tone)>,
     pub league: String,
     pub game: String,
-    pub opacity: f32,
     pub market_query: TextEdit,
     pub exchange_have: TextEdit,
     pub exchange_want: TextEdit,
@@ -148,7 +147,6 @@ impl PanelState {
             notice: None,
             league: String::new(),
             game: String::new(),
-            opacity: 0.96,
             market_query: TextEdit::new(""),
             exchange_have: TextEdit::new(""),
             exchange_want: TextEdit::new(""),
@@ -194,7 +192,6 @@ impl PanelState {
             fresh
         });
         next.poe2 = poe2;
-        next.opacity = self.opacity;
         next.keys = self.keys;
         next.leagues = self.leagues.clone();
         next.single = self.single;
@@ -450,7 +447,8 @@ pub fn view(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
 fn view_in(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
     let (_, window_h) = cx.window_size();
     // The keyboard follows the pointer out: leaving the panel returns it to the game.
-    let mut card = theme::card().key("panel").w(PANEL_WIDTH).max_h(window_h).opacity(s.opacity).clip_rounded(12.0).on_hover_change(|s: &mut PanelState, inside, tx| {
+    // Opaque whatever the overlay opacity: what the game draws behind must never show through text.
+    let mut card = theme::card().key("panel").w(PANEL_WIDTH).max_h(window_h).clip_rounded(12.0).on_hover_change(|s: &mut PanelState, inside, tx| {
         if !inside {
             s.give_keys_back(tx);
         }
@@ -478,7 +476,8 @@ fn view_in(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
         Tab::Tools => "panel-body-tools",
         Tab::Sales => "panel-body-sales",
     };
-    card = card.child(body.key(body_key).w_full().shrink().min_h(0.0).scroll(ScrollSpec::default()));
+    // The cut-off row fades out, so the body reads as "more below" rather than as clipped.
+    card = card.child(body.key(body_key).w_full().shrink().min_h(0.0).scroll(ScrollSpec::default()).scroll_edge_fade(28.0));
     col().w_full().h_full().child(card)
 }
 
@@ -717,7 +716,23 @@ fn actions(s: &PanelState) -> El {
                 .default_button()
                 .on_press(|s: &mut PanelState| s.search_now()),
         )
-        .child(text(status).font(theme::SMALL).color(status_color).grow(1.0).shrink().wrap().max_lines(2))
+        .child(if s.search.listings.is_empty() {
+            text(status).font(theme::SMALL).color(status_color).grow(1.0).shrink().wrap().max_lines(2)
+        } else {
+            // The listings sit under the editor: one press brings them up.
+            text(format!("{status} ↓"))
+                .key("jump-results")
+                .font(theme::SMALL)
+                .color(p.accent)
+                .grow(1.0)
+                .shrink()
+                .wrap()
+                .max_lines(2)
+                .cursor(rune::Cursor::Pointer)
+                .role("link")
+                .help("Scroll down to the listings")
+                .on_press_tx(|_: &mut PanelState, tx: &mut Tx| tx.scroll_key_to("price-results", 8.0))
+        })
         .child(theme::button("Save", Btn::Ghost).key("save-search").help("Save this search to the Market tab").on_press(|s: &mut PanelState| s.bus.send(Cmd::SaveSearch { market: false, edits: Some((s.generation, s.edits())) })))
         .child(
             theme::icon_button(&theme::ICON_EXTERNAL, "Open on the trade site")

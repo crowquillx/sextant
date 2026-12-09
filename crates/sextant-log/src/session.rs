@@ -302,6 +302,16 @@ impl SessionTracker {
         *self = fresh;
     }
 
+    /// Starts an empty session: the statistics go, the configuration and what is known about
+    /// the character stay.
+    pub fn new_session(&mut self) {
+        let mut fresh = Self::new(self.game);
+        fresh.identity = self.identity.clone();
+        fresh.idle_gap_secs = self.idle_gap_secs;
+        fresh.stale_secs = self.stale_secs;
+        *self = fresh;
+    }
+
     /// Game of the session.
     pub fn game(&self) -> Game {
         self.game

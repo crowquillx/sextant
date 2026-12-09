@@ -598,8 +598,22 @@ impl Engine {
 
     /// First run, or the league setting was emptied: find the current challenge league.
     pub(super) fn ensure_league(&mut self, game: Game) {
+        if self.league(game).trim().is_empty() {
+            self.pick_league(game);
+        }
+    }
+
+    /// At start: a league that was looked up is looked up again, so a new challenge league (or
+    /// the end of one) is followed. A league the user typed is left alone.
+    pub(super) fn recheck_league(&mut self, game: Game) {
+        if self.cfg.leagues.is_auto(game as usize) && !is_private_league(&self.league(game)) {
+            self.pick_league(game);
+        }
+    }
+
+    fn pick_league(&mut self, game: Game) {
         let i = game as usize;
-        if !self.league(game).trim().is_empty() || self.px.league_pick[i] {
+        if self.px.league_pick[i] {
             return;
         }
         self.px.league_pick[i] = true;
@@ -618,11 +632,32 @@ impl Engine {
 
     fn on_default_league(&mut self, game: Game, result: Result<String, String>) {
         self.px.league_pick[game as usize] = false;
-        if !self.league(game).trim().is_empty() {
+        let current = self.league(game);
+        let rechecked = !current.trim().is_empty();
+        if rechecked && !self.cfg.leagues.is_auto(game as usize) {
             // Set by hand in the meantime.
             return;
         }
         let key = format!("league.{}", game.label());
+        if rechecked {
+            match &result {
+                // Still the current league: nothing to say.
+                Ok(name) if *name == current => return,
+                Ok(name) => {
+                    crate::status::ok(&key, &format!("{} league", game.label()), format!("Following the current league: {name} (was {current}). Change it in Settings → General."));
+                    self.toast(format!("{}: {name} is the current league now; prices and searches use it.", game.label()), Tone::Info, 8);
+                    self.cfg.leagues.set(game as usize, name.clone(), true);
+                    self.save_config();
+                    self.refresh_prices(game);
+                    if game == self.active {
+                        self.sync_game();
+                    }
+                }
+                // Offline or the sites are down: keep what was found last time.
+                Err(_) => {}
+            }
+            return;
+        }
         let name = match result {
             Ok(name) => {
                 crate::status::ok(&key, &format!("{} league", game.label()), if name == "Standard" { "No challenge league is running: using Standard. Change it in Settings → General.".to_owned() } else { format!("Using {name}, the current challenge league. Change it in Settings → General.") });
@@ -635,10 +670,7 @@ impl Engine {
                 "Standard".to_owned()
             }
         };
-        match game {
-            Game::Poe1 => self.cfg.leagues.poe1 = name,
-            Game::Poe2 => self.cfg.leagues.poe2 = name,
-        }
+        self.cfg.leagues.set(game as usize, name, true);
         self.save_config();
         self.refresh_prices(game);
         if game == self.active {

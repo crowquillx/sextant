@@ -90,6 +90,12 @@ const SHADOW: &str = "shadow:";
 
 const ASSUMED_REMEDY: &str = "Sextant cannot see which window has focus here, so it will not type into anything while “Only react while the game is focused” is on. Turn that setting off to use hotkeys anyway (they then act in whatever window is focused).";
 
+/// Whether a focus change took the game's focus away: what was opened over the game closes
+/// then. A change between two other windows closes nothing.
+fn lost_game_focus(before: bool, after: bool) -> bool {
+    before && !after
+}
+
 /// One line of the status list from a platform backend's own account of itself.
 fn report_state(key: &str, label: &str, backend: &str, state: &BackendState) {
     let text = |reason: &str| if backend.is_empty() { reason.to_owned() } else { format!("{backend}: {reason}") };
@@ -122,6 +128,8 @@ pub struct Engine {
     clipboard: Option<Clipboard>,
     /// False when no compositor backend can report focus; the game is then assumed focused.
     focus_tracked: bool,
+    /// One of Sextant's own windows (settings) has the keyboard: overlays stay, nothing is typed.
+    own_focused: bool,
     /// The last game window seen focused (geometry, output).
     window: Option<WindowInfo>,
     in_game: bool,
@@ -287,6 +295,7 @@ impl Engine {
             watchdog: None,
             clipboard,
             focus_tracked,
+            own_focused: false,
             window,
             in_game,
             enabled: true,
@@ -437,6 +446,9 @@ impl Engine {
     pub fn run(mut self) {
         self.apply_config();
         self.load_leagues();
+        for game in Game::ALL {
+            self.recheck_league(game);
+        }
         self.ensure_data(self.active);
         self.refresh_prices(self.active);
         self.restore_logs();
@@ -615,6 +627,10 @@ impl Engine {
         if action.needs_game_focus() && !self.game_focused() {
             return;
         }
+        if action.sends_keys() && self.own_focused {
+            self.toast("Sextant's settings window has the keyboard: click the game first", Tone::Warn, 3);
+            return;
+        }
         if action.sends_keys() && !self.may_send_keys() {
             return;
         }
@@ -652,6 +668,13 @@ impl Engine {
             }
             Action::RepeatCheck => {
                 if self.check.is_some() {
+                    // Back to the check itself, whichever tab the panel was left on.
+                    self.ui.update_panel(|s| {
+                        use crate::ui::panel::Tab;
+                        if !matches!(s.tab, Tab::Price | Tab::Inspect) {
+                            s.tab = Tab::Price;
+                        }
+                    });
                     self.show_panel(false);
                 } else {
                     self.toast("Nothing has been price checked yet", Tone::Neutral, 3);
@@ -716,8 +739,15 @@ impl Engine {
     }
 
     fn on_focus(&mut self, ev: TrackerEvent) {
-        // Windows: our own overlay taking the foreground is not "the game lost focus".
+        // Our own window taking the keyboard is not "the game lost focus" (see the function).
+        if let TrackerEvent::Changed(w) = &ev {
+            self.own_focused = w.is_some();
+        }
         let ev = crate::desktop::ignore_own_windows(ev);
+        if let TrackerEvent::Changed(Some(_)) = &ev {
+            self.own_focused = false;
+        }
+        let was_focused = self.game_focused();
         match ev {
             TrackerEvent::Changed(Some(w)) => match w.game_with(&self.matcher).map(core_game).filter(|g| self.plays(*g)) {
                 Some(game) => {
@@ -736,12 +766,10 @@ impl Engine {
                         }
                     }
                 }
-                None => {
-                    self.in_game = false;
-                    if self.cfg.general.require_game_focus {
-                        self.close_panel();
-                    }
-                }
+                // Another window: only leaving the game closes what was opened over it (below).
+                // A panel opened from the tray, a terminal or settings stays, whatever that
+                // window does (a terminal retitles itself the moment the command returns).
+                None => self.in_game = false,
             },
             // No focused toplevel: a layer surface (ours, after a click) or an empty workspace.
             TrackerEvent::Changed(None) => {}
@@ -753,6 +781,10 @@ impl Engine {
                     self.in_game = false;
                 }
             }
+        }
+        if lost_game_focus(was_focused, self.game_focused()) {
+            self.close_panel();
+            self.tree_close();
         }
         self.refresh_visibility();
     }
@@ -817,12 +849,9 @@ impl Engine {
         self.ui.set_hud_visible(visible && !self.hud_hidden && !hud_yields && (self.cfg.hud.guide || self.cfg.hud.session));
         crate::ipc::set_game_focused(self.game_focused());
         self.ui.set_grid_visible(grid);
-        if !visible {
-            self.ui.hide_panel();
-            if self.ui.tree_shown() {
-                self.ui.set_tree_visible(false);
-            }
-        }
+        // The panel and the tree are opened on purpose and close on Escape, on the master
+        // switch, or when the game loses focus (`on_focus`); not because some other window
+        // is focused right now, which is where a command from a terminal or the tray comes from.
     }
 
     pub fn toast(&mut self, text: impl Into<String>, tone: Tone, secs: u64) {
@@ -925,7 +954,6 @@ impl Engine {
         let opacity = self.cfg.general.opacity;
         let (game, league) = (self.active, self.league(self.active));
         self.ui.update_panel(move |s| {
-            s.opacity = opacity;
             s.game = if game == Game::Poe1 { "PoE 1".into() } else { "PoE 2".into() };
             s.league = league;
         });
@@ -1207,5 +1235,18 @@ impl Engine {
 
     fn save_history(&self, game: Game) {
         trade::save_history(game, self.g(game).tracker.history(), self.cfg.trade.history_days);
+    }
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::lost_game_focus;
+
+    #[test]
+    fn only_leaving_the_game_closes_panels() {
+        assert!(lost_game_focus(true, false), "game → browser");
+        assert!(!lost_game_focus(false, false), "terminal retitled, or terminal → browser: a panel opened from there stays");
+        assert!(!lost_game_focus(false, true), "back into the game");
+        assert!(!lost_game_focus(true, true), "the game window moved");
     }
 }

@@ -39,6 +39,15 @@ pub fn hud_yields_to_grid(hud_position: &str, highlight_shown: bool) -> bool {
     highlight_shown && matches!(corner(hud_position).1, Align::Start)
 }
 
+/// The top and bottom gaps of a panel stretched along a left or right screen edge: as wide as
+/// its gap from that edge. A panel placed over the game window (a rect) keeps its own height.
+pub fn panel_span(placement: &OverlayPlacement) -> Option<(f32, f32)> {
+    match *placement {
+        OverlayPlacement::Edge { edge: ScreenEdge::Left | ScreenEdge::Right, margin, .. } => Some((margin, margin)),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct Shown {
     panel: bool,
@@ -84,6 +93,13 @@ impl Ui {
 
     /// Shows the price panel at `placement`. `keys` also gives it the keyboard (market search).
     pub fn show_panel(&mut self, placement: OverlayPlacement, keys: bool) {
+        // Without a game window the panel stands at a screen edge: it then takes the screen's
+        // height (Wayland), not the spec's fixed one, and its body scrolls past that.
+        let span = panel_span(&placement);
+        self.panel.set_span_edge(span.is_some());
+        if span.is_some() {
+            self.panel.set_span_insets(span);
+        }
         self.panel.set_placement(Some(placement));
         if !self.shown.panel {
             self.panel.show();
@@ -132,6 +148,10 @@ impl Ui {
 
     pub fn update_hud(&self, f: impl FnOnce(&mut HudState) + Send + 'static) {
         self.hud.update(move |s, _| f(s));
+    }
+
+    pub fn hud_shown(&self) -> bool {
+        self.shown.hud
     }
 
     pub fn set_hud_visible(&mut self, on: bool) {
@@ -251,6 +271,16 @@ mod tests {
         assert!(matches!(corner("top-right"), (ScreenEdge::Top, Align::End)));
         assert!(matches!(corner("bottom-left"), (ScreenEdge::Bottom, Align::Start)));
         assert!(matches!(corner("top"), (ScreenEdge::Top, Align::Center)));
+    }
+
+    #[test]
+    fn a_panel_at_a_side_edge_takes_the_screen_height() {
+        let edge = OverlayPlacement::Edge { edge: ScreenEdge::Right, margin: 24.0, align: Align::Center, inset: 0.0 };
+        assert_eq!(panel_span(&edge), Some((24.0, 24.0)), "as far from the top and bottom as from the side");
+        let over_game = OverlayPlacement::Rect { x: 100.0, y: 30.0, width: 448.0, height: 980.0 };
+        assert_eq!(panel_span(&over_game), None, "over the game window the panel keeps the height it was given");
+        let top = OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: 24.0, align: Align::Center, inset: 0.0 };
+        assert_eq!(panel_span(&top), None, "a top edge would stretch the width, not the height");
     }
 
     #[test]

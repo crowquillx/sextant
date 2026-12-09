@@ -48,16 +48,20 @@ pub fn hotkey_options(swallow_setting: bool) -> sextant_platform::HotkeyOptions 
 // ---------------------------------------------------------------------------------------------
 // Game window
 
-/// A focus change to one of Sextant's own windows counts as "no window": on Linux overlays are
-/// layer surfaces that never get reported, but on Windows clicking the price panel makes it the
-/// foreground window, and treating that as "the game lost focus" would close the panel.
+/// A focus change to one of Sextant's own windows counts as "no window": the overlays stay as
+/// they are. On Windows clicking the price panel makes it the foreground window, and treating
+/// that as "the game lost focus" would close the panel. On Linux the overlays are layer surfaces
+/// that are never reported, but the settings window is: opening it over the game leaves the HUD
+/// and trade cards up (they show settings changes as they are made), and it keeps overlays from
+/// being torn down at the very moment the compositor hands Sextant the keyboard and the
+/// clipboard, a race that can cost the display connection (see `recover`).
 pub fn ignore_own_windows(ev: TrackerEvent) -> TrackerEvent {
-    ignore_pid(ev, std::process::id())
+    ignore_own(ev, std::process::id(), crate::config::APP_ID)
 }
 
-fn ignore_pid(ev: TrackerEvent, own: u32) -> TrackerEvent {
+fn ignore_own(ev: TrackerEvent, own: u32, app_id: &str) -> TrackerEvent {
     match ev {
-        TrackerEvent::Changed(Some(w)) if cfg!(windows) && w.pid == Some(own) => TrackerEvent::Changed(None),
+        TrackerEvent::Changed(Some(w)) if w.pid == Some(own) || w.app_id == app_id => TrackerEvent::Changed(None),
         other => other,
     }
 }
@@ -221,6 +225,60 @@ pub const SYSTEM_HOTKEYS_REFUSED_REMEDY: &str = if cfg!(windows) {
     "Change the combination in Settings → Hotkeys, or switch the hotkey backend to evdev."
 };
 
+/// What to do while portal hotkeys are registered and none has arrived yet, for this desktop
+/// only (advice for other desktops is noise).
+#[cfg(not(windows))]
+pub fn portal_waiting_remedy(compositor: &sextant_platform::Compositor) -> String {
+    use sextant_platform::Compositor as C;
+    let fallback = "or set Settings → Hotkeys → Backend to evdev.";
+    match compositor {
+        C::Umbriel => format!("Umbriel asks you to approve them once, on a physical keyboard; after that press one in the game. To bind them in Umbriel's own configuration instead, run `sextant umbriel-config`, {fallback}"),
+        C::Hyprland => format!("Hyprland needs a `bind = …, global, dev.sextant.Sextant:<action>` line per hotkey: Settings → System has them to paste, {fallback}"),
+        C::Gnome => format!("GNOME asks you to approve them once; check them in Settings → Keyboard → Keyboard Shortcuts, {fallback}"),
+        C::Kde => format!("Check them in System Settings → Keyboard → Shortcuts (Sextant), {fallback}"),
+        _ => format!("Press one in the game. If nothing happens, bind the keys in your desktop's own shortcut settings, {fallback}"),
+    }
+}
+
+/// The hotkey status row from what Umbriel says about Sextant's shortcuts: amber while they
+/// wait for approval, green once approved, amber naming the ones it could not assign.
+/// `None` when Umbriel does not list them (yet).
+#[cfg(not(windows))]
+pub fn umbriel_hotkey_status(apps: &[sextant_platform::umbriel::ShortcutApplication], app_id: &str) -> Option<(crate::status::Level, String, String)> {
+    use crate::status::Level;
+    let app = apps.iter().find(|a| a.application == app_id && a.live)?;
+    let live: Vec<_> = app.shortcuts.iter().filter(|s| s.session.is_some()).collect();
+    if live.is_empty() {
+        return None;
+    }
+    let pending = live.iter().filter(|s| s.pending).count();
+    if pending > 0 {
+        return Some((
+            Level::Warn,
+            format!("Umbriel is waiting for you to approve {pending} hotkey(s)."),
+            "Confirm Umbriel's shortcut dialog with a physical keyboard; the hotkeys work from then on.".to_owned(),
+        ));
+    }
+    let unassigned: Vec<String> = live
+        .iter()
+        .filter(|s| s.trigger.is_none() || !matches!(s.conflict.as_str(), "" | "none"))
+        .map(|s| match (&s.candidate, s.conflict.as_str()) {
+            (Some(keys), "in_use") => format!("{} ({keys} is taken)", s.id),
+            (Some(keys), "reserved") => format!("{} ({keys} is reserved by Umbriel)", s.id),
+            (_, "disabled") => format!("{} (turned off in Umbriel)", s.id),
+            _ => format!("{} (no keys assigned)", s.id),
+        })
+        .collect();
+    if unassigned.is_empty() {
+        return Some((Level::Ok, format!("{} hotkey(s) approved in Umbriel and delivered by the GlobalShortcuts portal.", live.len()), String::new()));
+    }
+    Some((
+        Level::Warn,
+        format!("Umbriel approved {} of {} hotkey(s). Not assigned: {}.", live.len() - unassigned.len(), live.len(), unassigned.join(", ")),
+        "Pick other combinations in Settings → Hotkeys, or assign them in Umbriel's configuration (`sextant umbriel-config`).".to_owned(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,12 +305,16 @@ mod tests {
     }
 
     #[test]
-    fn own_windows_count_as_none_on_windows_only() {
+    fn own_windows_count_as_none() {
+        let id = crate::config::APP_ID;
         let w = WindowInfo { pid: Some(42), ..Default::default() };
-        let out = ignore_pid(TrackerEvent::Changed(Some(w.clone())), 42);
-        assert_eq!(matches!(out, TrackerEvent::Changed(None)), cfg!(windows));
-        let out = ignore_pid(TrackerEvent::Changed(Some(w)), 7);
-        assert!(matches!(out, TrackerEvent::Changed(Some(_))));
+        assert!(matches!(ignore_own(TrackerEvent::Changed(Some(w.clone())), 42, id), TrackerEvent::Changed(None)));
+        assert!(matches!(ignore_own(TrackerEvent::Changed(Some(w)), 7, id), TrackerEvent::Changed(Some(_))));
+        // wlr-foreign-toplevel reports no process: the settings window is known by its app id.
+        let settings = WindowInfo { app_id: id.into(), ..Default::default() };
+        assert!(matches!(ignore_own(TrackerEvent::Changed(Some(settings)), 7, id), TrackerEvent::Changed(None)));
+        let browser = WindowInfo { app_id: "firefox".into(), ..Default::default() };
+        assert!(matches!(ignore_own(TrackerEvent::Changed(Some(browser)), 7, id), TrackerEvent::Changed(Some(_))));
     }
 
     #[test]
@@ -276,5 +338,45 @@ mod tests {
         } else {
             assert_eq!(line, "Listening on 2 device(s) for hotkeys and Ctrl+wheel.");
         }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn umbriel_hotkey_rows_follow_approval() {
+        use crate::status::Level;
+        use sextant_platform::umbriel::{Shortcut, ShortcutApplication};
+        let shortcut = |id: &str, pending: bool, trigger: Option<&str>, conflict: &str| Shortcut {
+            id: id.into(),
+            trigger: trigger.map(Into::into),
+            candidate: Some("Alt+D".into()),
+            conflict: conflict.into(),
+            session: Some(1),
+            pending,
+            ..Shortcut::default()
+        };
+        let app = |shortcuts| vec![ShortcutApplication { application: "dev.sextant.Sextant".into(), live: true, shortcuts }];
+        let id = "dev.sextant.Sextant";
+        assert!(umbriel_hotkey_status(&[], id).is_none());
+        let waiting = umbriel_hotkey_status(&app(vec![shortcut("price-check", true, None, "none"), shortcut("dismiss", true, None, "none")]), id).unwrap();
+        assert_eq!(waiting.0, Level::Warn);
+        assert!(waiting.1.contains("approve 2"), "{}", waiting.1);
+        let approved = umbriel_hotkey_status(&app(vec![shortcut("price-check", false, Some("Alt+D"), "none")]), id).unwrap();
+        assert_eq!(approved.0, Level::Ok);
+        let partly = umbriel_hotkey_status(&app(vec![shortcut("price-check", false, Some("Alt+D"), "none"), shortcut("wiki", false, None, "in_use")]), id).unwrap();
+        assert_eq!(partly.0, Level::Warn);
+        assert!(partly.1.contains("wiki (Alt+D is taken)"), "{}", partly.1);
+        // Remembered entries from an earlier run, without a live session, say nothing.
+        let mut old = app(vec![shortcut("price-check", false, Some("Alt+D"), "none")]);
+        old[0].shortcuts[0].session = None;
+        assert!(umbriel_hotkey_status(&old, id).is_none());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn waiting_advice_names_only_this_desktop() {
+        use sextant_platform::Compositor;
+        let umbriel = portal_waiting_remedy(&Compositor::Umbriel);
+        assert!(umbriel.contains("Umbriel") && !umbriel.contains("GNOME") && !umbriel.contains("Hyprland"), "{umbriel}");
+        assert!(portal_waiting_remedy(&Compositor::Hyprland).contains("global, dev.sextant.Sextant"));
     }
 }

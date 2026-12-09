@@ -284,9 +284,11 @@ impl LogTailer {
     fn start(path: PathBuf, game: Game, options: TailerOptions, mut emit: impl FnMut(TailMessage) -> bool + Send + 'static) -> io::Result<LogTailer> {
         let (wake_tx, wake_rx) = mpsc::channel::<()>();
         let stop = Arc::new(AtomicBool::new(false));
-        let status = Arc::new(Mutex::new(TailStatus { path: path.clone(), ..TailStatus::default() }));
         // Open before returning so nothing written after `spawn` is missed.
         let mut reader = TailReader::new(&path, options.start);
+        // Whether the file is there is known now, not only after the thread's first read: a
+        // status taken in between must not say the game has not created it yet.
+        let status = Arc::new(Mutex::new(TailStatus { path: path.clone(), open: reader.is_open(), position: reader.position(), ..TailStatus::default() }));
         let thread = {
             let stop = stop.clone();
             let wake_tx = wake_tx.clone();
@@ -317,7 +319,9 @@ impl LogTailer {
                                 st.last_read = Some(now);
                                 st.last_error = None;
                                 last_error = None;
-                                if !lines.is_empty() {
+                                // The backlog read at start was written before Sextant
+                                // started: it is not the game writing now.
+                                if !lines.is_empty() && caught_up {
                                     st.last_new_data = Some(now);
                                 }
                                 for line in lines {
@@ -653,6 +657,26 @@ mod tests {
         std::fs::write(&path, b"new\n").unwrap();
         assert_eq!(r.read_new().unwrap(), vec!["new"]);
         assert!(r.take_rotated() && !r.take_rotated());
+    }
+
+    #[test]
+    fn an_old_log_is_open_from_the_start_and_its_backlog_is_not_news() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        append(&path, line(1, ": You have entered The Coast.").as_bytes());
+        let options = TailerOptions { start: StartAt::LastBytes(1 << 20), poll_interval: Duration::from_millis(10), use_notify: false };
+        let (tailer, rx) = LogTailer::spawn_with(&path, Game::Poe1, options).unwrap();
+        // Before the reading thread has run: the file exists, so it is not "not created yet".
+        assert!(tailer.status().open);
+        let wait = Duration::from_secs(10);
+        while rx.recv_timeout(wait).unwrap() != TailMessage::CaughtUp {}
+        let st = tailer.status();
+        assert!(st.open && st.caught_up);
+        assert_eq!(st.last_new_data, None, "lines written before Sextant started are not the game writing now");
+        // A line written now is.
+        append(&path, line(2, ": Trade accepted.").as_bytes());
+        assert!(matches!(rx.recv_timeout(wait).unwrap(), TailMessage::Event(_)));
+        assert!(tailer.status().last_new_data.is_some());
     }
 
     #[test]

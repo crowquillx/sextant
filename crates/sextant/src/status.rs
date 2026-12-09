@@ -67,6 +67,11 @@ fn open_log() -> Option<LogFile> {
 /// Appends a line to the log file and to stderr. Never put a secret in `line`.
 pub fn log(line: &str) {
     eprintln!("sextant: {line}");
+    append(line);
+}
+
+/// Appends a line to the log file only (for what already went to stderr, see `os::tee_stderr`).
+pub fn append(line: &str) {
     let Ok(mut guard) = LOG.lock() else { return };
     if guard.is_none() {
         *guard = open_log();
