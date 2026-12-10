@@ -43,10 +43,16 @@ Found by the recording run and relied on by the code:
 - Which poe.ninja type lives on which endpoint (`POE1_EXCHANGE_TYPES`,
   `POE1_ITEM_TYPES`); `BaseType` (~9 MB) and `ImbuedGem` (~7 MB) exist and are left out
   of the defaults.
-- The PoE2 stash item endpoint answered 404 for every type tried, so poe.ninja has no
-  PoE2 unique or gem prices to offer.
+- The PoE2 stash item endpoint answers 404 for PoE1's type names, which is why this run
+  found no PoE2 unique prices. The PoE2 names are plural (`UniqueWeapons`); see below.
 - `/api/leagues?realm=poe2` returns the PoE1 list; the PoE2 league list only comes
   from `/api/trade2/data/leagues`.
+
+## Real recordings (10 December 2026, unauthenticated GET)
+
+| File | Type | Lines kept |
+| --- | --- | --- |
+| `ninja_poe2_item_uniqueweapons.json` | PoE2 stash `UniqueWeapons`, league Forbidden Rites | 8 (Brain Rattler, Hoghunt, Redbeak on each of their bases) |
 
 ## Present before this change
 

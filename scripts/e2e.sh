@@ -4,6 +4,11 @@
 #
 #   scripts/e2e.sh OUT_DIR [item.txt]
 #
+# E2E_SCALE=2 takes the screenshots at twice the resolution. E2E_WAIT is how long the price check
+# gets to load, E2E_MARKET what the market is asked for, E2E_HOVER the item file under the mouse,
+# E2E_LEAGUE the league the whispers name, E2E_GAME the `game` setting; E2E_ONLY_PRICE=1 stops
+# after the price check.
+#
 # Writes screenshots and sextant.log to OUT_DIR. Makes a handful of trade API requests.
 set -euo pipefail
 out=$(realpath "${1:?output directory}"); mkdir -p "$out"
@@ -44,12 +49,13 @@ cleanup() { "$bin" quit >/dev/null 2>&1 || true; kill "${app:-}" "${game:-}" 2>/
 trap cleanup EXIT
 for _ in $(seq 50); do sock=$(ls "$rt" | grep -E '^wayland-[0-9]+$' | head -1 || true); [ -n "$sock" ] && break; sleep 0.1; done
 export WAYLAND_DISPLAY="$sock"
-wlr-randr --output HEADLESS-1 --custom-mode "1920x1080@60" 2>/dev/null || true
+scale="${E2E_SCALE:-1}"
+wlr-randr --output HEADLESS-1 --custom-mode "$((1920 * scale))x$((1080 * scale))@60" --scale "$scale" 2>/dev/null || true
 # The "game": whatever is typed or pasted into it lands in game-input.txt, and Ctrl+C (the
 # terminal's interrupt) copies the hovered "item" to the clipboard, as the real game does.
 hover=$(realpath "${E2E_HOVER:-$root/testdata/items/poe1/map_blight_ravaged_map_tier16.txt}")
 : > "$out/game-input.txt"
-foot -o key-bindings.clipboard-paste=Control+v --app-id steam_app_238960 --title "Path of Exile" -e sh -c "trap 'wl-copy < \"$hover\"' INT; stty -echo; while :; do cat >> '$out/game-input.txt'; done" >/dev/null 2>&1 & game=$!
+foot -o key-bindings.clipboard-paste=Control+v --app-id steam_app_238960 --title "Path of Exile" -e sh -c "trap 'wl-copy < \"$hover\"' INT; stty -echo; printf '\033[?25l'; while :; do cat >> '$out/game-input.txt'; done" >/dev/null 2>&1 & game=$!
 sleep 1
 "$bin" >"$out/sextant.log" 2>&1 & app=$!
 stamp() { date '+%Y/%m/%d %H:%M:%S'; }
@@ -59,24 +65,25 @@ dbg() { printf '%s 1000 1186a0e0 [DEBUG Client 4242] %s\n' "$(stamp)" "$1" >> "$
 for _ in $(seq 60); do sleep 1; "$bin" check "$item" >/dev/null 2>&1 || continue; grep -q "Still loading" "$out/sextant.log" 2>/dev/null || true; [ -n "$(ls "$cache/sextant" 2>/dev/null | grep -c stats || true)" ] && break; done
 sleep 6
 "$bin" check "$item" || true
-sleep 7; grim "$out/1-price.png"
+sleep ${E2E_WAIT:-7}; grim "$out/1-price.png"
 [ -n "${E2E_ONLY_PRICE:-}" ] && exit 0
 # The real path: the hotkey action copies from the "game" and opens the Inspect tab.
 echo "previous clipboard" | wl-copy
 "$bin" trigger inspect; sleep 3; grim "$out/1b-inspect.png"
 echo "clipboard after inspect: $(wl-paste -n)"
 dbg 'Generating level 2 area "1_1_2" with seed 4242'
+league="${E2E_LEAGUE:-Standard}"
 say ': You have entered The Coast.'
-say '@From <ÆON> Buyer_One: Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in Standard (stash tab "HANDEL"; position: left 5, top 3)'
-say '@From Second_Buyer: Hi, I would like to buy your Carcass Jack Varnished Coat listed for 2 divine in Standard (stash tab "HANDEL"; position: left 11, top 9)'
-say '@To Seller_Guy: Hi, I would like to buy your Headhunter Leather Belt listed for 90 divine in Standard (stash tab "~b/o"; position: left 1, top 1)'
+say '@From <ÆON> Buyer_One: Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in '"$league"' (stash tab "HANDEL"; position: left 5, top 3)'
+say '@From Second_Buyer: Hi, I would like to buy your Carcass Jack Varnished Coat listed for 2 divine in '"$league"' (stash tab "HANDEL"; position: left 11, top 9)'
+say '@To Seller_Guy: Hi, I would like to buy your Headhunter Leather Belt listed for 90 divine in '"$league"' (stash tab "~b/o"; position: left 1, top 1)'
 sleep 2
 say ': Buyer_One has joined the area.'
 sleep 2; grim "$out/2-trades.png"
 "$bin" trigger trade-invite; sleep 1.5
 "$bin" trigger command:hideout; sleep 1.5
 "$bin" trigger market; sleep 1.5
-wtype "Mirror of Kalandra"; sleep 0.5; wtype -k Return
+wtype "${E2E_MARKET:-Headhunter}"; sleep 0.5; wtype -k Return
 sleep 7; grim "$out/3-market.png"
 "$bin" trigger dismiss; sleep 0.5
 "$bin" show history; sleep 5; grim "$out/5-history.png"

@@ -228,8 +228,6 @@ pub struct Trade {
     pub highlight_stash: bool,
     /// Dismiss a card automatically after this many seconds (0 = never).
     pub auto_dismiss_secs: u32,
-    /// Whisper the thanks message to the buyer automatically once the trade is accepted.
-    pub auto_thanks: bool,
     /// Message templates. `{player}` (or `{buyer}`), `{item}`, `{price}`, `{league}` are
     /// substituted.
     pub msg_thanks: String,
@@ -497,14 +495,12 @@ impl Default for Trade {
             sound_on_join: true,
             highlight_stash: true,
             auto_dismiss_secs: 0,
-            auto_thanks: false,
             msg_thanks: "Thank you, good luck!".into(),
             msg_still_interested: "Hi, are you still interested in {item} for {price}?".into(),
             msg_busy: "I'm busy right now, I'll invite you in a moment.".into(),
             msg_sold: "Sorry, {item} is already sold.".into(),
             quick_replies: vec![
                 QuickReply { label: "1 min".into(), text: "One minute please.".into(), dismiss: false },
-                QuickReply { label: "Sold".into(), text: "Sorry, {item} is already sold.".into(), dismiss: true },
             ],
             history_days: 14,
             telegram_bot_token: None,

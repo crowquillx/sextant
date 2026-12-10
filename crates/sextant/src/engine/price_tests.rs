@@ -460,7 +460,7 @@ fn ninja_prices_or_the_reason_there_is_none() {
     // A rare has no poe.ninja price, and the panel says so instead of showing nothing.
     let rare = item(&data, "helmet_havoc_ward.txt");
     let why = ninja_estimate(&rare, &index).expect_err("rares are not on poe.ninja");
-    assert!(why.starts_with("poe.ninja does not price this"), "{why}");
+    assert!(why.starts_with("poe.ninja does not price rare"), "{why}");
 
     // Every unique of the fixtures either gets a price or a stated reason; an ambiguous match is flagged.
     for file in ["bodyarmour_carcass_jack.txt", "helmet_starkonjas_head.txt", "accessory_ventor_gamble.txt", "accessory_atziris_foible.txt"] {
@@ -470,11 +470,33 @@ fn ninja_prices_or_the_reason_there_is_none() {
         }
     }
 
-    // Path of Exile 2: poe.ninja has no unique or gem prices at all.
-    let mut unique = item(&data, "bodyarmour_carcass_jack.txt");
-    unique.game = Game::Poe2;
-    let why = ninja_estimate(&unique, &PriceIndex::new(Game::Poe2, "Standard")).err().unwrap();
-    assert!(why.contains("Path of Exile 2") && why.contains("uniques"), "{why}");
+}
+
+#[test]
+fn path_of_exile_2_uniques_have_ninja_prices() {
+    let data = data(Game::Poe2);
+    let mut index = PriceIndex::new(Game::Poe2, "Standard");
+    index.add_item_overview("UniqueWeapons", &read("testdata/net/ninja_poe2_item_uniqueweapons.json")).unwrap();
+    let text = "Item Class: Two Hand Maces\nRarity: Unique\nHoghunt\nFelled Greatclub\n--------\nItem Level: 20\n--------\n20% increased Attack Speed";
+    let e = ninja_estimate(&parse_item(text, Game::Poe2, &data).unwrap(), &index).expect("Hoghunt has a price");
+    // 0.005 divine at 502.8 exalted each.
+    assert_eq!(e.value, "≈ 2.51 ex");
+    // A league poe.ninja has nothing for yet gives the reason instead.
+    let empty = PriceIndex::new(Game::Poe2, "Standard");
+    assert!(ninja_estimate(&parse_item(text, Game::Poe2, &data).unwrap(), &empty).unwrap_err().contains("poe.ninja"));
+}
+
+#[test]
+fn an_unidentified_unique_lists_what_it_can_be() {
+    let data = data(Game::Poe1);
+    let index = ninja_index();
+    let text = "Item Class: Belts\nRarity: Unique\nLeather Belt\n--------\nItem Level: 84\n--------\nUnidentified";
+    let found = unique_candidates(&parse_item(text, Game::Poe1, &data).unwrap(), &index);
+    assert_eq!(found.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Headhunter"], "no Foulborn, Replica or foil ones");
+    assert!(found[0].price.starts_with("≈ "), "{:?}", found[0]);
+    // Nothing to guess about an identified one, or a rare.
+    assert!(unique_candidates(&item(&data, "bodyarmour_carcass_jack.txt"), &index).is_empty());
+    assert!(unique_candidates(&item(&data, "helmet_havoc_ward.txt"), &index).is_empty());
 }
 
 #[test]

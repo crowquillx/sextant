@@ -5,8 +5,8 @@
 //!
 //! * both games, exchange-traded goods (currency, fragments, essences, …):
 //!   `https://poe.ninja/{poe1|poe2}/api/economy/exchange/current/overview?league={name}&type={Type}`
-//! * PoE1 only, stash-listed items (uniques, gems, maps, …):
-//!   `https://poe.ninja/poe1/api/economy/stash/current/item/overview?league={name}&type={Type}`
+//! * both games, stash-listed items (uniques; in PoE1 also gems, maps, …):
+//!   `https://poe.ninja/{poe1|poe2}/api/economy/stash/current/item/overview?league={name}&type={Type}`
 //! * league list: `https://poe.ninja/{poe1|poe2}/api/data/index-state`
 //!
 //! Which type lives on which endpoint was established by asking both endpoints for
@@ -14,11 +14,11 @@
 //! the document Awakened PoE Trade reads, `renderer/src/web/background/Prices.ts`); see
 //! [`POE1_EXCHANGE_TYPES`], [`POE1_ITEM_TYPES`] and [`POE1_HEAVY_ITEM_TYPES`].
 //!
-//! Path of Exile 2: the stash item endpoint answers 404 for every type tried
-//! (`UniqueWeapon`, `UniqueArmour`, `UniqueAccessory`, `UniqueFlask`, `UniqueJewel`,
-//! `SkillGem`, …; checked December 2026), and the dense overview does not exist
-//! for PoE2. poe.ninja therefore offers no PoE2 unique or gem prices to third
-//! parties, and a PoE2 index only contains exchange goods.
+//! Path of Exile 2 names its stash item types in the plural (`UniqueWeapons`; the PoE1
+//! spelling `UniqueWeapon` answers 404), see [`POE2_ITEM_TYPES`]. Its lines carry one
+//! `primaryValue` in the document's `core.primary` currency instead of PoE1's
+//! `chaosValue` / `divineValue`. A league poe.ninja has stopped indexing keeps answering
+//! 200 with no lines for most types.
 //!
 //! Line fields were enumerated over full recordings of every type and are either
 //! mapped to [`PriceEntry`] or deliberately left out: `id` (poe.ninja's internal
@@ -100,8 +100,19 @@ pub const POE1_ITEM_TYPES: &[&str] = &[
 /// (influenced / high-item-level crafting bases, ~9 MB, 18 000 lines) and `ImbuedGem`
 /// (~7 MB, 15 000 lines). [`NinjaTypes::everything`] includes them.
 pub const POE1_HEAVY_ITEM_TYPES: &[&str] = &["BaseType", "ImbuedGem"];
-/// Exchange overview types fetched by default for PoE2 (every type found to exist;
-/// PoE2 has no stash item types, see the module documentation).
+/// Stash item overview types fetched by default for PoE2 (every type found to exist).
+pub const POE2_ITEM_TYPES: &[&str] = &[
+    "UniqueWeapons",
+    "UniqueArmours",
+    "UniqueAccessories",
+    "UniqueJewels",
+    "UniqueFlasks",
+    "UniqueCharms",
+    "UniqueSanctumRelics",
+    "UniqueTablets",
+    "PrecursorTablets",
+];
+/// Exchange overview types fetched by default for PoE2 (every type found to exist).
 pub const POE2_EXCHANGE_TYPES: &[&str] = &[
     "Currency",
     "Fragments",
@@ -751,9 +762,17 @@ impl PriceIndex {
         let doc: ItemOverview = serde_json::from_str(json)?;
         let added = doc.lines.len();
         for l in doc.lines {
-            let divine = l.divine_value.filter(|d| *d > 0.0).or_else(|| self.rates.chaos_to_divine(l.chaos_value));
+            let value = match l.primary_value.filter(|v| *v > 0.0) {
+                // Path of Exile 2: one value, in the document's own primary currency.
+                Some(v) if !doc.core.primary.is_empty() => {
+                    let in_cur = |id: &str| if id == doc.core.primary { Some(v) } else { doc.core.rates.get(id).map(|r| v * r) };
+                    PriceValue { chaos: in_cur("chaos"), divine: in_cur("divine"), exalted: in_cur("exalted") }
+                }
+                _ => PriceValue { chaos: Some(l.chaos_value), divine: l.divine_value.filter(|d| *d > 0.0).or_else(|| self.rates.chaos_to_divine(l.chaos_value)), exalted: l.exalted_value },
+            };
             let spark = l.spark_line.unwrap_or_default();
-            let count = l.count.unwrap_or(0);
+            // PoE2 lines carry no data-point count; the number of listings says the same.
+            let count = l.count.or(l.listing_count.filter(|_| l.primary_value.is_some())).unwrap_or(0);
             let map_tier = l.map_tier.filter(|t| *t > 0).or_else(|| if category.contains("Map") { crate::trade::tier_in_name(&l.name).or_else(|| l.base_type.as_deref().and_then(crate::trade::tier_in_name)) } else { None });
             let mut mod_lines = Vec::new();
             if l.variant.is_some() {
@@ -793,7 +812,7 @@ impl PriceIndex {
                 gem_quality: l.gem_quality,
                 corrupted: l.corrupted.unwrap_or(false),
                 trade_id: None,
-                value: PriceValue { chaos: Some(l.chaos_value), divine, exalted: l.exalted_value },
+                value,
                 change_7d: Some(spark.total_change),
                 sparkline: spark.data,
                 listing_count: l.listing_count,
@@ -1056,6 +1075,9 @@ impl PriceIndex {
                 .filter(|e| e.category != "BaseType" || (item.frame_type == 0 && e.variant.as_deref().map(str::to_lowercase) == hints.variant.as_deref().map(str::to_lowercase)))
                 // A flask price is for the plain flask, not a rolled magic one.
                 .filter(|e| e.category != "Flask" || item.frame_type == 0)
+                // The same for PoE2 tablets: what a magic or rare one is worth is in its
+                // modifiers, and poe.ninja's line for those is the price of the worst.
+                .filter(|e| e.category != "PrecursorTablets" || (item.frame_type == 0 && e.variant.as_deref() == Some("Normal")))
                 .collect();
             let mut h = hints.clone();
             h.mod_lines.clear();
@@ -1070,6 +1092,31 @@ impl PriceIndex {
             0 if item.hints.item_level.is_some() => Unpriced::NormalGear,
             _ => Unpriced::NotListed,
         })
+    }
+
+    /// The uniques an unidentified unique of this base type can be, dearest first: what to hope
+    /// for before spending the scroll. One entry per name; relics, linked variants, Foulborn
+    /// and Replica uniques, which an unidentified drop is not, are left out.
+    pub fn uniques_on_base(&self, base_type: &str) -> Vec<&PriceEntry> {
+        let base = base_type.trim();
+        if base.is_empty() {
+            return Vec::new();
+        }
+        let worth = |e: &PriceEntry| e.value.divine.or(e.value.chaos).or(e.value.exalted).unwrap_or(0.0);
+        let mut out: Vec<&PriceEntry> = Vec::new();
+        for e in &self.entries {
+            let special = e.name.starts_with("Foulborn ") || e.name.starts_with("Replica ");
+            let fits = e.category.starts_with("Unique") && !special && !e.is_relic() && e.links.is_none() && e.base_type.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(base));
+            // Variants of one unique at several prices: the cheapest is what to count on.
+            match out.iter_mut().find(|o| o.name == e.name) {
+                _ if !fits => {}
+                Some(o) if worth(e) < worth(o) => *o = e,
+                Some(_) => {}
+                None => out.push(e),
+            }
+        }
+        out.sort_by(|a, b| worth(b).total_cmp(&worth(a)));
+        out
     }
 
     /// Serializes the index (for the disk cache).
@@ -1159,6 +1206,9 @@ struct ItemLine {
     corrupted: Option<bool>,
     #[serde(default)]
     chaos_value: f64,
+    /// PoE2 only: the value in `core.primary`.
+    #[serde(default)]
+    primary_value: Option<f64>,
     #[serde(default)]
     divine_value: Option<f64>,
     #[serde(default)]
@@ -1217,6 +1267,8 @@ fn option_text(v: serde_json::Value) -> String {
 #[derive(Deserialize)]
 struct ItemOverview {
     #[serde(default)]
+    core: ExchangeCore,
+    #[serde(default)]
     lines: Vec<ItemLine>,
 }
 
@@ -1241,18 +1293,18 @@ pub struct NinjaLeague {
 pub struct NinjaTypes {
     /// Exchange overview types.
     pub exchange: Vec<String>,
-    /// PoE1 stash item overview types.
+    /// Stash item overview types.
     pub items: Vec<String>,
 }
 
 impl NinjaTypes {
     /// The default set for a game: everything poe.ninja prices except the two very
-    /// large PoE1 documents (one request per type: 50 for PoE1, 14 for PoE2).
+    /// large PoE1 documents (one request per type: 50 for PoE1, 23 for PoE2).
     pub fn defaults(game: Game) -> Self {
         let own = |s: &[&str]| s.iter().map(|t| t.to_string()).collect();
         match game {
             Game::Poe1 => Self { exchange: own(POE1_EXCHANGE_TYPES), items: own(POE1_ITEM_TYPES) },
-            Game::Poe2 => Self { exchange: own(POE2_EXCHANGE_TYPES), items: Vec::new() },
+            Game::Poe2 => Self { exchange: own(POE2_EXCHANGE_TYPES), items: own(POE2_ITEM_TYPES) },
         }
     }
 
@@ -1317,11 +1369,12 @@ impl NinjaClient {
         )
     }
 
-    /// URL of a PoE1 stash item overview.
-    pub fn item_overview_url(&self, league: &str, kind: &str) -> String {
+    /// URL of a stash item overview.
+    pub fn item_overview_url(&self, game: Game, league: &str, kind: &str) -> String {
         format!(
-            "{}/poe1/api/economy/stash/current/item/overview?league={}&type={}",
+            "{}/{}/api/economy/stash/current/item/overview?league={}&type={}",
             self.base_url,
+            game_segment(game),
             url_encode(league),
             url_encode(kind)
         )
@@ -1361,9 +1414,9 @@ impl NinjaClient {
         self.get(self.exchange_overview_url(game, league, kind))
     }
 
-    /// Raw PoE1 stash item overview JSON.
-    pub fn item_overview(&self, league: &str, kind: &str) -> Result<String, NetError> {
-        self.get(self.item_overview_url(league, kind))
+    /// Raw stash item overview JSON.
+    pub fn item_overview(&self, game: Game, league: &str, kind: &str) -> Result<String, NetError> {
+        self.get(self.item_overview_url(game, league, kind))
     }
 
     /// Downloads every requested overview and merges them into a [`PriceIndex`].
@@ -1395,12 +1448,11 @@ impl NinjaClient {
         // Currency first: it provides the rates used by everything else.
         let mut exchange: Vec<&String> = types.exchange.iter().collect();
         exchange.sort_by_key(|t| t.as_str() != "Currency");
-        let items: Vec<&String> = if game == Game::Poe1 { types.items.iter().collect() } else { Vec::new() };
-        let jobs = exchange.into_iter().map(|k| (k, true)).chain(items.into_iter().map(|k| (k, false)));
+        let jobs = exchange.into_iter().map(|k| (k, true)).chain(types.items.iter().map(|k| (k, false)));
         for (kind, is_exchange) in jobs {
             pause(&mut first);
             index.requested_types.push(kind.clone());
-            let fetched = if is_exchange { self.exchange_overview(game, league, kind) } else { self.item_overview(league, kind) };
+            let fetched = if is_exchange { self.exchange_overview(game, league, kind) } else { self.item_overview(game, league, kind) };
             let added = fetched.and_then(|body| if is_exchange { index.add_exchange_overview(kind, &body) } else { index.add_item_overview(kind, &body) });
             match added {
                 Ok(0) | Err(NetError::Http { status: 404, .. }) => index.missing_types.push(kind.clone()),
@@ -1410,13 +1462,6 @@ impl NinjaClient {
                     index.type_errors.push((kind.clone(), e.to_string()));
                 }
                 Err(e) => return Err(e),
-            }
-        }
-        if game == Game::Poe2 {
-            // Asked for but never requested: say so instead of silently dropping them.
-            for kind in &types.items {
-                index.requested_types.push(kind.clone());
-                index.missing_types.push(kind.clone());
             }
         }
         if index.is_empty() && !index.requested_types.is_empty() {
@@ -1674,6 +1719,7 @@ mod tests {
     const COVENS_TEMPLE: &str = include_str!("../../../testdata/net/ninja_poe1_item_incursiontemple.json");
     const COVENS_INCUBATOR_EMPTY: &str = include_str!("../../../testdata/net/ninja_poe1_item_incubator_empty.json");
     const COVENS_LEAGUES: &str = include_str!("../../../testdata/net/ninja_poe1_index_state_covens.json");
+    const POE2_UNIQUES: &str = include_str!("../../../testdata/net/ninja_poe2_item_uniqueweapons.json");
     const POE2_VERISIUM: &str = include_str!("../../../testdata/net/ninja_poe2_exchange_verisium.json");
 
     pub(crate) fn covens_index() -> PriceIndex {
@@ -1725,7 +1771,7 @@ mod tests {
         assert!(!d.items.iter().any(|t| t == "BaseType"));
         let all = NinjaTypes::everything(Game::Poe1);
         assert!(all.items.iter().any(|t| t == "BaseType") && all.items.iter().any(|t| t == "ImbuedGem"));
-        assert!(NinjaTypes::defaults(Game::Poe2).items.is_empty());
+        assert_eq!(NinjaTypes::defaults(Game::Poe2).items.len(), POE2_ITEM_TYPES.len());
         assert_eq!(NinjaTypes::everything(Game::Poe2), NinjaTypes::defaults(Game::Poe2));
     }
 
@@ -2080,11 +2126,57 @@ mod tests {
         t.push(200, &[], empty_overview());
         let err = c.price_index(Game::Poe1, "Covenz", &NinjaTypes::currency_only()).unwrap_err();
         assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("no price data") && m.contains("Covenz")));
-        // PoE2 has no stash item types: asking for one is reported, not silently ignored.
+    }
+
+    #[test]
+    fn poe2_uniques_come_from_the_stash_endpoint() {
+        let t = Arc::new(MockTransport::default());
+        let mut c = NinjaClient::with_transport(t.clone(), "");
+        c.request_gap = Duration::ZERO;
         t.push(200, &[], POE2_CURRENCY);
-        let idx = c.price_index(Game::Poe2, "Standard", &NinjaTypes { exchange: vec!["Currency".into()], items: vec!["UniqueWeapon".into()] }).unwrap();
-        assert_eq!(idx.missing_types, vec!["UniqueWeapon"]);
-        assert_eq!(t.sent().len(), 2);
+        t.push(200, &[], POE2_UNIQUES);
+        t.push(404, &[], "");
+        let types = NinjaTypes { exchange: vec!["Currency".into()], items: vec!["UniqueWeapons".into(), "UniqueWeapon".into()] };
+        let idx = c.price_index(Game::Poe2, "Forbidden Rites", &types).unwrap();
+        assert_eq!(t.sent()[1].url, "https://poe.ninja/poe2/api/economy/stash/current/item/overview?league=Forbidden%20Rites&type=UniqueWeapons");
+        assert_eq!(idx.missing_types, vec!["UniqueWeapon"], "a type poe.ninja does not know is reported");
+        let item = |base| PricedItem { name: "Brain Rattler", type_line: base, base_type: base, frame_type: 3, identified: true, ..Default::default() };
+        // The same unique on its ordinary and its runeforged base has two prices.
+        let plain = idx.price_item(&item("Studded Greatclub")).unwrap();
+        let forged = idx.price_item(&item("Runeforged Studded Greatclub")).unwrap();
+        assert!(!plain.ambiguous && !forged.ambiguous);
+        let v = plain.entry.value;
+        // Divine is the document's primary; the others follow from its own rates.
+        assert!(close(v.divine.unwrap(), 0.00199) && close(v.exalted.unwrap(), 0.00199 * 502.8) && close(v.chaos.unwrap(), 0.00199 * 5.18));
+        assert!(forged.entry.value.divine > v.divine);
+        assert_eq!((plain.entry.listing_count, plain.entry.confidence), (Some(1150), Confidence::High));
+        assert_eq!(idx.price_item(&item("Studded Greatclub")).unwrap().entry.sparkline.len(), 7);
+    }
+
+    #[test]
+    fn unidentified_uniques_list_what_they_can_be() {
+        let mut idx = PriceIndex::new(Game::Poe2, "Forbidden Rites");
+        idx.add_item_overview("UniqueWeapons", POE2_UNIQUES).unwrap();
+        let names = |base| idx.uniques_on_base(base).into_iter().map(|e| e.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names("studded greatclub"), vec!["Brain Rattler"], "the runeforged one is another base");
+        assert!(names("").is_empty() && names("Gold Ring").is_empty());
+        // An unidentified unique still has no price of its own.
+        let unid = PricedItem { type_line: "Studded Greatclub", base_type: "Studded Greatclub", frame_type: 3, ..Default::default() };
+        assert_eq!(idx.price_item(&unid).unwrap_err(), Unpriced::UnidentifiedUnique);
+    }
+
+    #[test]
+    fn only_plain_tablets_have_a_price() {
+        let json = r#"{"core":{"primary":"divine","rates":{"exalted":500.0}},"lines":[
+            {"name":"Breach Tablet","baseType":"Breach Tablet","variant":"Normal","primaryValue":0.18,"listingCount":3547},
+            {"name":"Breach Tablet","baseType":"Breach Tablet","variant":"Rare","primaryValue":0.07,"listingCount":10000}]}"#;
+        let mut idx = PriceIndex::new(Game::Poe2, "Forbidden Rites");
+        idx.add_item_overview("PrecursorTablets", json).unwrap();
+        let tablet = |frame_type| PricedItem { type_line: "Breach Tablet", base_type: "Breach Tablet", frame_type, identified: true, ..Default::default() };
+        let plain = idx.price_item(&tablet(0)).unwrap();
+        assert!(close(plain.entry.value.exalted.unwrap(), 90.0) && !plain.ambiguous);
+        // The price of the worst rare tablet is not the price of this one.
+        assert_eq!(idx.price_item(&tablet(2)).unwrap_err(), Unpriced::RareGear);
     }
 
     #[test]

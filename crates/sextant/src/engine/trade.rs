@@ -202,9 +202,6 @@ impl Engine {
                 }
                 self.note_trade(game, format!("Trade with {} completed: {}", done.player, done.item), Tone::Good);
                 self.toast(format!("Trade with {} completed", done.player), Tone::Good, 3);
-                if t.auto_thanks && done.direction == TradeDirection::Incoming && !t.msg_thanks.trim().is_empty() {
-                    self.chat(&format!("@{} {}", done.player, t.msg_thanks), true);
-                }
             }
             TradeChange::Message(id) => {
                 // A follow-up ("can you do 4 div?") is as easy to miss as the first whisper.

@@ -435,6 +435,16 @@ pub enum SearchStatus {
     Error(String),
 }
 
+/// One of the uniques an unidentified one can turn out to be.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Candidate {
+    pub name: String,
+    /// `≈ 12 chaos`.
+    pub price: String,
+    /// Few are listed: the price is a rough hint.
+    pub unsure: bool,
+}
+
 /// A price opinion from one source.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Estimate {
@@ -512,8 +522,10 @@ pub struct SearchView {
     pub status: SearchStatus,
     pub total: u32,
     pub listings: Vec<ListingRow>,
-    /// Price distribution of the fetched listings: (label, count).
-    pub histogram: Vec<(String, u32)>,
+    /// How many of the listings the estimate counts ask each price, cheapest first.
+    pub histogram: Vec<PriceBar>,
+    /// What `histogram` is, such as "Asking prices in chaos · 19 listings".
+    pub histogram_title: String,
     pub can_load_more: bool,
     /// Listings found by the search but not loaded yet.
     pub remaining: u32,
@@ -522,6 +534,16 @@ pub struct SearchView {
     /// Things the user should know about this result: inexact matches, a fetch that stopped
     /// early, prices left out of the estimate. Text and tone.
     pub notes: Vec<(String, Tone)>,
+}
+
+/// One bar of the price chart above the listings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PriceBar {
+    /// The lowest price it holds.
+    pub label: String,
+    /// What it holds, in words.
+    pub help: String,
+    pub count: u32,
 }
 
 /// One trade notification card.

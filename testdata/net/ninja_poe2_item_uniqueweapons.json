@@ -1,0 +1,670 @@
+{
+  "core": {
+    "items": [
+      {
+        "id": "divine",
+        "name": "Divine Orb",
+        "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png",
+        "category": "Currency",
+        "detailsId": "divine-orb"
+      },
+      {
+        "id": "exalted",
+        "name": "Exalted Orb",
+        "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lBZGRNb2RUb1JhcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ad7c366789/CurrencyAddModToRare.png",
+        "category": "Currency",
+        "detailsId": "exalted-orb"
+      },
+      {
+        "id": "chaos",
+        "name": "Chaos Orb",
+        "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lSZXJvbGxSYXJlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/c0ca392a78/CurrencyRerollRare.png",
+        "category": "Currency",
+        "detailsId": "chaos-orb"
+      }
+    ],
+    "rates": {
+      "exalted": 502.8,
+      "chaos": 5.18
+    },
+    "primary": "divine",
+    "secondary": "chaos"
+  },
+  "lines": [
+    {
+      "id": 727,
+      "itemId": "Redbeak Shortsword",
+      "detailsId": "redbeak-shortsword",
+      "name": "Redbeak",
+      "baseType": "Shortsword",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9PbmVIYW5kU3dvcmRzL1VuaXF1ZXMvUmVkYmVhayIsInciOjIsImgiOjMsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/33c430b8b4/Redbeak.png",
+      "flavourText": "As battle calms, blood turns to rust.",
+      "levelRequired": 0,
+      "category": "[Sword|One Hand Sword]",
+      "primaryValue": 6628,
+      "listingCount": 12,
+      "corrupted": false,
+      "sparkLine": {
+        "totalChange": 12.34,
+        "data": [
+          0,
+          null,
+          6.64,
+          -66.10,
+          null,
+          24.71,
+          12.34
+        ]
+      },
+      "explicitModifiers": [
+        {
+          "text": "Adds (4-6) to (7-10) [Physical|Physical] Damage",
+          "optional": false,
+          "statIds": [
+            "local_minimum_added_physical_damage",
+            "local_maximum_added_physical_damage"
+          ]
+        },
+        {
+          "text": "10% increased [Attack] Speed",
+          "optional": false,
+          "statIds": [
+            "local_attack_speed_+%"
+          ]
+        },
+        {
+          "text": "Gain 3 Life per enemy killed",
+          "optional": false,
+          "statIds": [
+            "base_life_gained_on_enemy_death"
+          ]
+        },
+        {
+          "text": "100% increased [Attack|Attack] Damage while on [LowLife|Low Life]",
+          "optional": false,
+          "statIds": [
+            "attack_damage_+%_when_on_low_life"
+          ]
+        }
+      ],
+      "propertyModifiers": [
+        {
+          "text": "[Physical] Damage: (10-13)-(16-23)",
+          "optional": false
+        },
+        {
+          "text": "[Critical|Critical Hit] Chance: 5%",
+          "optional": false
+        },
+        {
+          "text": "[Lightning|Lightning] Damage: 1-30",
+          "optional": true
+        },
+        {
+          "text": "Attacks per Second: 1.71",
+          "optional": false
+        }
+      ],
+      "requirementModifiers": [
+        {
+          "text": "Level: (30-50)",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "id": 675,
+      "itemId": "Brain Rattler Runemastered Studded Greatclub",
+      "detailsId": "brain-rattler-runemastered-studded-greatclub",
+      "name": "Brain Rattler",
+      "baseType": "Runemastered Studded Greatclub",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9Ud29IYW5kTWFjZXMvVW5pcXVlcy9CcmFpbnJhdHRsZXIiLCJ3IjoyLCJoIjo0LCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/68b834f0c5/Brainrattler.png",
+      "flavourText": "The mind may have no limits, but the skull sure does.",
+      "levelRequired": 55,
+      "category": "[Mace|Two Hand Mace]",
+      "primaryValue": 0.1144,
+      "listingCount": 46,
+      "corrupted": false,
+      "sparkLine": {
+        "totalChange": 0.81,
+        "data": [
+          0,
+          null,
+          1.42,
+          -9.12,
+          null,
+          -7.55,
+          0.81
+        ]
+      },
+      "explicitModifiers": [
+        {
+          "text": "Adds 1 to (110-115) [Lightning|Lightning] Damage",
+          "optional": false,
+          "statIds": [
+            "local_minimum_added_lightning_damage",
+            "local_maximum_added_lightning_damage"
+          ]
+        },
+        {
+          "text": "(10-15)% increased [Attack] Speed",
+          "optional": false,
+          "statIds": [
+            "local_attack_speed_+%"
+          ]
+        },
+        {
+          "text": "All damage with this Weapon causes [Electrocute|Electrocution] buildup",
+          "optional": false,
+          "statIds": [
+            "local_all_damage_can_electrocute"
+          ]
+        }
+      ],
+      "propertyModifiers": [
+        {
+          "text": "[Fire|Fire] Damage: 26-32",
+          "optional": true
+        },
+        {
+          "text": "[Physical] Damage: (15-20)-(140-190)",
+          "optional": false
+        },
+        {
+          "text": "[Lightning|Lightning] Damage: (47-50)-(530-623)",
+          "optional": false
+        },
+        {
+          "text": "[Cold|Cold] Damage: (9-27)-(15-45)",
+          "optional": true
+        },
+        {
+          "text": "[Critical|Critical Hit] Chance: 5%",
+          "optional": false
+        },
+        {
+          "text": "Attacks per Second: (1.21-1.27)",
+          "optional": false
+        }
+      ],
+      "requirementModifiers": [
+        {
+          "text": "Level: 55",
+          "optional": false
+        },
+        {
+          "text": "[Strength|Str]: 97",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": 442,
+      "itemId": "Brain Rattler Runeforged Studded Greatclub",
+      "detailsId": "brain-rattler-runeforged-studded-greatclub",
+      "name": "Brain Rattler",
+      "baseType": "Runeforged Studded Greatclub",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9Ud29IYW5kTWFjZXMvVW5pcXVlcy9CcmFpbnJhdHRsZXIiLCJ3IjoyLCJoIjo0LCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/68b834f0c5/Brainrattler.png",
+      "flavourText": "The mind may have no limits, but the skull sure does.",
+      "levelRequired": 38,
+      "category": "[Mace|Two Hand Mace]",
+      "primaryValue": 0.09945,
+      "listingCount": 23,
+      "corrupted": false,
+      "sparkLine": {
+        "totalChange": 0.81,
+        "data": [
+          0,
+          null,
+          1.42,
+          -9.12,
+          null,
+          -7.55,
+          0.81
+        ]
+      },
+      "explicitModifiers": [
+        {
+          "text": "Adds 1 to (110-115) [Lightning|Lightning] Damage",
+          "optional": false,
+          "statIds": [
+            "local_minimum_added_lightning_damage",
+            "local_maximum_added_lightning_damage"
+          ]
+        },
+        {
+          "text": "(10-15)% increased [Attack] Speed",
+          "optional": false,
+          "statIds": [
+            "local_attack_speed_+%"
+          ]
+        },
+        {
+          "text": "All damage with this Weapon causes [Electrocute|Electrocution] buildup",
+          "optional": false,
+          "statIds": [
+            "local_all_damage_can_electrocute"
+          ]
+        }
+      ],
+      "propertyModifiers": [
+        {
+          "text": "[Physical] Damage: (23-31)-(62-84)",
+          "optional": false
+        },
+        {
+          "text": "[Lightning|Lightning] Damage: (71-73)-(296-377)",
+          "optional": false
+        },
+        {
+          "text": "[Critical|Critical Hit] Chance: 5%",
+          "optional": false
+        },
+        {
+          "text": "[Cold|Cold] Damage: (12-18)-(20-30)",
+          "optional": true
+        },
+        {
+          "text": "[Fire|Fire] Damage: (13-39)-(16-48)",
+          "optional": true
+        },
+        {
+          "text": "Attacks per Second: (1.21-1.27)",
+          "optional": false
+        }
+      ],
+      "requirementModifiers": [
+        {
+          "text": "Level: (38-50)",
+          "optional": false
+        },
+        {
+          "text": "[Strength|Str]: 68",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": 456,
+      "itemId": "Hoghunt Runemastered Felled Greatclub",
+      "detailsId": "hoghunt-runemastered-felled-greatclub",
+      "name": "Hoghunt",
+      "baseType": "Runemastered Felled Greatclub",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9Ud29IYW5kTWFjZXMvVW5pcXVlcy9Ib2dodW50IiwidyI6MiwiaCI6NCwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/f2611ee9b4/Hoghunt.png",
+      "flavourText": "There was a very clear and delicious\r\nreason why the Ezomytes chose to\r\nstop their flight and settle in Phaaryl.",
+      "levelRequired": 55,
+      "category": "[Mace|Two Hand Mace]",
+      "primaryValue": 0.03401,
+      "listingCount": 38,
+      "corrupted": false,
+      "sparkLine": {
+        "totalChange": 0.80,
+        "data": [
+          0,
+          null,
+          1.42,
+          -9.13,
+          null,
+          -7.56,
+          0.80
+        ]
+      },
+      "explicitModifiers": [
+        {
+          "text": "Adds (16-20) to (23-27) [Physical|Physical] Damage",
+          "optional": false,
+          "statIds": [
+            "local_minimum_added_physical_damage",
+            "local_maximum_added_physical_damage"
+          ]
+        },
+        {
+          "text": "+15% to [Critical|Critical Hit] Chance",
+          "optional": false,
+          "statIds": [
+            "local_critical_strike_chance"
+          ]
+        },
+        {
+          "text": "10% reduced [Attack] Speed",
+          "optional": false,
+          "statIds": [
+            "local_attack_speed_+%"
+          ]
+        },
+        {
+          "text": "+10 to [Strength|Strength]",
+          "optional": false,
+          "statIds": [
+            "additional_strength"
+          ]
+        },
+        {
+          "text": "[Maim] on [Critical|Critical Hit]",
+          "optional": false,
+          "statIds": [
+            "local_always_maim_on_crit"
+          ]
+        }
+      ],
+      "propertyModifiers": [
+        {
+          "text": "[Physical] Damage: (233-373)-(316-512)",
+          "optional": false
+        },
+        {
+          "text": "[Fire|Fire] Damage: (7-26)-(11-32)",
+          "optional": true
+        },
+        {
+          "text": "[Critical|Critical Hit] Chance: 25%",
+          "optional": false
+        },
+        {
+          "text": "[Cold|Cold] Damage: 9-15",
+          "optional": true
+        },
+        {
+          "text": "[Lightning|Lightning] Damage: 1-(10-30)",
+          "optional": true
+        },
+        {
+          "text": "Attacks per Second: 0.99",
+          "optional": false
+        }
+      ],
+      "requirementModifiers": [
+        {
+          "text": "Level: 55",
+          "optional": false
+        },
+        {
+          "text": "[Strength|Str]: 97",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": 428,
+      "itemId": "Hoghunt Runeforged Felled Greatclub",
+      "detailsId": "hoghunt-runeforged-felled-greatclub",
+      "name": "Hoghunt",
+      "baseType": "Runeforged Felled Greatclub",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9Ud29IYW5kTWFjZXMvVW5pcXVlcy9Ib2dodW50IiwidyI6MiwiaCI6NCwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/f2611ee9b4/Hoghunt.png",
+      "flavourText": "There was a very clear and delicious\r\nreason why the Ezomytes chose to\r\nstop their flight and settle in Phaaryl.",
+      "levelRequired": 38,
+      "category": "[Mace|Two Hand Mace]",
+      "primaryValue": 0.00994,
+      "listingCount": 55,
+      "corrupted": false,
+      "sparkLine": {
+        "totalChange": 0.81,
+        "data": [
+          0,
+          null,
+          1.42,
+          -9.13,
+          null,
+          -7.51,
+          0.81
+        ]
+      },
+      "explicitModifiers": [
+        {
+          "text": "Adds (16-20) to (23-27) [Physical|Physical] Damage",
+          "optional": false,
+          "statIds": [
+            "local_minimum_added_physical_damage",
+            "local_maximum_added_physical_damage"
+          ]
+        },
+        {
+          "text": "+15% to [Critical|Critical Hit] Chance",
+          "optional": false,
+          "statIds": [
+            "local_critical_strike_chance"
+          ]
+        },
+        {
+          "text": "10% reduced [Attack] Speed",
+          "optional": false,
+          "statIds": [
+            "local_attack_speed_+%"
+          ]
+        },
+        {
+          "text": "+10 to [Strength|Strength]",
+          "optional": false,
+          "statIds": [
+            "additional_strength"
+          ]
+        },
+        {
+          "text": "[Maim] on [Critical|Critical Hit]",
+          "optional": false,
+          "statIds": [
+            "local_always_maim_on_crit"
+          ]
+        }
+      ],
+      "propertyModifiers": [
+        {
+          "text": "[Physical] Damage: (162-224)-(220-305)",
+          "optional": false
+        },
+        {
+          "text": "[Cold|Cold] Damage: (6-9)-(10-15)",
+          "optional": true
+        },
+        {
+          "text": "[Critical|Critical Hit] Chance: 20%",
+          "optional": false
+        },
+        {
+          "text": "[Fire|Fire] Damage: (7-26)-(11-32)",
+          "optional": true
+        },
+        {
+          "text": "Attacks per Second: 0.99",
+          "optional": false
+        },
+        {
+          "text": "[Lightning|Lightning] Damage: (1-2)-(10-60)",
+          "optional": true
+        }
+      ],
+      "requirementModifiers": [
+        {
+          "text": "Level: 38",
+          "optional": false
+        },
+        {
+          "text": "[Strength|Str]: 68",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "itemId": "Hoghunt Felled Greatclub",
+      "detailsId": "hoghunt-felled-greatclub",
+      "name": "Hoghunt",
+      "baseType": "Felled Greatclub",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9Ud29IYW5kTWFjZXMvVW5pcXVlcy9Ib2dodW50IiwidyI6MiwiaCI6NCwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/f2611ee9b4/Hoghunt.png",
+      "flavourText": "There was a very clear and delicious\r\nreason why the Ezomytes chose to\r\nstop their flight and settle in Phaaryl.",
+      "levelRequired": 0,
+      "category": "[Mace|Two Hand Mace]",
+      "primaryValue": 0.00500,
+      "listingCount": 7324,
+      "corrupted": false,
+      "sparkLine": {
+        "totalChange": 185.7,
+        "data": [
+          0,
+          null,
+          185.7,
+          -11.43,
+          null,
+          128.6,
+          185.7
+        ]
+      },
+      "explicitModifiers": [
+        {
+          "text": "Adds (16-20) to (23-27) [Physical|Physical] Damage",
+          "optional": false,
+          "statIds": [
+            "local_minimum_added_physical_damage",
+            "local_maximum_added_physical_damage"
+          ]
+        },
+        {
+          "text": "+15% to [Critical|Critical Hit] Chance",
+          "optional": false,
+          "statIds": [
+            "local_critical_strike_chance"
+          ]
+        },
+        {
+          "text": "10% reduced [Attack] Speed",
+          "optional": false,
+          "statIds": [
+            "local_attack_speed_+%"
+          ]
+        },
+        {
+          "text": "+10 to [Strength|Strength]",
+          "optional": false,
+          "statIds": [
+            "additional_strength"
+          ]
+        },
+        {
+          "text": "[Maim] on [Critical|Critical Hit]",
+          "optional": false,
+          "statIds": [
+            "local_always_maim_on_crit"
+          ]
+        }
+      ],
+      "propertyModifiers": [
+        {
+          "text": "[Physical] Damage: (29-40)-(41-58)",
+          "optional": false
+        },
+        {
+          "text": "[Critical|Critical Hit] Chance: 20%",
+          "optional": false
+        },
+        {
+          "text": "[Fire|Fire] Damage: (4-26)-(6-32)",
+          "optional": true
+        },
+        {
+          "text": "[Cold|Cold] Damage: (3-18)-(5-30)",
+          "optional": true
+        },
+        {
+          "text": "[Lightning|Lightning] Damage: (1-2)-(20-60)",
+          "optional": true
+        },
+        {
+          "text": "Attacks per Second: 0.99",
+          "optional": false
+        }
+      ],
+      "requirementModifiers": [
+        {
+          "text": "Level: (15-30)",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "id": 61,
+      "itemId": "Brain Rattler Studded Greatclub",
+      "detailsId": "brain-rattler-studded-greatclub",
+      "name": "Brain Rattler",
+      "baseType": "Studded Greatclub",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9Ud29IYW5kTWFjZXMvVW5pcXVlcy9CcmFpbnJhdHRsZXIiLCJ3IjoyLCJoIjo0LCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/68b834f0c5/Brainrattler.png",
+      "flavourText": "The mind may have no limits, but the skull sure does.",
+      "levelRequired": 16,
+      "category": "[Mace|Two Hand Mace]",
+      "primaryValue": 0.00199,
+      "listingCount": 1150,
+      "corrupted": false,
+      "sparkLine": {
+        "totalChange": 1.02,
+        "data": [
+          0,
+          null,
+          1.52,
+          -9.14,
+          null,
+          -7.61,
+          1.02
+        ]
+      },
+      "explicitModifiers": [
+        {
+          "text": "Adds 1 to (110-115) [Lightning|Lightning] Damage",
+          "optional": false,
+          "statIds": [
+            "local_minimum_added_lightning_damage",
+            "local_maximum_added_lightning_damage"
+          ]
+        },
+        {
+          "text": "(10-15)% increased [Attack] Speed",
+          "optional": false,
+          "statIds": [
+            "local_attack_speed_+%"
+          ]
+        },
+        {
+          "text": "All damage with this Weapon causes [Electrocute|Electrocution] buildup",
+          "optional": false,
+          "statIds": [
+            "local_all_damage_can_electrocute"
+          ]
+        }
+      ],
+      "propertyModifiers": [
+        {
+          "text": "[Physical] Damage: (32-44)-(48-65)",
+          "optional": false
+        },
+        {
+          "text": "[Fire|Fire] Damage: 13-16",
+          "optional": true
+        },
+        {
+          "text": "[Lightning|Lightning] Damage: (1-2)-(110-145)",
+          "optional": false
+        },
+        {
+          "text": "[Cold|Cold] Damage: 9-15",
+          "optional": true
+        },
+        {
+          "text": "[Critical|Critical Hit] Chance: 5%",
+          "optional": false
+        },
+        {
+          "text": "Attacks per Second: (1.21-1.27)",
+          "optional": false
+        }
+      ],
+      "requirementModifiers": [
+        {
+          "text": "Level: (16-30)",
+          "optional": false
+        },
+        {
+          "text": "[Strength|Str]: 31",
+          "optional": false
+        }
+      ]
+    }
+  ]
+}

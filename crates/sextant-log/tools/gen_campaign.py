@@ -249,6 +249,9 @@ IMG = {
     "spirit2": "spirit gem",
     "exa": "Exalted Orb",
     "regal": "Regal Orb",
+    "alch": "Orb of Alchemy",
+    "trans": "Orb of Transmutation",
+    "aug": "Orb of Augmentation",
     "gcp": "Gemcutter's Prism",
     "artificer": "Artificer's Orb",
     "jeweller": "Jeweller's Orb",
@@ -271,6 +274,14 @@ def title(text):
 
 def poe2(root, twink, table):
     guide = json.loads((root / "data/english/[leveltracker] default guide 2.json").read_text(encoding="utf-8"))
+    # Path of Exile 2 1.0 (11 December 2026) removed the interludes, which the source still has as
+    # chapters 5 to 7, and added Acts 5 and 6, which it does not have yet. Keep Acts 1 to 4 and the
+    # endgame town at the very end; in between the guide says that it has no route. Drop this
+    # once the source covers them.
+    assert len(guide) == 7 and any("hooded one: (color:cc99ff)vastiri_desert" in line for line in guide[3][-1]), "the source changed: look at Acts 5 and 6"
+    endgame = guide[6][-1]
+    assert endgame[-1] == "<the_act-tracker_ends_here>" and "areaidg_endgame_town" in guide[6][-2][-1]
+    guide = guide[:3] + [guide[3][:-1] + [["acts 5 and 6 are new and not in this guide yet: follow the quest log until areaidg_endgame_town ;; the ziggurat refuge"], endgame]]
     hint_dir = root / "img/GUI/leveling tracker/hints 2"
     # Exile UI shows `<key>.jpg` when a guide line contains the key (underscores for spaces).
     hint_keys = sorted(p.stem for p in hint_dir.glob("*.jpg"))
@@ -404,6 +415,11 @@ def poe2(root, twink, table):
         skip_hints = False
         mentioned = []
         for line in page:
+            # What the two leagues before 1.0 had lying in a zone; the next one has something else.
+            line = re.sub(r"\(color:cc99ff\)league:[^|]*(\|\|\s*)?", "", line)
+            if re.fullmatch(r"(leaguestart: |twinkrun: |optional: )*\s*", line):
+                skip_hints = True
+                continue
             kind, optional, body = classify(line)
             if kind == "drop":
                 skip_hints = True
@@ -427,7 +443,7 @@ def poe2(root, twink, table):
                 else:
                     dest = ids[-1]
             # Notes about Exile UI's own settings, world-map popup and run timer are not route steps.
-            skip_hints = bool(re.match(r"\(color:red\)(info: optional rewards|using_the_timer|timer-users)|how to:", body))
+            skip_hints = bool(re.match(r"\(color:ff8000\)info:|\(color:red\)(info: optional rewards|using_the_timer|timer-users)|how to:", body))
             if skip_hints:
                 continue
             add_task(step, render(body), optional)
@@ -649,7 +665,7 @@ def main():
     for act, name in own1.items():
         assert name in seen1[act], (act, name, seen1[act])
     seen2 = town_titles(two)
-    own2 = {1: "Clearfell Encampment", 2: "The Ardura Caravan", 3: "Ziggurat Encampment", 4: "Kingsmarch", 5: "Interlude: The Khari Bazaar and The Glade", 6: "Interlude: The Khari Bazaar", 7: "Interlude: The Refuge"}
+    own2 = {1: "Clearfell Encampment", 2: "The Ardura Caravan", 3: "Ziggurat Encampment", 4: "Kingsmarch"}
     for act, name in own2.items():
         assert any(t in name for t in seen2[act]), (act, name, seen2[act])
     out = [

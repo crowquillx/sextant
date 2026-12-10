@@ -1,7 +1,7 @@
 //! The search editor of the price tab (stats, stat groups, the trade site's filters) and the
 //! result list with what can be done with a listing.
 
-use rune::{El, TextEdit, col, edit_access, el, icon, row, spacer, text, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, col, edit_access, el, icon, row, spacer, text, text_input};
 use rune_kit::glyphs;
 
 use super::model::*;
@@ -45,13 +45,61 @@ pub enum Picker {
     FilterOption(usize),
 }
 
+/// Which rows of a query are worth their place when it is first shown: what is ticked, what the
+/// item itself says, and the choices people change. The rest is one press away, so that the
+/// listings fit under it. Decided once per query: a row does not vanish when it is unticked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kept {
+    stats: Vec<bool>,
+    ranges: Vec<bool>,
+    filters: Vec<bool>,
+    toggles: Vec<bool>,
+    choices: Vec<bool>,
+}
+
+impl Kept {
+    /// Rows past this many are folded away unless they are ticked.
+    const STATS: usize = 12;
+
+    pub fn of(q: &QueryView) -> Kept {
+        // Sums the trade site makes up are for ticking, not for reading: the item says the same.
+        let mut stats: Vec<bool> = q.stats.iter().map(|r| r.enabled || r.custom || r.kind != "pseudo").collect();
+        if !stats.contains(&true) {
+            stats.fill(true);
+        }
+        let mut shown = 0;
+        for (keep, r) in stats.iter_mut().zip(&q.stats) {
+            shown += usize::from(*keep);
+            *keep &= r.enabled || r.custom || shown <= Kept::STATS;
+        }
+        Kept {
+            stats,
+            // A range without a value is one the player added.
+            ranges: q.ranges.iter().map(|r| r.enabled || (r.min.is_none() && r.max.is_none())).collect(),
+            filters: q.filters.iter().map(|f| f.enabled).collect(),
+            toggles: q.toggles.iter().map(|t| t.state.is_some() || t.id == "corrupted").collect(),
+            choices: q.choices.iter().map(|c| c.selected != 0 || matches!(c.id.as_str(), "status" | "listed")).collect(),
+        }
+    }
+}
+
+/// A row the fold does not hide: kept, ticked since, or one that sets the price.
+fn unfolded(s: &PanelState, kept: &[bool], i: usize, on: bool, marks: &[Mark]) -> bool {
+    s.show_all_stats || s.query.bulk || on || kept.get(i).copied().unwrap_or(true) || marks.get(i).is_some_and(|m| m.level >= 3)
+}
+
 /// A small text field. `submit` searches, as Enter does everywhere in the editor.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn field(edit: &TextEdit, key: String, placeholder: &'static str, width: f32, max_len: usize, dim: bool, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static) -> El {
+    field_with(edit, key, placeholder, width, max_len, dim, access, |input| input)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn field_with(edit: &TextEdit, key: String, placeholder: &'static str, width: f32, max_len: usize, dim: bool, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static, more: impl FnOnce(El) -> El) -> El {
     let p = pal();
     let mut holder = el().h(22.0).px(6.0).well().center_y().opacity(if dim { 0.45 } else { 1.0 });
     holder = if width > 0.0 { holder.w(width) } else { holder.grow(1.0).shrink() };
-    holder.child(
+    holder.child(more(
         text_input(edit, theme::NUM)
             .key(key)
             .label(placeholder)
@@ -70,11 +118,35 @@ pub(super) fn field(edit: &TextEdit, key: String, placeholder: &'static str, wid
                 s.search_now();
                 s.give_keys_back(tx);
             }),
-    )
+    ))
 }
 
 fn num_field(edit: &TextEdit, key: String, placeholder: &'static str, dim: bool, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static) -> El {
-    field(edit, key, placeholder, 48.0, 9, dim, access)
+    let access = std::rc::Rc::new(access);
+    let (read, clear) = (access.clone(), access.clone());
+    field_with(edit, key, placeholder, 48.0, 9, dim, edit_access(move |s: &mut PanelState| read(s)), move |input| {
+        input
+            // Up and down step the number, with Shift by ten; a right click empties the field.
+            .on_input_key(move |s: &mut PanelState, ev: &KeyEvent, _| {
+                let by = match ev.key {
+                    Key::Up => 1.0,
+                    Key::Down => -1.0,
+                    _ => return false,
+                };
+                let edit = access(s);
+                let Some(text) = stepped(&edit.text, if ev.mods.shift { by * 10.0 } else { by }) else { return false };
+                edit.replace_text(text);
+                true
+            })
+            .on_secondary_press(move |s: &mut PanelState, _, _| clear(s).clear())
+    })
+}
+
+/// A typed number moved by `by`; a field with no number in it starts at zero, one with something
+/// else is left alone.
+fn stepped(text: &str, by: f64) -> Option<String> {
+    let from = if text.trim().is_empty() { 0.0 } else { parse_num(text)? };
+    Some(fmt_amount(from + by))
 }
 
 /// A small text button inside a row.
@@ -88,9 +160,10 @@ fn remove_button(key: String, hint: &str) -> El {
 }
 
 pub(super) fn query_section(s: &PanelState) -> El {
-    let p = pal();
     let q = &s.query;
     let mut sec = col().w_full().gap(8.0);
+    // How many rows are folded away.
+    let mut folded = 0;
 
     if q.profiles.len() > 1 {
         let mut seg = theme::segments_track().w_full();
@@ -123,28 +196,16 @@ pub(super) fn query_section(s: &PanelState) -> El {
     }
 
     if !q.stats.is_empty() {
-        const COLLAPSED: usize = 12;
-        let limit = if s.show_all_stats { q.stats.len() } else { COLLAPSED.min(q.stats.len()) };
         let mut list = col().w_full().gap(1.0);
-        if s.value.stats.iter().chain(&s.value.ranges).any(|m| m.level > 0) {
+        if s.value.stats.iter().any(|m| m.level > 0) {
             list = list.child(legend().key("marks-legend"));
         }
-        for i in 0..limit {
-            list = list.child(stat_row(s, i));
-        }
-        if q.stats.len() > COLLAPSED {
-            let more = q.stats.len() - COLLAPSED;
-            let key = s.value.stats.iter().skip(COLLAPSED).filter(|m| m.level >= 3).count();
-            let label = match (s.show_all_stats, key) {
-                (true, _) => "Show fewer".to_owned(),
-                (false, 0) => format!("Show {more} more"),
-                (false, _) => format!("Show {more} more, {key} of them important"),
-            };
-            list = list.child(
-                row().key("stats-more").h(22.0).px(6.0).center_y().cursor(rune::Cursor::Pointer)
-                    .on_press(|s: &mut PanelState| s.show_all_stats = !s.show_all_stats)
-                    .child(text(label).font(theme::SMALL_STRONG).color(p.accent)),
-            );
+        for (i, r) in q.stats.iter().enumerate() {
+            if unfolded(s, &s.kept.stats, i, r.enabled, &s.value.stats) {
+                list = list.child(stat_row(s, i));
+            } else {
+                folded += 1;
+            }
         }
         sec = sec.child(list);
     }
@@ -159,15 +220,27 @@ pub(super) fn query_section(s: &PanelState) -> El {
 
     if !q.ranges.is_empty() {
         let mut list = col().w_full().gap(1.0);
-        for i in 0..q.ranges.len() {
-            list = list.child(range_row(s, i));
+        let before = folded;
+        for (i, r) in q.ranges.iter().enumerate() {
+            if unfolded(s, &s.kept.ranges, i, r.enabled, &s.value.ranges) {
+                list = list.child(range_row(s, i));
+            } else {
+                folded += 1;
+            }
         }
-        sec = sec.child(list);
+        if folded - before < q.ranges.len() {
+            sec = sec.child(list);
+        }
     }
 
     if !q.filters.is_empty() {
         let mut list = col().w_full().gap(1.0);
+        let before = folded;
         for i in 0..q.filters.len() {
+            if !unfolded(s, &s.kept.filters, i, q.filters[i].enabled, &[]) {
+                folded += 1;
+                continue;
+            }
             list = list.child(filter_row(s, i));
             if s.picker == Some(Picker::FilterOption(i)) {
                 let options: Vec<String> = q.filters[i].options.iter().map(|(_, t)| t.clone()).collect();
@@ -182,12 +255,18 @@ pub(super) fn query_section(s: &PanelState) -> El {
                 }));
             }
         }
-        sec = sec.child(list);
+        if folded - before < q.filters.len() {
+            sec = sec.child(list);
+        }
     }
 
     if !q.toggles.is_empty() || !q.choices.is_empty() {
         let mut chips = row().w_full().gap(5.0).flex_wrap();
         for (i, t) in q.toggles.iter().enumerate() {
+            if !unfolded(s, &s.kept.toggles, i, t.state.is_some(), &[]) {
+                folded += 1;
+                continue;
+            }
             chips = chips.child(theme::chip(&t.label, t.state).key(format!("toggle-{}", t.id)).help("Click to cycle: any, yes, no").on_press(move |s: &mut PanelState| {
                 let t = &mut s.query.toggles[i];
                 // "One listing per seller" is on or off; the others are any → yes → no → any.
@@ -202,6 +281,10 @@ pub(super) fn query_section(s: &PanelState) -> El {
         }
         for (i, c) in q.choices.iter().enumerate() {
             if c.options.len() < 2 {
+                continue;
+            }
+            if !unfolded(s, &s.kept.choices, i, c.selected != 0, &[]) {
+                folded += 1;
                 continue;
             }
             let label = format!("{}: {}", c.label, c.options.get(c.selected).map(String::as_str).unwrap_or("—"));
@@ -231,8 +314,14 @@ pub(super) fn query_section(s: &PanelState) -> El {
         if s.show_more || priced {
             sec = sec.child(price_row(s));
         }
+        let mut links = row().w_full().gap(6.0);
+        if folded > 0 || s.show_all_stats {
+            let label = if s.show_all_stats { "Show less".to_owned() } else { format!("Show {folded} more") };
+            let hint = if s.show_all_stats { "Only what is ticked, and what the item itself says" } else { "Everything else about this item that can be searched by: totals, item level, quality, sockets, requirements…" };
+            links = links.child(link(&label, "query-all".into(), hint).on_press(|s: &mut PanelState| s.show_all_stats = !s.show_all_stats));
+        }
         sec = sec.child(
-            row().w_full().child(
+            links.child(
                 link(if s.show_more { "Fewer options" } else { "Add a stat, a group or a filter…" }, "query-more".into(), "Price bounds, seller account, more stats, stat groups and every filter of the trade site")
                     .on_press(|s: &mut PanelState| s.show_more = !s.show_more),
             ),
@@ -576,7 +665,7 @@ pub(super) fn results(s: &PanelState, market: bool) -> El {
         let color = if *tone == Tone::Neutral { p.muted } else { theme::tone_color(*tone) };
         c = c.child(text(note.clone()).key(format!("{}note-{n}", if market { "m" } else { "" })).font(theme::SMALL).color(color).wrap());
     }
-    if v.histogram.iter().filter(|(_, n)| *n > 0).count() > 1 {
+    if v.histogram.iter().filter(|b| b.count > 0).count() > 1 {
         c = c.child(histogram(v));
     }
     if !v.listings.is_empty() {
@@ -610,18 +699,20 @@ pub(super) fn results(s: &PanelState, market: bool) -> El {
 
 fn histogram(v: &SearchView) -> El {
     let p = pal();
-    let max = v.histogram.iter().map(|(_, n)| *n).max().unwrap_or(1).max(1) as f32;
+    let max = v.histogram.iter().map(|b| b.count).max().unwrap_or(1).max(1) as f32;
     let mut bars = row().w_full().h(44.0).gap(3.0).items_end();
-    for (label, n) in &v.histogram {
-        let t = *n as f32 / max;
+    for b in &v.histogram {
+        let t = b.count as f32 / max;
+        // A price nobody asks leaves only the base line.
+        let (h, alpha) = if b.count == 0 { (1.0, 0.15) } else { ((3.0 + t * 25.0).round(), 0.3 + 0.55 * t) };
         bars = bars.child(
             col().grow(1.0).shrink().gap(2.0).items_center().justify_end().h_full()
-                .help(format!("{label}: {n}"))
-                .child(el().w_full().h((2.0 + t * 26.0).round()).radius(2.0).fill(p.accent.alpha(0.25 + 0.6 * t)))
-                .child(text(label.clone()).font(theme::CAPTION).color(p.faint).truncate()),
+                .help(b.help.clone())
+                .child(el().w_full().h(h).radius(if b.count == 0 { 0.0 } else { 2.0 }).fill(p.accent.alpha(alpha)))
+                .child(text(b.label.clone()).font(theme::CAPTION).color(p.faint).truncate()),
         );
     }
-    bars
+    col().w_full().gap(2.0).child(text(v.histogram_title.clone()).font(theme::SMALL).color(p.muted)).child(bars)
 }
 
 fn act(market: bool, row: usize, offer: usize, act: ListingAct) -> impl Fn(&mut PanelState) + 'static {
@@ -825,5 +916,42 @@ mod tests {
         s.show_more = true;
         s.set_item(2, ItemView::default(), QueryView::default());
         assert!(s.est_notes.is_empty() && s.open_rows[0].is_none() && !s.show_more);
+    }
+
+    #[test]
+    fn arrows_step_a_bound() {
+        assert_eq!(stepped("41", 1.0).as_deref(), Some("42"));
+        assert_eq!(stepped("41", -10.0).as_deref(), Some("31"));
+        assert_eq!(stepped("1.5", 1.0).as_deref(), Some("2.5"));
+        assert_eq!(stepped("", 1.0).as_deref(), Some("1"));
+        assert_eq!(stepped("abc", 1.0), None, "never throws away what is being typed");
+    }
+
+    #[test]
+    fn what_an_item_does_not_say_is_folded_away() {
+        let row = |kind: &str, enabled| StatRow { kind: kind.into(), enabled, searchable: true, ..Default::default() };
+        let range = |id: &str, enabled, min| RangeFilter { id: id.into(), label: id.into(), enabled, min, max: None };
+        let q = QueryView {
+            stats: vec![row("pseudo", true), row("pseudo", false), row("explicit", false)],
+            ranges: vec![range("ilvl", false, Some(86.0)), range("links", true, Some(6.0)), range("added", false, None)],
+            ..Default::default()
+        };
+        let kept = Kept::of(&q);
+        assert_eq!(kept.stats, [true, false, true]);
+        assert_eq!(kept.ranges, [false, true, true]);
+        // Nothing but totals: then those are what there is to pick from.
+        assert_eq!(Kept::of(&QueryView { stats: vec![row("pseudo", false); 3], ..Default::default() }).stats, [true; 3]);
+        // A long list stops, but what is ticked always shows.
+        let mut long = vec![row("explicit", false); 20];
+        long[19].enabled = true;
+        let kept = Kept::of(&QueryView { stats: long, ..Default::default() }).stats;
+        assert!(kept[11] && !kept[12] && kept[19]);
+        // A row that sets the price shows even so, and unfolding shows everything.
+        let mut s = PanelState::new(crate::bus::Bus::dead());
+        s.set_query(q);
+        assert!(!unfolded(&s, &s.kept.stats, 1, false, &[]));
+        assert!(unfolded(&s, &s.kept.stats, 1, false, &[Mark::default(), Mark { level: 3, why: String::new(), measured: false }]));
+        s.show_all_stats = true;
+        assert!(unfolded(&s, &s.kept.stats, 1, false, &[]));
     }
 }

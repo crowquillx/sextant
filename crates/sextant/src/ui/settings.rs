@@ -1262,7 +1262,6 @@ fn trade(s: &SettingsState) -> El {
         .child(toggle("Sound on a new request", "", d, |c| &mut c.trade.sound_on_request))
         .child(toggle("Sound when the buyer arrives", "", d, |c| &mut c.trade.sound_on_join))
         .child(toggle("Highlight the item in the stash", "Frames the stash cell named in the whisper when the buyer arrives.", d, |c| &mut c.trade.highlight_stash))
-        .child(toggle("Thank automatically after a trade", "", d, |c| &mut c.trade.auto_thanks))
         .child(theme::divider())
         .child(section_title("Messages", "Placeholders: {item}, {price}, {player}, {league}."))
         .child(wide_field(s, "Thanks", "", F::Thanks, ""))

@@ -13,17 +13,19 @@ RemoteDesktop portal. A Windows build exists and type-checks, but **has never be
 
 ## Screenshots
 
-Taken from the headless end-to-end run (`scripts/e2e.sh`): the real binary with live trade-site
-and poe.ninja data, and a blank terminal standing in for the game.
+Taken from the headless end-to-end run (`scripts/e2e.sh`) with live trade-site and poe.ninja data,
+and from `sextant preview` where it says sample data.
 
-| | |
-|---|---|
-| ![Price check](docs/screenshots/price-check.png) Price check, with the guide top left | ![Inspect](docs/screenshots/inspect.png) Inspect |
-| ![Trade notifications](docs/screenshots/trades.png) Trade notifications and stash highlight | ![Market](docs/screenshots/market.png) Market search |
-| ![Market history, PoE 1](docs/screenshots/history-poe1.png) Market history, Path of Exile 1 | ![Market history, PoE 2](docs/screenshots/history-poe2.png) Market history, Path of Exile 2 |
-| ![Stash tracker](docs/screenshots/stash-sample.png) Stash tracker (sample data) | ![Path of Exile settings](docs/screenshots/account.png) The Path of Exile settings page |
-| ![Search editor](docs/screenshots/editor-sample.png) Search editor (sample data) | ![Sales](docs/screenshots/sales-sample.png) Sales (sample data) |
-| ![Build](docs/screenshots/build-sample.png) A build from the library (sample data) | ![Guide](docs/screenshots/guide-sample.png) Levelling guide (sample data) |
+| | | |
+|---|---|---|
+| ![Price check](docs/screenshots/price-check.png) Price check | ![Why this price](docs/screenshots/why-sample.png) Why this price (sample data) | ![Inspect](docs/screenshots/inspect.png) Inspect |
+| ![Market](docs/screenshots/market.png) Market search | ![Market history, PoE 1](docs/screenshots/history-poe1.png) Market history, Path of Exile | ![Market history, PoE 2](docs/screenshots/history-poe2.png) Market history, Path of Exile 2 |
+| ![Search editor](docs/screenshots/editor-sample.png) Search editor (sample data) | ![Build](docs/screenshots/build-sample.png) A build from the library (sample data) | ![Guide](docs/screenshots/guide-sample.png) Levelling guide (sample data) |
+| ![Stash tracker](docs/screenshots/stash-sample.png) Stash tracker (sample data) | ![Sales](docs/screenshots/sales-sample.png) Sales (sample data) | ![Settings](docs/screenshots/settings.png) Settings |
+
+![Trade notifications](docs/screenshots/trades.png)
+Trade notifications on the right, and the stash cell the buyer asked for on the left. A blank
+terminal stands in for the game.
 
 ![Passive tree](docs/screenshots/tree-sample.png)
 The passive tree of a build, with the next passives for the character's level (sample data).
@@ -32,18 +34,18 @@ The passive tree of a build, with the next passives for the character's level (s
 
 | Feature | How |
 |---|---|
-| **Price check** (`alt+d`) | Copies the hovered item and builds a search: Quick, Exact, Broad or Crafting base. Every stat shows the item's value, its roll range and tier; any stat or any filter the trade site knows can be added, stats can be grouped (and, count, weighted sum, …), and price, currency, seller status, listing age and sale type are editable. Listings expand to the full item. One button per listing does what the site allows: travel to the seller's hideout, whisper through the site, paste the whisper, or open the page. Marks beside the checkboxes show which stats usually set the price. Estimates from poe.ninja and poeprices.info sit beside the listings, with their age and caveats, and “Why this price?” says how the number came about, how sure it is, and can test on the market what each ticked box is worth. |
+| **Price check** (`alt+d`) | Copies the hovered item and builds a search: Quick, Exact, Broad or Crafting base. Every stat shows the item's value, its roll range and tier; any stat or any filter the trade site knows can be added, stats can be grouped (and, count, weighted sum, …), and price, currency, seller status, listing age and sale type are editable. Listings expand to the full item. One button per listing does what the site allows: travel to the seller's hideout, whisper through the site, paste the whisper, or open the page. Marks beside the checkboxes show which stats usually set the price; what an item is rarely searched by is folded away so that the listings fit on screen. An unidentified unique lists what it can be and what each is worth. Armour and weapon bounds are set at the 20% quality the trade site compares at. Estimates from poe.ninja and poeprices.info sit beside the listings, with their age and caveats, and “Why this price?” says how the number came about, how sure it is, and can test on the market what each ticked box is worth. |
 | **Bulk exchange** | Currency, fragments and other stackables are priced as exchange offers: lots, what you pay and receive, unit price, and whether the seller's stock covers the quantity you want. |
-| **Inspect** (`alt+q`) | Mod tiers and roll ranges, DPS and defence totals, links to the wiki, PoEDB and Craft of Exile. |
+| **Inspect** (`alt+q`) | Mod tiers and roll ranges, DPS and defence totals, what a Path of Exile 1 unique disenchants for, links to the wiki, PoEDB and Craft of Exile. |
 | **Map check** | Dangerous, good, recognised and unknown mods of a map or waystone, from built-in rules plus your own (text or `/regex/`). Each build can carry its own profile (cannot run, ignore, wanted), suggested from the build's keystones and skills. A regex tool writes the stash search string for the mods you want. |
-| **Market** (`alt+m`) | Type a name: Sextant works out whether that is an exchange item, a unique or an item search. Searches can be saved, renamed, ordered and run again with one click. |
+| **Market** (`alt+m`) | Type a name: Sextant works out whether that is an exchange item, a unique or an item search. A search link copied from the trade site works too, in the league you play. Searches can be saved, renamed, ordered and run again with one click. |
 | **Market history** | What currency, fragments, cards, uniques and more are worth on poe.ninja, with the 7-day change and a sparkline. |
 | **Trade notifications** | Whispers in `Client.txt` (English, German, French, Portuguese, Spanish, Russian, Thai and Korean clients) become cards: invite, trade, thank, kick, "still interested?", whois, ignore, your own quick replies. The stash cell named in the whisper is framed when the buyer arrives. AFK and DND are shown. History is kept and exported as CSV. Optional Telegram forwarding. |
 | **Stash tracker** (PoE 1) | Reads your stash tabs and, if you like, your characters; values them with poe.ninja; tracks the total over time per tab and per item, and lists what could not be priced and why. Can refresh on a timer while the game runs. Needs you to sign in; see [Account](#account-and-your-session). |
 | **Sales** | Your merchant-tab sale history for both games, with a notification for new sales, income per day in one currency, and CSV export. Needs you to sign in. |
 | **Builds** | Import from a Path of Building code, a link (pobb.in, pastebin, pob.codes, poe.ninja, rentry, poedb, Solved Exile, `pob://`), a Path of Exile 2 `.build` planner file, or one of your own characters. The library has folders, duplicate detection and "check for update". Skill sets follow your character's level and say which gems to pick up next. Builds export to `.build` files with a report of what could not be expressed. |
 | **Passive tree** | The build's tree, stage by stage, with search, keyboard control, a comparison between two stages, cluster jewels, and lists of keystones, notables, masteries and the next passives to take. |
-| **Guide** | Campaign route for every act of both games, per class, bandit choice and league-start or twink variant, with quest rewards for your class, vendor gems and recipes. It follows you through the zones and remembers its place per character. |
+| **Guide** | Campaign route for both games (Path of Exile 2: Acts 1 to 4), per class, bandit choice and league-start or twink variant, with quest rewards for your class, vendor gems and recipes. It follows you through the zones and remembers its place per character. |
 | **Session** | Time per area and per map, maps with their tier and side areas, deaths, level history, act splits, monsters remaining; kept across restarts. |
 | **Reference sheets** | Anoints, essences, timeless jewels, Sanctum and trial relics, eldritch altars, Betrayal rewards, vendor recipes, lab trials, bandits and more, searchable across both games. |
 | **Chat commands** | `/hideout`, `/dnd`, `/kick`, anything you like, on hotkeys. `{last}` is the last player who whispered you, `{char}` your character. |
@@ -64,11 +66,13 @@ Stated here rather than discovered in play:
   the site, character import.
 - Japanese and Chinese clients: only area changes are understood in the log. Item text must be
   English in every client.
-- poe.ninja has no prices for Path of Exile 2 uniques and gems; the panel says so where a price
+- poe.ninja has no prices for Path of Exile 2 skill gems; the panel says so where a price
   would be.
 - Timeless jewels in builds saved by current Path of Building are shown on their socket only; the
   passives they change are not computed. Blight-ravaged cluster jewels are not laid out.
 - poe.ninja character pages are recognised but cannot be imported at present; the reason is shown.
+- The Path of Exile 2 guide covers Acts 1 to 4. Acts 5 and 6, new in 1.0, have no route yet; the
+  guide says so and the act timer still counts them.
 - The guide's zone-layout pictures are not bundled. Point Settings → Widgets at a folder of your
   own to have them shown.
 - Map-mod severities and build-profile suggestions are judgement calls; edit them.
@@ -227,8 +231,7 @@ beside the new one as `config.toml.bad-<time>`.
 Sextant uses the trade site's public API and, when you sign in, the website's own stash,
 character and merchant pages; it obeys their rate-limit headers and keeps a margin below them. It
 does not automate gameplay: every key it sends is a direct result of a key or button you pressed,
-one action per press. The one exception is the opt-in `trade.auto_thanks` setting (off by
-default), which whispers your thanks message when a trade completes.
+never of a timer, the log or the screen.
 
 ## Development
 

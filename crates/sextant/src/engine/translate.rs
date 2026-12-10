@@ -232,6 +232,10 @@ pub fn item_view(item: &ParsedItem, rules: &[DangerRule]) -> ItemView {
         }
     }
 
+    if let Some(dust) = sextant_core::dust_value(item) {
+        tags.push(Tag::new(if dust >= 10_000 { format!("{}k dust", dust / 1000) } else { format!("{dust} dust") }, Tone::Neutral));
+    }
+
     let mut props: Vec<(String, String)> = Vec::new();
     if let Some(d) = item.dps() {
         props.push(("Total DPS".into(), fmt1(d.total)));
@@ -598,10 +602,14 @@ fn filter_row(f: &TradeFilter, ctx: &ViewCtx) -> FilterRow {
 pub fn query_view(item: Option<&ParsedItem>, q: &PriceQuery, ctx: &ViewCtx) -> QueryView {
     let stats = q.stats.iter().map(|s| stat_row(item, s)).collect();
 
+    let at_max_quality = item.is_some_and(|i| i.max_quality_factor() > 1.0);
     let ranges = range_fields(&q.filters)
         .into_iter()
         .filter(|(id, _, r)| r.enabled || r.min.is_some() || r.max.is_some() || ctx.pinned.iter().any(|p| p == id))
-        .map(|(id, label, r)| RangeFilter { id: id.into(), label: label.into(), enabled: r.enabled, min: r.min, max: r.max })
+        .map(|(id, label, r)| RangeFilter {
+            id: id.into(),
+            // The number differs from the one on the item; say why.
+            label: if at_max_quality && matches!(id, "dps" | "pdps" | "armour" | "evasion" | "es" | "ward") { format!("{label} at 20% quality") } else { label.into() }, enabled: r.enabled, min: r.min, max: r.max })
         .collect();
 
     let gear = item.is_some_and(|i| i.rarity.is_gear());

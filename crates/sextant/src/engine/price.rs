@@ -6,11 +6,12 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, parse_item};
+use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, TradeLinkError, parse_item, parse_trade_link};
 use sextant_core::query::ExchangeQuery;
 use sextant_core::{FilterSchema, resolve_exchange};
+use sextant_net::ninja::Unpriced;
 use sextant_net::secrets::Secret;
-use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, Listing, LookupHints, NetError, OnlineStatus, PriceEstimate, PriceIndex, PricedItem, Rates, SearchResult, TradeClient, TravelOutcome, is_private_league};
+use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, Listing, LookupHints, NetError, OnlineStatus, PriceEntry, PriceEstimate, PriceIndex, PricedItem, Rates, SearchResult, TradeClient, TravelOutcome, is_private_league};
 use sextant_platform::Modifiers;
 
 use super::listing::{RowOpts, Summary, exchange_rows, fmt_span, listing_rows, row_action, summarize, summarize_asks};
@@ -275,6 +276,7 @@ fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) ->
         total: r.total.min(u32::MAX as u64) as u32,
         listings: rows,
         histogram: summary.as_ref().map(|s| s.histogram.clone()).unwrap_or_default(),
+        histogram_title: summary.as_ref().map(|s| format!("Asking prices in {} · {} listings", currency_short(&s.median.currency), s.sample)).unwrap_or_default(),
         can_load_more: remaining > 0,
         remaining: remaining as u32,
         not_returned: if r.bulk { 0 } else { r.search.not_returned().min(u32::MAX as u64) as u32 },
@@ -340,26 +342,48 @@ fn priced_item(item: &ParsedItem) -> PricedItem<'_> {
     }
 }
 
+/// The currency small prices of a game are given in.
+fn primary_currency(game: Game) -> &'static str {
+    if game == Game::Poe1 { "chaos" } else { "exalted" }
+}
+
+/// A poe.ninja price in the currency people would ask for it: divines from one divine up.
+fn ninja_price(entry: &PriceEntry, game: Game) -> Option<(f64, &'static str)> {
+    let primary = primary_currency(game);
+    let unit = |id: &str| entry.value.in_currency(id).filter(|v| *v > 0.0);
+    match (unit("divine"), unit(primary)) {
+        (Some(d), _) if d >= 1.0 => Some((d, "divine")),
+        (_, Some(p)) => Some((p, primary)),
+        (Some(d), None) => Some((d, "divine")),
+        (None, None) => unit("chaos").map(|c| (c, "chaos")),
+    }
+}
+
+/// What an unidentified unique can turn out to be, dearest first.
+pub fn unique_candidates(item: &ParsedItem, prices: &PriceIndex) -> Vec<Candidate> {
+    if item.rarity != Rarity::Unique || !item.flags.unidentified {
+        return Vec::new();
+    }
+    prices
+        .uniques_on_base(&item.base_type)
+        .into_iter()
+        .map(|e| Candidate { name: e.name.clone(), price: ninja_price(e, item.game).map(|(v, c)| format!("≈ {} {}", fmt_amount(v), currency_short(c))).unwrap_or_default(), unsure: e.confidence == Confidence::Low })
+        .collect()
+}
+
 /// What poe.ninja thinks the item is worth, or why it has no price for it.
 pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate, String> {
     let found = match prices.price_item(&priced_item(item)) {
         Ok(found) => found,
-        // poe.ninja's Path of Exile 2 economy pages cover exchange goods only.
-        Err(_) if item.game == Game::Poe2 && matches!(item.rarity, Rarity::Unique | Rarity::Gem) => {
-            return Err("poe.ninja has no Path of Exile 2 prices for uniques or gems. The trade search below is the price.".into());
-        }
+        // Said of every rare there is, so in a few words.
+        Err(Unpriced::RareGear) => return Err("poe.ninja does not price rare items.".into()),
         Err(why) => return Err(format!("poe.ninja does not price this: {}.", why.label())),
     };
     let entry = found.entry;
-    let primary = if item.game == Game::Poe1 { "chaos" } else { "exalted" };
+    let primary = primary_currency(item.game);
     let count = item.stack_size.as_ref().map(|s| s.count).filter(|c| *c > 1);
     let unit = |id: &str| entry.value.in_currency(id).filter(|v| *v > 0.0);
-    let (amount, currency) = match (unit("divine"), unit(primary)) {
-        (Some(d), _) if d >= 1.0 => (d, "divine"),
-        (_, Some(p)) => (p, primary),
-        (Some(d), None) => (d, "divine"),
-        (None, None) => (unit("chaos").ok_or("poe.ninja lists this item without a price.")?, "chaos"),
-    };
+    let (amount, currency) = ninja_price(entry, item.game).ok_or("poe.ninja lists this item without a price.")?;
     let mut detail = Vec::new();
     if let Some(n) = count {
         detail.push(format!("stack of {n} ≈ {} {}", fmt_amount(amount * n as f64), currency_short(currency)));
@@ -573,8 +597,21 @@ impl Engine {
         if self.px.schema[i].is_some() || self.px.schema_loading[i] {
             return;
         }
-        self.px.schema_loading[i] = true;
-        let (client, cache, bus) = (self.g(game).client.clone(), self.cache.clone(), self.bus.clone());
+        let max_age = self.cache.max_age();
+        self.load_filters(game, max_age);
+    }
+
+    /// Fetches the filter list again if it is in use at all.
+    pub(super) fn reload_filters(&mut self, game: Game, max_age: std::time::Duration) {
+        let i = game as usize;
+        if self.px.schema[i].is_some() && !self.px.schema_loading[i] {
+            self.load_filters(game, max_age);
+        }
+    }
+
+    fn load_filters(&mut self, game: Game, max_age: std::time::Duration) {
+        self.px.schema_loading[game as usize] = true;
+        let (client, cache, bus) = (self.g(game).client.clone(), (*self.cache).clone().with_max_age(max_age), self.bus.clone());
         spawn("filters", move || {
             let result = cache
                 .trade_data(&client, DataKind::Filters)
@@ -669,6 +706,8 @@ impl Engine {
                     self.cfg.leagues.set(game as usize, name.clone(), true);
                     self.save_config();
                     self.refresh_prices(game);
+                    // A new league is where new modifiers and items come from.
+                    self.data_outdated(game);
                     if game == self.active {
                         self.sync_game();
                     }
@@ -690,11 +729,24 @@ impl Engine {
                 "Standard".to_owned()
             }
         };
-        self.cfg.leagues.set(game as usize, name, true);
+        self.cfg.leagues.set(game as usize, name.clone(), true);
         self.save_config();
         self.refresh_prices(game);
         if game == self.active {
             self.sync_game();
+        }
+        // An item checked before the league was known was waiting for it.
+        if let Some(c) = self.check.as_mut().filter(|c| c.game == game && c.league.trim().is_empty()) {
+            c.league = name.clone();
+            let generation = c.generation;
+            self.ui.update_panel(move |s| {
+                if s.generation == generation {
+                    s.league = name;
+                }
+            });
+            if self.cfg.price_check.auto_search {
+                self.run_check_search();
+            }
         }
     }
 
@@ -740,6 +792,26 @@ impl Engine {
         if game == self.active {
             self.refresh_trends();
             self.push_price_footer();
+        }
+        // An item checked while the prices were still loading gets its estimate now.
+        if let (Some(index), Some(c)) = (prices, &self.check)
+            && c.game == game
+            && c.league == index.league
+        {
+            let (generation, estimate, candidates) = (c.generation, ninja_estimate(&c.item, &index), unique_candidates(&c.item, &index));
+            self.ui.update_panel(move |s| {
+                if s.generation != generation {
+                    return;
+                }
+                match estimate {
+                    // In front, where it is when the prices were there from the start.
+                    Ok(e) if s.estimates.iter().all(|x| x.source != e.source) => s.estimates.insert(0, e),
+                    Ok(e) => upsert(&mut s.estimates, e),
+                    Err(_) if !candidates.is_empty() => {}
+                    Err(why) => s.set_note("ninja", why, Tone::Neutral),
+                }
+                s.candidates = candidates;
+            });
         }
     }
 
@@ -893,13 +965,20 @@ impl Engine {
         let view = self.view_of(game, Some(&item), &query, &[]);
         let mut estimates = Vec::new();
         let mut notes: Vec<(String, String, Tone)> = Vec::new();
+        let mut candidates = Vec::new();
         if self.cfg.price_check.ninja
             && let Some(prices) = &self.g(game).prices
         {
+            candidates = unique_candidates(&item, prices);
             match ninja_estimate(&item, prices) {
                 Ok(e) => estimates.push(e),
+                Err(_) if !candidates.is_empty() => {}
                 Err(why) => notes.push(("ninja".into(), why, Tone::Neutral)),
             }
+        }
+        // A modifier or item the trade tables do not know may be one they have gained since.
+        if item.modifiers.iter().any(|m| m.stat.is_none()) {
+            self.data_outdated(game);
         }
         if is_private_league(&league) && !self.g(game).client.has_session() {
             notes.push(("league".into(), format!("{league} is a private league: the trade site only shows it to a signed-in member. {SIGN_IN_HINT}."), Tone::Warn));
@@ -912,6 +991,7 @@ impl Engine {
             self.ui.update_panel(move |s| {
                 s.set_item(generation, item_view, view);
                 s.estimates = estimates;
+                s.candidates = candidates;
                 s.est_notes = notes;
                 s.price_footer = footer;
                 s.tab = tab;
@@ -923,6 +1003,7 @@ impl Engine {
             && game == Game::Poe1
             && item.rarity == Rarity::Rare
             && !is_private_league(&league)
+            && !league.trim().is_empty()
             && let Some(client) = self.poeprices.clone()
         {
             let (bus, league, text) = (self.bus.clone(), league.clone(), item.raw.clone());
@@ -1485,6 +1566,15 @@ impl Engine {
             return;
         }
         let game = self.active;
+        if let Some(link) = parse_trade_link(&text) {
+            // Searched in the league being played: that is where the player can buy.
+            return match link {
+                Ok(link) if link.game != game => self.market_error(format!("That is a {} search: switch to that game first.", link.game.label())),
+                Ok(link) => self.market_start(link.title(), Body::Search(link.to_trade_json())),
+                Err(TradeLinkError::NotASearch) => self.market_error("That is a page of the trade site, but not a search for items. Copy the address after searching there.".into()),
+                Err(TradeLinkError::Opaque) => self.market_error("That link does not say what it searches for. Open it in the browser, press Search, and copy the address again.".into()),
+            };
+        }
         let Some(data) = self.g(game).data.clone() else {
             self.ensure_data(game);
             return self.market_error(format!("Still loading {} trade data, try again in a moment.", game.label()));

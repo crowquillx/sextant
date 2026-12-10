@@ -127,6 +127,27 @@ fn quick_price_weapon_uses_dps_instead_of_damage_mods() {
 }
 
 #[test]
+fn bounds_are_at_the_quality_the_site_compares_at() {
+    // The site values items as they would be at 20% quality; at 14% this bow is sold as one
+    // with 1.2 / 1.14 times the physical damage it shows.
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/items/poe2/weapon_brood_fletch.txt")).unwrap();
+    let exact = |game, text: &str| PriceQuery::suggest(&parse_item(text, game, data(game)).unwrap(), Profile::ExactMatch, &QueryDefaults::default()).filters;
+    let shown = 279.6;
+    assert_eq!(exact(Game::Poe2, &text).pdps.min, Some((shown * 1.2 / 1.14_f64 - 1.0).floor()));
+    // At 20% and above, the numbers are what the item says.
+    for q in ["20", "28"] {
+        assert_eq!(exact(Game::Poe2, &text.replace("+14%", &format!("+{q}%"))).pdps.min, Some(279.0));
+    }
+    // Path of Exile 2 leaves corrupted items as they are, the first game does not.
+    assert_eq!(exact(Game::Poe2, &format!("{text}\n--------\nCorrupted")).pdps.min, Some(279.0));
+    let boots = "Item Class: Boots\nRarity: Rare\nInvasion Track\nIron Greaves\n--------\nArmour: 100\n--------\nItem Level: 2\n--------\n+5 to maximum Life\n--------\nCorrupted";
+    assert_eq!(exact(Game::Poe1, boots).armour.min, Some(119.0));
+    // Only what quality raises: elemental damage stays.
+    let f = exact(Game::Poe2, &text);
+    assert_eq!(f.edps.min, Some(68.0));
+}
+
+#[test]
 fn quick_price_advanced_format_uses_tiers() {
     let q = suggest(Game::Poe1, "glove_dragon_talons", Profile::QuickPrice);
     let on: Vec<&str> = enabled(&q).iter().map(|s| s.text.as_str()).collect();
@@ -139,7 +160,8 @@ fn quick_price_advanced_format_uses_tiers() {
     let body = q.to_trade_json();
     assert_known_filters(Game::Poe1, &body);
     assert!(and_filters(&body).iter().any(|f| f["id"] == "pseudo.pseudo_has_elder_influence" && f.get("value").is_none()));
-    assert_eq!(body["query"]["filters"]["armour_filters"]["filters"], json!({ "ar": { "min": 222 } }));
+    // 95% of the 234 armour at the 20% quality the site compares at.
+    assert_eq!(body["query"]["filters"]["armour_filters"]["filters"], json!({ "ar": { "min": 265 } }));
 }
 
 #[test]

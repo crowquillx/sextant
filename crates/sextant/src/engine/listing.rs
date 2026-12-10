@@ -499,7 +499,7 @@ pub struct Summary {
     pub low: f64,
     pub high: f64,
     pub sample: usize,
-    pub histogram: Vec<(String, u32)>,
+    pub histogram: Vec<PriceBar>,
     /// Prices that could not be compared and were left out, in words.
     pub note: Option<String>,
     /// The prices counted, cheapest first, in the estimate's currency.
@@ -549,6 +549,52 @@ pub fn summarize_asks(asks: &[Ask], rates: Option<&Rates>) -> Option<Summary> {
     dropped.append(&mut s.dropped);
     s.dropped = dropped;
     Some(s)
+}
+
+/// At most this many bars fit the panel with their labels.
+const MAX_BARS: usize = 10;
+
+/// How many listings ask each price, in steps of a round number: sellers ask round prices, so
+/// bars cut anywhere else are labelled with prices nobody asks. `prices` is sorted and not empty.
+fn price_bars(prices: &[f64], unit: &str) -> Vec<PriceBar> {
+    let (low, high) = (prices[0], prices[prices.len() - 1]);
+    // The dearest few must not stretch the rest into one bar: they share the last one.
+    let p85 = prices[((prices.len() - 1) as f64 * 0.85) as usize];
+    let cap = if p85 > low { p85 } else { high };
+    // The smallest difference two labels can show (see `fmt_amount`).
+    let finest = if cap >= 100.0 {
+        0
+    } else if cap >= 10.0 {
+        -1
+    } else {
+        -2
+    };
+    let nth = |v: f64, step: f64| (v / step + 1e-6).floor();
+    let bars = |step: f64| (nth(cap, step) - nth(low, step)) as usize + 1;
+    let Some(step) = (finest..=15).flat_map(|e| [1.0, 2.0, 5.0].map(|n| n * 10f64.powi(e))).find(|step| bars(*step) <= MAX_BARS) else { return Vec::new() };
+    let first = nth(low, step);
+    let count = ((nth(high, step) - first) as usize + 1).min(MAX_BARS);
+    let place = |v: f64| ((nth(v, step) - first) as usize).min(count - 1);
+    (0..count)
+        .map(|i| {
+            let held: Vec<f64> = prices.iter().copied().filter(|v| place(*v) == i).collect();
+            let at = fmt_amount((first + i as f64) * step);
+            let label = if i == 0 && first == 0.0 {
+                format!("<{}", fmt_amount(step))
+            } else if i == count - 1 && nth(high, step) > first + i as f64 {
+                format!("{at}+")
+            } else {
+                at
+            };
+            let help = match held.as_slice() {
+                [] => "No listings here".to_owned(),
+                [one] => format!("1 listing at {} {unit}", fmt_amount(*one)),
+                [a, .., b] if fmt_amount(*a) == fmt_amount(*b) => format!("{} listings at {} {unit}", held.len(), fmt_amount(*a)),
+                [a, .., b] => format!("{} listings at {}–{} {unit}", held.len(), fmt_amount(*a), fmt_amount(*b)),
+            };
+            PriceBar { label, help, count: held.len() as u32 }
+        })
+        .collect()
 }
 
 /// Summarises prices in one currency. With exchange rates every price is converted into the
@@ -607,24 +653,7 @@ pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
     let median = cheap[if kept.len() < 8 { (cheap.len() - 1) / 2 } else { cheap.len() / 2 }];
     let (low, high) = (kept[0], kept[kept.len() - 1]);
 
-    let mut histogram = Vec::new();
-    if kept.len() >= 4 && high > low {
-        const BUCKETS: usize = 8;
-        // The last bucket collects the long tail above the 85th percentile.
-        let p85 = kept[((kept.len() - 1) as f64 * 0.85) as usize];
-        let cap = if p85 > low { p85 } else { high };
-        let step = (cap - low) / (BUCKETS - 1) as f64;
-        let mut counts = [0u32; BUCKETS];
-        for v in kept {
-            let i = if step > 0.0 { (((v - low) / step) as usize).min(BUCKETS - 1) } else { 0 };
-            counts[i] += 1;
-        }
-        for (i, n) in counts.iter().enumerate() {
-            let at = low + step * i as f64;
-            let label = if i == BUCKETS - 1 && high > cap { format!("{}+", fmt_amount(at)) } else { fmt_amount(at) };
-            histogram.push((label, *n));
-        }
-    }
+    let histogram = if kept.len() >= 4 && high > low { price_bars(kept, currency_short(&unit)) } else { Vec::new() };
     let mut dropped = Vec::new();
     if start > 0 {
         dropped.push(format!("{start} far below the rest, likely bait"));
@@ -684,7 +713,49 @@ mod tests {
         assert_eq!(s.high, 60.0);
         assert_eq!(s.median.amount, 50.0);
         assert_eq!(s.sample, 5);
-        assert_eq!(s.histogram.iter().map(|(_, n)| n).sum::<u32>(), 5);
+        assert_eq!(s.histogram.iter().map(|b| b.count).sum::<u32>(), 5);
+    }
+
+    fn bars(prices: &[f64]) -> Vec<(String, u32)> {
+        let bars = price_bars(prices, "chaos");
+        assert!(bars.len() <= MAX_BARS, "{} bars", bars.len());
+        bars.into_iter().map(|b| (b.label, b.count)).collect()
+    }
+
+    #[test]
+    fn price_bars_stand_at_round_prices() {
+        // The dear tail shares the last bar.
+        let labels: Vec<String> = bars(&[25.0, 25.0, 27.0, 30.0, 30.0, 30.0, 30.0, 34.0, 60.0, 90.0]).into_iter().map(|(l, _)| l).collect();
+        assert_eq!(labels, ["25", "26", "27", "28", "29", "30", "31", "32", "33", "34+"]);
+        // Unless there is room for it.
+        let asked: Vec<String> = bars(&[25.0, 28.0, 30.0, 30.0, 31.0]).into_iter().map(|(l, n)| format!("{l}:{n}")).collect();
+        assert_eq!(asked, ["25:1", "26:0", "27:0", "28:1", "29:0", "30:2", "31:1"]);
+        // Nothing is asked at zero.
+        assert_eq!(bars(&[2.0, 8.0, 30.0, 44.0, 44.0])[0], ("<5".to_owned(), 1));
+        // A spread too fine to label is not cut finer than the labels.
+        assert_eq!(bars(&[0.4, 0.401, 0.41, 0.41]), [("0.4".to_owned(), 2), ("0.41".to_owned(), 2)]);
+        assert_eq!(bars(&[120.0, 120.4, 121.0, 121.0]), [("120".to_owned(), 2), ("121".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn price_bars_never_lose_a_listing() {
+        for scale in [0.01, 0.07, 0.3, 1.0, 13.0, 977.0] {
+            for spread in [1.01, 1.5, 3.0, 40.0, 900.0] {
+                let mut prices: Vec<f64> = (0..40).map(|i| scale * (1.0 + (spread - 1.0) * f64::from(i * i) / 1521.0)).collect();
+                prices.sort_by(f64::total_cmp);
+                let bars = bars(&prices);
+                assert_eq!(bars.iter().map(|b| b.1).sum::<u32>(), 40, "{scale} {spread}");
+                let mut labels: Vec<&str> = bars.iter().map(|b| b.0.as_str()).collect();
+                labels.dedup();
+                assert_eq!(labels.len(), bars.len(), "{labels:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn price_bars_say_what_they_hold() {
+        let help: Vec<String> = price_bars(&[25.0, 30.0, 30.0, 41.0, 44.0, 60.0, 60.0, 61.0], "chaos").into_iter().map(|b| b.help).collect();
+        assert_eq!(help, ["1 listing at 25 chaos", "2 listings at 30 chaos", "No listings here", "2 listings at 41–44 chaos", "No listings here", "No listings here", "No listings here", "3 listings at 60–61 chaos"]);
     }
 
     #[test]

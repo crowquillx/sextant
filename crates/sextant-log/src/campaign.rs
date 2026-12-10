@@ -7,7 +7,7 @@
 //!   by HeartofPhos: the route in all its variants (league start or twinked rerun, each of
 //!   the four bandit choices), quest and vendor rewards per class, the gem table, crafting
 //!   recipes.
-//! * Path of Exile 2, Acts 1–4 and the interludes: the default act-tracker guide of
+//! * Path of Exile 2, Acts 1–4 (Acts 5 and 6 have no route yet): the default act-tracker guide of
 //!   [Exile UI](https://github.com/Lailloken/Exile-UI) by Lailloken, league-start and
 //!   twink-run variants, with its recommended levels and the file names of its zone-layout
 //!   and hint pictures (the pictures themselves are Exile UI's and are not shipped here).
@@ -122,8 +122,7 @@ impl CampaignStep {
 /// One act of the route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct CampaignAct {
-    /// Act number as shown in game. PoE2's interludes continue the numbering (5, 6, 7) and
-    /// have a title starting with `Interlude`.
+    /// Act number as shown in game.
     pub number: u8,
     /// The act's town (the sources carry no other act title).
     pub title: &'static str,
@@ -132,7 +131,7 @@ pub struct CampaignAct {
 }
 
 /// The campaign route of a game with the steps of **all** variants (PoE1: Acts 1–10; PoE2:
-/// Acts 1–4 and three interlude blocks). Use [`steps_for`] for the steps of one variant.
+/// Acts 1–4, ending in the endgame town; Acts 5 and 6 came with 1.0 and have no route yet). Use [`steps_for`] for the steps of one variant.
 pub fn route(game: Game) -> &'static [CampaignAct] {
     match game {
         Game::Poe1 => data::POE1,
@@ -802,8 +801,11 @@ mod tests {
         assert_eq!(coast, HashSet::from(["1_1_2", "2_6_2"]));
 
         let poe2 = route(Game::Poe2);
-        assert_eq!(poe2.len(), 7);
-        assert!(poe2[4..].iter().all(|a| a.title.starts_with("Interlude")));
+        assert_eq!(poe2.len(), 4);
+        // Acts 5 and 6 have no route yet: the guide says so and stays in Act 4's town until the
+        // endgame.
+        let end = poe2[3].steps.iter().position(|s| s.objective.contains("Acts 5 and 6")).unwrap();
+        assert!(poe2[3].steps[end].area_id == "g4_town" && poe2[3].steps[end + 1..].iter().all(|s| s.area_id == "g_endgame_town"));
         let all: Vec<&CampaignStep> = poe2.iter().flat_map(|a| a.steps).collect();
         assert!(all.iter().filter(|s| s.uncertain).count() * 10 < all.len(), "uncertain steps are the minority");
     }

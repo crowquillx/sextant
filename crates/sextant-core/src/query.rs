@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use crate::Game;
 use crate::data::{GameData, ItemEntry, StatEntry};
 use crate::filters::{FilterDef, FilterOption, FilterSchema, FilterValue, SocketFilter, TradeFilter, num_json};
-use crate::item::{Influence, ModKind, Modifier, ParsedItem, Rarity, RollRange};
+use crate::item::{DpsSummary, Influence, ModKind, Modifier, ParsedItem, Rarity, RollRange};
 use crate::stats::StatMatch;
 
 /// Preset used to pre-select filters.
@@ -1439,20 +1439,28 @@ impl PriceQuery {
         f.area_level = RangeFilter::min_if(item.area_level.and_then(to_f), true);
         f.stack_size = RangeFilter::min_if(item.stack_size.map(|s| s.count as f64), false);
 
+        // The site compares these as they would be at 20% quality; it rounds on the way, hence
+        // the slack.
+        let max_quality = item.max_quality_factor();
         if let Some(dps) = item.dps().filter(|_| gear && !unique) {
             let scale = if exact { 1.0 } else { fraction.min(0.95) };
             let bound = |v: f64| Some((v * scale).floor());
+            let (dps, slack) = match max_quality {
+                m if m > 1.0 => (DpsSummary { physical: dps.physical * m, total: dps.total + dps.physical * (m - 1.0), ..dps }, 1.0),
+                _ => (dps, 0.0),
+            };
             let phys_weapon = dps.physical >= dps.elemental;
-            f.pdps = RangeFilter::min_if(bound(dps.physical), auto && phys_weapon && dps.physical > 0.0);
+            f.pdps = RangeFilter::min_if(bound((dps.physical - slack).max(0.0)), auto && phys_weapon && dps.physical > 0.0);
             f.edps = RangeFilter::min_if(bound(dps.elemental), auto && !phys_weapon && dps.elemental > 0.0);
-            f.dps = RangeFilter::min_if(bound(dps.total), false);
+            f.dps = RangeFilter::min_if(bound((dps.total - slack).max(0.0)), false);
             f.attacks_per_second = RangeFilter::min_if(Some(dps.attacks_per_second), false);
             f.crit_chance = RangeFilter::min_if(item.weapon.as_ref().and_then(|w| w.crit_chance), false);
         }
         if armour && gear && !unique {
             let scale = if exact { 1.0 } else { fraction.min(0.95) };
             let d = &item.defences;
-            let mk = |v: Option<f64>| RangeFilter::min_if(v.map(|v| (v * scale).floor()), auto && v.is_some_and(|v| v > 0.0));
+            let at_max = |v: f64| if max_quality > 1.0 { (v * max_quality - 1.0).max(v) } else { v };
+            let mk = |v: Option<f64>| RangeFilter::min_if(v.map(|v| (at_max(v) * scale).floor()), auto && v.is_some_and(|v| v > 0.0));
             f.armour = mk(d.armour);
             f.evasion = mk(d.evasion);
             f.energy_shield = mk(d.energy_shield);

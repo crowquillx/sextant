@@ -669,6 +669,24 @@ impl ParsedItem {
         self.weapon.as_ref().and_then(WeaponStats::dps)
     }
 
+    /// What the trade site multiplies the item's armour, evasion, energy shield, ward and
+    /// physical damage with before it compares them with a filter: it values items as they
+    /// would be at 20% quality, so a bound taken from the item as it is would be too low and
+    /// find worse items. Above 1 only for items under 20% quality.
+    ///
+    /// Checked against the site's own numbers (`extended` of a listing) in December 2026:
+    /// Path of Exile does it to corrupted items too, Path of Exile 2 does not.
+    pub fn max_quality_factor(&self) -> f64 {
+        const MAX: f64 = 20.0;
+        let fixed = self.game == Game::Poe2 && (self.flags.corrupted || self.flags.mirrored);
+        let unaffected = self.modifiers.iter().any(|m| m.text.starts_with("Quality does not increase"));
+        let quality = f64::from(self.quality.unwrap_or(0).max(0));
+        if fixed || unaffected || quality >= MAX || self.quality_type.is_some() || !(self.is_armour() || self.is_weapon()) {
+            return 1.0;
+        }
+        (1.0 + MAX / 100.0) / (1.0 + quality / 100.0)
+    }
+
     /// Name to show: unique/rare name, magic name, or the base type.
     pub fn display_name(&self) -> &str {
         self.name.as_deref().or(self.magic_name.as_deref()).unwrap_or(&self.base_type)

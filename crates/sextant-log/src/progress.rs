@@ -776,8 +776,7 @@ pub fn format_duration(d: Duration) -> String {
 /// The moment an act was first reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Split {
-    /// Act number as [`crate::campaign::CampaignAct::number`] counts it (PoE2's
-    /// interludes continue the numbering).
+    /// Act number as [`crate::campaign::CampaignAct::number`] counts it.
     pub act: u8,
     /// Wall-clock time of the log line.
     pub reached: LogTime,
@@ -816,7 +815,7 @@ pub struct Splits {
 }
 
 /// Whether `next` can come after `current` in a campaign: the acts are walked in order, and
-/// PoE2's interludes (5 and up) come after Act 4 in any order.
+/// PoE2's later ones are not in the route yet, so any of them may follow Act 4.
 fn act_follows(game: Game, current: u8, next: u8) -> bool {
     next <= current || next == current + 1 || (game == Game::Poe2 && current >= 4)
 }
@@ -959,8 +958,7 @@ impl Splits {
     }
 
     /// The act an area id belongs to: read from the id itself where it names the act
-    /// (`1_3_town`, `2_6_4`, `G2_1`), otherwise looked up in the campaign route (PoE2's
-    /// interludes, whose ids do not carry the route's act number).
+    /// (`1_3_town`, `2_6_4`, `G2_1`), otherwise looked up in the campaign route.
     pub fn act_of_area(&self, area_id: &str) -> Option<u8> {
         let id = area_id.to_ascii_lowercase();
         // PoE2's old Cruel difficulty prefixed the ids with `C_`.
@@ -1025,8 +1023,7 @@ impl Splits {
     /// Whether entering an area of `act` can be the run's next act. The campaign is walked in
     /// order, so an area more than one act ahead means the character got there outside this log
     /// (a character that finished the campaign long ago, waypointing to an old town): it says
-    /// nothing about how long this run's acts took. PoE2's interludes (5 and up) come after
-    /// Act 4 in any order.
+    /// nothing about how long this run's acts took.
     fn follows_on(&self, act: u8) -> bool {
         self.current_act().is_none_or(|current| act_follows(self.game, current, act))
     }
@@ -1471,15 +1468,15 @@ mod tests {
     #[test]
     fn an_area_acts_ahead_of_the_run_is_not_a_split() {
         // The log's last campaign area was in Act 3; months later the character, long past the
-        // campaign, waypoints from its hideout to the Khari Bazaar.
+        // campaign, waypoints from its hideout to a later act's town.
         let mut s = Splits::new(Game::Poe2);
         assert!(enter(&mut s, "10:00:00", "G3_14", "Utzaal"));
         assert!(!enter(&mut s, "10:05:00", "HideoutShoreline", "Shoreline Hideout"));
-        assert!(!enter(&mut s, "10:07:00", "P2_Town", "The Khari Bazaar"));
+        assert!(!enter(&mut s, "10:07:00", "G5_town", "Oriath"));
         assert_eq!(s.current_act(), Some(3));
         // The next act in order still counts.
         assert!(enter(&mut s, "10:30:00", "G4_town", "Kingsmarch"));
-        assert!(enter(&mut s, "11:00:00", "P2_Town", "The Khari Bazaar"));
+        assert!(enter(&mut s, "11:00:00", "G5_town", "Oriath"));
         assert_eq!(s.current_act(), Some(5));
         // PoE1 skips nothing either.
         let mut p1 = Splits::new(Game::Poe1);
@@ -1495,17 +1492,17 @@ mod tests {
     }
 
     #[test]
-    fn splits_follow_the_poe2_route_including_interludes() {
+    fn splits_follow_the_poe2_acts_past_the_route() {
         let mut s = Splits::new(Game::Poe2);
         assert!(enter(&mut s, "10:00:00", "G1_1", "The Riverbank"));
         assert!(!enter(&mut s, "10:05:00", "G1_town", "Clearfell Encampment"));
         assert!(enter(&mut s, "11:00:00", "G2_1", "Vastiri Outskirts"));
         assert!(enter(&mut s, "12:00:00", "G3_1", "Sandswept Marsh"));
         assert!(enter(&mut s, "13:00:00", "G4_town", "Kingsmarch"));
-        assert!(enter(&mut s, "14:00:00", "P2_town", "The Khari Bazaar"));
+        // Acts 5 and 6 are not in the route; the area ids say which act they are.
+        assert!(enter(&mut s, "14:00:00", "G5_1", "Somewhere new"));
         assert_eq!(s.current_act(), Some(5));
-        // Interludes come in any order after Act 4.
-        assert!(enter(&mut s, "14:30:00", "P1_Town", "The Refuge"));
+        assert!(enter(&mut s, "14:30:00", "G6_1", "Somewhere newer"));
         assert_eq!(s.act_of_area("C_G2_1"), Some(2));
         assert_eq!(s.act_of_area("MapSomething"), None);
         assert!(enter(&mut s, "15:00:00", "G_Endgame_Town", "The Ziggurat Refuge"));

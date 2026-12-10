@@ -43,6 +43,14 @@ pub use trade::history_path;
 
 /// Price indexes are refreshed this often while the app runs.
 const PRICE_REFRESH: Duration = Duration::from_secs(30 * 60);
+/// How often a league found automatically is looked up again while running: leagues start and
+/// end while Sextant is open.
+const LEAGUE_RECHECK: Duration = Duration::from_secs(20 * 60);
+/// The trade site's stat and item tables are downloaded again once they are this old…
+const DATA_REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
+/// …or this old, when an item has a modifier they do not list or the league changed: a new
+/// league's modifiers are added to the site over its first hours.
+const DATA_REFRESH_WANTED: Duration = Duration::from_secs(30 * 60);
 /// The inventory panel's width as a fraction of the game window's height (both games).
 const INVENTORY_ASPECT: f32 = 0.6155;
 
@@ -59,6 +67,10 @@ pub struct GameCtx {
     pub client: Arc<TradeClient>,
     pub data: Option<Arc<GameData>>,
     data_loading: bool,
+    /// When `data` was last loaded or tried to be.
+    data_at: Option<Instant>,
+    /// What is loaded may be a day-old copy from disk: nothing asked for a newer one yet.
+    data_unrefreshed: bool,
     pub prices: Option<Arc<PriceIndex>>,
     prices_loading: bool,
     prices_at: Option<Instant>,
@@ -145,6 +157,8 @@ pub struct Engine {
     pub active: Game,
     ctx: [GameCtx; 2],
     cache: Arc<DataCache>,
+    /// When the current league was last looked up while running.
+    league_checked: Instant,
     ninja: Option<Arc<NinjaClient>>,
     poeprices: Option<Arc<PoePricesClient>>,
     pub generation: u64,
@@ -236,6 +250,8 @@ impl Engine {
             client: client(game),
             data: None,
             data_loading: false,
+            data_at: None,
+            data_unrefreshed: true,
             prices: None,
             prices_loading: false,
             prices_at: None,
@@ -320,6 +336,7 @@ impl Engine {
             active,
             ctx,
             cache,
+            league_checked: Instant::now(),
             ninja: NinjaClient::new(&net).ok().map(Arc::new),
             poeprices: PoePricesClient::new(&net).ok().map(Arc::new),
             generation: 0,
@@ -490,6 +507,7 @@ impl Engine {
             self.sync_game();
         }
         self.open_secrets();
+        self.league_checked = Instant::now();
         let mut next_tick = Instant::now() + Duration::from_secs(1);
         loop {
             let wait = next_tick.saturating_duration_since(Instant::now());
@@ -922,6 +940,13 @@ impl Engine {
         if self.g(active).prices_at.is_some_and(|t| now.duration_since(t) > PRICE_REFRESH) {
             self.refresh_prices(active);
         }
+        if self.game_settled && now.duration_since(self.league_checked) > LEAGUE_RECHECK {
+            self.league_checked = now;
+            self.recheck_league(active);
+        }
+        if self.g(active).data_at.is_some_and(|t| now.duration_since(t) > DATA_REFRESH) {
+            self.reload_data(active, DATA_REFRESH);
+        }
     }
 
     /// Pushes the status list to the settings window when it changed, and once after start-up
@@ -1035,8 +1060,34 @@ impl Engine {
         if ctx.data.is_some() || ctx.data_loading {
             return;
         }
+        let max_age = self.cache.max_age();
+        self.load_data(game, max_age);
+    }
+
+    /// Something suggests the trade site's tables have changed since they were loaded: fetches
+    /// them again unless that was done a moment ago.
+    fn data_outdated(&mut self, game: Game) {
+        let ctx = self.g(game);
+        if ctx.data.is_some() && ctx.data_at.is_none_or(|t| t.elapsed() > DATA_REFRESH_WANTED || ctx.data_unrefreshed) {
+            self.g_mut(game).data_unrefreshed = false;
+            self.reload_data(game, DATA_REFRESH_WANTED);
+        }
+    }
+
+    /// Loads the trade data again, along with the filter list; copies on disk older than
+    /// `max_age` are downloaded anew. What is loaded stays in use meanwhile.
+    fn reload_data(&mut self, game: Game, max_age: Duration) {
+        if !self.g(game).data_loading {
+            self.load_data(game, max_age);
+            self.reload_filters(game, max_age);
+        }
+    }
+
+    fn load_data(&mut self, game: Game, max_age: Duration) {
+        let ctx = self.g_mut(game);
         ctx.data_loading = true;
-        let (client, cache, bus) = (ctx.client.clone(), self.cache.clone(), self.bus.clone());
+        ctx.data_at = Some(Instant::now());
+        let (client, cache, bus) = (ctx.client.clone(), (*self.cache).clone().with_max_age(max_age), self.bus.clone());
         price::spawn("data", move || {
             let load = || -> Result<(GameData, bool), String> {
                 let stats = cache.trade_data(&client, DataKind::Stats).map_err(|e| e.to_string())?;
@@ -1093,7 +1144,15 @@ impl Engine {
         self.g_mut(game).data_loading = false;
         match result {
             Ok((data, stale)) => {
-                self.g_mut(game).data = Some(Arc::new(*data));
+                let before = self.g_mut(game).data.replace(Arc::new(*data));
+                let after = self.g(game).data.as_ref().map_or(0, |d| d.stats.len());
+                // Said only to someone looking at an item these may be on.
+                let unknown = self.check.as_ref().is_some_and(|c| c.game == game && c.item.modifiers.iter().any(|m| m.stat.is_none()));
+                if unknown
+                    && let Some(grown) = before.and_then(|b| after.checked_sub(b.stats.len())).filter(|n| *n > 0)
+                {
+                    self.toast(format!("The trade site lists {grown} new modifiers; check the item again to search them."), Tone::Info, 5);
+                }
                 if game == self.active {
                     self.preload_icons();
                 }

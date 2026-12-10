@@ -4,7 +4,7 @@ use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, 
 use rune_kit::glyphs;
 
 use super::model::*;
-use super::panel_query::{FilterFields, Picker, field, query_section, results};
+use super::panel_query::{FilterFields, Kept, Picker, field, query_section, results};
 use super::theme::{self, Framed, Btn, pal};
 use crate::bus::{Bus, Cmd};
 
@@ -55,6 +55,8 @@ pub struct PanelState {
     pub(super) filter_search: TextEdit,
     pub search: SearchView,
     pub estimates: Vec<Estimate>,
+    /// What an unidentified unique can turn out to be, dearest first.
+    pub candidates: Vec<Candidate>,
     /// Why the item is worth that.
     pub value: ValueView,
     /// "Why this price?" is unfolded. Stays as it is from one item to the next.
@@ -78,8 +80,11 @@ pub struct PanelState {
     pub exchange_want: TextEdit,
     pub market: SearchView,
     pub market_title: String,
-    /// Which of the two result lists the whisper buttons refer to.
+    /// Every row of the query is shown, also those that are rarely searched by. Stays as it is
+    /// from one item to the next.
     pub show_all_stats: bool,
+    /// Which rows of the query show without that.
+    pub(super) kept: Kept,
     /// The active game is Path of Exile 2.
     pub poe2: bool,
     pub trends: TrendsView,
@@ -142,6 +147,7 @@ impl PanelState {
             filter_search: TextEdit::new(""),
             search: SearchView::default(),
             estimates: Vec::new(),
+            candidates: Vec::new(),
             value: ValueView::default(),
             value_open: false,
             est_notes: Vec::new(),
@@ -159,6 +165,7 @@ impl PanelState {
             market: SearchView::default(),
             market_title: String::new(),
             show_all_stats: false,
+            kept: Kept::default(),
             poe2: false,
             trends: TrendsView::default(),
             trends_filter: TextEdit::new(""),
@@ -236,9 +243,9 @@ impl PanelState {
         self.notice = None;
         self.search = SearchView::default();
         self.estimates.clear();
+        self.candidates.clear();
         self.est_notes.clear();
         self.value = ValueView::default();
-        self.show_all_stats = false;
         self.show_more = false;
         self.open_rows[0] = None;
         self.clear_stat_search();
@@ -285,6 +292,7 @@ impl PanelState {
             self.bulk_qty = TextEdit::new(ex.quantity.map(|n| n.to_string()).unwrap_or_default());
         }
         self.picker = None;
+        self.kept = Kept::of(&query);
         self.query = query;
     }
 
@@ -364,6 +372,7 @@ impl PanelState {
         self.set_query(QueryView::default());
         self.search = SearchView::default();
         self.estimates.clear();
+        self.candidates.clear();
         self.est_notes.clear();
         self.open_rows[0] = None;
         self.notice = Some((text.into(), tone));
@@ -650,6 +659,9 @@ fn price_tab(s: &PanelState) -> El {
     if any {
         body = body.child(notes.key("price-notes"));
     }
+    if !s.candidates.is_empty() {
+        body = body.child(candidates(s).key("price-candidates"));
+    }
     if let Some(why) = why_section(s) {
         body = body.child(why.key("price-why"));
     }
@@ -667,6 +679,30 @@ fn price_tab(s: &PanelState) -> El {
 fn sourced_note(source: &str, note: &str) -> String {
     let opens_with_source = note.get(..source.len()).is_some_and(|head| head.eq_ignore_ascii_case(source));
     if opens_with_source { note.to_owned() } else { format!("{source}: {note}") }
+}
+
+/// What an unidentified unique can be and what each is worth; a press looks one up.
+fn candidates(s: &PanelState) -> El {
+    const SHOWN: usize = 8;
+    let p = pal();
+    let mut list = col().w_full().gap(1.0).child(theme::caption("Unidentified: it can be"));
+    for (i, c) in s.candidates.iter().take(SHOWN).enumerate() {
+        let name = c.name.clone();
+        list = list.child(
+            row().key(format!("candidate-{i}")).w_full().h(26.0).px(6.0).gap(8.0).center_y().radius(theme::R).hover_fill(p.surface).cursor(rune::Cursor::Pointer).role("button").label(c.name.clone()).help("Search the market for it")
+                .on_press(move |s: &mut PanelState| {
+                    s.tab = Tab::Market;
+                    s.market_query = TextEdit::new(name.clone());
+                    market_search(s);
+                })
+                .child(text(c.name.clone()).font(theme::BODY).color(theme::rarity_color(Rarity::Unique)).truncate().grow(1.0).shrink().a11y_hidden())
+                .child(text(c.price.clone()).font(theme::BODY).color(if c.unsure { p.muted } else { p.text }).a11y_hidden()),
+        );
+    }
+    if let Some(more) = s.candidates.len().checked_sub(SHOWN).filter(|n| *n > 0) {
+        list = list.child(text(format!("and {more} cheaper")).font(theme::SMALL).color(p.faint).pl(6.0));
+    }
+    list
 }
 
 /// Four cards do not fit side by side.
@@ -986,7 +1022,7 @@ fn market_tab(s: &PanelState) -> El {
     let mut body = col().padding(14.0).gap(12.0).child(market_views(s));
     let search = row().w_full().gap(8.0)
         .child(
-            market_field(&s.market_query, "market-query", "Item name or base type", |s: &mut PanelState| &mut s.market_query, market_search),
+            market_field(&s.market_query, "market-query", "Item name, base type or trade site link", |s: &mut PanelState| &mut s.market_query, market_search),
         )
         .child(theme::button("Search", Btn::Primary).key("market-search").on_press(market_search));
     let exchange = row().w_full().gap(8.0).center_y()
@@ -1007,7 +1043,7 @@ fn market_tab(s: &PanelState) -> El {
     }
     match &s.market.status {
         SearchStatus::Idle => {
-            body = body.child(empty_hint(&["Search the trade site without leaving the game", "Names are matched against the game's item list; currency uses the bulk exchange."]));
+            body = body.child(empty_hint(&["Search the trade site without leaving the game", "Names are matched against the game's item list; currency uses the bulk exchange. A search link copied from the trade site works too."]));
         }
         SearchStatus::Loading => body = body.child(text("Searching…").font(theme::SMALL).color(p.muted)),
         SearchStatus::RateLimited(secs) => body = body.child(text(format!("Rate limited · retry in {secs}s")).font(theme::SMALL).color(p.warn)),

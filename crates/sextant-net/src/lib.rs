@@ -46,7 +46,7 @@ pub use merchant::{
 };
 pub use ninja::{
     Confidence, Conversion, DEFAULT_PRICE_MAX_AGE, LookupHints, NinjaClient, NinjaLeague, NinjaTypes, POE1_EXCHANGE_TYPES, POE1_HEAVY_ITEM_TYPES,
-    POE1_ITEM_TYPES, POE2_EXCHANGE_TYPES, PriceEntry, PriceIndex, PriceMatch, PriceValue, PricedItem, Rates, TradeStat, Unpriced, template_matches,
+    POE1_ITEM_TYPES, POE2_EXCHANGE_TYPES, POE2_ITEM_TYPES, PriceEntry, PriceIndex, PriceMatch, PriceValue, PricedItem, Rates, TradeStat, Unpriced, template_matches,
 };
 pub use poeprices::{PoePricesClient, PriceEstimate, parse_estimate, plain_item_text};
 pub use ratelimit::{Clock, FakeClock, LimitMode, LimiterConfig, PolicySnapshot, RateLimitHeaders, RateLimiter, RateRule, SystemClock};
