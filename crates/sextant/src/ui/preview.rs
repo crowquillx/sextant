@@ -71,16 +71,20 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("sales-signed-out", |s| { s.tab = Tab::Sales; s.sales = SalesView::default(); }),
                     ("modref", |s| { s.tab = Tab::Inspect; s.modref = mock_modref(); s.modref_open = true; }),
                     ("history", |s| { s.tab = Tab::Trends; s.trends = mock_trends(); }),
+                    ("history-starred", |s| { s.tab = Tab::Trends; s.trends = TrendsView { starred: true, sort: TrendSort::Rising, rows: mock_trends().rows.into_iter().filter(|r| r.starred).collect(), ..mock_trends() }; }),
+                    ("history-no-stars", |s| { s.tab = Tab::Trends; s.trends = TrendsView { starred: true, stars: 0, rows: Vec::new(), ..mock_trends() }; }),
                     ("stash", |s| { s.tab = Tab::Stash; s.stash = mock_stash(); }),
+                    ("scaled", |_| super::theme::set_scale(130)),
                     ("stash-open", |s| { s.tab = Tab::Stash; s.stash = mock_stash(); s.local.stash_tabs_open = true; s.local.stash_compare_open = true; s.local.unvalued_open = Some(0); }),
                     ("stash-partial", |s| { s.tab = Tab::Stash; s.stash = mock_stash_partial(); }),
                     ("stash-expired", |s| { s.tab = Tab::Stash; s.stash = StashView { expired: true, error: "The stored session has expired. Sign in again under Settings → General.".into(), auto: "Timer every 30 min · paused: the session has expired".into(), ..mock_stash() }; }),
-                    ("stash-filter", |s| { s.tab = Tab::Stash; s.stash = StashView { filter: "orb".into(), items_total: 2, items: mock_stash().items.into_iter().filter(|r| r.name.contains("Orb")).collect(), ..mock_stash() }; s.local.stash_filter = rune::TextEdit::new("orb"); }),
+                    ("stash-filter", |s| { s.tab = Tab::Stash; s.stash = StashView { filter: StashFilter { text: "orb".into(), kind: "Currency".into(), minimum: 1 }, items_value: "18.4 div".into(), items_total: 2, items: mock_stash().items.into_iter().filter(|r| r.name.contains("Orb")).collect(), ..mock_stash() }; s.local.stash_filter = rune::TextEdit::new("orb"); }),
                     ("stash-first", |s| { s.tab = Tab::Stash; s.stash = StashView { history: vec![7142.0], delta: String::new(), changes: Vec::new(), changes_title: String::new(), changes_note: "This is the first reading; the next one shows what changed.".into(), compare: Vec::new(), history_note: String::new(), auto: "Reads only when you press Refresh (a timer can be set under Settings → Widgets → Stash).".into(), ..mock_stash() }; }),
                     ("stash-signed-out", |s| { s.tab = Tab::Stash; s.stash = StashView { supported: true, ..Default::default() }; }),
                     ("poe2", |s| { s.switch_game(true); s.tab = Tab::Trends; s.trends = mock_trends(); s.leagues = ["Covens".into(), "Runes of Aldur".into()]; }),
                     ("single", |s| { s.single = true; }),
-                    ("saved", |s| { s.tab = Tab::Market; s.saved = vec![(1, "Headhunter Leather Belt".into()), (2, "Divine Orb".into()), (3, "Mageblood Heavy Belt".into())]; }),
+                    ("saved", |s| { s.tab = Tab::Market; s.saved = mock_saved(); s.saved_open = Some(4); }),
+                    ("saved-none", |s| s.tab = Tab::Market),
                     ("empty", |s| { *s = PanelState::new(Bus::dead()); s.game = "PoE 2".into(); s.league = "Standard".into(); }),
                     ("notice", |s| s.set_notice(3, "Nothing was copied. Hover an item in the game and press the hotkey again.", Tone::Warn)),
                     ("loading", |s| { s.search = SearchView { status: SearchStatus::Loading, ..Default::default() }; }),
@@ -120,6 +124,8 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("poe2-widgets", |s: &mut SettingsState| { s.set_games(false, true); s.preview_page("Widgets"); }),
                     ("poe1-price", |s: &mut SettingsState| { s.set_games(true, false); s.preview_page("Price check"); }),
                     ("poe2-hotkeys", |s: &mut SettingsState| { s.set_games(false, true); s.preview_page("Hotkeys"); }),
+                    ("general", |s: &mut SettingsState| s.preview_page("General")),
+                    ("trade", |s: &mut SettingsState| s.preview_page("Trade")),
                     ("both", |s: &mut SettingsState| s.set_games(true, true)),
                 ],
                 ..AppSpec::new("Sextant settings preview", (900.0, 700.0), || SettingsState::new(Bus::dead(), crate::config::Config::default()), super::settings::view)
@@ -163,6 +169,8 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     // A currency tab: the slot comes from the tab's own layout, and no grid is drawn.
                     ("slot", |s: &mut grid::GridState| { s.view.cell = None; s.view.slot = Some([0.184, 0.018, 0.083, 0.083]); s.view.note = "Currency tab".into(); s.view.label = "$ · Chaos Orb → ExileOfWraeclast".into(); }),
                     ("slot-unknown", |s: &mut grid::GridState| { s.view.cell = None; s.view.note = "Fragment tab: its slots have no grid, and this slot's place is not known; look for the item by name".into(); }),
+                    ("marks", |s: &mut grid::GridState| mock_marks(s, 12)),
+                    ("marks-quad", |s: &mut grid::GridState| mock_marks(s, 24)),
                     ("calibrated", |s: &mut grid::GridState| s.calibration = [6.0, -4.0, 104.0]),
                 ],
                 ..AppSpec::new("Sextant grid preview", (960.0, 540.0), mock_grid, |s, cx| backdrop().padding(0.0).child(grid::view(s, cx)))
@@ -453,7 +461,7 @@ pub fn mock_trades() -> trades::TradesState {
             location: "Stash tab “Sell 1” · left 3, top 5".into(), message: String::new(), age: "12s".into(),
             joined: true, repeats: 1, highlighted: true, expanded: true,
             other_league: false, guild: "KEEP".into(), left: false, cancelled: 1, chat: vec![(false, "ty, omw".into())],
-            language: String::new(), resend: true, joined_at: "14:02".into(),
+            language: String::new(), resend: true, joined_at: "14:02".into(), worth: String::new(), worth_tone: Tone::Neutral, selected: true,
         },
         TradeCard {
             id: 2, incoming: true, player: "a_very_long_character_name_goes_here".into(), item: "Headhunter Leather Belt".into(),
@@ -461,15 +469,15 @@ pub fn mock_trades() -> trades::TradesState {
             location: "Stash tab “$$$” · left 11, top 2".into(), message: "can do 36 div right now if that works".into(), age: "1m".into(),
             joined: false, repeats: 3, highlighted: false, expanded: false,
             other_league: true, guild: String::new(), left: true, cancelled: 0, chat: vec![(false, "would you take 34?".into()), (true, "36 is fine".into())],
-            language: "German".into(), resend: true, joined_at: String::new(),
+            language: "German".into(), resend: true, joined_at: String::new(), worth: "≈ 7068 chaos".into(), worth_tone: Tone::Neutral, selected: false,
         },
         TradeCard {
-            id: 3, incoming: false, player: "Zana_Mapper".into(), item: "10 Chaos Orb".into(),
+            id: 3, incoming: false, player: "Zana_Mapper".into(), item: "25 Orb of Annulment".into(),
             price: Some(Money { amount: 1.0, currency: "divine".into() }), league: "Covens".into(),
             location: String::new(), message: String::new(), age: "3m".into(),
             joined: false, repeats: 1, highlighted: false, expanded: false,
             other_league: false, guild: String::new(), left: false, cancelled: 0, chat: Vec::new(),
-            language: String::new(), resend: true, joined_at: String::new(),
+            language: String::new(), resend: true, joined_at: String::new(), worth: "≈ 186 chaos · 18% over poe.ninja".into(), worth_tone: Tone::Warn, selected: false,
         },
     ];
     s
@@ -784,6 +792,16 @@ pub fn mock_modref() -> ModRefView {
     }
 }
 
+fn mock_saved() -> Vec<SavedRow> {
+    let row = |id, name: &str, live: Option<LiveRow>| SavedRow { id, name: name.into(), exchange: name.contains("Orb"), live };
+    vec![
+        row(1, "Headhunter Leather Belt", Some(LiveRow { status: "Watching · newest 12s ago".into(), tone: Tone::Good, running: true, hits: 4, unseen: 2 })),
+        row(2, "Divine Orb", None),
+        row(3, "Mageblood Heavy Belt", Some(LiveRow { status: "the connection went silent; trying again in 10 s".into(), tone: Tone::Warn, running: true, hits: 0, unseen: 0 })),
+        row(4, "Life and resistance ring with a long name", None),
+    ]
+}
+
 pub fn mock_trends() -> TrendsView {
     let row = |name: &str, amount: f64, currency: &str, change: f32, detail: &str| TrendRow {
         name: name.into(),
@@ -793,8 +811,13 @@ pub fn mock_trends() -> TrendsView {
         trend: (0..7).map(|i| change * i as f32 / 6.0 + if i % 2 == 0 { 1.5 } else { -1.0 }).collect(),
         icon: String::new(),
         detail: detail.into(),
+        key: name.into(),
+        starred: name.contains("Shard"),
     };
     TrendsView {
+        sort: TrendSort::Worth,
+        starred: false,
+        stars: 1,
         categories: ["Currency", "Fragment", "Divination Card", "Unique Weapon", "Unique Armour", "Skill Gem", "Scarab"].map(String::from).to_vec(),
         category: 0,
         rows: vec![
@@ -823,12 +846,12 @@ pub fn mock_stash() -> StashView {
         updated: "3m ago".into(),
         unvalued: 214,
         tab_rows: vec![
-            StashTabRow { name: "Currency".into(), kind: "Currency".into(), value: "21.3 div".into() },
-            StashTabRow { name: "Fragments".into(), kind: "Fragment".into(), value: "6.1 div".into() },
-            StashTabRow { name: "Div cards".into(), kind: "Divination Card".into(), value: "5.8 div".into() },
-            StashTabRow { name: "Dump 1".into(), kind: "Quad".into(), value: "3.9 div".into() },
-            StashTabRow { name: "Sell".into(), kind: "Premium".into(), value: "0 c".into() },
-            StashTabRow { name: "Wander_Arrow".into(), kind: "Character · level 96 Deadeye".into(), value: "1.3 div".into() },
+            StashTabRow { name: "Currency".into(), kind: "Currency".into(), value: "21.3 div".into(), index: Some(0), shown: false },
+            StashTabRow { name: "Fragments".into(), kind: "Fragment".into(), value: "6.1 div".into(), index: Some(1), shown: false },
+            StashTabRow { name: "Div cards".into(), kind: "Divination Card".into(), value: "5.8 div".into(), index: Some(2), shown: false },
+            StashTabRow { name: "Dump 1".into(), kind: "Quad".into(), value: "3.9 div".into(), index: Some(3), shown: true },
+            StashTabRow { name: "Sell".into(), kind: "Premium".into(), value: "0 c".into(), index: Some(4), shown: false },
+            StashTabRow { name: "Wander_Arrow".into(), kind: "Character · level 96 Deadeye".into(), value: "1.3 div".into(), index: None, shown: false },
         ],
         coverage: "5 tabs · 1 character".into(),
         unvalued_groups: vec![
@@ -850,6 +873,8 @@ pub fn mock_stash() -> StashView {
         history_note: "1 earlier reading is not on the chart: 1× it is incomplete (not read: Dump 1, Sell).".into(),
         auto: "Timer every 30 min · next in 27m".into(),
         prices_note: "Priced with poe.ninja data 14m old at the time".into(),
+        kinds: [("Currency", "21.3 div"), ("Fragment", "6.1 div"), ("DivinationCard", "5.8 div"), ("UniqueArmour", "2.2 div"), ("Scarab", "1.1 div"), ("Map", "240 c"), ("SkillGem", "88 c")].map(|(id, value)| StashKind { id: id.into(), label: id.into(), value: value.into() }).to_vec(),
+        items_value: "38.4 div".into(),
         items_total: 86,
         items_more: 0,
         ambiguous: 2,
@@ -1100,10 +1125,23 @@ fn real_build() -> BuildView {
     }
 }
 
+fn mock_marks(s: &mut grid::GridState, cells: u32) {
+    let item = |x: u32, y: u32, w: u32, h: u32, text: &str, strong: bool| GridMark { cell: Some([x, y, w, h]), slot: None, text: text.into(), strong };
+    s.view = GridView {
+        cells,
+        cell: None,
+        show_grid: false,
+        label: "Dump 1 · 9.4 div in 8 items of 1 c or more".into(),
+        note: "read 12m ago".into(),
+        marks: vec![item(2, 1, 2, 4, "5.2d", true), item(6, 3, 1, 1, "2.8d", true), item(9, 9, 2, 2, "160", false), item(1, 10, 1, 1, "45", false), item(5, 8, 1, 1, "12", false), item(8, 2, 1, 1, "3.5", false), item(11, 5, 2, 3, "88", false), item(4, 12, 1, 1, "1.2", false)],
+        ..s.view.clone()
+    };
+}
+
 pub fn mock_grid() -> grid::GridState {
     let game = [0.0, 0.0, 960.0, 540.0];
     grid::GridState {
-        view: GridView { game, grid: grid::stash_rect(960.0, 540.0, false), poe2: false, cells: 12, cell: Some([3, 5, 2, 3]), label: "Havoc Shell → ExileOfWraeclast".into(), show_grid: true, slot: None, note: String::new() },
+        view: GridView { game, grid: grid::stash_rect(960.0, 540.0, false), poe2: false, cells: 12, cell: Some([3, 5, 2, 3]), label: "Havoc Shell → ExileOfWraeclast".into(), show_grid: true, slot: None, note: String::new(), marks: Vec::new() },
         ..Default::default()
     }
 }

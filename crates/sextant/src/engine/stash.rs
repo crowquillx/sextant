@@ -22,7 +22,7 @@ use sextant_net::stash::{
 };
 use sextant_net::{ClientConfig, NetError, PriceIndex};
 
-use super::extra::icon_url;
+use super::extra::{category_label, icon_url};
 use super::listing::fmt_age;
 use super::price::{Done, spawn};
 use super::{Engine, Msg};
@@ -30,8 +30,13 @@ use crate::config::Config;
 use crate::ui::model::*;
 
 const TELEGRAM_KEY: &str = "telegram-bot-token";
+const DISCORD_KEY: &str = "discord-webhook";
 /// Item rows sent to the panel at once; the filter reaches the rest.
 const ITEM_ROWS: usize = 150;
+/// Kinds of item offered as filters.
+const KIND_CHIPS: usize = 12;
+/// Items of a tab marked with what they are worth; more would be a wall of numbers.
+const MARKS: usize = 60;
 /// Unpriced items listed per reason.
 const UNVALUED_ROWS: usize = 60;
 const CHANGE_ROWS: usize = 80;
@@ -53,6 +58,7 @@ pub struct Opened {
     pub store: Arc<SecretStore>,
     pub session: Option<Secret>,
     pub telegram: Option<Secret>,
+    pub discord: Option<Secret>,
 }
 
 pub struct SignedIn {
@@ -316,6 +322,13 @@ fn worth_text(chaos: f64, per_divine: Option<f64>) -> String {
     format!("{} {}", fmt_amount(m.amount), if m.currency == "divine" { "div" } else { "c" })
 }
 
+/// As short as it can be said, for a label over one stash cell: `3.2d`, `45`.
+fn short_worth(chaos: f64, per_divine: Option<f64>) -> String {
+    let m = worth(chaos, per_divine);
+    let amount = if m.amount >= 10.0 { format!("{:.0}", m.amount) } else { format!("{:.1}", m.amount).trim_end_matches(".0").to_owned() };
+    if m.currency == "divine" { format!("{amount}d") } else { amount }
+}
+
 fn character_line(c: &sextant_net::stash::Character) -> String {
     if c.class.is_empty() { format!("level {}", c.level) } else { format!("level {} {}", c.level, c.class) }
 }
@@ -413,9 +426,25 @@ fn item_note(i: &ValuedItem) -> String {
 /// What the Stash tab is asked to show.
 #[derive(Clone, Debug, Default)]
 pub struct ViewQuery {
-    pub filter: String,
+    pub filter: StashFilter,
     /// The reading to compare the newest with, by its time; `None` is the previous comparable one.
     pub compare: Option<u64>,
+}
+
+/// What the list's minimum comes to in chaos.
+fn minimum_chaos(index: usize, per_divine: Option<f64>) -> f64 {
+    match index {
+        0 => 0.0,
+        1 => 1.0,
+        2 => 10.0,
+        _ => per_divine.unwrap_or(f64::INFINITY),
+    }
+}
+
+/// `+12 div`, `−40 c`: a change with its sign.
+fn signed_worth(chaos: f64, rate: Option<f64>) -> String {
+    let m = worth(chaos.abs(), rate);
+    format!("{}{} {}", if chaos > 0.0 { "+" } else { "−" }, fmt_amount(m.amount), if m.currency == "divine" { "div" } else { "c" })
 }
 
 /// The Stash tab's view of one account's readings in one league (oldest first).
@@ -483,9 +512,13 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
                 None => {
                     let d = s.total_chaos - base.snap.total_chaos;
                     if d.abs() >= 0.5 {
-                        let m = worth(d.abs(), rate);
-                        let unit = if m.currency == "divine" { "div" } else { "c" };
-                        v.delta = format!("{}{} {unit} in {ago}", if d > 0.0 { "+" } else { "−" }, fmt_amount(m.amount));
+                        v.delta = format!("{} in {ago}", signed_worth(d, rate));
+                        // An hourly rate says something about an evening's play, and nothing
+                        // about a minute or a week.
+                        let secs = s.taken_at.saturating_sub(base.snap.taken_at);
+                        if (15 * 60..12 * 3600).contains(&secs) {
+                            v.delta.push_str(&format!(" ({} an hour)", signed_worth(d * 3600.0 / secs as f64, rate)));
+                        }
                     }
                     v.changes_title = format!("Since {ago} earlier");
                     if last.trimmed || base.trimmed {
@@ -532,18 +565,18 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
             continue;
         }
         // Same order as the reading's tab list; names can repeat, so walk rather than search.
-        let kind = match last.tabs[at..].iter().position(|t| t.name == *name) {
+        let (kind, index) = match last.tabs[at..].iter().position(|t| t.name == *name) {
             Some(p) => {
                 at += p + 1;
-                last.tabs[at - 1].kind.clone()
+                (last.tabs[at - 1].kind.clone(), Some(last.tabs[at - 1].index))
             }
-            None => String::new(),
+            None => (String::new(), None),
         };
-        v.tab_rows.push(StashTabRow { name: name.clone(), kind, value: worth_text(*chaos, rate) });
+        v.tab_rows.push(StashTabRow { name: name.clone(), kind, value: worth_text(*chaos, rate), index, shown: false });
     }
     for (name, line) in &last.characters {
         let chaos: f64 = last.entries().iter().filter(|i| i.character.as_deref() == Some(name.as_str())).map(|i| i.total_chaos).sum();
-        v.tab_rows.push(StashTabRow { name: name.clone(), kind: format!("Character · {line}"), value: worth_text(chaos, rate) });
+        v.tab_rows.push(StashTabRow { name: name.clone(), kind: format!("Character · {line}"), value: worth_text(chaos, rate), ..StashTabRow::default() });
     }
     let mut by_value: Vec<(String, f64)> = s.tabs.iter().filter(|(_, c)| *c >= 0.5).cloned().collect();
     by_value.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -556,17 +589,29 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
     };
 
     // Items, narrowed by the filter.
-    let needle = query.filter.trim().to_lowercase();
+    let needle = query.filter.text.trim().to_lowercase();
+    let floor = minimum_chaos(query.filter.minimum, rate);
     let place = |i: &ValuedItem| match &i.character {
         Some(c) => format!("on {c}"),
         None => tab_name(i.tab_index).unwrap_or_else(|| if i.tab_index == CHARACTER_TAB { "on a character".to_owned() } else { format!("Tab {}", u64::from(i.tab_index) + 1) }),
     };
     let entries = last.entries();
+    let mut kinds: Vec<(&str, f64)> = Vec::new();
+    for i in entries.iter().filter(|i| !i.category.is_empty()) {
+        match kinds.iter_mut().find(|(k, _)| *k == i.category) {
+            Some(found) => found.1 += i.total_chaos,
+            None => kinds.push((&i.category, i.total_chaos)),
+        }
+    }
+    kinds.sort_by(|a, b| b.1.total_cmp(&a.1));
+    v.kinds = kinds.iter().filter(|(k, chaos)| *chaos >= 0.5 || *k == query.filter.kind).take(KIND_CHIPS).map(|(k, chaos)| StashKind { id: (*k).to_owned(), label: category_label(k), value: worth_text(*chaos, rate) }).collect();
     let matching: Vec<&ValuedItem> = entries
         .iter()
+        .filter(|i| (query.filter.kind.is_empty() || i.category == query.filter.kind) && i.total_chaos >= floor)
         .filter(|i| needle.is_empty() || needle.split_whitespace().all(|w| i.name.to_lowercase().contains(w) || i.base_type.to_lowercase().contains(w) || i.category.to_lowercase().contains(w) || place(i).to_lowercase().contains(w)))
         .collect();
     v.items_total = matching.len();
+    v.items_value = worth_text(matching.iter().map(|i| i.total_chaos).sum(), rate);
     v.items_more = matching.len().saturating_sub(ITEM_ROWS);
     v.ambiguous = entries.iter().filter(|i| i.ambiguous).count();
     v.items = matching
@@ -735,6 +780,10 @@ struct BookTab {
     /// Position and size of every item: x, y, w, h (zero-based cells).
     #[serde(default)]
     cells: Vec<[u32; 4]>,
+    /// What each of those is worth in chaos, stack and all; zero where there is no price.
+    /// Missing from files written before it was kept.
+    #[serde(default)]
+    worth: Vec<f32>,
 }
 
 /// What the last reading learned about the tabs themselves: their types, the slot layouts of
@@ -743,6 +792,23 @@ struct BookTab {
 pub struct TabBook {
     league: String,
     tabs: Vec<BookTab>,
+    /// What a Divine Orb was worth then, and when (Unix seconds) the items were read.
+    #[serde(default)]
+    chaos_per_divine: Option<f64>,
+    #[serde(default)]
+    taken_at: u64,
+}
+
+/// What a tab's items are worth, placed on its grid.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TabMarks {
+    pub tab: String,
+    pub cells: u32,
+    /// Where each is (as in [`TabCell`]) and its worth in chaos, most valuable first.
+    pub marks: Vec<(TabCell, f64)>,
+    /// How many were worth enough, and all of them together, marked or not.
+    pub count: usize,
+    pub total: f64,
 }
 
 /// Where a trade request's item sits in its tab.
@@ -759,19 +825,51 @@ pub struct TabCell {
 }
 
 impl TabBook {
-    pub fn from_fetch(league: &str, fetch: &StashFetch) -> TabBook {
+    pub fn from_fetch(league: &str, fetch: &StashFetch, prices: &PriceIndex, taken_at: u64) -> TabBook {
+        let price = |i: &sextant_net::StashItem| {
+            let unit = prices.price_item(&i.priced()).ok().and_then(|m| m.entry.value.chaos).filter(|c| c.is_finite() && *c > 0.0).unwrap_or(0.0);
+            (unit * f64::from(i.stack_size.unwrap_or(1).max(1))) as f32
+        };
         TabBook {
             league: league.to_owned(),
+            chaos_per_divine: prices.rates.chaos_per_divine(),
+            taken_at,
             tabs: fetch
                 .tabs
                 .iter()
-                .map(|t| BookTab {
-                    tab: t.clone(),
-                    layout: fetch.layout(t.index).cloned(),
-                    cells: fetch.items.iter().filter(|i| i.tab_index == t.index && i.character.is_none()).map(|i| [i.x, i.y, i.w.max(1), i.h.max(1)]).collect(),
+                .map(|t| {
+                    let items: Vec<_> = fetch.items.iter().filter(|i| i.tab_index == t.index && i.character.is_none()).collect();
+                    BookTab {
+                        tab: t.clone(),
+                        layout: fetch.layout(t.index).cloned(),
+                        cells: items.iter().map(|i| [i.x, i.y, i.w.max(1), i.h.max(1)]).collect(),
+                        worth: items.iter().map(|i| price(i)).collect(),
+                    }
                 })
                 .collect(),
         }
+    }
+
+    /// What the tab numbered `index` holds that is worth at least `floor` chaos. `None` when
+    /// the tab is not known in this league.
+    pub fn marks(&self, league: &str, index: u32, floor: f64) -> Option<TabMarks> {
+        if !self.league.eq_ignore_ascii_case(league) {
+            return None;
+        }
+        let t = self.tabs.iter().find(|t| t.tab.index == index)?;
+        let mut marks: Vec<(TabCell, f64)> = t
+            .cells
+            .iter()
+            .zip(&t.worth)
+            .filter(|(_, worth)| **worth > 0.0 && f64::from(**worth) >= floor)
+            .map(|(c, worth)| (Self::place(t, Some((c[0] + 1, c[1] + 1))), f64::from(*worth)))
+            .collect();
+        marks.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let (count, total) = (marks.len(), marks.iter().map(|m| m.1).sum());
+        // A slot whose place is not known cannot be pointed at.
+        marks.retain(|(place, _)| place.cell.is_some() || place.slot.is_some());
+        marks.truncate(MARKS);
+        Some(TabMarks { tab: t.tab.name.clone(), cells: t.tab.grid_size().unwrap_or(12), marks, count, total })
     }
 
     /// Keeps what an earlier reading knew about tabs this one did not download.
@@ -785,6 +883,7 @@ impl TabBook {
             {
                 t.layout = old.layout.clone();
                 t.cells = old.cells.clone();
+                t.worth = old.worth.clone();
             }
         }
     }
@@ -796,6 +895,10 @@ impl TabBook {
             return None;
         }
         let t = self.tabs.iter().find(|t| t.tab.name == name).or_else(|| self.tabs.iter().find(|t| t.tab.name.trim().eq_ignore_ascii_case(name.trim())))?;
+        Some(Self::place(t, position))
+    }
+
+    fn place(t: &BookTab, position: Option<(u32, u32)>) -> TabCell {
         let label = t.tab.kind_label();
         if let Some(cells) = t.tab.grid_size() {
             let cell = position.map(|(left, top)| {
@@ -803,13 +906,13 @@ impl TabBook {
                 let size = t.cells.iter().find(|c| c[0] == x && c[1] == y).map(|c| (c[2], c[3])).unwrap_or((1, 1));
                 [left, top, size.0, size.1]
             });
-            return Some(TabCell { cells, cell, slot: None, note: if t.tab.is_quad() { "Quad tab".to_owned() } else { String::new() } });
+            return TabCell { cells, cell, slot: None, note: if t.tab.is_quad() { "Quad tab".to_owned() } else { String::new() } };
         }
         // A special tab: the whisper's "left" is the slot's key plus one.
-        let Some((left, _)) = position else { return Some(TabCell { cells: 12, note: format!("{label} tab"), ..TabCell::default() }) };
+        let Some((left, _)) = position else { return TabCell { cells: 12, note: format!("{label} tab"), ..TabCell::default() } };
         let key = left.saturating_sub(1).to_string();
         let slot = t.layout.as_ref().and_then(|l| l.slots.iter().find(|s| s.key == key));
-        Some(match slot {
+        match slot {
             Some(s) => {
                 let scale = s.scale.filter(|x| *x > 0.0).unwrap_or(1.0);
                 let (w, h) = (s.w.max(1.0) * LAYOUT_CELL * scale, s.h.max(1.0) * LAYOUT_CELL * scale);
@@ -817,7 +920,7 @@ impl TabBook {
                 TabCell { cells: 12, cell: None, slot: Some([f(s.x), f(s.y), f(w), f(h)]), note: format!("{label} tab") }
             }
             None => TabCell { cells: 12, cell: None, slot: None, note: format!("{label} tab: its slots have no grid, and this slot's place is not known; look for the item by name") },
-        })
+        }
     }
 }
 
@@ -830,6 +933,8 @@ pub struct StashState {
     last_attempt: u64,
     pub query: ViewQuery,
     book: Option<TabBook>,
+    /// The tab whose items are marked on the stash.
+    pub shown: Option<u32>,
     /// The timer's last word on why it is not running.
     paused: String,
 }
@@ -853,15 +958,18 @@ impl Engine {
             let store = Arc::new(if std::env::var_os("SEXTANT_NO_KEYRING").is_some() { SecretStore::in_memory() } else { SecretStore::open() });
             let session = store.get(POESESSID_KEY).filter(|s| sextant_net::secrets::valid_poesessid(s.expose()));
             let telegram = store.get(TELEGRAM_KEY).filter(|s| !s.is_empty());
-            bus.post(Msg::Done(Done::Secrets(Opened { store, session, telegram })));
+            let discord = store.get(DISCORD_KEY).filter(|s| super::forward::valid_webhook(s.expose()));
+            bus.post(Msg::Done(Done::Secrets(Opened { store, session, telegram, discord })));
         });
     }
 
     pub(super) fn on_secrets(&mut self, opened: Opened) {
         self.session = opened.session;
         self.telegram_token = opened.telegram;
+        self.discord_webhook = opened.discord;
         self.secrets = Some(opened.store);
         self.adopt_telegram_token();
+        self.adopt_discord_webhook();
         self.push_account();
         self.refresh_stash_view();
         self.refresh_sales_view();
@@ -882,6 +990,7 @@ impl Engine {
             busy: false,
             error: self.account_error.clone(),
             telegram_stored: self.telegram_token.is_some(),
+            discord_stored: self.discord_webhook.is_some(),
             expired: self.stash.expired,
         };
         self.ui.update_settings(move |s| s.set_account(view));
@@ -953,6 +1062,7 @@ impl Engine {
 
     pub(super) fn sign_out(&mut self) {
         self.session = None;
+        self.live_stop_all("you signed out");
         self.stash.expired = false;
         crate::status::clear("session");
         self.account_error.clear();
@@ -1026,6 +1136,47 @@ impl Engine {
         self.push_account();
     }
 
+    /// The same for a Discord webhook.
+    pub(super) fn adopt_discord_webhook(&mut self) {
+        let Some(store) = self.secrets.clone().filter(|s| s.is_persistent()) else { return };
+        let Some(url) = self.cfg.trade.discord_webhook.clone().filter(|u| super::forward::valid_webhook(u.trim())) else { return };
+        let bus = self.bus.clone();
+        spawn("discord-webhook", move || {
+            let url = Secret::new(url.trim());
+            let result = store.set(DISCORD_KEY, url.expose()).map(|()| url);
+            bus.post(Msg::Done(Done::DiscordStored(result)));
+        });
+    }
+
+    pub(super) fn on_discord_stored(&mut self, result: Result<Secret, String>) {
+        match result {
+            Ok(url) => {
+                self.discord_webhook = Some(url);
+                self.cfg.trade.discord_webhook = None;
+                self.save_config();
+            }
+            Err(e) => crate::status::warn("keyring.discord", "Keyring", format!("The Discord webhook could not be stored: {e}"), "It stays in the settings file, which only you can read."),
+        }
+        self.push_account();
+    }
+
+    pub(super) fn forget_discord(&mut self) {
+        self.discord_webhook = None;
+        if let Some(store) = self.secrets.clone() {
+            spawn("discord-webhook", move || {
+                if let Err(e) = store.delete(DISCORD_KEY) {
+                    crate::status::warn("keyring.discord", "Keyring", format!("The Discord webhook could not be removed: {e}"), "");
+                }
+            });
+        }
+        self.push_account();
+    }
+
+    /// The webhook: a freshly typed one from settings, else the stored one.
+    pub(super) fn discord_secret(&self) -> Option<Secret> {
+        self.cfg.trade.discord_webhook.as_deref().map(str::trim).filter(|u| super::forward::valid_webhook(u)).map(Secret::new).or_else(|| self.discord_webhook.clone())
+    }
+
     /// The bot token: a freshly typed one from settings, else the stored one.
     pub(super) fn telegram_secret(&self) -> Option<Secret> {
         self.cfg.trade.telegram_bot_token.clone().filter(|t| !t.trim().is_empty()).map(|t| Secret::new(t.trim())).or_else(|| self.telegram_token.clone())
@@ -1070,6 +1221,9 @@ impl Engine {
         } else {
             let series = self.stash_series();
             let mut v = stash_view(&series, &self.stash.query, now());
+            for row in &mut v.tab_rows {
+                row.shown = row.index.is_some() && row.index == self.stash.shown;
+            }
             v.expired = self.stash.expired;
             v.progress = self.stash_progress.clone();
             v.auto = self.auto_line();
@@ -1094,9 +1248,70 @@ impl Engine {
         self.refresh_stash_view();
     }
 
-    pub(super) fn stash_filter(&mut self, filter: String) {
+    pub(super) fn stash_filter(&mut self, filter: StashFilter) {
         self.stash.query.filter = filter;
         self.refresh_stash_view();
+        if self.stash.shown.is_some() {
+            self.refresh_grid();
+        }
+    }
+
+    /// Marks a tab's items with what they are worth, or stops.
+    pub(super) fn stash_show(&mut self, tab: u32) {
+        if self.stash.shown == Some(tab) {
+            self.stash.shown = None;
+        } else {
+            self.stash.shown = Some(tab);
+            let league = self.league(Game::Poe1);
+            let floor = self.marks_floor();
+            match self.stash.book().marks(&league, tab, floor) {
+                Some(m) if !m.marks.is_empty() => self.toast(format!("Open the tab “{}” in game. The marks go when you leave the area, or press the close hotkey.", m.tab), Tone::Neutral, 5),
+                Some(m) if m.count > 0 => {
+                    self.stash.shown = None;
+                    self.toast(format!("The site did not say where the items of “{}” are, so they cannot be marked", m.tab), Tone::Warn, 4);
+                }
+                _ => {
+                    self.stash.shown = None;
+                    self.toast("Nothing in that tab is worth enough to mark. Press Refresh if it was read long ago.", Tone::Neutral, 4);
+                }
+            }
+        }
+        // A request's highlight would be drawn instead.
+        if self.stash.shown.is_some() {
+            self.highlight = None;
+        }
+        self.refresh_grid();
+        self.refresh_stash_view();
+    }
+
+    /// Marks follow the list's minimum, and never bother with less than a chaos.
+    fn marks_floor(&mut self) -> f64 {
+        let rate = self.stash.book().chaos_per_divine;
+        minimum_chaos(self.stash.query.filter.minimum, rate).max(1.0)
+    }
+
+    /// The marks as they are drawn over the stash.
+    pub(super) fn stash_marks_view(&mut self) -> Option<GridView> {
+        let tab = self.stash.shown.filter(|_| self.active == Game::Poe1)?;
+        let (league, floor) = (self.league(Game::Poe1), self.marks_floor());
+        let book = self.stash.book();
+        let (rate, read) = (book.chaos_per_divine, book.taken_at);
+        let found = book.marks(&league, tab, floor)?;
+        let best = found.marks.first().map_or(0.0, |m| m.1);
+        let rect = self.game_rect().unwrap_or([0.0; 4]);
+        Some(GridView {
+            game: rect,
+            grid: crate::ui::grid::stash_rect(rect[2], rect[3], false),
+            cells: found.cells,
+            label: format!("{} · {} in {} items of {} or more", found.tab, worth_text(found.total, rate), found.count, worth_text(floor, rate)),
+            note: format!("read {} ago", fmt_age(now().saturating_sub(read) as i64)),
+            marks: found
+                .marks
+                .into_iter()
+                .map(|(place, chaos)| GridMark { cell: place.cell, slot: place.slot, text: short_worth(chaos, rate), strong: chaos >= best * 0.25 })
+                .collect(),
+            ..GridView::default()
+        })
     }
 
     pub(super) fn stash_compare(&mut self, at: u64) {
@@ -1178,7 +1393,7 @@ impl Engine {
                     }
                     push_snapshot(&mut self.stash_history, snap);
                     crate::store::save_reporting(&history_path(), "Stash history", &self.stash_history, true);
-                    let mut book = TabBook::from_fetch(&league, &reading.fetch);
+                    let mut book = TabBook::from_fetch(&league, &reading.fetch, &prices, now());
                     book.merge_older(self.stash.book(), &reading.fetch.fetched);
                     crate::store::save_reporting(&book_path(), "Stash tab layouts", &book, true);
                     self.stash.book = Some(book);
@@ -1196,7 +1411,7 @@ impl Engine {
             }
         }
         self.refresh_stash_view();
-        if self.highlight.is_some() {
+        if self.highlight.is_some() || self.stash.shown.is_some() {
             self.refresh_grid();
         }
     }
@@ -1504,9 +1719,20 @@ mod tests {
         assert_eq!(v.missing_price_types, valuation.missing_price_types);
         // The filter reaches every priced entry, not just the first rows.
         let name = snap.snap.items.last().unwrap().name.clone();
-        let f = stash_view(&[&snap], &ViewQuery { filter: name.to_lowercase(), compare: None }, snap.snap.taken_at);
+        let f = stash_view(&[&snap], &ViewQuery { filter: StashFilter { text: name.to_lowercase(), ..Default::default() }, compare: None }, snap.snap.taken_at);
         assert!(f.items_total >= 1 && f.items_total <= v.items_total && f.items.iter().any(|r| r.name == name), "{:?}", f.items);
-        assert!(stash_view(&[&snap], &ViewQuery { filter: "no such thing anywhere".into(), compare: None }, snap.snap.taken_at).items.is_empty());
+        assert!(stash_view(&[&snap], &ViewQuery { filter: StashFilter { text: "no such thing anywhere".into(), ..Default::default() }, compare: None }, snap.snap.taken_at).items.is_empty());
+        // Kinds cover every entry once, and choosing one leaves only its own.
+        assert!(!v.kinds.is_empty());
+        let mut counted = 0;
+        for kind in snap.snap.items.iter().map(|i| i.category.clone()).collect::<std::collections::BTreeSet<_>>() {
+            let only = stash_view(&[&snap], &ViewQuery { filter: StashFilter { kind: kind.clone(), ..Default::default() }, compare: None }, snap.snap.taken_at);
+            counted += only.items_total;
+            assert!(only.kinds.iter().any(|k| k.id == kind), "a chosen kind can be let go of again");
+        }
+        assert_eq!(counted, v.items_total);
+        let dear = stash_view(&[&snap], &ViewQuery { filter: StashFilter { minimum: 2, ..Default::default() }, compare: None }, snap.snap.taken_at);
+        assert_eq!(dear.items_total, snap.snap.items.iter().filter(|i| i.total_chaos >= 10.0).count());
     }
 
     #[test]
@@ -1534,7 +1760,7 @@ mod tests {
         assert!(old.snap.items.is_empty() && old.snap.total_chaos == base.snap.total_chaos && !old.snap.top.is_empty());
         // Comparing with a trimmed reading still gives the total's change, and says why no list.
         let series: Vec<&Snapshot> = history.iter().filter(|s| s.snap.league == "Standard").collect();
-        let v = stash_view(&series, &ViewQuery { filter: String::new(), compare: Some(old.snap.taken_at) }, 900_100);
+        let v = stash_view(&series, &ViewQuery { compare: Some(old.snap.taken_at), ..Default::default() }, 900_100);
         assert!(v.changes.is_empty() && v.changes_note.contains("totals"), "{}", v.changes_note);
     }
 
@@ -1571,6 +1797,16 @@ mod tests {
     }
 
     #[test]
+    fn worth_fits_on_a_stash_cell() {
+        assert_eq!(short_worth(45.2, Some(200.0)), "45");
+        assert_eq!(short_worth(3.0, Some(200.0)), "3");
+        assert_eq!(short_worth(3.25, Some(200.0)), "3.2");
+        assert_eq!(short_worth(640.0, Some(200.0)), "3.2d");
+        assert_eq!(short_worth(640.0, None), "640");
+        assert_eq!(signed_worth(-40.0, Some(200.0)), "−40 c");
+    }
+
+    #[test]
     fn snapshots_hold_no_session() {
         let site = Arc::new(Site::plain());
         let (reading, snap) = snap_of(&site, &[], true);
@@ -1578,7 +1814,7 @@ mod tests {
         for word in [SESSION, "poesessid", "cookie", "session"] {
             assert!(!json.contains(word), "{word}");
         }
-        let book = serde_json::to_string(&TabBook::from_fetch("Standard", &reading.fetch)).unwrap().to_lowercase();
+        let book = serde_json::to_string(&TabBook::from_fetch("Standard", &reading.fetch, &prices(), 1_000)).unwrap().to_lowercase();
         assert!(!book.contains(SESSION) && !book.contains("poesessid"));
         // Every request carried the session in the Cookie header only, never in the URL.
         assert!(site.seen.lock().unwrap().iter().all(|url| !url.contains(SESSION)));
@@ -1596,7 +1832,7 @@ mod tests {
     fn highlight_geometry_comes_from_the_tab_type_and_layout() {
         let site = Arc::new(Site::special());
         let reading = read(&site, &page_account(), &[], false).unwrap_or_else(|e| panic!("{}", e.text));
-        let book = TabBook::from_fetch("Standard", &reading.fetch);
+        let book = TabBook::from_fetch("Standard", &reading.fetch, &prices(), 1_000);
         // A quad tab is 24 cells a side, and the frame is as large as the item.
         let quad = reading.fetch.tabs.iter().find(|t| t.is_quad()).expect("the fixture has a quad tab");
         let item = reading.fetch.items.iter().find(|i| i.tab_index == quad.index).expect("an item in the quad tab");
@@ -1616,6 +1852,25 @@ mod tests {
         // A slot the layout does not have is said to be unknown rather than guessed.
         let lost = book.locate("Standard", &special.name, Some((9_999, 1))).unwrap();
         assert!(lost.slot.is_none() && lost.note.contains("not known"));
+        // What the items are worth is marked where they lie.
+        let total: f64 = book.tabs.iter().flat_map(|t| &t.worth).map(|w| f64::from(*w)).sum();
+        let valued: f64 = value_items(&reading.fetch.items, &prices()).total_chaos;
+        assert!(total > 0.0 && (total - valued).abs() < 0.01 * valued, "{total} of {valued}");
+        for t in &book.tabs {
+            let m = book.marks("standard", t.tab.index, 0.0).unwrap();
+            assert!(m.marks.is_sorted_by(|a, b| a.1 >= b.1), "most valuable first");
+            assert!(m.marks.iter().all(|(place, worth)| *worth > 0.0 && (place.cell.is_some() || place.slot.is_some())));
+            assert_eq!(book.marks("Standard", t.tab.index, f64::INFINITY).unwrap().marks, []);
+        }
+        assert!(book.marks("Hardcore", quad.index, 0.0).is_none() && book.marks("Standard", 9_999, 0.0).is_none());
+        // A file from before worths were kept still frames requests, and marks nothing.
+        let mut old = serde_json::to_value(&book).unwrap();
+        for t in old["tabs"].as_array_mut().unwrap() {
+            t.as_object_mut().unwrap().remove("worth");
+        }
+        let old: TabBook = serde_json::from_value(old).unwrap();
+        assert!(old.locate("Standard", &quad.name, Some((item.x + 1, item.y + 1))).is_some());
+        assert_eq!(old.marks("Standard", quad.index, 0.0).unwrap().count, 0);
         // Unknown tabs and other leagues are left to the caller.
         assert!(book.locate("Standard", "No Such Tab", Some((1, 1))).is_none());
         assert!(book.locate("Hardcore", &quad.name, Some((1, 1))).is_none());

@@ -100,6 +100,8 @@ impl Ui {
         if span.is_some() {
             self.panel.set_span_insets(span);
         }
+        // A panel at a screen edge takes its own width; one over the game has it in the rect.
+        self.panel.resize((super::panel::PANEL_WIDTH * super::theme::scale(), 860.0));
         self.panel.set_placement(Some(placement));
         if !self.shown.panel {
             self.panel.show();

@@ -4,6 +4,7 @@
 use rune::{El, TextEdit, col, el, row, spacer, text};
 
 use super::icons;
+use super::model::*;
 use super::panel::{PanelState, empty_hint};
 use super::panel_tools::{field, list_box, stripe};
 use super::theme::{self, Framed, Btn, pal};
@@ -73,7 +74,25 @@ fn fold_head(title: String, key: &'static str, open: bool, toggle: fn(&mut Panel
 }
 
 fn send_filter(s: &mut PanelState) {
-    s.bus.send(Cmd::StashFilter(s.local.stash_filter.text.trim().to_owned()));
+    s.stash.filter.text = s.local.stash_filter.text.trim().to_owned();
+    s.bus.send(Cmd::StashFilter(s.stash.filter.clone()));
+}
+
+/// The kinds of item as chips, and the least an entry must be worth.
+fn narrow(v: &StashView) -> El {
+    let mut chips = row().key("stash-kinds").w_full().flex_wrap().gaps(5.0, 5.0);
+    for k in &v.kinds {
+        let (id, on) = (k.id.clone(), k.id == v.filter.kind);
+        chips = chips.child(theme::chip(&format!("{} {}", k.label, k.value), on.then_some(true)).key(format!("stash-kind-{id}")).on_press(move |s: &mut PanelState| {
+            s.stash.filter.kind = if on { String::new() } else { id.clone() };
+            send_filter(s);
+        }));
+    }
+    let least = super::panel_tools::segments("stash-minimum", &STASH_MINIMUMS, v.filter.minimum, |s, i| {
+        s.stash.filter.minimum = i;
+        send_filter(s);
+    });
+    col().w_full().gap(6.0).child(chips).child(least)
 }
 
 pub fn stash_tab(s: &PanelState) -> El {
@@ -207,7 +226,11 @@ pub fn stash_tab(s: &PanelState) -> El {
                     row().key(format!("stash-tab-{i}")).w_full().min_h(24.0).px(8.0).gap(8.0).center_y().fill(stripe(i))
                         .child(text(t.name.clone()).font(theme::SMALL_STRONG).color(p.text).truncate().grow(1.0).shrink().min_w(0.0))
                         .child(text(t.kind.clone()).font(theme::SMALL).color(p.faint))
-                        .child(text(t.value.clone()).font(theme::NUM).color(p.text).w(70.0)),
+                        .child(text(t.value.clone()).font(theme::NUM).color(p.text).w(70.0))
+                        .child(match t.index {
+                            Some(tab) => el().w(58.0).child(theme::chip(if t.shown { "Marked" } else { "Mark" }, t.shown.then_some(true)).key(format!("stash-tab-{i}-mark")).help("Show over the open stash tab what its items are worth").on_press(move |s: &mut PanelState| s.bus.send(Cmd::StashShow(tab)))),
+                            None => el().w(58.0),
+                        }),
                 );
             }
             block = block.child(list);
@@ -228,10 +251,15 @@ pub fn stash_tab(s: &PanelState) -> El {
     // Items.
     if v.total.is_some() {
         let mut block = col().w_full().gap(6.0)
-            .child(theme::caption(&if v.filter.is_empty() { format!("Most valuable · {} priced entries", v.items_total) } else { format!("{} entries match “{}”", v.items_total, v.filter) }))
+            .child(theme::caption(&match (&v.filter, v.filter == StashFilter::default()) {
+                (_, true) => format!("Most valuable · {} priced entries", v.items_total),
+                (f, _) if !f.text.is_empty() => format!("{} entries match “{}” · {}", v.items_total, f.text, v.items_value),
+                _ => format!("{} entries · {}", v.items_total, v.items_value),
+            }))
+            .child(narrow(v))
             .child(row().w_full().child(field(&s.local.stash_filter, "stash-filter", "Filter by item, kind or tab", |s| &mut s.local.stash_filter, send_filter, Some(send_filter))));
         if v.items.is_empty() {
-            block = block.child(text(if v.filter.is_empty() { "Nothing in this reading has a market price." } else { "No priced item matches." }).font(theme::SMALL).color(p.muted));
+            block = block.child(text(if v.filter == StashFilter::default() { "Nothing in this reading has a market price." } else { "No priced item matches." }).font(theme::SMALL).color(p.muted));
         } else {
             let mut list = list_box();
             for (i, r) in v.items.iter().enumerate() {

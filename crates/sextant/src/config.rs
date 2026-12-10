@@ -44,6 +44,8 @@ pub struct General {
     pub account: Option<String>,
     /// Panel opacity, 0.3–1.0.
     pub opacity: f32,
+    /// Size of the panel, trade cards, HUD and notices in percent, 60–200.
+    pub ui_scale: u32,
     /// Only react to game hotkeys while the game window has focus.
     pub require_game_focus: bool,
     /// Explicit Client.txt paths; discovered automatically when empty.
@@ -224,6 +226,8 @@ pub struct Trade {
     /// Play a sound on a new incoming request / when the buyer joins the hideout.
     pub sound_on_request: bool,
     pub sound_on_join: bool,
+    /// Play a sound when a watched search finds a new listing.
+    pub sound_on_live: bool,
     /// Highlight the sold item's stash cell when a card is expanded.
     pub highlight_stash: bool,
     /// Dismiss a card automatically after this many seconds (0 = never).
@@ -241,6 +245,11 @@ pub struct Trade {
     /// Forward incoming requests to a Telegram chat via a bot (both must be set).
     pub telegram_bot_token: Option<String>,
     pub telegram_chat_id: Option<String>,
+    /// Post incoming requests to a Discord channel through a webhook of its own. The address is
+    /// as good as a password; it is kept in the keyring where there is one.
+    pub discord_webhook: Option<String>,
+    /// Forward only while the player is AFK or the game is not in front.
+    pub forward_only_away: bool,
     /// Players whose trade whispers are dropped (character names, any letter case).
     pub ignored: Vec<String>,
     /// Close a buyer's card when they leave your hideout without trading.
@@ -411,6 +420,7 @@ impl Default for General {
             game: GameChoice::Auto,
             account: None,
             opacity: 0.96,
+            ui_scale: 100,
             require_game_focus: true,
             poe1_log: None,
             poe2_log: None,
@@ -493,6 +503,7 @@ impl Default for Trade {
             max_visible: 5,
             sound_on_request: true,
             sound_on_join: true,
+            sound_on_live: true,
             highlight_stash: true,
             auto_dismiss_secs: 0,
             msg_thanks: "Thank you, good luck!".into(),
@@ -505,6 +516,8 @@ impl Default for Trade {
             history_days: 14,
             telegram_bot_token: None,
             telegram_chat_id: None,
+            discord_webhook: None,
+            forward_only_away: false,
             ignored: Vec::new(),
             auto_dismiss_on_leave: false,
             poe1_hideout: None,
@@ -678,8 +691,8 @@ impl Config {
             Ok(text) => match toml::from_str::<Config>(&text) {
                 Ok(mut cfg) => {
                     cfg.sanitize();
-                    if cfg.trade.telegram_bot_token.is_some() {
-                        // A hand-written file may be world-readable; it holds a token.
+                    if cfg.trade.telegram_bot_token.is_some() || cfg.trade.discord_webhook.is_some() {
+                        // A hand-written file may be world-readable; it holds a secret.
                         #[cfg(unix)]
                         {
                             use std::os::unix::fs::PermissionsExt as _;
@@ -718,7 +731,7 @@ impl Config {
             write_private(&aside, old.as_bytes()).map_err(|e| format!("{}: {e} (the unreadable config was not replaced)", aside.display()))?;
         }
         let tmp = path.with_extension("toml.tmp");
-        // Private: the file can hold a Telegram bot token on systems without a keyring.
+        // Private: the file can hold a Telegram bot token or a Discord webhook on systems without a keyring.
         write_private(&tmp, text.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
     }
@@ -726,6 +739,7 @@ impl Config {
     /// Clamp values a hand-edited file may have pushed out of range.
     pub fn sanitize(&mut self) {
         self.general.opacity = self.general.opacity.clamp(0.3, 1.0);
+        self.general.ui_scale = self.general.ui_scale.clamp(60, 200);
         self.price_check.min_roll_percent = self.price_check.min_roll_percent.clamp(1, 100);
         self.price_check.broad_roll_percent = self.price_check.broad_roll_percent.clamp(1, 100);
         self.price_check.exchange_have.retain(|h| !h.trim().is_empty());
@@ -877,5 +891,11 @@ mod tests {
         cfg.price_check.fetch_count = 37;
         cfg.sanitize();
         assert_eq!(cfg.price_check.fetch_count, 30);
+        assert_eq!(cfg.general.ui_scale, 100);
+        for (given, kept) in [(0, 60), (135, 135), (900, 200)] {
+            cfg.general.ui_scale = given;
+            cfg.sanitize();
+            assert_eq!(cfg.general.ui_scale, kept);
+        }
     }
 }

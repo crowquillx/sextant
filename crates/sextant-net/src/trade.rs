@@ -5,6 +5,7 @@
 
 use crate::error::NetError;
 use crate::http::{DEFAULT_USER_AGENT, HttpRequest, HttpResponse, Transport, UreqTransport, url_encode};
+use crate::live::LiveTarget;
 use crate::ratelimit::RateLimiter;
 use crate::secrets::{Secret, valid_poesessid};
 use serde::{Deserialize, Serialize};
@@ -1932,6 +1933,21 @@ impl TradeClient {
         Ok(serde_json::from_str(&resp.body)?)
     }
 
+    /// Where the live search of `query_id` (a [`SearchResult`]'s id) is. Needs a session, and a
+    /// direct connection: a proxy is used for every other request, so going around it here
+    /// would be a surprise.
+    pub fn live_target(&self, league: &str, query_id: &str) -> Result<LiveTarget, NetError> {
+        let Some(session) = self.session.clone().filter(|_| self.is_official()) else {
+            return Err(NetError::SessionRequired);
+        };
+        if self.cfg.proxy.as_deref().is_some_and(|p| !p.trim().is_empty()) {
+            return Err(NetError::InvalidInput("live search cannot go through a proxy".into()));
+        }
+        let host = TRADE_ORIGIN.trim_start_matches("https://");
+        let url = format!("wss://{host}/api/{}/live/{}/{}", self.game.trade_api_segment(), self.league_path(league), url_encode(query_id));
+        Ok(LiveTarget { url, origin: TRADE_ORIGIN.to_owned(), user_agent: self.cfg.user_agent.clone(), session })
+    }
+
     /// Fetches up to [`FETCH_BATCH`] listings of a search result.
     pub fn fetch(&self, ids: &[String], query_id: &str) -> Result<Vec<Listing>, NetError> {
         if ids.is_empty() {
@@ -2660,6 +2676,21 @@ mod tests {
         let (t, c) = client(Game::Poe1, Some(SESSION));
         t.push(401, &[], r#"{"error":{"code":8,"message":"Unauthorized"}}"#);
         assert!(matches!(c.leagues(), Err(NetError::SessionExpired)));
+    }
+
+    #[test]
+    fn a_live_search_needs_a_session_and_goes_only_to_the_official_site() {
+        let session = || Secret::new("0123456789abcdef0123456789abcdef");
+        let make = |game, cfg| TradeClient::with_parts(game, cfg, Arc::new(MockTransport::default()), Arc::new(RateLimiter::new(Default::default())));
+        assert!(matches!(make(Game::Poe1, ClientConfig::default()).live_target("Standard", "abc"), Err(NetError::SessionRequired)));
+        let signed_in = make(Game::Poe1, ClientConfig::default()).with_session(session()).unwrap();
+        assert_eq!(signed_in.live_target("Hardcore Covens", "a/b").unwrap().url, "wss://www.pathofexile.com/api/trade/live/Hardcore%20Covens/a%2Fb");
+        let poe2 = make(Game::Poe2, ClientConfig::default()).with_session(session()).unwrap();
+        assert_eq!(poe2.live_target("Standard", "abc").unwrap().url, "wss://www.pathofexile.com/api/trade2/live/poe2/Standard/abc");
+        let elsewhere = make(Game::Poe1, ClientConfig { base_url: "https://evil.example".into(), ..Default::default() }).with_session(session()).unwrap();
+        assert!(matches!(elsewhere.live_target("Standard", "abc"), Err(NetError::SessionRequired)));
+        let proxied = make(Game::Poe1, ClientConfig { proxy: Some("socks5://127.0.0.1:9050".into()), ..Default::default() }).with_session(session()).unwrap();
+        assert!(matches!(proxied.live_target("Standard", "abc"), Err(NetError::InvalidInput(_))));
     }
 
     #[test]

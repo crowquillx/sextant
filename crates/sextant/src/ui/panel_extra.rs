@@ -94,47 +94,76 @@ pub fn saved_searches(s: &PanelState) -> El {
     let p = pal();
     let mut list = col().w_full().gap(2.0);
     let count = s.saved.len();
-    for (n, (id, name)) in s.saved.iter().cloned().enumerate() {
+    for (n, saved) in s.saved.iter().enumerate() {
+        let (id, name) = (saved.id, saved.name.clone());
         if let Some((_, edit)) = s.saved_edit.as_ref().filter(|(editing, _)| *editing == id) {
             list = list.child(saved_rename(id, edit));
             continue;
         }
-        let rename_from = name.clone();
-        list = list.child(
-            row()
-                .key(format!("saved-{id}"))
-                .w_full()
-                .h(26.0)
-                .px(8.0)
-                .gap(6.0)
-                .center_y()
-                .radius(theme::R)
-                .hover_fill(p.surface)
-                .cursor(rune::Cursor::Pointer)
-                .role("button")
-                .label(format!("Run saved search {name}"))
-                .on_press(move |s: &mut PanelState| {
-                    s.market.status = SearchStatus::Loading;
-                    s.bus.send(Cmd::RunSaved(id));
-                })
-                .child(text(name).font(theme::BODY).color(p.text).truncate().grow(1.0).shrink())
-                .children((n > 0).then(|| row_action("Up", format!("saved-{id}-up"), "Move this saved search up").on_press(move |s: &mut PanelState| s.bus.send(Cmd::MoveSaved { id, by: -1 }))))
-                .children((n + 1 < count).then(|| row_action("Down", format!("saved-{id}-down"), "Move this saved search down").on_press(move |s: &mut PanelState| s.bus.send(Cmd::MoveSaved { id, by: 1 }))))
+        let open = s.saved_open == Some(id);
+        let mut line = row()
+            .key(format!("saved-{id}"))
+            .w_full()
+            .h(26.0)
+            .px(8.0)
+            .gap(6.0)
+            .center_y()
+            .radius(theme::R)
+            .hover_fill(p.surface)
+            .cursor(rune::Cursor::Pointer)
+            .role("button")
+            .label(format!("Run saved search {name}"))
+            .on_press(move |s: &mut PanelState| {
+                s.market.status = SearchStatus::Loading;
+                s.bus.send(Cmd::RunSaved(id));
+            })
+            .child(text(name.clone()).font(theme::BODY).color(p.text).truncate().grow(1.0).shrink().min_w(0.0));
+        let watching = saved.live.as_ref().is_some_and(|l| l.running);
+        if let Some(l) = saved.live.as_ref().filter(|l| l.hits > 0) {
+            let label = if l.unseen > 0 { format!("{} new", l.unseen) } else { format!("{} found", l.hits) };
+            line = line.child(theme::chip(&label, (l.unseen > 0).then_some(true)).key(format!("saved-{id}-found")).help("Show what this search found").on_press(move |s: &mut PanelState| s.bus.send(Cmd::LiveShow(id))));
+        }
+        if !saved.exchange {
+            line = line.child(if watching {
+                row_action("Stop", format!("saved-{id}-stop"), "Stop watching for new listings").on_press(move |s: &mut PanelState| s.bus.send(Cmd::LiveStop(id)))
+            } else {
+                row_action("Watch", format!("saved-{id}-watch"), "Watch for new listings and say when there is one (needs your pathofexile.com session)").on_press(move |s: &mut PanelState| s.bus.send(Cmd::LiveStart(id)))
+            });
+        }
+        line = line
+            .child(
+                theme::icon_button(if open { &rune_kit::glyphs::CHEVRON_UP } else { &rune_kit::glyphs::CHEVRON_DOWN }, "Rename, move, share or open on the trade site")
+                    .key(format!("saved-{id}-more"))
+                    .size(20.0, 20.0)
+                    .on_press(move |s: &mut PanelState| s.saved_open = (s.saved_open != Some(id)).then_some(id)),
+            )
+            .child(
+                theme::icon_button(&rune_kit::glyphs::CLOSE, "Delete this saved search")
+                    .key(format!("saved-{id}-delete"))
+                    .size(20.0, 20.0)
+                    .on_press(move |s: &mut PanelState| s.bus.send(Cmd::DeleteSaved(id))),
+            );
+        list = list.child(line);
+        if let Some(l) = &saved.live {
+            list = list.child(row().key(format!("saved-{id}-live")).w_full().px(8.0).gap(6.0).items_start()
+                .child(el().size(6.0, 6.0).radius(3.0).mt(5.0).fill(theme::tone_color(l.tone)))
+                .child(text(l.status.clone()).font(theme::SMALL).color(if l.tone == Tone::Good { p.muted } else { theme::tone_color(l.tone) }).wrap().grow(1.0).shrink().min_w(0.0)));
+        }
+        if open {
+            let buttons = row().key(format!("saved-{id}-buttons")).w_full().px(2.0).gap(2.0).center_y()
                 .child(row_action("Rename", format!("saved-{id}-edit"), "Rename this saved search").on_press(move |s: &mut PanelState| {
-                    let mut edit = TextEdit::new(rename_from.clone());
+                    let mut edit = TextEdit::new(name.clone());
                     edit.focused = true;
                     edit.set_selection(0, edit.text.len());
                     s.saved_edit = Some((id, edit));
                     s.take_keys();
                 }))
-                .child(row_action("Site", format!("saved-{id}-site"), "Open this search on the trade site").on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenSaved(id))))
-                .child(
-                    theme::icon_button(&rune_kit::glyphs::CLOSE, "Delete this saved search")
-                        .key(format!("saved-{id}-delete"))
-                        .size(20.0, 20.0)
-                        .on_press(move |s: &mut PanelState| s.bus.send(Cmd::DeleteSaved(id))),
-                ),
-        );
+                .child(row_action("Share", format!("saved-{id}-share"), "Copy this search as a code someone else can paste").on_press(move |s: &mut PanelState| s.bus.send(Cmd::ShareSaved(Some(id)))))
+                .child(row_action("Trade site", format!("saved-{id}-site"), "Open this search on the trade site").on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenSaved(id))))
+                .children((n > 0).then(|| row_action("Up", format!("saved-{id}-up"), "Move this saved search up").on_press(move |s: &mut PanelState| s.bus.send(Cmd::MoveSaved { id, by: -1 }))))
+                .children((n + 1 < count).then(|| row_action("Down", format!("saved-{id}-down"), "Move this saved search down").on_press(move |s: &mut PanelState| s.bus.send(Cmd::MoveSaved { id, by: 1 }))));
+            list = list.child(buttons);
+        }
     }
     if let Some(name) = &s.saved_undo {
         list = list.child(
@@ -143,7 +172,14 @@ pub fn saved_searches(s: &PanelState) -> El {
                 .child(row_action("Undo", "saved-undo-button".into(), "Put the deleted search back").on_press(|s: &mut PanelState| s.bus.send(Cmd::RestoreSaved))),
         );
     }
-    col().w_full().gap(6.0).child(theme::caption("Saved searches")).child(list)
+    let head = row().w_full().gap(2.0).center_y()
+        .child(theme::caption("Saved searches").grow(1.0))
+        .children((count > 1).then(|| row_action("Share all", "saved-share-all".into(), "Copy every saved search of this game as one code").on_press(|s: &mut PanelState| s.bus.send(Cmd::ShareSaved(None)))))
+        .child(row_action("Paste code", "saved-paste".into(), "Add the searches of a code someone shared, from the clipboard").on_press(|s: &mut PanelState| s.bus.send(Cmd::PasteSaved)));
+    if count == 0 && s.saved_undo.is_none() {
+        list = list.child(text("Save keeps a search here, to run again or to watch for new listings.").font(theme::SMALL).color(p.faint).wrap());
+    }
+    col().w_full().gap(6.0).child(head).child(list)
 }
 
 fn change_text(change: Option<f32>) -> Option<El> {
@@ -160,8 +196,8 @@ fn change_text(change: Option<f32>) -> Option<El> {
     Some(text(format!("{sign}{c:.0}%")).font(theme::SMALL_STRONG).color(color).w(40.0).align(rune::Align::End))
 }
 
-fn refresh_trends(s: &mut PanelState) {
-    s.bus.send(Cmd::Trends { category: s.trends.category, filter: s.trends_filter.text.trim().to_owned() });
+pub fn refresh_trends(s: &mut PanelState) {
+    s.bus.send(Cmd::Trends(TrendsQuery { category: s.trends.category, filter: s.trends_filter.text.trim().to_owned(), sort: s.trends.sort, starred: s.trends.starred }));
 }
 
 pub fn trends_tab(s: &PanelState) -> El {
@@ -173,9 +209,14 @@ pub fn trends_tab(s: &PanelState) -> El {
         return body.child(empty_hint(&["No market data yet", why]).key("trends-empty"));
     }
     let mut chips = row().w_full().flex_wrap().gaps(5.0, 5.0);
+    chips = chips.child(theme::chip(&if v.stars > 0 { format!("Starred {}", v.stars) } else { "Starred".into() }, v.starred.then_some(true)).key("trend-starred").on_press(|s: &mut PanelState| {
+        s.trends.starred = !s.trends.starred;
+        refresh_trends(s);
+    }));
     for (i, name) in v.categories.iter().enumerate() {
-        chips = chips.child(theme::chip(name, (i == v.category).then_some(true)).key(format!("trend-cat-{i}")).on_press(move |s: &mut PanelState| {
+        chips = chips.child(theme::chip(name, (!v.starred && i == v.category).then_some(true)).key(format!("trend-cat-{i}")).on_press(move |s: &mut PanelState| {
             s.trends.category = i;
+            s.trends.starred = false;
             refresh_trends(s);
         }));
     }
@@ -195,7 +236,11 @@ pub fn trends_tab(s: &PanelState) -> El {
             })
             .on_input_change(|s: &mut PanelState, _| refresh_trends(s)),
     );
-    body = body.child(chips.key("trends-chips")).child(filter);
+    let order = super::panel_tools::segments("trend-sort", &TrendSort::ALL.map(|(_, label)| label), TrendSort::ALL.iter().position(|(sort, _)| *sort == v.sort).unwrap_or(0), |s: &mut PanelState, i| {
+        s.trends.sort = TrendSort::ALL[i].0;
+        refresh_trends(s);
+    });
+    body = body.child(chips.key("trends-chips")).child(order.key("trends-order")).child(filter);
     let mut list = col().w_full().radius(theme::R).border(1.0, p.border).clip_rounded(theme::R);
     for (i, r) in v.rows.iter().enumerate() {
         let mut line = row().key(format!("trend-{i}")).w_full().min_h(30.0).px(8.0).py(4.0).gap(8.0).center_y().fill(if i % 2 == 1 { p.surface.alpha(0.5) } else { rune::Color::TRANSPARENT });
@@ -221,10 +266,20 @@ pub fn trends_tab(s: &PanelState) -> El {
             }
             line = line.child(worth);
         }
+        let key = r.key.clone();
+        let (glyph, hint) = if r.starred { (&rune_kit::glyphs::STAR_FILLED, "Take the star away") } else { (&rune_kit::glyphs::STAR, "Star: keep this in the Starred list") };
+        line = line.child(theme::icon_button(glyph, hint).key(format!("trend-{i}-star")).size(20.0, 20.0).on_press(move |s: &mut PanelState| s.bus.send(Cmd::TrendStar(key.clone()))));
         list = list.child(line);
     }
     if v.rows.is_empty() {
-        body = body.child(text("Nothing matches that filter.").key("trends-none").font(theme::SMALL).color(p.muted));
+        let why = if v.starred && v.stars == 0 {
+            "Nothing is starred yet. The star beside an entry keeps it here."
+        } else if v.starred && s.trends_filter.text.trim().is_empty() {
+            "poe.ninja has no price for what you starred at the moment."
+        } else {
+            "Nothing matches that filter."
+        };
+        body = body.child(text(why).key("trends-none").font(theme::SMALL).color(p.muted).wrap());
     } else {
         body = body.child(list.key("trends-list"));
     }

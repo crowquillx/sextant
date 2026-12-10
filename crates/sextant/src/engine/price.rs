@@ -43,12 +43,15 @@ pub enum Done {
     Acted { market: bool, generation: u64, listing: String, seller: String, confirmed: bool, result: Result<Acted, NetError> },
     /// A listing was fetched again because its token had expired; `act` is then repeated.
     Refetched { market: bool, generation: u64, row: usize, act: ListingAct, listing: String, result: Result<Vec<Listing>, NetError> },
+    /// A watched search has something to say.
+    Live(super::live::LiveNews),
     /// Downloaded icons: registry key, PNG bytes.
     Icons(Vec<(String, Option<Vec<u8>>)>),
     Secrets(super::stash::Opened),
     SignedIn(Result<super::stash::SignedIn, String>),
     AccountError(String),
     TelegramStored(Result<sextant_net::secrets::Secret, String>),
+    DiscordStored(Result<sextant_net::secrets::Secret, String>),
     StashProgress(String),
     /// An imported build, and the link it came from.
     Build(Result<(Box<sextant_core::build::Build>, String), String>),
@@ -477,6 +480,7 @@ impl Engine {
                 self.ensure_filters(game);
             }
             Done::Prices { game, league, result } => self.on_prices(game, league, result),
+            Done::Live(news) => self.on_live(news),
             Done::Icons(got) => self.on_icons(got),
             Done::Secrets(opened) => {
                 self.on_secrets(opened);
@@ -488,6 +492,7 @@ impl Engine {
             }
             Done::AccountError(text) => self.on_account_error(text),
             Done::TelegramStored(result) => self.on_telegram_stored(result),
+            Done::DiscordStored(result) => self.on_discord_stored(result),
             Done::StashProgress(text) => self.on_stash_progress(text),
             Done::Build(result) => self.on_build(result),
             Done::BuildJob(job) => self.on_build_job(job),
@@ -1554,6 +1559,18 @@ impl Engine {
         self.start_search(true, generation, game, league, body);
     }
 
+    /// Shows results that were not searched for here (a live search's finds) in the Market tab.
+    pub(super) fn market_show(&mut self, title: String, results: Results) {
+        self.market_generation += 1;
+        self.market = Some(results);
+        self.retry[1] = None;
+        self.ui.update_panel(move |s| {
+            s.market_title = title;
+            s.clear_open_row(true);
+        });
+        self.push_results(true, self.market_generation, None);
+    }
+
     fn market_error(&self, text: String) {
         self.ui.update_panel(move |s| s.market = SearchView { status: SearchStatus::Error(text), ..SearchView::default() });
     }
@@ -1564,6 +1581,9 @@ impl Engine {
         let text = text.trim().to_owned();
         if text.is_empty() {
             return;
+        }
+        if super::share::is_code(&text) {
+            return self.import_saved(&text);
         }
         let game = self.active;
         if let Some(link) = parse_trade_link(&text) {

@@ -1,12 +1,11 @@
 //! Trade notifications (cards, ignore list, away state, history) and the stash highlight.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use sextant_core::Game;
 use sextant_log::{CompletedTrade, OfferKind, TradeChange, TradeDirection, TradeRequest};
-use sextant_net::{HttpRequest, Transport, UreqTransport};
+use sextant_net::{LookupHints, PriceIndex};
 
 use super::Engine;
 use super::listing::{fmt_age, fmt_span};
@@ -100,6 +99,44 @@ fn request_state(r: &TradeRequest) -> String {
     parts.join(" · ")
 }
 
+/// The entry `by` places after `from` in a list that goes round; the first when `from` is not
+/// in it.
+fn step(list: &[u64], from: Option<u64>, by: i64) -> Option<u64> {
+    let len = i64::try_from(list.len()).ok().filter(|n| *n > 0)?;
+    let at = from.and_then(|id| list.iter().position(|x| *x == id)).map_or(0, |at| (at as i64 + by).rem_euclid(len));
+    list.get(at as usize).copied()
+}
+
+/// What an offer comes to in the game's base currency, and for a bulk trade how that compares
+/// with poe.ninja's rate. Empty when there is nothing the price does not already say.
+pub fn offer_worth(game: Game, index: &PriceIndex, r: &TradeRequest) -> (String, Tone) {
+    let base = super::extra::base_currency(game);
+    // A whisper names a currency by the site's id ("divine") or by its name ("Divine Orb").
+    let unit = |name: &str| index.rates.convert(1.0, name, base).or_else(|| super::extra::entry_worth(game, index, index.lookup(name, None, &LookupHints::default())?));
+    let Some((price, unit_price)) = r.offer.price.as_ref().and_then(|p| Some((p, unit(&p.currency)?))) else { return (String::new(), Tone::Neutral) };
+    let total = price.amount * unit_price;
+    let mut parts = Vec::new();
+    if unit_price != 1.0 {
+        parts.push(format!("≈ {} {}", fmt_amount(total), currency_short(base)));
+    }
+    let market = match (r.offer.kind, r.offer.item_amount) {
+        (OfferKind::Bulk, Some(n)) if n > 0.0 => unit(&r.offer.item).map(|u| u * n).filter(|m| *m > 0.0),
+        _ => None,
+    };
+    let mut tone = Tone::Neutral;
+    if let Some(market) = market {
+        let off = (total / market - 1.0) * 100.0;
+        parts.push(match off.round() as i64 {
+            0 => "poe.ninja's rate".to_owned(),
+            n => format!("{}% {} poe.ninja", n.abs(), if n > 0 { "over" } else { "under" }),
+        });
+        // Being paid less than the rate, or paying more.
+        let bad = if r.direction == TradeDirection::Incoming { -off } else { off };
+        tone = if bad >= 10.0 { Tone::Warn } else { Tone::Neutral };
+    }
+    (parts.join(" · "), tone)
+}
+
 impl Engine {
     pub(super) fn trade_wanted(&self, r: &TradeRequest) -> bool {
         match r.direction {
@@ -176,7 +213,7 @@ impl Engine {
                     if t.sound_on_request {
                         self.ui.play(Sound::Request);
                     }
-                    self.telegram(format!("{} wants {} for {}", r.player, item_text(&r), price_text(&r)));
+                    self.forward(format!("{} wants {} for {}", r.player, item_text(&r), price_text(&r)));
                 }
             }
             TradeChange::Repeated(id) => {
@@ -260,11 +297,17 @@ impl Engine {
         let (highlight, expanded, compact) = (self.highlight, self.expanded, self.cfg.trade.compact);
         let league = self.league(game);
         let now = self.log_now(game);
+        let prices = self.g(game).prices.clone();
+        let target = self.trade_target().filter(|_| wanted.len() > 1);
         let cards: Vec<TradeCard> = wanted
             .iter()
             .take(max)
             .enumerate()
-            .map(|(i, r)| TradeCard {
+            .map(|(i, r)| (i, r, prices.as_ref().filter(|_| !r.league_mismatch(&league)).map(|p| offer_worth(game, p, r)).unwrap_or_default()))
+            .map(|(i, r, (worth, worth_tone))| TradeCard {
+                worth,
+                worth_tone,
+                selected: target == Some(r.id),
                 id: r.id,
                 incoming: r.direction == TradeDirection::Incoming,
                 player: r.player.clone(),
@@ -410,12 +453,29 @@ impl Engine {
         }
     }
 
+    /// The request the trade hotkeys act on.
+    fn trade_target(&self) -> Option<u64> {
+        let game = self.active;
+        let tracker = &self.g(game).tracker;
+        self.expanded.filter(|(g, id)| *g == game && tracker.get(*id).is_some()).map(|(_, id)| id).or_else(|| tracker.incoming().next().map(|r| r.id))
+    }
+
+    /// Moves that choice to another of the cards on screen.
+    pub(super) fn trade_select(&mut self, by: i64) {
+        let game = self.active;
+        let shown: Vec<u64> = self.g(game).tracker.requests().iter().filter(|r| self.trade_wanted(r)).take(usize::from(self.cfg.trade.max_visible.max(1))).map(|r| r.id).collect();
+        let Some(id) = step(&shown, self.trade_target(), by) else {
+            return self.toast("No trade request to select", Tone::Neutral, 2);
+        };
+        self.expanded = Some((game, id));
+        self.refresh_trades();
+    }
+
     /// Hotkey variants of the card buttons act on the expanded card, or else on the oldest
     /// incoming request (the one at the top of the stack).
     pub(super) fn trade_action(&mut self, action: &Action) {
         let game = self.active;
-        let expanded = self.expanded.filter(|(g, id)| *g == game && self.g(game).tracker.get(*id).is_some()).map(|(_, id)| id);
-        let Some(id) = expanded.or_else(|| self.g(game).tracker.incoming().next().map(|r| r.id)) else {
+        let Some(id) = self.trade_target() else {
             return self.toast("No trade request to act on", Tone::Neutral, 2);
         };
         let op = match action {
@@ -552,35 +612,17 @@ impl Engine {
                     note: known.map(|k| k.note).unwrap_or_default(),
                     label: if tab.is_empty() { item_text(&r) } else { format!("{tab} · {}", item_text(&r)) },
                     show_grid: self.cfg.stash.show_grid,
+                    marks: Vec::new(),
                 }
             }
             None => {
                 self.highlight = None;
-                GridView::default()
+                // A request's highlight comes first; without one, what a tab is worth.
+                self.stash_marks_view().unwrap_or_default()
             }
         };
         self.ui.update_grid(move |s| s.view = view);
         self.refresh_visibility();
-    }
-
-    /// Forwards a trade request to the user's Telegram chat, if they configured a bot.
-    fn telegram(&self, text: String) {
-        let t = &self.cfg.trade;
-        let (Some(token), Some(chat)) = (self.telegram_secret(), t.telegram_chat_id.clone().filter(|s| !s.is_empty())) else { return };
-        let proxy = self.cfg.general.proxy.clone();
-        super::price::spawn("telegram", move || {
-            let send = || -> Result<(), String> {
-                let transport: Arc<dyn Transport> = Arc::new(UreqTransport::new(proxy.as_deref(), Duration::from_secs(15)).map_err(|e| e.to_string())?);
-                let body = serde_json::json!({ "chat_id": chat, "text": text }).to_string();
-                let res = transport.execute(&HttpRequest::post_json(format!("https://api.telegram.org/bot{}/sendMessage", token.expose()), body)).map_err(|e| e.to_string())?;
-                if res.is_success() { Ok(()) } else { Err(format!("HTTP {}", res.status)) }
-            };
-            if let Err(e) = send() {
-                // The token is part of the URL; keep it out of the log whatever the error says.
-                let e = e.replace(token.expose(), "<token>");
-                crate::status::warn("telegram", "Telegram", format!("A notification could not be sent: {e}"), "Check the bot token and chat id in Settings → Trade.");
-            }
-        });
     }
 }
 
@@ -609,6 +651,43 @@ mod tests {
         assert_eq!(fill("Sorry, {item} is sold, {player}.", &r), "Sorry, Tabula Rasa Simple Robe is sold, Buyer.");
         assert_eq!(fill("{price} in {league}", &r), "15 chaos in Standard");
         assert_eq!(location(&r), "Stash tab “Sell” · left 3, top 5");
+    }
+
+    fn offer(text: &str, mine: bool) -> TradeRequest {
+        let mut t = TradeTracker::new();
+        let (player, text) = ("Other".to_owned(), text.to_owned());
+        let kind = if mine { EventKind::WhisperTo { player, text } } else { EventKind::WhisperFrom { player, guild: None, text } };
+        t.feed(&LogEvent { time: LogTime::new(2026, 12, 7, 10, 0, 0), game: Game::Poe1, kind });
+        t.requests()[0].clone()
+    }
+
+    #[test]
+    fn an_offer_says_what_it_is_worth() {
+        let mut index = PriceIndex::new(Game::Poe1, "Standard");
+        index.rates = sextant_net::Rates { primary: "chaos".into(), per_primary: [("divine".to_owned(), 1.0 / 200.0)].into() };
+        index.entries = vec![sextant_net::PriceEntry { name: "Orb of Annulment".into(), category: "Currency".into(), value: sextant_net::PriceValue { chaos: Some(5.0), ..Default::default() }, ..Default::default() }];
+        // Loading it is what makes its names searchable.
+        let index = PriceIndex::from_json(&index.to_json().unwrap()).unwrap();
+        let worth = |text: &str, mine: bool| offer_worth(Game::Poe1, &index, &offer(text, mine));
+        assert_eq!(worth("Hi, I would like to buy your Headhunter Leather Belt listed for 2.5 divine in Standard", false), ("≈ 500 chaos".into(), Tone::Neutral));
+        assert_eq!(worth("Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in Standard", false), (String::new(), Tone::Neutral), "nothing to add");
+        assert_eq!(worth("Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 mirror in Standard", false), (String::new(), Tone::Neutral), "a currency with no rate");
+        // 100 annulments are worth 500 chaos.
+        let low = "Hi, I'd like to buy your 100 Orb of Annulment for my 2 divine in Standard.";
+        assert_eq!(worth(low, false), ("≈ 400 chaos · 20% under poe.ninja".into(), Tone::Warn), "sold too cheaply");
+        assert_eq!(worth(low, true).1, Tone::Neutral, "bought cheaply");
+        let high = "Hi, I'd like to buy your 100 Orb of Annulment for my 600 chaos in Standard.";
+        assert_eq!(worth(high, false), ("20% over poe.ninja".into(), Tone::Neutral));
+        assert_eq!(worth(high, true).1, Tone::Warn);
+    }
+
+    #[test]
+    fn selecting_goes_round_the_cards() {
+        assert_eq!(step(&[], None, 1), None);
+        assert_eq!(step(&[7, 8, 9], None, 1), Some(7));
+        assert_eq!(step(&[7, 8, 9], Some(9), 1), Some(7));
+        assert_eq!(step(&[7, 8, 9], Some(7), -1), Some(9));
+        assert_eq!(step(&[7, 8, 9], Some(99), -1), Some(7), "the one chosen has gone");
     }
 
     const LOCALES: &str = include_str!("../../../../testdata/log/poe1_locales.tsv");

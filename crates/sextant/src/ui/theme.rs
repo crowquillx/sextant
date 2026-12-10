@@ -87,6 +87,18 @@ struct Skinned {
     bad: &'static str,
 }
 
+/// The size of the overlays in percent.
+static SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+
+pub fn set_scale(percent: u32) {
+    SCALE.store(percent.clamp(60, 200), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What the overlays' views zoom by and their windows are made wider by.
+pub fn scale() -> f32 {
+    SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0
+}
+
 /// Whether the palette avoids telling things apart by red against green.
 static COLOR_BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -163,6 +175,8 @@ pub fn load_fonts() {
 pub const TITLE: TextStyle = TextStyle::new(16.0, 650.0).lh(20.0).family(DISPLAY).tracking(0.3);
 pub const BODY: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
 pub const BODY_STRONG: TextStyle = TextStyle::new(12.5, 600.0).lh(17.0);
+/// A number over one cell of the stash.
+pub const MARK: TextStyle = TextStyle::new(11.0, 700.0).lh(13.0).features("tnum");
 pub const SMALL: TextStyle = TextStyle::new(11.0, 450.0).lh(14.0);
 pub const SMALL_STRONG: TextStyle = TextStyle::new(11.0, 650.0).lh(14.0);
 pub const CAPTION: TextStyle = TextStyle::new(10.5, 700.0).lh(13.0).family(DISPLAY).tracking(0.8);

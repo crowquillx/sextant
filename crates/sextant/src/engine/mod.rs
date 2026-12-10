@@ -13,10 +13,13 @@ mod stash;
 mod tools;
 pub mod listing;
 mod guide;
+mod forward;
 mod keep;
+mod live;
 pub mod logwatch;
 mod price;
 mod session;
+mod share;
 mod trade;
 pub mod translate;
 mod value;
@@ -38,6 +41,7 @@ use crate::ui::model::Tone;
 use crate::ui::panel::PANEL_WIDTH;
 use crate::ui::shell::Ui;
 
+pub use forward::valid_webhook;
 pub use price::{Done, spawn};
 pub use trade::history_path;
 
@@ -94,7 +98,7 @@ struct Parked {
     check: Option<price::Check>,
     market: Option<price::Results>,
     market_last: Option<(String, price::Body)>,
-    trends_query: (usize, String),
+    trends_query: crate::ui::model::TrendsQuery,
     retry: [Option<Instant>; 2],
 }
 
@@ -185,14 +189,18 @@ pub struct Engine {
     saved: Vec<extra::Saved>,
     /// The saved search deleted last and where it was, for undo.
     saved_deleted: Option<(usize, extra::Saved)>,
+    /// Saved searches the trade site is watching for us.
+    live: live::LiveWatches,
     icon_loader: Option<extra::IconLoader>,
     icon_pending: std::collections::HashSet<String>,
-    /// Market history: category and name filter.
-    trends_query: (usize, String),
+    /// Market history: what the tab shows, and the starred entries of each game.
+    trends_query: crate::ui::model::TrendsQuery,
+    stars: [Vec<String>; 2],
     secrets: Option<Arc<sextant_net::secrets::SecretStore>>,
     /// The pathofexile.com session, while signed in.
     session: Option<sextant_net::secrets::Secret>,
     telegram_token: Option<sextant_net::secrets::Secret>,
+    discord_webhook: Option<sextant_net::secrets::Secret>,
     account_error: String,
     stash_history: Vec<stash::Snapshot>,
     /// Non-empty while the stash is being read.
@@ -356,12 +364,15 @@ impl Engine {
             market_last: None,
             saved: extra::load_saved(),
             saved_deleted: None,
+            live: live::LiveWatches::default(),
             icon_loader,
             icon_pending: Default::default(),
-            trends_query: (0, String::new()),
+            trends_query: Default::default(),
+            stars: Default::default(),
             secrets: None,
             session: None,
             telegram_token: None,
+            discord_webhook: None,
             account_error: String::new(),
             stash_history: stash::load_history(),
             stash_progress: String::new(),
@@ -599,7 +610,8 @@ impl Engine {
             Cmd::Unignore(player) => self.unignore(player),
             Cmd::LogPanel(open) => self.log_panel(open),
             Cmd::SetGame(poe2) => self.set_game(poe2),
-            Cmd::Trends { category, filter } => self.trends(category, filter),
+            Cmd::Trends(query) => self.trends(query),
+            Cmd::TrendStar(key) => self.trend_star(key),
             Cmd::SaveSearch { market, edits } => self.save_search(market, edits),
             Cmd::RunSaved(id) => self.run_saved(id),
             Cmd::DeleteSaved(id) => self.delete_saved(id),
@@ -607,12 +619,18 @@ impl Engine {
             Cmd::MoveSaved { id, by } => self.move_saved(id, by),
             Cmd::RestoreSaved => self.restore_saved(),
             Cmd::OpenSaved(id) => self.open_saved(id),
+            Cmd::LiveStart(id) => self.live_start(id),
+            Cmd::LiveStop(id) => self.live_stop(id),
+            Cmd::LiveShow(id) => self.live_show(Some(id)),
+            Cmd::ShareSaved(id) => self.share_saved(id),
+            Cmd::PasteSaved => self.paste_saved(),
             Cmd::OpenMarketSite => self.open_market_site(),
             Cmd::StashOpen => self.stash_open(),
             Cmd::StashRefresh => self.stash_refresh(),
             Cmd::SignIn { account, session } => self.sign_in(account, session),
             Cmd::SignOut => self.sign_out(),
             Cmd::ForgetTelegram => self.forget_telegram(),
+            Cmd::ForgetDiscord => self.forget_discord(),
             Cmd::ShowTab(tab) => match tab.as_str() {
                 "guide" => self.show_log_section(session::SECTION_GUIDE),
                 "session" => self.show_log_section(session::SECTION_SESSION),
@@ -636,6 +654,7 @@ impl Engine {
             Cmd::SalesRefresh => self.sales_refresh(),
             Cmd::SalesExport(name) => self.sales_export(name),
             Cmd::StashFilter(filter) => self.stash_filter(filter),
+            Cmd::StashShow(tab) => self.stash_show(tab),
             Cmd::StashCompare(at) => self.stash_compare(at),
             Cmd::SheetSearch(query) => self.sheet_search(query),
             Cmd::SheetJump { poe2, sheet, row } => self.sheet_jump(poe2, sheet, row),
@@ -701,8 +720,9 @@ impl Engine {
                     self.tree_close();
                 } else if self.ui.panel_shown() {
                     self.close_panel();
-                } else if self.highlight.take().is_some() {
+                } else if self.highlight.take().is_some() || self.stash.shown.take().is_some() {
                     self.refresh_grid();
+                    self.refresh_stash_view();
                 }
             }
             Action::Settings => self.ui.open_settings(),
@@ -737,6 +757,7 @@ impl Engine {
                     self.toast("Nothing has been price checked yet", Tone::Neutral, 3);
                 }
             }
+            Action::LiveShow => self.live_show(None),
             Action::TimerToggle => self.timer_toggle(),
             Action::TimerReset => self.timer_reset(),
             Action::ToggleHud => {
@@ -773,6 +794,8 @@ impl Engine {
             | Action::TradeSold
             | Action::TradeKick
             | Action::TradeHideout => self.trade_action(&action),
+            Action::TradeNext => self.trade_select(1),
+            Action::TradePrev => self.trade_select(-1),
             Action::Command(id) => {
                 if let Some(cmd) = self.cfg.command(&id).cloned() {
                     let other = match cmd.game.as_deref().map(str::trim) {
@@ -876,14 +899,15 @@ impl Engine {
         match self.game_rect() {
             Some([x, y, w, h]) => {
                 let margin = (h * 0.03).max(12.0);
-                let height = (h - 2.0 * margin).clamp(320.0, 980.0);
+                let width = (PANEL_WIDTH * crate::ui::theme::scale()).min(w);
+                let height = (h - 2.0 * margin).clamp(320.0, 980.0 * crate::ui::theme::scale().max(1.0));
                 let px = match self.cfg.price_check.panel_side.as_str() {
                     "left" => x + margin,
-                    "right" => x + w - PANEL_WIDTH - margin,
-                    "center" => x + (w - PANEL_WIDTH) / 2.0,
-                    _ => (x + w - INVENTORY_ASPECT * h - PANEL_WIDTH - 12.0).max(x + margin),
+                    "right" => x + w - width - margin,
+                    "center" => x + (w - width) / 2.0,
+                    _ => (x + w - INVENTORY_ASPECT * h - width - 12.0).max(x + margin),
                 };
-                OverlayPlacement::Rect { x: px, y: y + margin, width: PANEL_WIDTH, height }
+                OverlayPlacement::Rect { x: px, y: y + margin, width, height }
             }
             None => OverlayPlacement::Edge { edge: ScreenEdge::Right, margin: 24.0, align: Align::Center, inset: 0.0 },
         }
@@ -904,7 +928,7 @@ impl Engine {
         let active = self.active;
         let cards = self.trades_visible(active);
         self.ui.set_trades_visible(visible && cards);
-        let grid = visible && self.highlight.is_some_and(|(g, _)| g == active);
+        let grid = visible && (self.highlight.is_some_and(|(g, _)| g == active) || (active == Game::Poe1 && self.stash.shown.is_some()));
         let hud_yields = crate::ui::shell::hud_yields_to_grid(&self.cfg.hud.position, grid);
         self.ui.set_hud_visible(visible && !self.hud_hidden && !hud_yields && (self.cfg.hud.guide || self.cfg.hud.session));
         crate::ipc::set_game_focused(self.game_focused());
@@ -936,6 +960,7 @@ impl Engine {
         }
         self.tick_logs(now);
         self.tick_accounts();
+        self.tick_live();
         let active = self.active;
         if self.g(active).prices_at.is_some_and(|t| now.duration_since(t) > PRICE_REFRESH) {
             self.refresh_prices(active);
@@ -1011,6 +1036,7 @@ impl Engine {
         self.refresh_trades();
         self.refresh_hud();
         self.adopt_telegram_token();
+        self.adopt_discord_webhook();
         self.push_account();
         self.sync_game();
     }
@@ -1019,6 +1045,12 @@ impl Engine {
     fn apply_config(&mut self) {
         crate::ui::theme::set_color_blind(self.cfg.general.color_blind);
         self.matcher = GameMatcher::new(self.cfg.general.window_rules.clone());
+        // The views read the size as they run, which the updates below make them do.
+        crate::ui::theme::set_scale(self.cfg.general.ui_scale);
+        if self.ui.panel_shown() {
+            let placement = self.panel_placement();
+            self.ui.show_panel(placement, false);
+        }
         let opacity = self.cfg.general.opacity;
         let (game, league) = (self.active, self.league(self.active));
         self.ui.update_panel(move |s| {

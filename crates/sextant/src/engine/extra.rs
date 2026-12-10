@@ -84,14 +84,14 @@ pub fn entry_money(game: Game, e: &PriceEntry) -> Option<Money> {
 }
 
 /// The currency a game's prices are added up in: Chaos Orbs, or Exalted Orbs in PoE 2.
-fn base_currency(game: Game) -> &'static str {
+pub(super) fn base_currency(game: Game) -> &'static str {
     if game == Game::Poe1 { "chaos" } else { "exalted" }
 }
 
 /// What one unit is worth in the game's base currency, converted with the index's own rates, so
 /// rows quoted in different currencies sort on one scale. `None` when nothing converts: such a
 /// row is never compared with a number in another unit.
-fn entry_worth(game: Game, index: &PriceIndex, e: &PriceEntry) -> Option<f64> {
+pub(super) fn entry_worth(game: Game, index: &PriceIndex, e: &PriceEntry) -> Option<f64> {
     let base = base_currency(game);
     let unit = |id: &str| e.value.in_currency(id).filter(|v| *v > 0.0);
     unit(base).or_else(|| ["divine", "chaos", "exalted"].into_iter().find_map(|id| index.rates.convert(unit(id)?, id, base)))
@@ -117,26 +117,57 @@ fn entry_detail(e: &PriceEntry) -> String {
     d.join(" · ")
 }
 
+/// What a price entry is starred by: enough of it to be found again in tomorrow's data.
+pub fn trend_key(e: &PriceEntry) -> String {
+    let mut key = format!("{}|{}", e.category, e.name);
+    // Entries that share a name and a category differ in one of these.
+    let links = e.links.map(|l| format!("{l}-link"));
+    let gem = e.gem_level.map(|l| format!("{l}/{}{}", e.gem_quality.unwrap_or(0), if e.corrupted { "c" } else { "" }));
+    for part in [e.base_type.clone(), e.variant.clone(), links, gem].into_iter().flatten().filter(|p| !p.is_empty()) {
+        key.push('|');
+        key.push_str(&part);
+    }
+    key
+}
+
 /// Builds the market history view: one category, or every category when a name is being
-/// searched for (the player should not have to know which list poe.ninja files a thing under).
-pub fn trends_view(game: Game, index: &PriceIndex, category: usize, filter: &str, age_mins: u64) -> (TrendsView, Vec<String>) {
+/// searched for (the player should not have to know which list poe.ninja files a thing under)
+/// or only starred entries are wanted.
+pub fn trends_view(game: Game, index: &PriceIndex, query: &TrendsQuery, stars: &[String], age_mins: u64) -> (TrendsView, Vec<String>) {
     let mut ids: Vec<&str> = Vec::new();
     for e in &index.entries {
         if !ids.contains(&e.category.as_str()) {
             ids.push(&e.category);
         }
     }
-    let category = category.min(ids.len().saturating_sub(1));
-    let needle = filter.to_lowercase();
+    let category = query.category.min(ids.len().saturating_sub(1));
+    let needle = query.filter.to_lowercase();
+    let movers = query.sort != TrendSort::Worth;
+    // An entry with few listings can double or halve without anything having happened to it.
+    let solid = |e: &PriceEntry| e.change_7d.is_some() && e.confidence != sextant_net::ninja::Confidence::Low;
     let mut rows: Vec<&PriceEntry> = index
         .entries
         .iter()
-        .filter(|e| if needle.is_empty() { ids.get(category).is_some_and(|c| e.category == *c) } else { needle.split_whitespace().all(|w| e.name.to_lowercase().contains(w)) })
+        .filter(|e| needle.split_whitespace().all(|w| e.name.to_lowercase().contains(w)))
+        .filter(|e| if query.starred { stars.contains(&trend_key(e)) } else { !needle.is_empty() || ids.get(category).is_some_and(|c| e.category == *c) })
         .collect();
     let selected = ids.get(category).copied().unwrap_or_default();
     // Matches in the chosen category first, then the rest, each by worth.
     let worth = |e: &PriceEntry| entry_worth(game, index, e).unwrap_or(0.0);
-    rows.sort_by(|a, b| (b.category == selected).cmp(&(a.category == selected)).then_with(|| worth(b).total_cmp(&worth(a))));
+    let change = |e: &PriceEntry| e.change_7d.unwrap_or(0.0);
+    let order = |a: &PriceEntry, b: &PriceEntry| match query.sort {
+        TrendSort::Worth => worth(b).total_cmp(&worth(a)),
+        TrendSort::Rising => change(b).total_cmp(&change(a)),
+        TrendSort::Falling => change(a).total_cmp(&change(b)),
+    };
+    let first = |e: &PriceEntry| !query.starred && e.category == selected;
+    let before = rows.len();
+    // A starred entry was asked for by name: it is listed however little is known about it.
+    if movers && !query.starred {
+        rows.retain(|e| solid(e));
+    }
+    let unsure = before - rows.len();
+    rows.sort_by(|a, b| first(b).cmp(&first(a)).then_with(|| order(a, b)));
     let total = rows.len();
     rows.truncate(TREND_ROWS);
     let mut urls = Vec::new();
@@ -162,7 +193,9 @@ pub fn trends_view(game: Game, index: &PriceIndex, category: usize, filter: &str
                 change: e.change_7d.map(|c| c as f32),
                 trend: e.sparkline.iter().flatten().map(|v| *v as f32).collect(),
                 icon,
-                detail: if e.category == selected || needle.is_empty() {
+                starred: stars.contains(&trend_key(e)),
+                key: trend_key(e),
+                detail: if first(e) || (needle.is_empty() && !query.starred) {
                     entry_detail(e)
                 } else {
                     // Found in another list: say which.
@@ -171,7 +204,12 @@ pub fn trends_view(game: Game, index: &PriceIndex, category: usize, filter: &str
             }
         })
         .collect();
-    let mut note = format!("poe.ninja · {} · 7-day change · sorted by worth in {}", index.league, currency_short(base_currency(game)));
+    let sorted = match query.sort {
+        TrendSort::Worth => format!("worth in {}", currency_short(base_currency(game))),
+        TrendSort::Rising => "largest rise".to_owned(),
+        TrendSort::Falling => "largest fall".to_owned(),
+    };
+    let mut note = format!("poe.ninja · {} · 7-day change · sorted by {sorted}", index.league);
     note.push_str(&match age_mins {
         0 => " · just updated".to_owned(),
         m => format!(" · updated {m} min ago"),
@@ -179,10 +217,13 @@ pub fn trends_view(game: Game, index: &PriceIndex, category: usize, filter: &str
     if total > rows.len() {
         note.push_str(&format!(" · top {} of {total}, type a name to narrow", rows.len()));
     }
-    if !needle.is_empty() {
-        note.push_str(" · searching every category");
+    if unsure > 0 {
+        note.push_str(&format!(" · {unsure} with too few listings to trust left out"));
     }
-    (TrendsView { categories: ids.iter().map(|c| category_label(c)).collect(), category, rows, note }, urls)
+    if !needle.is_empty() {
+        note.push_str(if query.starred { " · searching starred" } else { " · searching every category" });
+    }
+    (TrendsView { categories: ids.iter().map(|c| category_label(c)).collect(), category, rows, sort: query.sort, starred: query.starred, stars: stars.len(), note }, urls)
 }
 
 impl Engine {
@@ -321,19 +362,30 @@ impl Engine {
 
     // ---- market history ---------------------------------------------------------------------
 
-    pub(super) fn trends(&mut self, category: usize, filter: String) {
-        self.trends_query = (category, filter);
+    pub(super) fn trends(&mut self, query: TrendsQuery) {
+        self.trends_query = query;
+        self.refresh_trends();
+    }
+
+    pub(super) fn trend_star(&mut self, key: String) {
+        let stars = &mut self.stars[self.active as usize];
+        match stars.iter().position(|k| *k == key) {
+            Some(at) => {
+                stars.remove(at);
+            }
+            None => stars.push(key),
+        }
         self.refresh_trends();
     }
 
     pub(super) fn refresh_trends(&mut self) {
         let game = self.active;
-        let (category, filter) = self.trends_query.clone();
+        let query = self.trends_query.clone();
         let view = match &self.g(game).prices {
             Some(index) => {
                 // The age of the data itself, not of the last attempt to load it.
                 let age = index.age().as_secs() / 60;
-                let (mut view, urls) = trends_view(game, index, category, &filter, age);
+                let (mut view, urls) = trends_view(game, index, &query, &self.stars[game as usize], age);
                 if index.stale {
                     view.note.push_str(" · OUT OF DATE: refreshing failed");
                     if let Some(e) = &index.refresh_error {
@@ -349,7 +401,7 @@ impl Engine {
             }
             None => {
                 self.refresh_prices(game);
-                TrendsView { note: self.price_note(game).0, ..TrendsView::default() }
+                TrendsView { sort: query.sort, starred: query.starred, note: self.price_note(game).0, ..TrendsView::default() }
             }
         };
         self.ui.update_panel(move |s| s.trends = view);
@@ -357,9 +409,24 @@ impl Engine {
 
     // ---- saved searches ---------------------------------------------------------------------
 
-    fn push_saved(&self) {
+    fn saved_rows(&self) -> Vec<SavedRow> {
         let game = self.active.short();
-        let list: Vec<(u64, String)> = self.saved.iter().filter(|s| s.game == game).map(|s| (s.id, s.name.clone())).collect();
+        self.saved.iter().filter(|s| s.game == game).map(|s| SavedRow { id: s.id, name: s.name.clone(), exchange: s.exchange, live: self.live_row(s.id) }).collect()
+    }
+
+    /// The rows alone: a rename in progress is left as it is.
+    pub(super) fn push_saved_rows(&self) {
+        let list = self.saved_rows();
+        self.ui.update_panel(move |s| {
+            if s.saved != list {
+                s.saved = list;
+            }
+        });
+    }
+
+    pub(super) fn push_saved(&self) {
+        let game = self.active.short();
+        let list = self.saved_rows();
         let undo = self.saved_deleted.as_ref().filter(|(_, s)| s.game == game).map(|(_, s)| s.name.clone());
         self.ui.update_panel(move |s| {
             s.saved = list;
@@ -397,6 +464,13 @@ impl Engine {
         if self.saved.iter().any(|s| s.game == game && s.body == body) {
             return self.toast("That search is already saved", Tone::Neutral, 2);
         }
+        let unique = self.add_saved(game, name, exchange, body);
+        self.persist_saved();
+        self.toast(format!("Saved “{unique}” to the Market tab"), Tone::Good, 3);
+    }
+
+    /// Adds a search under a name no other of the game's has, and says which.
+    fn add_saved(&mut self, game: String, name: String, exchange: bool, body: Value) -> String {
         let taken = |n: &str| self.saved.iter().any(|s| s.game == game && s.name == n);
         let mut unique = name.clone();
         let mut n = 2;
@@ -404,10 +478,53 @@ impl Engine {
             unique = format!("{name} ({n})");
             n += 1;
         }
-        let id = self.saved.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        // Past the one deleted last, which can still be put back.
+        let id = self.saved.iter().chain(self.saved_deleted.iter().map(|(_, s)| s)).map(|s| s.id).max().unwrap_or(0) + 1;
         self.saved.push(Saved { id, game, name: unique.clone(), exchange, body });
+        unique
+    }
+
+    /// Copies one saved search, or all of this game's, as a code (see [`super::share`]).
+    pub(super) fn share_saved(&mut self, id: Option<u64>) {
+        let game = self.active;
+        let chosen: Vec<&Saved> = self.saved.iter().filter(|s| s.game == game.short() && id.is_none_or(|id| s.id == id)).collect();
+        if chosen.is_empty() {
+            return;
+        }
+        let code = super::share::encode(game, &chosen);
+        let what = if chosen.len() == 1 { format!("“{}”", chosen[0].name) } else { format!("{} searches", chosen.len()) };
+        match self.clipboard.as_ref().map(|cb| cb.set_text(&code)) {
+            Some(Ok(())) => self.toast(format!("Copied {what} as a code. Anyone can paste it into the Market search box."), Tone::Good, 4),
+            Some(Err(e)) => self.toast(format!("Could not copy: {e}"), Tone::Bad, 4),
+            None => self.toast("There is no clipboard here. Settings → System says what is missing.", Tone::Bad, 4),
+        }
+    }
+
+    pub(super) fn paste_saved(&mut self) {
+        match self.clipboard.as_ref().and_then(|cb| cb.get_text().ok().flatten()) {
+            Some(text) if super::share::is_code(&text) => self.import_saved(&text),
+            _ => self.toast("There is no search code on the clipboard; it would start with “sextant-search:”", Tone::Warn, 4),
+        }
+    }
+
+    pub(super) fn import_saved(&mut self, code: &str) {
+        let (game, searches) = match super::share::decode(code) {
+            Ok(read) => read,
+            Err(e) => return self.toast(e, Tone::Warn, 5),
+        };
+        let mut added = Vec::new();
+        for s in searches {
+            if !self.saved.iter().any(|k| k.game == game.short() && k.body == s.body) {
+                added.push(self.add_saved(game.short().to_owned(), s.name, s.exchange, s.body));
+            }
+        }
+        let place = if game == self.active { String::new() } else { format!(" for {}", game.label()) };
+        match added.as_slice() {
+            [] => return self.toast("Every search in that code is saved already", Tone::Neutral, 3),
+            [one] => self.toast(format!("Saved “{one}”{place}"), Tone::Good, 4),
+            many => self.toast(format!("Saved {} searches{place}", many.len()), Tone::Good, 4),
+        }
         self.persist_saved();
-        self.toast(format!("Saved “{unique}” to the Market tab"), Tone::Good, 3);
     }
 
     pub(super) fn run_saved(&mut self, id: u64) {
@@ -419,6 +536,7 @@ impl Engine {
 
     pub(super) fn delete_saved(&mut self, id: u64) {
         let Some(at) = self.saved.iter().position(|s| s.id == id) else { return };
+        self.live_stop(id);
         self.saved_deleted = Some((at, self.saved.remove(at)));
         self.persist_saved();
     }
@@ -605,15 +723,52 @@ mod tests {
             ..PriceEntry::default()
         };
         index.entries = vec![mk("Cheap Orb", 1.0, "Currency"), mk("Dear Orb", 400.0, "Currency"), mk("Some Card", 9.0, "DivinationCard")];
-        let (v, _) = trends_view(Game::Poe1, &index, 0, "", 3);
+        let (v, _) = trends_view(Game::Poe1, &index, &TrendsQuery { category: 0, filter: "".into(), ..TrendsQuery::default() }, &[], 3);
         assert_eq!(v.categories, ["Currency", "Divination Card"]);
         assert_eq!(v.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Dear Orb", "Cheap Orb"]);
         assert_eq!(v.rows[0].value, Some(Money { amount: 2.0, currency: "divine".into() }));
         assert_eq!(v.rows[0].trend, [0.0, 4.0]);
-        let (v, _) = trends_view(Game::Poe1, &index, 0, "cheap", 0);
+        let (v, _) = trends_view(Game::Poe1, &index, &TrendsQuery { category: 0, filter: "cheap".into(), ..TrendsQuery::default() }, &[], 0);
         assert_eq!(v.rows.len(), 1);
-        let (v, _) = trends_view(Game::Poe1, &index, 9, "", 0);
+        let (v, _) = trends_view(Game::Poe1, &index, &TrendsQuery { category: 9, filter: "".into(), ..TrendsQuery::default() }, &[], 0);
         assert_eq!(v.category, 1);
+    }
+
+    #[test]
+    fn trends_list_the_movers_and_the_starred() {
+        use sextant_net::ninja::Confidence;
+        let mut index = PriceIndex::new(Game::Poe1, "Standard");
+        let mk = |name: &str, cat: &str, change: Option<f64>, confidence: Confidence, variant: Option<&str>| PriceEntry {
+            name: name.into(),
+            category: cat.into(),
+            variant: variant.map(str::to_owned),
+            value: sextant_net::ninja::PriceValue { chaos: Some(10.0), ..Default::default() },
+            change_7d: change,
+            confidence,
+            ..PriceEntry::default()
+        };
+        index.entries = vec![
+            mk("Steady Orb", "Currency", Some(1.0), Confidence::High, None),
+            mk("Rising Orb", "Currency", Some(60.0), Confidence::Medium, None),
+            mk("Falling Orb", "Currency", Some(-40.0), Confidence::High, None),
+            mk("Noise Orb", "Currency", Some(900.0), Confidence::Low, None),
+            mk("New Orb", "Currency", None, Confidence::High, None),
+            mk("Some Card", "DivinationCard", Some(5.0), Confidence::High, None),
+            mk("Doublet", "UniqueArmour", Some(5.0), Confidence::High, Some("3 passives")),
+            mk("Doublet", "UniqueArmour", Some(6.0), Confidence::High, Some("5 passives")),
+        ];
+        let names = |q: TrendsQuery, stars: &[String]| trends_view(Game::Poe1, &index, &q, stars, 0).0.rows.into_iter().map(|r| r.name).collect::<Vec<_>>();
+        assert_eq!(names(TrendsQuery { sort: TrendSort::Rising, ..Default::default() }, &[]), ["Rising Orb", "Steady Orb", "Falling Orb"], "a jump on a handful of listings is noise");
+        assert_eq!(names(TrendsQuery { sort: TrendSort::Falling, ..Default::default() }, &[]), ["Falling Orb", "Steady Orb", "Rising Orb"]);
+        // Starred entries come from every category, and one variant is not the other.
+        let stars = [trend_key(&index.entries[3]), trend_key(&index.entries[5]), trend_key(&index.entries[7])];
+        let starred = TrendsQuery { starred: true, sort: TrendSort::Rising, ..Default::default() };
+        assert_eq!(names(starred.clone(), &stars), ["Noise Orb", "Doublet", "Some Card"]);
+        assert_eq!(names(TrendsQuery { filter: "card".into(), ..starred.clone() }, &stars), ["Some Card"]);
+        assert!(names(starred, &[]).is_empty());
+        let (v, _) = trends_view(Game::Poe1, &index, &TrendsQuery { category: 2, ..Default::default() }, &stars, 0);
+        assert_eq!(v.rows.iter().filter(|r| r.starred).count(), 1);
+        assert_eq!(v.stars, 3);
     }
 
     fn poe2_entry(name: &str, divine: f64, per_divine: f64) -> PriceEntry {
@@ -633,7 +788,7 @@ mod tests {
             let mut index = PriceIndex::new(Game::Poe2, "Standard");
             index.rates = sextant_net::ninja::Rates { primary: "divine".into(), per_primary: [("exalted".to_owned(), per_divine)].into() };
             index.entries = vec![poe2_entry("Divine Orb", 1.0, per_divine), poe2_entry("Perfect Jeweller's Orb", 1435.0 / per_divine, per_divine)];
-            let (v, _) = trends_view(Game::Poe2, &index, 0, "", 0);
+            let (v, _) = trends_view(Game::Poe2, &index, &TrendsQuery { category: 0, filter: "".into(), ..TrendsQuery::default() }, &[], 0);
             assert_eq!(v.rows[0].name, first, "at {per_divine} ex a divine");
             let divine = v.rows.iter().find(|r| r.name == "Divine Orb").unwrap();
             assert_eq!(divine.value, Some(Money { amount: 1.0, currency: "divine".into() }));
@@ -642,7 +797,7 @@ mod tests {
         }
         let mut index = PriceIndex::new(Game::Poe2, "Standard");
         index.entries = vec![poe2_entry("Perfect Jeweller's Orb", 0.5, 300.0)];
-        let (v, _) = trends_view(Game::Poe2, &index, 0, "", 0);
+        let (v, _) = trends_view(Game::Poe2, &index, &TrendsQuery { category: 0, filter: "".into(), ..TrendsQuery::default() }, &[], 0);
         assert_eq!(v.rows[0].value, Some(Money { amount: 150.0, currency: "exalted".into() }));
         assert_eq!(v.rows[0].base, None, "already in the currency the list is sorted by");
     }
@@ -654,7 +809,7 @@ mod tests {
         let mut index = PriceIndex::new(Game::Poe2, "Standard");
         index.add_exchange_overview("Currency", &json).unwrap();
         let per_divine = index.rates.exalted_per_divine().unwrap();
-        let (v, _) = trends_view(Game::Poe2, &index, 0, "", 0);
+        let (v, _) = trends_view(Game::Poe2, &index, &TrendsQuery { category: 0, filter: "".into(), ..TrendsQuery::default() }, &[], 0);
         assert!(v.rows.len() > 20);
         let in_exalts = |r: &TrendRow| {
             let m = r.value.as_ref().unwrap();

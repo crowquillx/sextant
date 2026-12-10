@@ -13,6 +13,8 @@ base64 = "0.22"
 thiserror = "2"
 zeroize = "1"
 blake3 = "1"
+# The trade site's live search. rustls with the bundled roots, like ureq.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 
 # Desktop keyring (freedesktop Secret Service) for the session cookie. Pure Rust:
 # zbus 5 on async-io (both already in the lock file through Rune), RustCrypto session encryption.

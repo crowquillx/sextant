@@ -30,7 +30,8 @@ impl TradesState {
     }
 }
 
-pub fn view(s: &TradesState, _: &mut Cx<TradesState>) -> El {
+pub fn view(s: &TradesState, cx: &mut Cx<TradesState>) -> El {
+    cx.zoom(theme::scale());
     let p = pal();
     let mut stack = col().w(TRADES_WIDTH).gap(8.0);
     for (i, (line, tone)) in s.away.iter().enumerate() {
@@ -67,6 +68,10 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
     let mut head = row().w_full().gap(6.0).center_y()
         .child(el().px(5.0).h(16.0).center().radius(theme::R).fill(accent.alpha(0.16)).child(text(if c.incoming { "SELL" } else { "BUY" }).font(theme::CAPTION).color(accent)))
         .child(text(c.player.clone()).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(c.player.clone()));
+    if c.selected {
+        // What the trade hotkeys act on; the border alone cannot say it once the buyer is here.
+        head = head.child(icon(&glyphs::KEYBOARD, 12.0).color(p.accent).help("The trade hotkeys act on this one"));
+    }
     if c.joined {
         let since = if c.joined_at.is_empty() { String::new() } else { format!(" since {}", c.joined_at) };
         head = head.child(icon(&theme::ICON_HOME, 12.0).color(p.good).help(if c.incoming { format!("Buyer is in your hideout{since}") } else { format!("You are in the seller's area{since}") }));
@@ -105,6 +110,10 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
         body = body.child(row().key(format!("trade-{id}-tags")).w_full().gap(8.0).center_y().flex_wrap().children(tags));
     }
     body = body.child(item_line);
+    if !c.worth.is_empty() {
+        let color = if c.worth_tone == Tone::Neutral { p.faint } else { theme::tone_color(c.worth_tone) };
+        body = body.child(row().w_full().justify_end().child(text(c.worth.clone()).font(theme::SMALL).color(color).truncate()));
+    }
     if c.other_league {
         // A request for another league is the classic wasted invite.
         body = body.child(text(format!("League: {} (not the one you are set to)", c.league)).font(theme::SMALL_STRONG).color(p.warn).wrap());
@@ -168,7 +177,7 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
         .key(format!("trade-{id}"))
         .w_full()
         .opacity(s.opacity)
-        .border_sides([1.0, 1.0, 1.0, 3.0], if c.joined { p.good } else { p.border })
+        .border_sides([1.0, 1.0, 1.0, 3.0], if c.joined { p.good } else if c.selected { p.accent } else { p.border })
         .padding(10.0)
         .child(body)
 }

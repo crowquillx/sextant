@@ -38,10 +38,10 @@ The passive tree of a build, with the next passives for the character's level (s
 | **Bulk exchange** | Currency, fragments and other stackables are priced as exchange offers: lots, what you pay and receive, unit price, and whether the seller's stock covers the quantity you want. |
 | **Inspect** (`alt+q`) | Mod tiers and roll ranges, DPS and defence totals, what a Path of Exile 1 unique disenchants for, links to the wiki, PoEDB and Craft of Exile. |
 | **Map check** | Dangerous, good, recognised and unknown mods of a map or waystone, from built-in rules plus your own (text or `/regex/`). Each build can carry its own profile (cannot run, ignore, wanted), suggested from the build's keystones and skills. A regex tool writes the stash search string for the mods you want. |
-| **Market** (`alt+m`) | Type a name: Sextant works out whether that is an exchange item, a unique or an item search. A search link copied from the trade site works too, in the league you play. Searches can be saved, renamed, ordered and run again with one click. |
-| **Market history** | What currency, fragments, cards, uniques and more are worth on poe.ninja, with the 7-day change and a sparkline. |
-| **Trade notifications** | Whispers in `Client.txt` (English, German, French, Portuguese, Spanish, Russian, Thai and Korean clients) become cards: invite, trade, thank, kick, "still interested?", whois, ignore, your own quick replies. The stash cell named in the whisper is framed when the buyer arrives. AFK and DND are shown. History is kept and exported as CSV. Optional Telegram forwarding. |
-| **Stash tracker** (PoE 1) | Reads your stash tabs and, if you like, your characters; values them with poe.ninja; tracks the total over time per tab and per item, and lists what could not be priced and why. Can refresh on a timer while the game runs. Needs you to sign in; see [Account](#account-and-your-session). |
+| **Market** (`alt+m`) | Type a name: Sextant works out whether that is an exchange item, a unique or an item search. A search link copied from the trade site works too, in the league you play. Searches can be saved, renamed, ordered and run again with one click, and passed to a friend as a code they paste into the search box. Signed in, up to five saved searches can be watched live: a new listing makes a sound and a notice, and nothing is bought or whispered for you. |
+| **Market history** | What currency, fragments, cards, uniques and more are worth on poe.ninja, with the 7-day change and a sparkline. Sort by worth or by what is rising or falling, and star what you follow. |
+| **Trade notifications** | Whispers in `Client.txt` (English, German, French, Portuguese, Spanish, Russian, Thai and Korean clients) become cards: invite, trade, thank, kick, "still interested?", whois, ignore, your own quick replies. The stash cell named in the whisper is framed when the buyer arrives. AFK and DND are shown. A price is also shown in chaos (exalts in Path of Exile 2). Hotkeys can move between cards. History is kept and exported as CSV. Optional forwarding to Telegram or a Discord webhook, always or only while you are away. |
+| **Stash tracker** (PoE 1) | Reads your stash tabs and, if you like, your characters; values them with poe.ninja; tracks the total over time per tab and per item, and lists what could not be priced and why. The list narrows by kind of item and by worth, and “Mark” on a tab draws what its items are worth over the open stash. Can refresh on a timer while the game runs. Needs you to sign in; see [Account](#account-and-your-session). |
 | **Sales** | Your merchant-tab sale history for both games, with a notification for new sales, income per day in one currency, and CSV export. Needs you to sign in. |
 | **Builds** | Import from a Path of Building code, a link (pobb.in, pastebin, pob.codes, poe.ninja, rentry, poedb, Solved Exile, `pob://`), a Path of Exile 2 `.build` planner file, or one of your own characters. The library has folders, duplicate detection and "check for update". Skill sets follow your character's level and say which gems to pick up next. Builds export to `.build` files with a report of what could not be expressed. |
 | **Passive tree** | The build's tree, stage by stage, with search, keyboard control, a comparison between two stages, cluster jewels, and lists of keystones, notables, masteries and the next passives to take. |
@@ -64,6 +64,11 @@ Stated here rather than discovered in play:
   against the live trade site and poe.ninja without a session. **Anything that needs a session was
   never run for real**: stash and character reading, sales, hideout travel and whispering through
   the site, character import.
+- Live search's connection was tried against the real site only as far as its refusal of a made-up
+  session; what a signed-in session receives was tested against a stand-in server. It does not go
+  through a proxy. Discord forwarding was not sent to a real webhook.
+- The marks over the stash show the tab as it was last read. Sextant cannot see which tab is open,
+  so open the one you marked; items moved since are marked where they were.
 - Japanese and Chinese clients: only area changes are understood in the log. Item text must be
   English in every client.
 - poe.ninja has no prices for Path of Exile 2 skill gems; the panel says so where a price
@@ -115,8 +120,8 @@ as a login to the website, so Sextant treats it accordingly:
   checked against the site before being kept.
 - A session the site refuses is no longer sent anywhere, and you are told to sign in again. Sign
   out deletes it; to invalidate it everywhere, log out on the website.
-- The Telegram bot token is kept in the keyring as well when there is one; otherwise it stays
-  in the configuration file, which is readable only by you.
+- The Telegram bot token and the Discord webhook are kept in the keyring as well when there is
+  one; otherwise they stay in the configuration file, which is readable only by you.
 - The control socket accepts connections only from your own user.
 - State files are written atomically with the previous version kept as `.bak`; a damaged file is
   moved aside, never overwritten.

@@ -39,6 +39,8 @@ pub struct Kept {
     /// The game played last, so a start with neither game in front opens on it rather than on
     /// the other one.
     pub game: Option<Game>,
+    /// Market history entries with a star, per game.
+    pub stars: [Vec<String>; 2],
 }
 
 /// The game played last time, if the state file says.
@@ -80,7 +82,7 @@ impl Engine {
                 None => KeptShown::default(),
             }
         });
-        Kept { overlays_off: !self.enabled, hud_hidden: self.hud_hidden, last_whisper: self.last_whisper.clone(), stopwatch, shown, game: Some(self.active) }
+        Kept { overlays_off: !self.enabled, hud_hidden: self.hud_hidden, last_whisper: self.last_whisper.clone(), stopwatch, shown, game: Some(self.active), stars: self.stars.clone() }
     }
 
     /// Puts back what [`Engine::save_kept`] wrote. Called once at start, after the library is loaded.
@@ -97,6 +99,7 @@ impl Engine {
         self.enabled = !kept.overlays_off;
         self.hud_hidden = kept.hud_hidden;
         self.last_whisper = kept.last_whisper;
+        self.stars = kept.stars;
         if let Some(secs) = kept.stopwatch {
             self.stopwatch.restore(Duration::from_secs(secs));
         }
@@ -135,6 +138,7 @@ mod tests {
             stopwatch: Some(754),
             shown: [KeptShown { build: Some(3), set: Some(1), spec: Some(2), skill_set: None, config_set: Some(0), compare: Some(1) }, KeptShown::default()],
             game: Some(Game::Poe2),
+            stars: [vec!["Currency|Divine Orb".into()], Vec::new()],
         };
         let text = serde_json::to_string(&kept).unwrap();
         assert_eq!(serde_json::from_str::<Kept>(&text).unwrap(), kept);

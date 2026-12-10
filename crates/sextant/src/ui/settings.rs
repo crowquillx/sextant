@@ -17,6 +17,8 @@ pub enum Sound {
     Request,
     /// The trade partner arrived.
     Join,
+    /// A watched search found a new listing.
+    Live,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +54,7 @@ enum F {
     Log2,
     Proxy,
     Opacity,
+    UiScale,
     Timeout,
     MinRoll,
     BroadRoll,
@@ -67,6 +70,7 @@ enum F {
     Sold,
     TgToken,
     TgChat,
+    Discord,
     Quad,
     Color,
     PlannerDir,
@@ -86,8 +90,8 @@ enum F {
 }
 
 const FIELDS: &[F] = &[
-    F::League1, F::League2, F::Log1, F::Log2, F::Proxy, F::Opacity, F::Timeout, F::MinRoll, F::BroadRoll, F::PriceCurrency, F::ExchangeHave, F::FetchCount, F::MaxVisible, F::AutoDismiss, F::HistoryDays, F::Thanks, F::Still, F::Busy,
-    F::Sold, F::TgToken, F::TgChat, F::Quad, F::Color, F::PlannerDir, F::Char1, F::Char2, F::Hideout1, F::Hideout2, F::LayoutDir,
+    F::League1, F::League2, F::Log1, F::Log2, F::Proxy, F::Opacity, F::UiScale, F::Timeout, F::MinRoll, F::BroadRoll, F::PriceCurrency, F::ExchangeHave, F::FetchCount, F::MaxVisible, F::AutoDismiss, F::HistoryDays, F::Thanks, F::Still, F::Busy,
+    F::Sold, F::TgToken, F::TgChat, F::Discord, F::Quad, F::Color, F::PlannerDir, F::Char1, F::Char2, F::Hideout1, F::Hideout2, F::LayoutDir,
     F::StashAuto, F::StashOnly, F::GridX, F::GridY, F::GridScale, F::SalesPoll, F::SalesCurrency, F::SalesOffset,
 ];
 
@@ -306,6 +310,7 @@ fn read(cfg: &Config, f: F) -> String {
         F::Proxy => cfg.general.proxy.clone().unwrap_or_default(),
         F::PlannerDir => cfg.builds.planner_dir.clone().unwrap_or_default(),
         F::Opacity => format!("{:.0}", cfg.general.opacity * 100.0),
+        F::UiScale => cfg.general.ui_scale.to_string(),
         F::Timeout => cfg.price_check.clipboard_timeout_ms.to_string(),
         F::MinRoll => cfg.price_check.min_roll_percent.to_string(),
         F::BroadRoll => cfg.price_check.broad_roll_percent.to_string(),
@@ -321,6 +326,7 @@ fn read(cfg: &Config, f: F) -> String {
         F::Sold => cfg.trade.msg_sold.clone(),
         F::TgToken => cfg.trade.telegram_bot_token.clone().unwrap_or_default(),
         F::TgChat => cfg.trade.telegram_chat_id.clone().unwrap_or_default(),
+        F::Discord => cfg.trade.discord_webhook.clone().unwrap_or_default(),
         F::Quad => cfg.stash.quad_tabs.join(", "),
         F::Color => cfg.stash.highlight_color.clone(),
         F::Char1 => cfg.general.poe1_character.clone().unwrap_or_default(),
@@ -355,6 +361,7 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
         F::Proxy => cfg.general.proxy = opt(),
         F::PlannerDir => cfg.builds.planner_dir = opt(),
         F::Opacity => cfg.general.opacity = num::<f32>(t, "Opacity")? / 100.0,
+        F::UiScale => cfg.general.ui_scale = num(t, "Overlay size")?,
         F::Timeout => cfg.price_check.clipboard_timeout_ms = num(t, "Clipboard wait")?,
         F::MinRoll => cfg.price_check.min_roll_percent = num(t, "Minimum roll")?,
         F::BroadRoll => cfg.price_check.broad_roll_percent = num::<u8>(t, "Broad minimum roll")?.clamp(1, 100),
@@ -370,6 +377,12 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
         F::Sold => cfg.trade.msg_sold = t.to_owned(),
         F::TgToken => cfg.trade.telegram_bot_token = opt(),
         F::TgChat => cfg.trade.telegram_chat_id = opt(),
+        F::Discord => {
+            if !t.is_empty() && !crate::engine::valid_webhook(t) {
+                return Err("Discord: that is not a webhook address. Copy it from the channel's settings, under Integrations → Webhooks; it starts with https://discord.com/api/webhooks/".into());
+            }
+            cfg.trade.discord_webhook = opt();
+        }
         F::Quad => cfg.stash.quad_tabs = t.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
         F::Color => {
             rune::color::hex(t).ok_or_else(|| format!("Highlight colour: “{t}” is not a hex colour like #ffb347"))?;
@@ -463,7 +476,7 @@ pub struct SettingsState {
     pub health: Vec<crate::status::Entry>,
     /// Characters, hideouts and log files the game logs have shown.
     pub log_facts: LogFacts,
-    players: Option<[AudioClipPlayer; 2]>,
+    players: Option<[AudioClipPlayer; 3]>,
     audio_failed: bool,
     pub app: Option<AppHandle<SettingsState>>,
     pub account: AccountView,
@@ -701,16 +714,19 @@ impl SettingsState {
                 let clip = AudioClip::from_pcm_f32(48_000, 1, samples).map_err(|e| format!("{e:?}"))?;
                 AudioClipPlayer::open(clip).map_err(|e| format!("{e:?}"))
             };
-            match (open(tone(&[(880.0, 0.0), (1318.5, 0.11)], 0.7)), open(tone(&[(659.3, 0.0)], 0.45))) {
-                (Ok(a), Ok(b)) => self.players = Some([a, b]),
-                (Err(e), _) | (_, Err(e)) => {
+            let all = || -> Result<[AudioClipPlayer; 3], String> {
+                Ok([open(tone(&[(880.0, 0.0), (1318.5, 0.11)], 0.7))?, open(tone(&[(659.3, 0.0)], 0.45))?, open(tone(&[(1046.5, 0.0), (1318.5, 0.09), (1568.0, 0.18)], 0.8))?])
+            };
+            match all() {
+                Ok(players) => self.players = Some(players),
+                Err(e) => {
                     crate::status::warn("sound", "Sounds", format!("Audio output is unavailable: {e}"), "");
                     self.audio_failed = true;
                 }
             }
         }
         if let Some(players) = &self.players {
-            let p = &players[if sound == Sound::Request { 0 } else { 1 }];
+            let p = &players[sound as usize];
             p.stop();
             p.play();
         }
@@ -996,6 +1012,7 @@ fn general(s: &SettingsState) -> El {
         ))
         .child(toggle("Only react while the game is focused", "Hotkeys do nothing and overlays hide in other windows.", d, |c| &mut c.general.require_game_focus))
         .child(field_row(s, "Overlay opacity", "Percent, 30–100, for the HUD and trade cards. The panel is always opaque.", F::Opacity, 80.0, "96"))
+        .child(field_row(s, "Overlay size", "Percent, 60–200, for the panel, trade cards, HUD and notices.", F::UiScale, 80.0, "100"))
         .child(toggle("Colour-blind palette", "Blue, yellow and vermilion instead of green, amber and red, in every overlay.", d, |c| &mut c.general.color_blind))
         .child(theme::divider())
         .child(wide_field(s, "HTTP proxy", "Optional, for example http://127.0.0.1:8080.", F::Proxy, "None"))
@@ -1261,6 +1278,7 @@ fn trade(s: &SettingsState) -> El {
         .child(toggle("Show AFK and Do Not Disturb", "A banner where the cards are while the game is in AFK or Do Not Disturb mode. In Do Not Disturb, whispers do not reach you at all, so no card can appear.", d, |c| &mut c.trade.show_away))
         .child(toggle("Sound on a new request", "", d, |c| &mut c.trade.sound_on_request))
         .child(toggle("Sound when the buyer arrives", "", d, |c| &mut c.trade.sound_on_join))
+        .child(toggle("Sound when a live search finds something", "Searches saved on the Market tab can be watched for new listings.", d, |c| &mut c.trade.sound_on_live))
         .child(toggle("Highlight the item in the stash", "Frames the stash cell named in the whisper when the buyer arrives.", d, |c| &mut c.trade.highlight_stash))
         .child(theme::divider())
         .child(section_title("Messages", "Placeholders: {item}, {price}, {player}, {league}."))
@@ -1278,7 +1296,9 @@ fn trade(s: &SettingsState) -> El {
         .child(section_title("History", "Completed trades are listed in Tools → Trades, where they can be copied as CSV."))
         .child(field_row(s, "Keep completed trades for", "Days.", F::HistoryDays, 80.0, "30"))
         .child(theme::divider())
-        .child(section_title("Telegram", "Forward new requests to a Telegram chat through your own bot. Leave empty to disable."))
+        .child(section_title("Phone notifications", "New trade requests, and what a live search finds, can be sent to you outside the game."))
+        .child(toggle("Only while you are away", "Send them only in AFK mode, or while another window is in front of the game.", d, |c| &mut c.trade.forward_only_away))
+        .child(section_title("Telegram", "To a Telegram chat, through your own bot. Leave empty to disable."))
         .child(wide_field(
             s,
             "Bot token",
@@ -1295,6 +1315,23 @@ fn trade(s: &SettingsState) -> El {
         .child(wide_field(s, "Chat id", "", F::TgChat, ""))
         .children(s.account.telegram_stored.then(|| {
             row().child(theme::button("Forget the stored token", Btn::Ghost).key("tg-forget").on_press(|s: &mut SettingsState| s.bus.send(Cmd::ForgetTelegram)))
+        }))
+        .child(section_title("Discord", "To a channel of your own server: in its settings, Integrations → Webhooks makes the address. Leave empty to disable."))
+        .child(wide_field(
+            s,
+            "Webhook",
+            if s.account.discord_stored {
+                "A webhook is stored in the system keyring. Paste a new one to replace it."
+            } else if s.account.persistent {
+                "Anyone with this address can post to the channel, so it is moved into the system keyring when you save."
+            } else {
+                "Anyone with this address can post to the channel. No system keyring is available, so it is kept in the settings file (readable only by you)."
+            },
+            F::Discord,
+            if s.account.discord_stored { "•••••• stored" } else { "https://discord.com/api/webhooks/…" },
+        ))
+        .children(s.account.discord_stored.then(|| {
+            row().child(theme::button("Forget the stored webhook", Btn::Ghost).key("discord-forget").on_press(|s: &mut SettingsState| s.bus.send(Cmd::ForgetDiscord)))
         }))
 }
 

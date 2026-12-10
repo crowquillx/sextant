@@ -89,8 +89,10 @@ pub struct PanelState {
     pub poe2: bool,
     pub trends: TrendsView,
     pub trends_filter: TextEdit,
-    /// Saved searches of the active game and league: id, name.
-    pub saved: Vec<(u64, String)>,
+    /// Saved searches of the active game.
+    pub saved: Vec<SavedRow>,
+    /// The saved search whose other buttons are shown.
+    pub saved_open: Option<u64>,
     /// Name of the saved search deleted last, while it can be put back.
     pub saved_undo: Option<String>,
     /// The saved search being renamed.
@@ -170,6 +172,7 @@ impl PanelState {
             trends: TrendsView::default(),
             trends_filter: TextEdit::new(""),
             saved: Vec::new(),
+            saved_open: None,
             saved_undo: None,
             saved_edit: None,
             stash: StashView::default(),
@@ -461,6 +464,7 @@ pub fn view(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
 }
 
 fn view_in(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
+    cx.zoom(theme::scale());
     let (_, window_h) = cx.window_size();
     // The keyboard follows the pointer out: leaving the panel returns it to the game.
     // Opaque whatever the overlay opacity: what the game draws behind must never show through text.
@@ -596,7 +600,7 @@ pub(super) fn market_views(s: &PanelState) -> El {
     super::panel_tools::segments("market-view", &["Search", "History"], usize::from(s.tab == Tab::Trends), |s, i| {
         if i == 1 {
             s.tab = Tab::Trends;
-            s.bus.send(Cmd::Trends { category: s.trends.category, filter: s.trends_filter.text.trim().to_owned() });
+            super::panel_extra::refresh_trends(s);
         } else {
             s.tab = Tab::Market;
         }
@@ -1038,9 +1042,7 @@ fn market_tab(s: &PanelState) -> El {
     body = body
         .child(col().w_full().gap(6.0).child(theme::caption("Search listings")).child(search))
         .child(col().w_full().gap(6.0).child(theme::caption("Bulk exchange")).child(exchange).child(exchange_options));
-    if !s.saved.is_empty() || s.saved_undo.is_some() {
-        body = body.child(super::panel_extra::saved_searches(s));
-    }
+    body = body.child(super::panel_extra::saved_searches(s));
     match &s.market.status {
         SearchStatus::Idle => {
             body = body.child(empty_hint(&["Search the trade site without leaving the game", "Names are matched against the game's item list; currency uses the bulk exchange. A search link copied from the trade site works too."]));

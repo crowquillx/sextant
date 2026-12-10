@@ -46,6 +46,8 @@ pub enum Action {
     StashRefresh,
     /// Reopen the last price check.
     RepeatCheck,
+    /// Show what the searches being watched found last.
+    LiveShow,
 
     /// Hide or show the guide / session widget, keeping which of the two is turned on.
     ToggleHud,
@@ -73,6 +75,9 @@ pub enum Action {
     TradeSold,
     TradeKick,
     TradeHideout,
+    /// Choose which trade notification those act on.
+    TradeNext,
+    TradePrev,
     /// Run a chat command from the config by its id (`hideout`, `dnd`, ...).
     Command(String),
     /// Exit the app.
@@ -100,6 +105,7 @@ impl Action {
         Action::Sales,
         Action::StashRefresh,
         Action::RepeatCheck,
+        Action::LiveShow,
         Action::TimerToggle,
         Action::TimerReset,
         Action::ToggleHud,
@@ -120,6 +126,8 @@ impl Action {
         Action::TradeSold,
         Action::TradeKick,
         Action::TradeHideout,
+        Action::TradeNext,
+        Action::TradePrev,
     ];
 
     pub fn id(&self) -> String {
@@ -142,10 +150,13 @@ impl Action {
             Action::Sales => "sales".into(),
             Action::StashRefresh => "stash-refresh".into(),
             Action::RepeatCheck => "repeat-check".into(),
+            Action::LiveShow => "live-show".into(),
             Action::TradeBusy => "trade-busy".into(),
             Action::TradeSold => "trade-sold".into(),
             Action::TradeKick => "trade-kick".into(),
             Action::TradeHideout => "trade-hideout".into(),
+            Action::TradeNext => "trade-next".into(),
+            Action::TradePrev => "trade-prev".into(),
             Action::TimerToggle => "timer-toggle".into(),
             Action::TimerReset => "timer-reset".into(),
             Action::ToggleHud => "toggle-hud".into(),
@@ -198,10 +209,13 @@ impl Action {
             Action::Sales => "Open merchant sales".into(),
             Action::StashRefresh => "Read the stash again".into(),
             Action::RepeatCheck => "Reopen the last price check".into(),
+            Action::LiveShow => "Live search: show the newest finds".into(),
             Action::TradeBusy => "Trade: say you are busy".into(),
             Action::TradeSold => "Trade: say the item is sold".into(),
             Action::TradeKick => "Trade: kick the buyer from the party".into(),
             Action::TradeHideout => "Trade: go to the seller’s hideout".into(),
+            Action::TradeNext => "Trade: select the next notification".into(),
+            Action::TradePrev => "Trade: select the previous notification".into(),
             Action::TimerToggle => "Start or stop the stopwatch".into(),
             Action::TimerReset => "Reset the stopwatch".into(),
             Action::ToggleHud => "Show or hide the guide and session widget".into(),
@@ -226,7 +240,7 @@ impl Action {
     /// Whether the action only makes sense while the game has keyboard focus. Hotkeys for these
     /// are ignored (and, with the evdev backend, never even considered) in other windows.
     pub fn needs_game_focus(&self) -> bool {
-        !matches!(self, Action::Settings | Action::ToggleOverlay | Action::Quit | Action::Dismiss | Action::Market | Action::SwitchGame | Action::Build | Action::TimerToggle | Action::TimerReset | Action::Tree | Action::History | Action::Tools | Action::Stash | Action::Sales | Action::StashRefresh | Action::RepeatCheck | Action::Guide | Action::Session | Action::SessionPause | Action::SessionReset)
+        !matches!(self, Action::Settings | Action::ToggleOverlay | Action::Quit | Action::Dismiss | Action::Market | Action::SwitchGame | Action::Build | Action::TimerToggle | Action::TimerReset | Action::Tree | Action::History | Action::Tools | Action::Stash | Action::Sales | Action::StashRefresh | Action::RepeatCheck | Action::LiveShow | Action::Guide | Action::Session | Action::SessionPause | Action::SessionReset)
     }
 }
 

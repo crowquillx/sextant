@@ -75,6 +75,16 @@ pub fn view(s: &GridState, cx: &mut Cx<GridState>) -> El {
             root = root.child(el().w(side).h(1.0).fill(line).pin(Some(ox), Some(oy + t), None, None));
         }
     }
+    for (i, m) in v.marks.iter().enumerate() {
+        let Some([x, y, w, h]) = frame(&GridView { cells: v.cells, cell: m.cell, slot: m.slot, ..GridView::default() }, at) else { continue };
+        let border = if m.strong { s.color } else { s.color.alpha(0.45) };
+        let mut mark = col().key(format!("stash-mark-{i}")).size(w, h).justify_end().items_center().radius(2.0).border(if m.strong { 2.0 } else { 1.0 }, border);
+        // In a quad tab the cells are too small for every number; the frames still show.
+        if m.strong || w >= 34.0 {
+            mark = mark.child(el().px(2.0).h(13.0).center().radius(2.0).fill(Color::BLACK.alpha(0.78)).child(text(m.text.clone()).font(theme::MARK).color(if m.strong { s.color } else { theme::pal().text })));
+        }
+        root = root.child(mark.pin(Some(x), Some(y), None, None));
+    }
     let found = frame(v, at);
     if let Some([x, y, w, h]) = found {
         root = root.child(
@@ -88,7 +98,7 @@ pub fn view(s: &GridState, cx: &mut Cx<GridState>) -> El {
     if !v.note.is_empty() {
         label = if label.is_empty() { v.note.clone() } else { format!("{label} · {}", v.note) };
     }
-    if !label.is_empty() && (found.is_some() || !v.note.is_empty()) {
+    if !label.is_empty() && (found.is_some() || !v.note.is_empty() || !v.marks.is_empty()) {
         root = root.child(
             col().pin(Some(ox), Some((oy - 30.0).max(0.0)), None, None).child(
                 el().key("stash-label").px(8.0).h(24.0).center().radius(theme::R).fill(theme::pal().bg).border(1.0, s.color.alpha(0.6))

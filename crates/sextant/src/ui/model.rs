@@ -580,6 +580,11 @@ pub struct TradeCard {
     pub resend: bool,
     /// When the other player arrived, as a clock time; empty while they have not.
     pub joined_at: String,
+    /// `≈ 558 chaos`, `≈ 42 chaos · 12% under poe.ninja`; empty when there is nothing to add.
+    pub worth: String,
+    pub worth_tone: Tone,
+    /// The card the trade hotkeys act on, when there is more than one to choose from.
+    pub selected: bool,
 }
 
 /// The guide + session widget.
@@ -798,6 +803,66 @@ pub struct GridView {
     pub slot: Option<[f32; 4]>,
     /// Where the highlight's geometry comes from, when it is a guess (`tab type unknown`).
     pub note: String,
+    /// What the tab's items are worth, marked on them. Drawn instead of a highlight.
+    pub marks: Vec<GridMark>,
+}
+
+/// One item of a stash tab with what it is worth.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GridMark {
+    /// As [`GridView::cell`] and [`GridView::slot`].
+    pub cell: Option<[u32; 4]>,
+    pub slot: Option<[f32; 4]>,
+    pub text: String,
+    /// Among the most valuable of the tab.
+    pub strong: bool,
+}
+
+/// A saved search of the game being played.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedRow {
+    pub id: u64,
+    pub name: String,
+    /// A bulk exchange search: these cannot be watched.
+    pub exchange: bool,
+    /// Present while the search is watched for new listings, or after that ended badly.
+    pub live: Option<LiveRow>,
+}
+
+/// How a watched search is doing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LiveRow {
+    pub status: String,
+    pub tone: Tone,
+    pub running: bool,
+    /// Listings found so far, and how many of them were not looked at yet.
+    pub hits: usize,
+    pub unseen: usize,
+}
+
+/// The order market history is listed in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TrendSort {
+    #[default]
+    Worth,
+    /// The largest rise over the week first.
+    Rising,
+    /// The largest fall over the week first.
+    Falling,
+}
+
+impl TrendSort {
+    pub const ALL: [(TrendSort, &'static str); 3] = [(TrendSort::Worth, "Worth"), (TrendSort::Rising, "Rising"), (TrendSort::Falling, "Falling")];
+}
+
+/// What market history is asked to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrendsQuery {
+    pub category: usize,
+    pub filter: String,
+    pub sort: TrendSort,
+    /// Only the starred entries, from every category.
+    pub starred: bool,
 }
 
 /// One row of the market history list.
@@ -815,6 +880,9 @@ pub struct TrendRow {
     /// Icon registry key; empty when there is none.
     pub icon: String,
     pub detail: String,
+    /// What this entry is starred by (see `trend_key`).
+    pub key: String,
+    pub starred: bool,
 }
 
 /// Market history: what things are worth and how that moved over the last week.
@@ -823,6 +891,11 @@ pub struct TrendsView {
     pub categories: Vec<String>,
     pub category: usize,
     pub rows: Vec<TrendRow>,
+    pub sort: TrendSort,
+    /// Only starred entries are listed.
+    pub starred: bool,
+    /// How many entries of this game are starred.
+    pub stars: usize,
     /// Status line: data age, or why there is no data.
     pub note: String,
 }
@@ -847,7 +920,32 @@ pub struct StashTabRow {
     /// `Quad`, `Currency`, `Character · level 92 Deadeye`.
     pub kind: String,
     pub value: String,
+    /// The tab's number, when its items can be marked on the stash.
+    pub index: Option<u32>,
+    /// They are marked now.
+    pub shown: bool,
 }
+
+/// The kinds of item in a reading (poe.ninja's lists), for narrowing the item list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StashKind {
+    /// What the filter calls it.
+    pub id: String,
+    pub label: String,
+    pub value: String,
+}
+
+/// How the Stash tab's item list is narrowed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StashFilter {
+    pub text: String,
+    /// A [`StashKind::id`], or empty for all.
+    pub kind: String,
+    /// Index into [`STASH_MINIMUMS`].
+    pub minimum: usize,
+}
+
+pub const STASH_MINIMUMS: [&str; 4] = ["Any value", "1 chaos", "10 chaos", "1 divine"];
 
 /// Items without a price, grouped by why.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -928,7 +1026,11 @@ pub struct StashView {
     /// How old the prices were.
     pub prices_note: String,
     /// The item filter in effect, how many entries match and how many of them are not shown.
-    pub filter: String,
+    pub filter: StashFilter,
+    /// The kinds there are, most valuable first.
+    pub kinds: Vec<StashKind>,
+    /// What the matching entries come to.
+    pub items_value: String,
     pub items_total: usize,
     pub items_more: usize,
     /// Entries priced by guessing between variants.
@@ -1339,6 +1441,8 @@ pub struct AccountView {
     pub error: String,
     /// A Telegram bot token is held in the secret store.
     pub telegram_stored: bool,
+    /// And a Discord webhook.
+    pub discord_stored: bool,
     /// The site refused the stored session; signing in again replaces it.
     pub expired: bool,
 }

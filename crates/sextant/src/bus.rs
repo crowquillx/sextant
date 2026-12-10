@@ -26,8 +26,10 @@ pub enum Cmd {
     OpenUrl(String),
     /// Switch the active game by hand (`true` = Path of Exile 2).
     SetGame(bool),
-    /// Market history tab: show this category, filtered by name.
-    Trends { category: usize, filter: String },
+    /// Market history tab: show this category, filtered, in this order.
+    Trends(crate::ui::model::TrendsQuery),
+    /// Market history: star an entry, or take its star away.
+    TrendStar(String),
     /// Save the current search of the price tab or the market tab. The price tab sends what
     /// is in its editor (item generation, edits), so the search is saved as it reads on screen
     /// and not as it was last sent.
@@ -43,6 +45,15 @@ pub enum Cmd {
     RestoreSaved,
     /// Open a saved search on the trade site instead of running it here.
     OpenSaved(u64),
+    /// Watch a saved search for new listings, or stop watching it.
+    LiveStart(u64),
+    LiveStop(u64),
+    /// Show what a watched search found.
+    LiveShow(u64),
+    /// Copy one saved search, or all of this game's, as a code to share.
+    ShareSaved(Option<u64>),
+    /// Read such a code from the clipboard.
+    PasteSaved,
     /// Open the Market tab's current results on the trade site.
     OpenMarketSite,
     /// Stash tab opened: show what is known. Refresh: read the stash again.
@@ -79,7 +90,9 @@ pub enum Cmd {
     /// Write the sale log as CSV under this file name in the state directory.
     SalesExport(String),
     /// Stash tab: narrow the item list.
-    StashFilter(String),
+    StashFilter(crate::ui::model::StashFilter),
+    /// Mark what a stash tab's items are worth on the stash itself; the same tab again stops.
+    StashShow(u32),
     /// Stash tab: compare the newest reading with the one taken at this time (0 = the previous one).
     StashCompare(u64),
     /// Tools: search every reference sheet.
@@ -103,8 +116,9 @@ pub enum Cmd {
     TreeSpec(usize),
     /// Open the panel on a tab: `price`, `inspect`, `market`, `history`, `stash`.
     ShowTab(String),
-    /// Settings: remove the Telegram bot token from the keyring.
+    /// Settings: remove the Telegram bot token, or the Discord webhook, from the keyring.
     ForgetTelegram,
+    ForgetDiscord,
     /// Market tab: free-text search.
     MarketSearch { text: String },
     /// Market tab: bulk exchange, `have` → `want` by exchange id.

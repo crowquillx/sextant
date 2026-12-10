@@ -1265,6 +1265,11 @@ impl Engine {
         if let EventKind::WhisperFrom { player, .. } = &ev.kind {
             self.last_whisper = Some(player.clone());
         }
+        if matches!(ev.kind, EventKind::AreaEntered { .. }) && game == Game::Poe1 && self.stash.shown.take().is_some() {
+            // The stash was left behind.
+            self.refresh_grid();
+            self.refresh_stash_view();
+        }
         let known_before = self.g(game).log.book.chars.len();
         let ctx = self.g_mut(game);
         ctx.last_log = Some(ev.time);
