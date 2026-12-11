@@ -174,8 +174,8 @@ SOFTWARE.
   - compiled in: the cluster-jewel table `CLUSTER_TABLE` in `crates/sextant-core/src/tree.rs`,
     reduced from `src/Data/ClusterJewels.lua`, and the way cluster-jewel passives are laid out and
     numbered, which follows Path of Building's `BuildSubgraph` so that its saves resolve.
-- At run time Sextant downloads the Path of Exile 2 passive tree and its texture arrays from the
-  Path of Building 2 repository. Nothing of that is part of this repository; the artwork in those
+- At run time Sextant downloads the Path of Exile 2 passive trees from before 1.0 and their
+  texture arrays from the Path of Building 2 repository. Nothing of that is part of this repository; the artwork in those
   textures is Grinding Gear Games'.
 
 Details per file: `testdata/builds/README.md` and `testdata/tree/README.md`.
@@ -208,12 +208,14 @@ SOFTWARE.
 
 - `testdata/tree/poe1_*.json` and `poe1_3.9.0_sample.txt` are cut down from
   https://github.com/grindinggear/skilltree-export, the passive-tree data Grinding Gear Games
-  publish for third-party tools (the repository states no licence).
+  publish for third-party tools (the repository states no licence), and
+  `testdata/tree/poe2_1.0.0_*.json` from its Path of Exile 2 counterpart,
+  https://github.com/grindinggear/poe2-skilltree-export.
   `testdata/builds/titan_warrior.build` is the example Build Planner file from their developer
   documentation.
 - Passive trees, sprite sheets, item and currency images, the trade site's data and filter lists
-  are downloaded at run time from Grinding Gear Games' servers and are not part of this
-  repository.
+  are downloaded at run time from Grinding Gear Games' servers and repositories and are not part
+  of this repository.
 - Path of Exile and Path of Exile 2 are trademarks of Grinding Gear Games. Sextant is not
   affiliated with or endorsed by them.
 

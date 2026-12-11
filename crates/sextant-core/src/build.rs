@@ -2284,27 +2284,36 @@ pub struct BuildFileExport {
 
 /// PoE2 ascendancy names and the ids the Build Planner expects.
 ///
-/// Only `Warrior1` (Titan) is confirmed by GGG's documentation; the rest are the ids the game's
-/// character data used during early access and have not been checked against the current
-/// `Ascendancy` table. Ascendancies missing here are left out of the export.
+/// They are those of GGG's 1.0.0 passive tree export, for when the tree itself is not loaded.
+/// Ascendancies missing here are left out of the export.
 const POE2_ASCENDANCY_IDS: &[(&str, &str)] = &[
     ("Titan", "Warrior1"),
     ("Warbringer", "Warrior2"),
     ("Smith of Kitava", "Warrior3"),
     ("Deadeye", "Ranger1"),
     ("Pathfinder", "Ranger3"),
+    ("Master at Arms", "Duelist1"),
+    ("Knight", "Duelist2"),
+    ("Assassin", "Shadow1"),
+    ("Infiltrator", "Shadow2"),
     ("Stormweaver", "Sorceress1"),
     ("Chronomancer", "Sorceress2"),
+    ("Disciple of Varashta", "Sorceress3"),
     ("Infernalist", "Witch1"),
     ("Blood Mage", "Witch2"),
     ("Lich", "Witch3"),
+    ("Abyssal Lich", "Witch3b"),
     ("Tactician", "Mercenary1"),
     ("Witchhunter", "Mercenary2"),
     ("Gemling Legionnaire", "Mercenary3"),
+    ("Martial Artist", "Monk1"),
     ("Invoker", "Monk2"),
     ("Acolyte of Chayula", "Monk3"),
     ("Amazon", "Huntress1"),
+    ("Spirit Walker", "Huntress2"),
     ("Ritualist", "Huntress3"),
+    ("Oracle", "Druid1"),
+    ("Shaman", "Druid2"),
 ];
 
 fn ascendancy_id(name: &str) -> Option<String> {

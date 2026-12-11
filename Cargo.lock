@@ -3696,7 +3696,7 @@ dependencies = [
 
 [[package]]
 name = "sextant"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -3717,7 +3717,7 @@ dependencies = [
 
 [[package]]
 name = "sextant-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3729,7 +3729,7 @@ dependencies = [
 
 [[package]]
 name = "sextant-log"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "notify",
  "serde",
@@ -3741,7 +3741,7 @@ dependencies = [
 
 [[package]]
 name = "sextant-net"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -3759,7 +3759,7 @@ dependencies = [
 
 [[package]]
 name = "sextant-platform"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "evdev",
  "reis",

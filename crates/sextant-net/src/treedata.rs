@@ -12,12 +12,13 @@
 //!   `ruthless-alternate.json` from `3.25.3d`. The repository carries no licence file;
 //!   it is the data GGG publish for third-party tools (see
 //!   `https://www.pathofexile.com/developer/docs`).
-//! * **Path of Exile 2**: Path of Building 2 (MIT),
+//! * **Path of Exile 2 from 1.0**: Grinding Gear Games' export, one git tag per patch,
+//!   `https://raw.githubusercontent.com/grindinggear/poe2-skilltree-export/{tag}/data.json`
+//!   (5 MB). Its node ids are the ones build codes and `.build` files use. No licence file.
+//! * **Path of Exile 2 before 1.0**: Path of Building 2 (MIT),
 //!   `https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/dev/src/TreeData/{version}/tree.json`
-//!   (1 to 2 MB), one directory per league version: `0_1` … `0_5`. Its node ids are by
-//!   construction the ones Path of Building 2 build codes use. GGG's own
-//!   `grindinggear/poe2-skilltree-export` has the same ids but only exists from 0.4.0
-//!   and in a different shape, so it is not used.
+//!   (1 to 2 MB), one directory per league version: `0_1` … `0_5`. GGG's export only goes
+//!   back to 0.4.0, so early-access builds keep these.
 //!
 //! Path of Building names tree versions `3_25`, `3_25_ruthless`, `3_25_alternate`,
 //! `3_25_ruthless_alternate` and `0_5`; [`TreeClient::fetch`] accepts those as well as
@@ -25,8 +26,9 @@
 //! when the requested one does not exist.
 //!
 //! **Art.** The tree files only describe the art: PoE1 files name sprite sheets on GGG's CDN
-//! (`https://web.poecdn.com/image/passive-skill/…`), PoE2 files name zstd-compressed DDS texture
-//! arrays that Path of Building 2 keeps beside its `tree.json`. The pictures are Grinding Gear
+//! (`https://web.poecdn.com/image/passive-skill/…`), GGG's PoE2 export keeps sprite sheets and
+//! their indexes in its `assets` directory, and Path of Building 2's files name zstd-compressed
+//! DDS texture arrays kept beside its `tree.json`. The pictures are Grinding Gear
 //! Games' artwork: nothing here bundles them. [`TreeClient::sprite_sheet`] and
 //! [`TreeClient::texture_array`] download a sheet at run time from where the official web tree
 //! and Path of Building load it, into a directory the caller owns, exactly as item icons are
@@ -54,9 +56,8 @@ pub const TREE_API_ORIGIN: &str = "https://api.github.com";
 pub const MAX_TREE_BYTES: u64 = 32 * 1024 * 1024;
 /// Largest sprite sheet or texture array accepted.
 pub const MAX_TREE_ART_BYTES: u64 = 24 * 1024 * 1024;
-/// Maximum age of a cached PoE2 tree. Its directory on Path of Building 2's `dev`
-/// branch is updated with balance patches. PoE1 trees come from immutable tags and
-/// never expire.
+/// Maximum age of a cached PoE2 tree from before 1.0, which comes from a directory on Path of
+/// Building 2's `dev` branch. Every other tree comes from an immutable tag and never expires.
 pub const TREE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Maximum age of the cached list of available versions.
 pub const TREE_VERSIONS_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -66,18 +67,26 @@ pub const POE1_KNOWN_TAGS: &[&str] = &[
     "3.1.0", "3.9.0", "3.10.0", "3.11.0", "3.12.0", "3.13.0", "3.14.0", "3.15.0", "3.16.0", "3.17.0", "3.18.0", "3.18.1", "3.19.0", "3.20.0", "3.20.1", "3.21.0", "3.22.0",
     "3.22.0b", "3.23.0", "3.24.0", "3.25.0", "3.25.3d", "3.26.0", "3.27.0", "3.27.0g", "3.28.0", "3.29.0", "3.29.1", "3.30.0",
 ];
-/// PoE2 tree directories known when this was written, used when the list cannot be downloaded.
-pub const POE2_KNOWN_VERSIONS: &[&str] = &["0_1", "0_2", "0_3", "0_4", "0_5"];
+/// PoE2 trees known when this was written: Path of Building 2's directories for the versions
+/// before 1.0, which no longer grow, and GGG's tags from 1.0 on.
+pub const POE2_KNOWN_VERSIONS: &[&str] = &["0_1", "0_2", "0_3", "0_4", "0_5", "1.0.0"];
 
 const POE1_REPO: &str = "grindinggear/skilltree-export";
-const POE2_REPO: &str = "PathOfBuildingCommunity/PathOfBuilding-PoE2";
+/// GGG's PoE2 export, used from [`POE2_FIRST_EXPORT`] on.
+const POE2_REPO: &str = "grindinggear/poe2-skilltree-export";
+/// First PoE2 version read from GGG's export rather than from Path of Building 2.
+const POE2_FIRST_EXPORT: (u32, u32) = (1, 0);
+/// The icon atlases of GGG's PoE2 export: `assets/{name}.json` describes `assets/{name}.webp`.
+const POE2_ATLASES: [&str; 2] = ["skills", "skills-disabled"];
+/// Path of Building 2, for the PoE2 trees before that.
+const POB2_REPO: &str = "PathOfBuildingCommunity/PathOfBuilding-PoE2";
 const POE2_BRANCH: &str = "dev";
 const POE2_TREE_DIR: &str = "src/TreeData";
 /// First PoE1 minor version whose tag holds a `data.json`.
 const POE1_FIRST_JSON_MINOR: u32 = 10;
 const MAX_INDEX_BYTES: u64 = 2 * 1024 * 1024;
 
-/// A PoE1 tag split into comparable parts: `3.25.3d` is `(3, 25, 3, "d")`.
+/// A tag of GGG's exports split into comparable parts: `3.25.3d` is `(3, 25, 3, "d")`.
 /// Pre-releases (`3.19.0-rc1`) and anything else unparsable give `None`.
 fn parse_tag(tag: &str) -> Option<(u32, u32, u32, &str)> {
     let mut parts = tag.splitn(3, '.');
@@ -90,10 +99,14 @@ fn parse_tag(tag: &str) -> Option<(u32, u32, u32, &str)> {
     suffix.chars().all(|c| c.is_ascii_lowercase()).then_some((major, minor, patch, suffix))
 }
 
-/// A PoE2 directory name split into numbers: `0_5` is `(0, 5)`.
-fn parse_dir(dir: &str) -> Option<(u32, u32)> {
-    let (major, minor) = dir.split_once('_')?;
-    Some((major.parse().ok()?, minor.parse().ok()?))
+/// A PoE2 version split into comparable parts: a directory of Path of Building 2 before 1.0
+/// (`0_5`), a tag of GGG's export from then on (`1.0.0`).
+fn parse_poe2(version: &str) -> Option<(u32, u32, u32, &str)> {
+    if let Some((major, minor)) = version.split_once('_') {
+        let (major, minor) = (major.parse().ok()?, minor.parse().ok()?);
+        return ((major, minor) < POE2_FIRST_EXPORT).then_some((major, minor, 0, ""));
+    }
+    parse_tag(version).filter(|t| (t.0, t.1) >= POE2_FIRST_EXPORT)
 }
 
 /// The first two numbers of a requested version in any spelling (`3_25`, `3.25.3d`, `0.5`).
@@ -109,6 +122,10 @@ struct Candidate {
     label: String,
     /// Path below [`TREE_RAW_ORIGIN`].
     path: String,
+    /// The tag of GGG's PoE2 export this is, whose icons are described in files of their own.
+    poe2_tag: Option<String>,
+    /// The file never changes.
+    immutable: bool,
 }
 
 fn poe1_candidate(tag: &str, variant: &str) -> Candidate {
@@ -118,11 +135,16 @@ fn poe1_candidate(tag: &str, variant: &str) -> Candidate {
         "" => (tag.to_string(), "data.json".to_string()),
         v => (format!("{tag}-{v}"), format!("{v}.json")),
     };
-    Candidate { label, path: format!("/{POE1_REPO}/{tag}/{file}") }
+    Candidate { label, path: format!("/{POE1_REPO}/{tag}/{file}"), poe2_tag: None, immutable: true }
 }
 
-fn poe2_candidate(dir: &str) -> Candidate {
-    Candidate { label: dir.to_string(), path: format!("/{POE2_REPO}/{POE2_BRANCH}/{POE2_TREE_DIR}/{dir}/tree.json") }
+fn poe2_candidate(version: &str) -> Candidate {
+    let label = version.to_string();
+    if version.contains('_') {
+        Candidate { label, path: format!("/{POB2_REPO}/{POE2_BRANCH}/{POE2_TREE_DIR}/{version}/tree.json"), poe2_tag: None, immutable: false }
+    } else {
+        Candidate { label, path: format!("/{POE2_REPO}/{version}/data.json"), poe2_tag: Some(version.to_string()), immutable: true }
+    }
 }
 
 /// Where to look for `requested`, best match first, ending with the newest tree.
@@ -166,14 +188,17 @@ fn candidates(game: Game, requested: Option<&str>, versions: &[String]) -> Vec<C
             }
         }
         Game::Poe2 => {
-            if let Some((major, minor)) = requested.as_deref().and_then(major_minor) {
-                let dir = format!("{major}_{minor}");
-                let newest_known = latest.and_then(|d| parse_dir(d));
-                if versions.contains(&dir) || Some((major, minor)) > newest_known {
-                    out.push(poe2_candidate(&dir));
+            let version = requested.as_deref().and_then(|r| {
+                if versions.iter().any(|v| v == r) {
+                    return Some(r.to_string());
                 }
-            }
-            out.extend(latest.map(|d| poe2_candidate(d)));
+                // The newest patch of that minor version, or the release tag of one newer than anything listed.
+                let wanted = major_minor(r)?;
+                let newest_known = latest.and_then(|v| parse_poe2(v)).map(|p| (p.0, p.1));
+                let known = versions.iter().rev().find(|v| parse_poe2(v).is_some_and(|p| (p.0, p.1) == wanted));
+                known.cloned().or_else(|| (Some(wanted) > newest_known && wanted >= POE2_FIRST_EXPORT).then(|| format!("{}.{}.0", wanted.0, wanted.1)))
+            });
+            out.extend(version.iter().chain(latest).map(|v| poe2_candidate(v)));
         }
     }
     let mut unique: Vec<Candidate> = Vec::new();
@@ -191,12 +216,12 @@ fn usable_versions(game: Game, names: impl IntoIterator<Item = String>) -> Vec<S
         .into_iter()
         .filter(|n| match game {
             Game::Poe1 => parse_tag(n).is_some(),
-            Game::Poe2 => parse_dir(n).is_some(),
+            Game::Poe2 => parse_poe2(n).is_some(),
         })
         .collect();
     match game {
         Game::Poe1 => list.sort_by(|a, b| parse_tag(a).cmp(&parse_tag(b))),
-        Game::Poe2 => list.sort_by_key(|d| parse_dir(d)),
+        Game::Poe2 => list.sort_by(|a, b| parse_poe2(a).cmp(&parse_poe2(b))),
     }
     list.dedup();
     list
@@ -238,13 +263,13 @@ impl TreeClient {
         self
     }
 
-    /// URL of the version list of a game (GitHub API: the tags of GGG's export for
-    /// PoE1, the `src/TreeData` directory of Path of Building 2 for PoE2).
+    /// URL of the version list of a game (GitHub API: the tags of GGG's export).
     pub fn versions_url(game: Game) -> String {
-        match game {
-            Game::Poe1 => format!("{TREE_API_ORIGIN}/repos/{POE1_REPO}/tags?per_page=100"),
-            Game::Poe2 => format!("{TREE_API_ORIGIN}/repos/{POE2_REPO}/contents/{POE2_TREE_DIR}?ref={POE2_BRANCH}"),
-        }
+        let repo = match game {
+            Game::Poe1 => POE1_REPO,
+            Game::Poe2 => POE2_REPO,
+        };
+        format!("{TREE_API_ORIGIN}/repos/{repo}/tags?per_page=100")
     }
 
     /// URLs [`TreeClient::fetch`] would try for `version`, in order, given the
@@ -280,21 +305,27 @@ impl TreeClient {
         Ok(path)
     }
 
-    /// Downloads one sprite sheet of a PoE1 tree ([`PassiveTree::sprite_sheets`]) into `dir`
+    /// Downloads one sprite sheet of a tree ([`PassiveTree::sprite_sheets`]) into `dir`
     /// and returns the file; a sheet already there is not downloaded again. Only
-    /// `https://web.poecdn.com` is contacted, the host the tree file itself names.
-    /// The file keeps the sheet's name with the zoom prefixed (`0.3835-skills-3.jpg`).
+    /// `https://web.poecdn.com`, the host PoE1 tree files name, and GGG's PoE2 export are
+    /// contacted. The file keeps the sheet's name with the zoom, or for PoE2 the tree's tag,
+    /// prefixed (`0.3835-skills-3.jpg`, `poe2-1.0.0-skills.webp`).
     pub fn sprite_sheet(&self, sheet: &SpriteSheet, dir: &Path) -> Result<PathBuf, NetError> {
         let url = sheet.url();
-        let rest = url.strip_prefix("https://web.poecdn.com/").ok_or_else(|| NetError::InvalidInput("sprite sheets are only downloaded from web.poecdn.com".into()))?;
+        let export = format!("{TREE_RAW_ORIGIN}/{POE2_REPO}/");
+        let (rest, prefix) = match (url.strip_prefix("https://web.poecdn.com/"), url.strip_prefix(&export)) {
+            (Some(rest), _) => (rest, sheet.zoom.clone()),
+            (None, Some(rest)) => (rest, format!("poe2-{}", rest.split('/').next().unwrap_or_default())),
+            (None, None) => return Err(NetError::InvalidInput("sprite sheets are only downloaded from Grinding Gear Games".into())),
+        };
         if rest.contains("..") || rest.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\' || c == '@') {
             return Err(NetError::InvalidInput("the sprite sheet address is malformed".into()));
         }
         let name = rest.split(['?', '#']).next().unwrap_or(rest).rsplit('/').next().unwrap_or_default();
-        self.art_file(&url, dir, &format!("{}-{name}", sheet.zoom))
+        self.art_file(&url, dir, &format!("{prefix}-{name}"))
     }
 
-    /// Downloads one texture array of a PoE2 tree ([`PassiveTree::texture_arrays`]) into `dir`
+    /// Downloads one texture array of a PoE2 tree from before 1.0 ([`PassiveTree::texture_arrays`]) into `dir`
     /// and returns the file: a zstd-compressed DDS texture array, as Path of Building 2 stores
     /// it beside `tree.json` of `version` (`0_5`). Decoding it is up to the caller.
     pub fn texture_array(&self, version: &str, texture: &TextureArray, dir: &Path) -> Result<PathBuf, NetError> {
@@ -302,7 +333,7 @@ impl TreeClient {
         if !ok(version) || !ok(&texture.file) {
             return Err(NetError::InvalidInput("the texture name is malformed".into()));
         }
-        let url = format!("{TREE_RAW_ORIGIN}/{POE2_REPO}/{POE2_BRANCH}/{POE2_TREE_DIR}/{version}/{}", texture.file);
+        let url = format!("{TREE_RAW_ORIGIN}/{POB2_REPO}/{POE2_BRANCH}/{POE2_TREE_DIR}/{version}/{}", texture.file);
         self.art_file(&url, dir, &format!("{version}-{}", texture.file))
     }
 
@@ -329,8 +360,7 @@ impl TreeClient {
     fn download_versions(&self, game: Game) -> Result<String, NetError> {
         let body = self.get(&Self::versions_url(game), "application/vnd.github+json", MAX_INDEX_BYTES)?;
         let entries: Vec<serde_json::Value> = serde_json::from_str(&body)?;
-        let names = entries.iter().filter(|e| game == Game::Poe1 || e.get("type").and_then(|t| t.as_str()) == Some("dir"));
-        let names = names.filter_map(|e| e.get("name")?.as_str().map(str::to_string));
+        let names = entries.iter().filter_map(|e| e.get("name")?.as_str().map(str::to_string));
         let list = usable_versions(game, names);
         if list.is_empty() {
             return Err(NetError::Decode("the version list holds no usable tree version".into()));
@@ -338,12 +368,13 @@ impl TreeClient {
         Ok(serde_json::to_string(&list)?)
     }
 
-    /// Tree versions available for a game, oldest to newest: PoE1 tags (`3.25.3d`) or
-    /// PoE2 directories (`0_5`).
+    /// Tree versions available for a game, oldest to newest: tags of GGG's export
+    /// (`3.25.3d`, `1.0.0`) and, for PoE2 before 1.0, directories of Path of Building 2 (`0_5`).
     ///
     /// The list is cached for [`TREE_VERSIONS_MAX_AGE`]; an old copy is used when it
     /// cannot be refreshed, and the built-in [`POE1_KNOWN_TAGS`] /
-    /// [`POE2_KNOWN_VERSIONS`] when there is none, so this never fails.
+    /// [`POE2_KNOWN_VERSIONS`] when there is none, so this never fails. PoE2's built-in list
+    /// always counts: the tags do not name the trees before 1.0.
     pub fn versions(&self, game: Game, cache: &DataCache) -> Vec<String> {
         let cache = cache.clone().with_max_age(TREE_VERSIONS_MAX_AGE);
         let key = format!("tree_{}_versions", game.short());
@@ -351,7 +382,12 @@ impl TreeClient {
             .get_or_fetch(&key, || self.download_versions(game))
             .ok()
             .and_then(|c| serde_json::from_str::<Vec<String>>(&c.body).ok())
-            .map(|names| usable_versions(game, names))
+            .map(|mut names| {
+                if game == Game::Poe2 {
+                    names.extend(builtin_versions(game));
+                }
+                usable_versions(game, names)
+            })
             .filter(|list| !list.is_empty())
             .unwrap_or_else(|| builtin_versions(game))
     }
@@ -359,12 +395,13 @@ impl TreeClient {
     /// The passive tree of `game` for `version`, and the version actually used.
     ///
     /// `version` may be Path of Building's `treeVersion` (`3_25`, `3_25_ruthless`,
-    /// `0_5`), a dotted version (`3.25`, `0.5.2`) or an exact PoE1 tag (`3.25.3d`);
-    /// `None` asks for the newest tree. A PoE1 minor version maps to its newest patch
+    /// `0_5`, `1_0`), a dotted version (`3.25`, `0.5.2`) or an exact tag (`3.25.3d`);
+    /// `None` asks for the newest tree. A minor version maps to its newest patch
     /// tag. When the requested version does not exist (PoE1 before 3.10, a variant file
     /// missing from a tag, an unknown version) the newest tree is returned instead, and
     /// the returned label says so: a PoE1 tag with an optional `-ruthless`,
-    /// `-alternate` or `-ruthless-alternate` suffix, or a PoE2 directory name.
+    /// `-alternate` or `-ruthless-alternate` suffix, a PoE2 tag (`1.0.0`), or a PoE2
+    /// directory name (`0_5`).
     ///
     /// The reduced form ([`PassiveTree::to_compact_json`]) is what is stored in `cache`,
     /// under `tree_{game}_{label}`, and a cached tree is returned without any request.
@@ -372,14 +409,10 @@ impl TreeClient {
     /// is returned if there is one.
     pub fn fetch(&self, game: Game, version: Option<&str>, cache: &DataCache) -> Result<(PassiveTree, String), NetError> {
         let versions = self.versions(game, cache);
-        // Tagged PoE1 files never change; PoE2 directories do.
-        let cache = cache.clone().with_max_age(match game {
-            Game::Poe1 => Duration::MAX,
-            Game::Poe2 => TREE_MAX_AGE,
-        });
         let mut error: Option<NetError> = None;
         let mut network = true;
         for candidate in candidates(game, version, &versions) {
+            let cache = cache.clone().with_max_age(if candidate.immutable { Duration::MAX } else { TREE_MAX_AGE });
             match self.load(game, &candidate, &cache, network) {
                 Ok(tree) => return Ok((tree, candidate.label)),
                 Err(e) => {
@@ -409,14 +442,27 @@ impl TreeClient {
             PassiveTree::from_json(game, &body).map_err(|e| NetError::Decode(e.to_string()))
         });
         match (downloaded, cached) {
-            (Ok(tree), _) => {
-                // A failed write must not hide a successful download.
-                let _ = cache.write(&key, &tree.to_compact_json());
+            (Ok(mut tree), _) => {
+                // Without its icons the tree is still good, but not for keeping.
+                if candidate.poe2_tag.as_deref().is_none_or(|tag| self.add_icons(&mut tree, tag).is_ok()) {
+                    // A failed write must not hide a successful download.
+                    let _ = cache.write(&key, &tree.to_compact_json());
+                }
                 Ok(tree)
             }
             (Err(_), Some((tree, _))) => Ok(tree),
             (Err(e), None) => Err(e),
         }
+    }
+
+    /// Reads where the icons of GGG's PoE2 export `tag` are; the pictures are fetched when drawn.
+    fn add_icons(&self, tree: &mut PassiveTree, tag: &str) -> Result<(), NetError> {
+        for atlas in POE2_ATLASES {
+            let base = format!("{TREE_RAW_ORIGIN}/{POE2_REPO}/{tag}/assets/{atlas}");
+            let index = self.get(&format!("{base}.json"), "application/json", MAX_INDEX_BYTES)?;
+            tree.add_sprite_atlas(&index, &format!("{base}.webp")).map_err(|e| NetError::Decode(e.to_string()))?;
+        }
+        Ok(())
     }
 }
 
@@ -430,7 +476,9 @@ mod tests {
     const POE1: &str = include_str!("../../../testdata/tree/poe1_3.30.0_trimmed.json");
     const POE2: &str = include_str!("../../../testdata/tree/poe2_pob_0_5_trimmed.json");
     const TAGS: &str = r#"[{"name":"3.30.0"},{"name":"3.27.0g"},{"name":"3.27.0"},{"name":"3.25.3d"},{"name":"3.25.0"},{"name":"3.22.0b"},{"name":"3.22.0"},{"name":"3.19.0-rc1"},{"name":"3.19.0"},{"name":"3.10.0"},{"name":"3.9.0"},{"name":"3.1.0"}]"#;
-    const DIRS: &str = r#"[{"name":"0_1","type":"dir"},{"name":"0_4","type":"dir"},{"name":"0_5","type":"dir"},{"name":"legion","type":"dir"},{"name":"0_9","type":"file"}]"#;
+    const TAGS2: &str = r#"[{"name":"1.0.0"},{"name":"0.5.5"},{"name":"0.5.2"},{"name":"0.4.0"}]"#;
+    const POE2_1_0: &str = include_str!("../../../testdata/tree/poe2_1.0.0_trimmed.json");
+    const ATLAS: &str = include_str!("../../../testdata/tree/poe2_1.0.0_skills_trimmed.json");
 
     /// Transport answering by URL (404 for anything unknown) and recording requests.
     #[derive(Default)]
@@ -477,10 +525,14 @@ mod tests {
         format!("https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/dev/src/TreeData/{dir}/tree.json")
     }
 
+    fn export2(tag: &str, file: &str) -> String {
+        format!("https://raw.githubusercontent.com/grindinggear/poe2-skilltree-export/{tag}/{file}")
+    }
+
     fn setup() -> (TreeClient, Arc<Web>, tempfile::TempDir, DataCache) {
         let web = Arc::new(Web::default());
         web.serve(&TreeClient::versions_url(Game::Poe1), 200, TAGS);
-        web.serve(&TreeClient::versions_url(Game::Poe2), 200, DIRS);
+        web.serve(&TreeClient::versions_url(Game::Poe2), 200, TAGS2);
         let dir = tempfile::tempdir().unwrap();
         let cache = DataCache::new(dir.path().join("cache"));
         (TreeClient::with_transport(web.clone(), ""), web, dir, cache)
@@ -496,15 +548,18 @@ mod tests {
         assert_eq!(parse_tag("3.30.0"), Some((3, 30, 0, "")));
         assert_eq!(parse_tag("3.19.0-rc1"), None);
         assert_eq!(parse_tag("master"), None);
-        assert_eq!(parse_dir("0_5"), Some((0, 5)));
-        assert_eq!(parse_dir("legion"), None);
+        assert_eq!(parse_poe2("0_5"), Some((0, 5, 0, "")));
+        assert_eq!(parse_poe2("1.0.0b"), Some((1, 0, 0, "b")));
+        assert_eq!(parse_poe2("legion"), None);
+        // Each version has one source.
+        assert_eq!((parse_poe2("0.5.5"), parse_poe2("1_0")), (None, None));
         assert_eq!(major_minor("3_25_ruthless_alternate"), Some((3, 25)));
         assert_eq!(major_minor("0.5.2"), Some((0, 5)));
         assert_eq!(major_minor("latest"), None);
         // Oldest to newest; pre-releases and junk are dropped.
         let tags = usable_versions(Game::Poe1, strings(&["3.30.0", "3.9.0", "3.25.3d", "3.19.0-rc1", "3.25.0", "3.27.0g", "3.27.0", "x", "3.10.0"]));
         assert_eq!(tags, ["3.9.0", "3.10.0", "3.25.0", "3.25.3d", "3.27.0", "3.27.0g", "3.30.0"]);
-        assert_eq!(usable_versions(Game::Poe2, strings(&["0_10", "legion", "0_2", "0_1"])), ["0_1", "0_2", "0_10"]);
+        assert_eq!(usable_versions(Game::Poe2, strings(&["1.0.1", "0_10", "legion", "1.0.0", "0_2", "0.5.5", "0_1"])), ["0_1", "0_2", "0_10", "1.0.0", "1.0.1"]);
         assert_eq!(builtin_versions(Game::Poe1).last().unwrap(), "3.30.0");
         assert_eq!(builtin_versions(Game::Poe1).len(), POE1_KNOWN_TAGS.len());
         assert_eq!(builtin_versions(Game::Poe2), POE2_KNOWN_VERSIONS);
@@ -542,10 +597,15 @@ mod tests {
 
         let dirs = builtin_versions(Game::Poe2);
         let urls = |v: Option<&str>| TreeClient::tree_urls(Game::Poe2, v, &dirs);
-        assert_eq!(urls(None), [raw2("0_5")]);
-        assert_eq!(urls(Some("0_1")), [raw2("0_1"), raw2("0_5")]);
-        assert_eq!(urls(Some("0.5.2")), [raw2("0_5")]);
-        assert_eq!(urls(Some("0_6")), [raw2("0_6"), raw2("0_5")]);
+        let newest = export2("1.0.0", "data.json");
+        assert_eq!(urls(None), std::slice::from_ref(&newest));
+        assert_eq!(urls(Some("1_0")), std::slice::from_ref(&newest));
+        assert_eq!(urls(Some("1.0.0")), std::slice::from_ref(&newest));
+        assert_eq!(urls(Some("0_1")), [raw2("0_1"), newest.clone()]);
+        assert_eq!(urls(Some("0.5.2")), [raw2("0_5"), newest.clone()]);
+        assert_eq!(urls(Some("0_6")), std::slice::from_ref(&newest));
+        assert_eq!(urls(Some("1_1")), [export2("1.1.0", "data.json"), newest]);
+        assert_eq!(TreeClient::tree_urls(Game::Poe2, Some("1_0"), &strings(&["1.0.0", "1.0.0b", "1.1.0"])), [export2("1.0.0b", "data.json"), export2("1.1.0", "data.json")]);
         assert_eq!(TreeClient::tree_urls(Game::Poe2, Some("0_3"), &strings(&["0_1", "0_5"])), [raw2("0_5")]);
         assert!(TreeClient::tree_urls(Game::Poe2, None, &[]).is_empty());
     }
@@ -584,16 +644,43 @@ mod tests {
         let (client, web, _dir, cache) = setup();
         web.serve(&raw1("3.30.0", "data.json"), 200, POE1);
         web.serve(&raw2("0_5"), 200, POE2);
+        web.serve(&export2("1.0.0", "data.json"), 200, POE2_1_0);
+        web.serve(&export2("1.0.0", "assets/skills.json"), 200, ATLAS);
+        web.serve(&export2("1.0.0", "assets/skills-disabled.json"), 200, ATLAS);
         assert_eq!(client.fetch(Game::Poe1, None, &cache).unwrap().1, "3.30.0");
         let (tree, used) = client.fetch(Game::Poe2, None, &cache).unwrap();
-        assert_eq!((used.as_str(), tree.game()), ("0_5", Game::Poe2));
+        assert_eq!((used.as_str(), tree.game()), ("1.0.0", Game::Poe2));
         assert_eq!(tree.node(52).unwrap().name, "Zealot's Oath");
-        assert_eq!(client.versions(Game::Poe2, &cache), ["0_1", "0_4", "0_5"]);
-        assert!(cache.read("tree_poe2_0_5").is_some());
-        // The same version asked for by its dotted name is the cached one.
+        assert_eq!(client.versions(Game::Poe2, &cache), POE2_KNOWN_VERSIONS);
+        assert!(cache.read("tree_poe2_1.0.0").is_some());
+        // The same version asked for by Path of Building's name is the cached one, icons and all.
         web.clear();
-        assert_eq!(client.fetch(Game::Poe2, Some("0.5.2"), &cache).unwrap().1, "0_5");
+        assert_eq!(client.fetch(Game::Poe2, Some("1_0"), &cache).unwrap(), (tree, "1.0.0".into()));
         assert!(web.urls().is_empty());
+        // A build from early access stays on its own tree.
+        assert_eq!(client.fetch(Game::Poe2, Some("0.5.2"), &cache).unwrap().1, "0_5");
+        assert_eq!(web.urls(), [raw2("0_5")]);
+        // A version list cached before 1.0 does not hide it.
+        cache.write("tree_poe2_versions", r#"["0_1","0_4","0_5"]"#).unwrap();
+        assert_eq!(client.versions(Game::Poe2, &cache), POE2_KNOWN_VERSIONS);
+    }
+
+    #[test]
+    fn a_tree_whose_icons_are_out_of_reach_is_used_but_not_kept() {
+        let (client, web, dir, cache) = setup();
+        web.serve(&export2("1.0.0", "data.json"), 200, POE2_1_0);
+        let (tree, _) = client.fetch(Game::Poe2, None, &cache).unwrap();
+        assert!(tree.sprite_sheets().is_empty() && cache.read("tree_poe2_1.0.0").is_none());
+        web.serve(&export2("1.0.0", "assets/skills.json"), 200, ATLAS);
+        web.serve(&export2("1.0.0", "assets/skills-disabled.json"), 200, ATLAS);
+        let (tree, _) = client.fetch(Game::Poe2, None, &cache).unwrap();
+        assert!(cache.read("tree_poe2_1.0.0").is_some());
+        // The sheet comes from the export and is kept under its tag: another patch has other icons.
+        let sheet = &tree.sprite_sheets()[0];
+        assert_eq!(sheet.url(), export2("1.0.0", "assets/skills.webp"));
+        web.serve(&sheet.url(), 200, "WEBP");
+        let file = client.sprite_sheet(sheet, &dir.path().join("art")).unwrap();
+        assert_eq!(file.file_name().unwrap(), "poe2-1.0.0-skills.webp");
     }
 
     #[test]
@@ -615,9 +702,10 @@ mod tests {
         assert_eq!(old.node(1734).unwrap().name, "Unflinching");
         assert!(cache.read("tree_poe1_3.9.0").unwrap().body.starts_with("{\"v\":2,"));
         assert_eq!(client.fetch(Game::Poe1, Some("3_31"), &cache).unwrap().1, "3.30.0");
-        // PoE2: a directory missing from the list, and one that is listed but gone.
-        assert_eq!(client.fetch(Game::Poe2, Some("0_3"), &cache).unwrap().1, "0_5");
-        assert_eq!(client.fetch(Game::Poe2, Some("0_4"), &cache).unwrap().1, "0_5");
+        // PoE2: a directory that does not exist, and one that is listed but gone.
+        web.serve(&export2("1.0.0", "data.json"), 200, POE2_1_0);
+        assert_eq!(client.fetch(Game::Poe2, Some("0_7"), &cache).unwrap().1, "1.0.0");
+        assert_eq!(client.fetch(Game::Poe2, Some("0_4"), &cache).unwrap().1, "1.0.0");
         // A variant that exists is kept in the label and cached separately.
         web.serve(&raw1("3.30.0", "ruthless.json"), 200, POE1);
         assert_eq!(client.fetch(Game::Poe1, Some("3_30_ruthless"), &cache).unwrap().1, "3.30.0-ruthless");
@@ -688,7 +776,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = DataCache::new(dir.path());
         let client = TreeClient::new(&ClientConfig::default()).unwrap();
-        for (game, version) in [(Game::Poe1, Some("3_25")), (Game::Poe2, None)] {
+        for (game, version) in [(Game::Poe1, Some("3_25")), (Game::Poe2, Some("0_5")), (Game::Poe2, None)] {
             let (tree, used) = client.fetch(game, version, &cache).unwrap();
             let stored = cache.read(&format!("tree_{}_{used}", game.short())).unwrap().body.len();
             println!("{game:?} {version:?} -> {used}: {} nodes, {stored} bytes cached; versions {:?}", tree.nodes().len(), client.versions(game, &cache));

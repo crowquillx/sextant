@@ -122,8 +122,8 @@ pub fn stage_allocation(build: &Build, spec: usize, tree: &PassiveTree) -> Alloc
     }
 }
 
-/// The registry key of an icon sheet: the address for Path of Exile sprite sheets, version and
-/// file for Path of Building 2's texture arrays.
+/// The registry key of one of Path of Building 2's texture arrays: version and file. A sprite
+/// sheet's key is its address.
 fn texture_key(label: &str, file: &str) -> String {
     format!("poe2|{label}|{file}")
 }
@@ -131,7 +131,7 @@ fn texture_key(label: &str, file: &str) -> String {
 /// Where a node's icon is: sheet key and rectangle.
 fn node_art(tree: &PassiveTree, label: &str, n: &DrawNode) -> Option<(String, [u32; 4])> {
     let source = tree.node(n.id);
-    if tree.game() == Game::Poe1 {
+    if !tree.sprite_sheets().is_empty() {
         // Masteries have one icon while idle and another once taken.
         let icon = match (n.kind, n.allocated) {
             (TreeKind::Mastery, true) => source.and_then(|s| s.active_icon.as_deref()).or(n.icon.as_deref()),
@@ -476,7 +476,7 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
 
 // ------------------------------------------------------------------ icon art
 
-/// Decodes a sprite sheet (JPEG or PNG, as the official tree data names them) to RGBA.
+/// Decodes a sprite sheet (JPEG, PNG or WebP, as the official tree data names them) to RGBA.
 pub fn decode_sheet(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let image = image::load_from_memory(bytes).map_err(|e| format!("the sheet is not an image Sextant can read: {e}"))?;
     let (w, h) = (image.width(), image.height());
@@ -638,8 +638,7 @@ fn load_art_in(cfg: &sextant_net::trade::ClientConfig, tree: &PassiveTree, label
         }
         std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
     };
-    if tree.game() == Game::Poe1 {
-        let sheet = tree.sprite_sheets().iter().find(|s| s.url() == key).ok_or("the tree data no longer names this sheet")?;
+    if let Some(sheet) = tree.sprite_sheets().iter().find(|s| s.url() == key) {
         let path = client.sprite_sheet(sheet, dir).map_err(|e| e.to_string())?;
         return decode_sheet(&read(path)?);
     }
@@ -1103,6 +1102,25 @@ mod tests {
             assert_eq!((rect[0] % ATLAS_CELL, rect[1] % ATLAS_CELL, rect[2], rect[3]), (0, 0, ATLAS_CELL, ATLAS_CELL));
             assert!(rect[0] < ATLAS_COLS * ATLAS_CELL);
         }
+    }
+
+    #[test]
+    fn poe2_icons_of_the_official_tree_come_from_its_sheets() {
+        let mut tree = PassiveTree::from_json(Game::Poe2, &fixture("tree", "poe2_1.0.0_trimmed.json")).unwrap();
+        tree.add_sprite_atlas(&fixture("tree", "poe2_1.0.0_skills_trimmed.json"), "https://example.invalid/skills.webp").unwrap();
+        let mut build = sextant_core::build::parse_build_file(&fixture("builds", "titan_warrior.build")).unwrap();
+        build.trees[0].version = "1.0.0".into();
+        let v = tree_view_with(&build, &TreeShown { art: true, ..Default::default() }, &tree, "1.0.0");
+        assert!(v.note.is_empty() && v.points.contains("Titan") && v.points.ends_with("tree 1.0.0"), "{} {}", v.note, v.points);
+        assert_eq!(v.sheets, ["https://example.invalid/skills.webp"]);
+        assert!(v.nodes.iter().any(|n| n.taken && n.art.is_some_and(|(_, r)| r[2] > 0)));
+    }
+
+    #[test]
+    fn webp_sheets_are_decoded() {
+        let mut file = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut file).encode(&[9, 8, 7, 255, 1, 2, 3, 0], 2, 1, image::ExtendedColorType::Rgba8).unwrap();
+        assert_eq!(decode_sheet(&file).unwrap(), (2, 1, vec![9, 8, 7, 255, 1, 2, 3, 0]));
     }
 
     /// A DX10 DDS array of `layers` BC1 images, `side` pixels square, with a full mip chain,
