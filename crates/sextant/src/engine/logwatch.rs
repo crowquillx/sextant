@@ -661,6 +661,11 @@ pub fn guides_path() -> PathBuf {
     Config::state_dir().join("guides.json")
 }
 
+/// Guides of the user's own (see `guide_edit`), apart from the characters' progress.
+pub fn guide_book_path() -> PathBuf {
+    Config::state_dir().join("guide-edits.json")
+}
+
 // ------------------------------------------------------------------------------------------
 // Client language
 // ------------------------------------------------------------------------------------------
@@ -750,6 +755,12 @@ impl LogState {
 pub struct Logs {
     pub guides: GuideStore,
     pub guides_dirty: bool,
+    /// Guides of the user's own and which one each game shows.
+    pub book: super::guide_edit::GuideBook,
+    pub book_dirty: bool,
+    /// The step the guide editor shows, per game (`GuideStore` key order: poe1, poe2), by step
+    /// key; `None` follows the current step. Browsing never moves the character.
+    pub browse: [Option<String>; 2],
     locating: bool,
     epoch: u64,
     /// The newest result of the background search.
@@ -824,6 +835,7 @@ impl Engine {
     /// Loads what was saved at the last exit. Called once, before any log is opened.
     pub(super) fn restore_logs(&mut self) {
         self.logs.guides = crate::store::load(&guides_path(), "Guide progress");
+        self.logs.book = crate::store::load(&guide_book_path(), "Your guides");
         for game in Game::ALL {
             let path = state_path(game);
             if !path.exists() {
@@ -1144,7 +1156,15 @@ impl Engine {
         if self.logs.guides_dirty {
             self.save_guides();
         }
+        if self.logs.book_dirty {
+            self.save_guide_book();
+        }
         self.refresh_log_panel();
+    }
+
+    pub(super) fn save_guide_book(&mut self) {
+        self.logs.book_dirty = false;
+        crate::store::save_reporting(&guide_book_path(), "Your guides", &self.logs.book, false);
     }
 
     pub(super) fn save_guides(&mut self) {
@@ -1175,6 +1195,9 @@ impl Engine {
             self.save_log_state(game);
         }
         self.save_guides();
+        if self.logs.book_dirty {
+            self.save_guide_book();
+        }
     }
 
     /// The tail of the log, read when its tailer started.

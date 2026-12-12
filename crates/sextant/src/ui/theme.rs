@@ -124,8 +124,8 @@ fn build(k: Skinned) -> Pal {
         border: hex(k.border),
         border_strong: hex(k.border_strong),
         text: hex("#e8dfca"),
-        muted: hex("#a69a82"),
-        faint: hex("#6f6656"),
+        muted: hex("#baad95"),
+        faint: hex("#938671"),
         accent: hex(k.accent),
         accent_dim: hex(k.accent).alpha(0.16),
         on_accent: hex(k.on_accent),
@@ -188,7 +188,10 @@ pub const BIG_NUM: TextStyle = TextStyle::new(20.0, 700.0).lh(24.0).features("tn
 
 /// Menu lettering: the accent a step brighter, as it has to be read against a dark plate.
 pub fn lettering() -> Color {
-    pal().accent.brightness(1.12)
+    match skin() {
+        Skin::Poe2 => hex("#ff8580"),
+        _ => pal().accent.brightness(1.12),
+    }
 }
 
 pub fn rarity_color(r: Rarity) -> Color {
@@ -418,7 +421,7 @@ pub fn pips(level: u8) -> El {
 pub fn chip(label: &str, state: Option<bool>) -> El {
     let p = pal();
     let (fill, fg, border) = match state {
-        Some(true) => (p.accent_dim, p.accent, p.accent.alpha(0.45)),
+        Some(true) => (p.accent_dim, lettering(), p.accent.alpha(0.55)),
         Some(false) => (p.bad.alpha(0.12), p.bad, p.bad.alpha(0.4)),
         None => (Color::TRANSPARENT, p.muted, p.border),
     };
@@ -457,17 +460,40 @@ pub fn tab_marker(on: bool) -> El {
     )
 }
 
-/// A tiny sparkline from points (oldest first), drawn as bars so it needs no path geometry.
+/// Keep the plot width stable even when a price history has missing days.
 pub fn sparkline(points: &[f32], color: Color) -> El {
     let (lo, hi) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
-    let span = (hi - lo).max(f32::EPSILON);
-    let mut r = row().h(18.0).gap(1.0).items_end();
-    for v in points {
-        let t = ((v - lo) / span).clamp(0.0, 1.0);
-        r = r.child(el().w(3.0).h(3.0 + t * 15.0).radius(1.0).fill(color.alpha(0.35 + 0.65 * t)));
-    }
-    r
+    let points = points.to_vec();
+    el().size(54.0, 20.0).shape_with(move |[w, h], _| {
+        let mut shape = Shape::new();
+        if points.len() < 2 {
+            return shape;
+        }
+        let dx = (w - 4.0) / (points.len() - 1) as f32;
+        let path: Vec<_> = points.iter().enumerate().map(|(i, v)| {
+            let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.5 };
+            [2.0 + i as f32 * dx, h - 3.0 - t * (h - 6.0)]
+        }).collect();
+        let [x, y] = path[path.len() - 1];
+        let mut area = path.clone();
+        area.extend([[x, h], [2.0, h]]);
+        shape = shape.fill(area, color.alpha(0.12));
+        shape.stroke_with(path, false, 1.4, rune::LineCap::Butt, color)
+            .fill(vec![[x, y - 2.2], [x + 2.2, y], [x, y + 2.2], [x - 2.2, y]], color)
+    })
 }
+
+/// Compass rose on the league selector.
+pub static COMPASS: Icon = Icon {
+    name: "sx-compass",
+    view: 32.0,
+    body: r#"<g stroke="currentColor" fill="none">
+        <circle cx="16" cy="16" r="11.5"/>
+        <circle cx="16" cy="16" r="9.5" stroke-width=".6"/>
+        <path d="M7 7L25 25M7 25L25 7M16 1L19 13L31 16L19 19L16 31L13 19L1 16L13 13Z"/>
+        <path fill="currentColor" stroke="none" d="M16 1V16L13 13ZM31 16H16L19 13ZM16 31V16L19 19ZM1 16H16L13 19Z"/>
+    </g>"#,
+};
 
 pub static ICON_EXTERNAL: Icon = Icon {
     name: "sx-external",

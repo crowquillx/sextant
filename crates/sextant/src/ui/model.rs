@@ -643,6 +643,12 @@ pub struct GuideRow {
     pub state: u8,
     pub optional: bool,
     pub tags: Vec<Tag>,
+    /// The visit's key in a guide of the user's own (see `guide_edit::step_key`).
+    pub key: String,
+    /// The guide shown has edits for this visit.
+    pub edited: bool,
+    /// The guide editor shows this step.
+    pub browsed: bool,
 }
 
 /// What handing in a quest gives, as far as it concerns the character.
@@ -654,6 +660,34 @@ pub struct QuestRewards {
     pub choose: Vec<(String, bool)>,
     /// What vendors sell afterwards.
     pub vendor: Vec<String>,
+    /// Rewards left out by the reward filter.
+    pub hidden: usize,
+}
+
+/// One objective in the guide editor.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GuideEditRow {
+    pub text: String,
+    /// Written by the user (can be changed and removed); else the route's own (can be hidden).
+    pub custom: bool,
+    pub hidden: bool,
+    pub optional: bool,
+}
+
+/// The guide editor: one visit of an area in the guide shown.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GuideEditView {
+    pub key: String,
+    pub zone: String,
+    /// `Act 2 · step 14`.
+    pub place: String,
+    /// The step is the character's current one.
+    pub current: bool,
+    pub note: String,
+    pub rows: Vec<GuideEditRow>,
+    /// Objectives the edit names that the route no longer has.
+    pub missing: usize,
+    pub edited: bool,
 }
 
 /// Tools → Guide: the whole route, the current step in full, and the route's settings.
@@ -696,6 +730,16 @@ pub struct GuidePanelView {
     pub images_note: String,
     /// Other characters with a saved guide position: name, where they are.
     pub saved: Vec<(String, String)>,
+    /// The current step's note in the guide shown.
+    pub note: String,
+    /// Guides of the user's own for this game: id, name.
+    pub guides: Vec<(String, String)>,
+    /// The guide shown: an id of `guides`, `None` for the shipped route.
+    pub guide: Option<String>,
+    /// Reward filters: setting id, label, shown.
+    pub rewards: Vec<(String, String, bool)>,
+    /// The guide editor's step.
+    pub edit: Option<GuideEditView>,
 }
 
 /// One map instance of the session.
@@ -782,6 +826,10 @@ pub struct GuideStep {
     pub tags: Vec<Tag>,
     /// The current step's instructions in order: text, optional, hints.
     pub tasks: Vec<(String, bool, Vec<String>)>,
+    /// The current step's note in the guide shown.
+    pub note: String,
+    /// The current step's quest rewards, one line each, after the reward filter.
+    pub rewards: Vec<String>,
 }
 
 /// Stash cell highlight in screen points, plus the optional full grid.

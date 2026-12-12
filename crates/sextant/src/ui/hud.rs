@@ -73,6 +73,12 @@ fn guide(s: &HudState) -> El {
             }
             body = body.child(row().w_full().gap(6.0).items_start().child(text(format!("{}.", n + 1)).font(theme::SMALL).color(p.faint).w(14.0).mt(2.0)).child(t));
         }
+        if !st.note.is_empty() {
+            body = body.child(text(st.note.clone()).font(theme::SMALL_STRONG).color(theme::tone_color(Tone::Info)).wrap());
+        }
+        for r in &st.rewards {
+            body = body.child(row().w_full().gap(6.0).items_start().child(theme::tag(&Tag::new("Reward", Tone::Good))).child(text(r.clone()).font(theme::SMALL).color(p.text).wrap().grow(1.0).shrink()));
+        }
         let mut meta = row().gap(4.0).flex_wrap();
         if !st.zone.is_empty() && st.current && st.tasks.is_empty() {
             meta = meta.child(text(st.zone.clone()).font(theme::SMALL).color(p.faint));

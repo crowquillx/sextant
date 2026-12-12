@@ -72,7 +72,7 @@ pub use item::{SanctumInfo, SocketColours, TempleRoom, UltimatumInfo, parse_frac
 pub use pseudo::{PseudoKind, PseudoStat, compute_item_pseudos, compute_pseudos, is_supported_pseudo, supported_pseudo_ids};
 pub use query::{ExchangeError, ExchangeLots, MarketTarget, StatGroup, StatGroupKind, default_exchange_have, exchange_lots, price_currency_options, resolve_exchange};
 pub use query::{
-    ExchangeQuery, ListedWithin, ListingStatus, MiscFilters, PriceFilter, PriceQuery, Profile, QueryDefaults, RangeFilter, StatFilter, StatSource,
+    CheckKind, ExchangeQuery, ListedWithin, ListingStatus, MiscFilters, PriceFilter, PriceQuery, Profile, QueryDefaults, RangeFilter, StatFilter, StatSource,
 };
 pub use sheets::{LAB_HOME_URL, LabDifficulty, Sheet, SheetHit, SheetRow, SheetTone, lab_url, search_all_sheets, search_sheets, sheet, sheets};
 pub use stats::{MatchContext, StatMatch, match_stat};

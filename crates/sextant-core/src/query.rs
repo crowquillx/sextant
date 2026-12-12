@@ -37,6 +37,93 @@ impl Profile {
     }
 }
 
+/// What kind of item a check is about, for picking the profile it starts with. An item can be
+/// several kinds at once (a corrupted unique); [`CheckKind::of`] lists them most specific first,
+/// and the first one with a profile of its own decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CheckKind {
+    /// A foil unique (PoE1 relic).
+    Relic,
+    Unique,
+    /// A map or waystone that is not unique.
+    Map,
+    Gem,
+    /// Normal, magic or rare equipment that can no longer be changed: corrupted or mirrored.
+    Unmodifiable,
+    /// Normal (white) equipment: worth its base type, item level and sockets.
+    Base,
+    /// Magic equipment.
+    Magic,
+    /// Rare equipment.
+    Rare,
+}
+
+impl CheckKind {
+    /// Every kind, in the order they take precedence.
+    pub const ALL: [CheckKind; 8] = [CheckKind::Relic, CheckKind::Unique, CheckKind::Map, CheckKind::Gem, CheckKind::Unmodifiable, CheckKind::Base, CheckKind::Magic, CheckKind::Rare];
+
+    /// The key of the kind in the configuration.
+    pub fn id(self) -> &'static str {
+        match self {
+            CheckKind::Relic => "relic",
+            CheckKind::Unique => "unique",
+            CheckKind::Map => "map",
+            CheckKind::Gem => "gem",
+            CheckKind::Unmodifiable => "unmodifiable",
+            CheckKind::Base => "base",
+            CheckKind::Magic => "magic",
+            CheckKind::Rare => "rare",
+        }
+    }
+
+    /// Display label.
+    pub fn label(self) -> &'static str {
+        match self {
+            CheckKind::Relic => "Foil uniques",
+            CheckKind::Unique => "Uniques",
+            CheckKind::Map => "Maps and waystones",
+            CheckKind::Gem => "Gems",
+            CheckKind::Unmodifiable => "Corrupted or mirrored gear",
+            CheckKind::Base => "White bases",
+            CheckKind::Magic => "Magic gear",
+            CheckKind::Rare => "Rare gear",
+        }
+    }
+
+    /// Every kind `item` is, most specific first. Only normal equipment counts as a base: a rare
+    /// is priced by its modifiers however plain its base is.
+    pub fn of(item: &ParsedItem) -> Vec<CheckKind> {
+        let cat = item.category.as_deref().unwrap_or("");
+        let map = item.map.is_some() || cat == "map" || cat.starts_with("map.");
+        let equipment = !map && ["weapon", "armour", "accessory", "jewel", "flask"].iter().any(|c| cat.starts_with(c));
+        let fl = &item.flags;
+        let mut out = Vec::new();
+        if item.rarity == Rarity::Unique {
+            if fl.relic {
+                out.push(CheckKind::Relic);
+            }
+            out.push(CheckKind::Unique);
+        }
+        if map && item.rarity != Rarity::Unique {
+            out.push(CheckKind::Map);
+        }
+        if item.rarity == Rarity::Gem || item.gem.is_some() {
+            out.push(CheckKind::Gem);
+        }
+        if equipment && matches!(item.rarity, Rarity::Normal | Rarity::Magic | Rarity::Rare) {
+            if fl.corrupted || fl.mirrored {
+                out.push(CheckKind::Unmodifiable);
+            }
+            out.push(match item.rarity {
+                Rarity::Normal => CheckKind::Base,
+                Rarity::Magic => CheckKind::Magic,
+                _ => CheckKind::Rare,
+            });
+        }
+        out
+    }
+}
+
 /// Listing status filter (`status.option`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ListingStatus {
@@ -454,6 +541,25 @@ pub struct MiscFilters {
     /// ultimatum, sanctum...); the UI can add any [`FilterDef`] of the [`FilterSchema`] with
     /// [`PriceQuery::set_filter`]. An enabled entry is merged over the typed fields above.
     pub extra: Vec<TradeFilter>,
+}
+
+impl MiscFilters {
+    /// Every numeric filter, in a fixed order (see [`MiscFilters::ranges_mut`]).
+    pub fn ranges(&self) -> [RangeFilter; 22] {
+        [
+            self.item_level, self.quality, self.links, self.sockets, self.rune_sockets, self.gem_level, self.gem_sockets, self.map_tier, self.area_level, self.stack_size, self.dps,
+            self.pdps, self.edps, self.attacks_per_second, self.crit_chance, self.armour, self.evasion, self.energy_shield, self.ward, self.block, self.spirit, self.gold_fee,
+        ]
+    }
+
+    /// Every numeric filter, in the order of [`MiscFilters::ranges`].
+    pub fn ranges_mut(&mut self) -> [&mut RangeFilter; 22] {
+        [
+            &mut self.item_level, &mut self.quality, &mut self.links, &mut self.sockets, &mut self.rune_sockets, &mut self.gem_level, &mut self.gem_sockets, &mut self.map_tier,
+            &mut self.area_level, &mut self.stack_size, &mut self.dps, &mut self.pdps, &mut self.edps, &mut self.attacks_per_second, &mut self.crit_chance, &mut self.armour,
+            &mut self.evasion, &mut self.energy_shield, &mut self.ward, &mut self.block, &mut self.spirit, &mut self.gold_fee,
+        ]
+    }
 }
 
 /// Bulk exchange query (currency, fragments, stackables).
@@ -1336,6 +1442,9 @@ impl PriceQuery {
                     }
                 }
             };
+            let (roll, ranges) = stat_roll(m, s);
+            // A roll with one possible value is not made wider: every copy of the modifier has it.
+            let fraction = if roll.is_some_and(|r| r.min == r.max) { 1.0 } else { fraction };
             let (mut min, mut max) = (None, None);
             if let (Some(v), None) = (s.value, s.option) {
                 let exact_max = profile == Profile::ExactMatch && defaults.exact_sets_max;
@@ -1353,7 +1462,6 @@ impl PriceQuery {
                     max = Some(v);
                 }
             }
-            let (roll, ranges) = stat_roll(m, s);
             stats.push(StatFilter {
                 id: s.ids[0].clone(),
                 alt_ids: s.ids[1..].to_vec(),
@@ -1520,6 +1628,80 @@ impl PriceQuery {
             exchange_id: item.exchange_id.clone(),
             exchange,
         }
+    }
+
+    /// The Broad search of the item `current` was suggested for, keeping what the user chose
+    /// in `current`. `broad` is the fresh Broad suggestion for the same item.
+    ///
+    /// Every row stays on or off as it was, and what the user added stays: custom stats, stat
+    /// groups and weights, option choices, extra filters, sellers, price and account. Only the
+    /// numbers that come from the item are taken from `broad`, so they are worked out from the
+    /// item's own roll every time and never drift however often Broad is picked. A Crafting Base
+    /// search looks for another kind of item (no name, other rarity), so from there only the
+    /// seller and price settings carry over.
+    pub fn broaden(current: &PriceQuery, broad: PriceQuery) -> PriceQuery {
+        if current.game != broad.game || current.is_exchange() || broad.is_exchange() {
+            return broad;
+        }
+        if current.profile == Profile::CraftingBase {
+            let mut q = broad;
+            q.carry_market(current);
+            return q;
+        }
+        let mut q = current.clone();
+        q.profile = Profile::Broad;
+        // Rows from the item are told apart by where they come from, which also separates two
+        // modifiers with the same trade id; for the same id from one source, by occurrence.
+        let key = |list: &[StatFilter], i: usize| {
+            let s = &list[i];
+            (s.source, s.id.clone(), list[..i].iter().filter(|o| o.source == s.source && o.id == s.id).count())
+        };
+        let fresh: Vec<_> = (0..broad.stats.len()).map(|i| key(&broad.stats, i)).collect();
+        for i in 0..q.stats.len() {
+            if q.stats[i].source == StatSource::Custom {
+                continue;
+            }
+            let k = key(&q.stats, i);
+            let Some(b) = fresh.iter().position(|f| *f == k).map(|j| &broad.stats[j]) else { continue };
+            let s = &mut q.stats[i];
+            if s.option.is_none() {
+                (s.min, s.max) = (b.min, b.max);
+            }
+        }
+        // Numeric properties: the item's numbers again, each row as the user left it.
+        let fresh = broad.filters.ranges();
+        for (r, b) in q.filters.ranges_mut().into_iter().zip(fresh) {
+            if b.min.is_some() || b.max.is_some() {
+                (r.min, r.max) = (b.min, b.max);
+                r.enabled = r.enabled && (r.min.is_some() || r.max.is_some());
+            }
+        }
+        let fkey = |list: &[TradeFilter], i: usize| {
+            let f = &list[i];
+            (f.group.clone(), f.id.clone(), list[..i].iter().filter(|o| o.group == f.group && o.id == f.id).count())
+        };
+        let fresh: Vec<_> = (0..broad.filters.extra.len()).map(|i| fkey(&broad.filters.extra, i)).collect();
+        for i in 0..q.filters.extra.len() {
+            let k = fkey(&q.filters.extra, i);
+            let Some(b) = fresh.iter().position(|f| *f == k).map(|j| &broad.filters.extra[j]) else { continue };
+            // Only number ranges are widened; a choice (an option, a socket colour) is the user's.
+            if let (FilterValue::Range { .. }, FilterValue::Range { .. }) = (&q.filters.extra[i].value, &b.value) {
+                q.filters.extra[i].value = b.value.clone();
+            }
+        }
+        q
+    }
+
+    /// Takes the seller, listing age, price and account settings of `other`.
+    fn carry_market(&mut self, other: &PriceQuery) {
+        self.status = other.status;
+        let (f, o) = (&mut self.filters, &other.filters);
+        f.listed_within = o.listed_within;
+        f.price = o.price.clone();
+        f.collapse_by_account = o.collapse_by_account;
+        f.account = o.account.clone();
+        f.sale_type = o.sale_type.clone();
+        f.gold_fee = o.gold_fee;
     }
 
     /// True when this query should go to the bulk exchange endpoint.

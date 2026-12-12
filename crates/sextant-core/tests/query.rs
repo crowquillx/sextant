@@ -422,3 +422,120 @@ fn defaults_are_applied() {
     assert!(on.contains(&"+# total maximum Life"));
     assert!(!on.iter().any(|t| t.contains("Energy Shield") && !t.contains("Recharge")), "local ES modifiers are covered by the ES filter: {on:?}");
 }
+
+// ---- broadening a search the user has already shaped -------------------------------------------
+
+fn hoof(change: impl Fn(String) -> String) -> ParsedItem {
+    let text = change(fixture(Game::Poe2, "boot_victory_hoof"));
+    parse_item(&text, Game::Poe2, data(Game::Poe2)).unwrap()
+}
+
+fn row<'a>(q: &'a PriceQuery, text: &str, id_prefix: &str) -> &'a StatFilter {
+    q.stats.iter().find(|s| s.text == text && s.id.starts_with(id_prefix)).unwrap_or_else(|| panic!("{id_prefix} {text}"))
+}
+
+fn row_mut<'a>(q: &'a mut PriceQuery, text: &str, id_prefix: &str) -> &'a mut StatFilter {
+    q.stats.iter_mut().find(|s| s.text == text && s.id.starts_with(id_prefix)).unwrap_or_else(|| panic!("{id_prefix} {text}"))
+}
+
+#[test]
+fn broad_keeps_what_the_user_chose_and_widens_from_the_roll() {
+    let item = hoof(|t| t.replace("+83 to maximum Life", "+80 to maximum Life"));
+    let defaults = QueryDefaults::default();
+    let mut mine = PriceQuery::suggest(&item, Profile::QuickPrice, &defaults);
+    // The user searches the life modifier itself at its roll, and not the life total.
+    let life = row_mut(&mut mine, "# to maximum Life", "explicit.");
+    (life.enabled, life.min, life.max) = (true, Some(80.0), Some(80.0));
+    let total = mine.stats.iter_mut().find(|s| s.id == "pseudo.pseudo_total_life").unwrap();
+    assert!(total.enabled, "Quick searches the life total");
+    total.enabled = false;
+    // Rows only the user added, a group, and who and what to buy from.
+    let custom = data(Game::Poe2).search_stats("increased Rarity of Items found", 1)[0].clone();
+    let added = mine.add_stat(&custom);
+    mine.stats[added].min = Some(12.0);
+    let group = mine.add_stat_group(StatGroupKind::Count);
+    mine.stat_groups[group].min = Some(1.0);
+    mine.set_stat_group(added, group);
+    mine.status = ListingStatus::Securable;
+    mine.filters.price = PriceFilter { currency: Some("divine".into()), min: None, max: Some(3.0) };
+    mine.filters.account = Some("SomeSeller".into());
+    mine.filters.armour.enabled = false;
+    mine.filters.quality.enabled = true;
+
+    let fresh = PriceQuery::suggest(&item, Profile::Broad, &defaults);
+    let broad = PriceQuery::broaden(&mine, fresh.clone());
+    assert_eq!(broad.profile, Profile::Broad);
+    let life = row(&broad, "# to maximum Life", "explicit.");
+    assert!(life.enabled);
+    assert_eq!((life.min, life.max), (Some(72.0), None), "80 less 10% of 80, and no upper bound");
+    assert!(!broad.stats.iter().find(|s| s.id == "pseudo.pseudo_total_life").unwrap().enabled, "a row switched off stays off");
+    assert!(!row(&broad, "#% to Fire Resistance", "explicit.").enabled, "and so does one never switched on");
+    assert_eq!(broad.stats[added].min, Some(12.0), "a stat the user added keeps the user's number");
+    assert_eq!((broad.stats[added].group, broad.stat_groups.len(), broad.stat_groups[group].min), (group, 2, Some(1.0)));
+    assert_eq!((broad.status, broad.filters.price.max, broad.filters.account.as_deref()), (ListingStatus::Securable, Some(3.0), Some("SomeSeller")));
+    assert!(!broad.filters.armour.enabled && broad.filters.quality.enabled);
+    assert_eq!(broad.filters.armour.min, fresh.filters.armour.min, "the property is worked out again from the item");
+    assert_eq!((broad.use_base_type, broad.filters.use_category), (mine.use_base_type, mine.filters.use_category));
+
+    // However often Broad is picked, the numbers come from the item, never from the last search.
+    let again = PriceQuery::broaden(&broad, fresh.clone());
+    assert_eq!(again, broad);
+    let exact = PriceQuery::suggest(&item, Profile::ExactMatch, &defaults);
+    let from_exact = PriceQuery::broaden(&exact, fresh.clone());
+    assert_eq!(row(&from_exact, "# to maximum Life", "explicit.").min, Some(72.0));
+    assert!(from_exact.stats.iter().filter(|s| matches!(s.source, StatSource::Modifier(_))).all(|s| s.enabled && s.max.is_none_or(|m| m < 0.0)), "Exact's caps are gone");
+    assert_known_filters(Game::Poe2, &broad.to_trade_json());
+}
+
+#[test]
+fn broad_handles_penalties_duplicate_ids_and_fixed_rolls() {
+    // Two modifiers with the same trade id: one a bonus, one a penalty (lower is better).
+    let item = hoof(|t| t.replace("25% increased Movement Speed", "25% increased Movement Speed\n10% reduced Movement Speed"));
+    let defaults = QueryDefaults::default();
+    let mut mine = PriceQuery::suggest(&item, Profile::ExactMatch, &defaults);
+    let speeds: Vec<usize> = mine.stats.iter().enumerate().filter(|(_, s)| s.text == "#% increased Movement Speed" && s.id.starts_with("explicit.")).map(|(i, _)| i).collect();
+    assert_eq!(speeds.len(), 2, "{:?}", mine.stats.iter().map(|s| (&s.id, &s.text, s.value)).collect::<Vec<_>>());
+    let (bonus, penalty) = if mine.stats[speeds[0]].value > Some(0.0) { (speeds[0], speeds[1]) } else { (speeds[1], speeds[0]) };
+    assert_eq!(mine.stats[bonus].id, mine.stats[penalty].id);
+    assert_eq!(mine.stats[penalty].value, Some(-10.0));
+    mine.stats[bonus].enabled = false;
+    let broad = PriceQuery::broaden(&mine, PriceQuery::suggest(&item, Profile::Broad, &defaults));
+    assert!(!broad.stats[bonus].enabled && broad.stats[penalty].enabled, "each keeps its own state");
+    assert_eq!((broad.stats[penalty].min, broad.stats[penalty].max), (None, Some(-9.0)), "a penalty may be up to 10% worse, any amount better");
+    assert_eq!((broad.stats[bonus].min, broad.stats[bonus].max), (Some(22.0), None));
+
+    // A modifier that can only roll one value is searched at that value.
+    let fixed = hoof(|t| t.replace("+83 to maximum Life", "{ Suffix Modifier \"of the Test\" (Tier: 1) }\n+80(80-80) to maximum Life"));
+    let q = PriceQuery::suggest(&fixed, Profile::Broad, &defaults);
+    assert_eq!(row(&q, "# to maximum Life", "explicit.").min, Some(80.0));
+    let ranged = hoof(|t| t.replace("+83 to maximum Life", "{ Suffix Modifier \"of the Test\" (Tier: 1) }\n+80(70-89) to maximum Life"));
+    assert_eq!(row(&PriceQuery::suggest(&ranged, Profile::Broad, &defaults), "# to maximum Life", "explicit.").min, Some(72.0));
+}
+
+#[test]
+fn broad_after_a_base_search_only_keeps_the_market_settings() {
+    let item = hoof(|t| t);
+    let defaults = QueryDefaults::default();
+    let mut base = PriceQuery::suggest(&item, Profile::CraftingBase, &defaults);
+    base.status = ListingStatus::Any;
+    base.filters.account = Some("Me".into());
+    let fresh = PriceQuery::suggest(&item, Profile::Broad, &defaults);
+    let broad = PriceQuery::broaden(&base, fresh.clone());
+    assert_eq!((broad.status, broad.filters.account.as_deref()), (ListingStatus::Any, Some("Me")));
+    assert_eq!(broad.stats, fresh.stats, "the selection is Broad's own");
+}
+
+#[test]
+fn items_are_sorted_into_kinds_for_their_starting_profile() {
+    let kinds = |game: Game, name: &str| CheckKind::of(&item(game, name));
+    assert_eq!(kinds(Game::Poe2, "boot_victory_hoof"), vec![CheckKind::Rare], "a rare is never a base");
+    assert_eq!(kinds(Game::Poe2, "helmet_ironride"), vec![CheckKind::Unique]);
+    assert_eq!(kinds(Game::Poe2, "ee2_weapon_storm_core_all_modifier_types"), vec![CheckKind::Unmodifiable, CheckKind::Rare], "corrupted");
+    assert_eq!(kinds(Game::Poe2, "waystone_barren_frontier"), vec![CheckKind::Map]);
+    assert!(kinds(Game::Poe2, "gem_heraldo_ice").contains(&CheckKind::Gem));
+    let white = hoof(|t| t.replace("Rarity: Rare\nVictory Hoof\n", "Rarity: Normal\n").split("--------\n25% increased").next().unwrap().to_owned());
+    assert_eq!(CheckKind::of(&white), vec![CheckKind::Base]);
+    assert!(kinds(Game::Poe2, "currency_swift_alloy").is_empty());
+    let ids: Vec<&str> = CheckKind::ALL.iter().map(|k| k.id()).collect();
+    assert_eq!(ids.len(), ids.iter().collect::<std::collections::HashSet<_>>().len());
+}

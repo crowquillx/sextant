@@ -15,8 +15,9 @@ pub enum Cmd {
     Portal(Action),
     /// Run the search for the item generation `generation` with the user's current edits.
     Search { generation: u64, edits: QueryEdits },
-    /// Switch the query profile (rebuilds the suggested filters).
-    Profile { generation: u64, profile: usize },
+    /// Switch the query profile (rebuilds the suggested filters; Broad keeps the user's choices,
+    /// including the edits not searched yet).
+    Profile { generation: u64, profile: usize, edits: QueryEdits },
     /// Load ten more listings.
     LoadMore { generation: u64 },
     /// Paste the listing's whisper into game chat and send it.
@@ -159,6 +160,27 @@ pub enum Cmd {
     GuideJump(usize),
     /// Guide: forget the saved position of a character.
     GuideForget(String),
+    /// Guide: show a guide of the user's own (by id) or the shipped route (`None`).
+    GuideSelect(Option<String>),
+    /// Guide: a new guide of the user's own, starting as a copy of the one shown.
+    GuideNew,
+    GuideRename(String),
+    /// Guide: delete the guide of the user's own that is shown.
+    GuideDelete,
+    /// Guide: copy the guide shown as a code / add the guide in the code on the clipboard.
+    GuideExport,
+    GuideImport,
+    /// Guide: the step whose edits are shown in the editor, by position in the route (`None`:
+    /// the current step). Never moves the character's progress.
+    GuideBrowse(Option<usize>),
+    /// Guide: the note of an area (by step key).
+    GuideNote { key: String, text: String },
+    /// Guide: change the objectives of an area (by step key).
+    GuideRow { key: String, op: crate::engine::guide_edit::RowOp },
+    /// Guide: drop every edit of an area.
+    GuideRestoreArea(String),
+    /// Guide: show or hide a kind of quest reward (see `guide_edit::REWARD_FILTERS`).
+    GuideRewards { kind: String, shown: bool },
     /// Session: stop (`true`) or restart the session clock.
     SessionPause(bool),
     /// Session: start a new session now (totals, map history, log view).

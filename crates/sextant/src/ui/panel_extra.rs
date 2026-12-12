@@ -25,19 +25,22 @@ pub fn game_bar(s: &PanelState) -> El {
         let c = game_color(this);
         let name = if this { "Path of Exile 2" } else { "Path of Exile" };
         let league = s.leagues[usize::from(this)].clone();
-        let mut cell = col()
+        let ink = if on { theme::lettering() } else { p.muted };
+        let mut cell = row()
             .key(if this { "game-poe2" } else { "game-poe1" })
             .w(if s.single { super::panel::PANEL_WIDTH } else { super::panel::PANEL_WIDTH / 2.0 })
-            .h(40.0)
-            .px(14.0)
-            .justify_center()
-            .fill(if on { c.alpha(0.13) } else { rune::Color::BLACK.alpha(0.25) })
+            .h(44.0)
+            .px(12.0).gap(9.0).center_y()
+            .fill(rune::Color::BLACK.alpha(0.25))
+            .gradient(c.alpha(if on { 0.26 } else { 0.04 }), c.alpha(if on { 0.06 } else { 0.0 }))
             .border_sides([2.0, 0.0, 0.0, 0.0], if on { c } else { rune::Color::TRANSPARENT })
             .role("tab")
             .label(name)
             .checked(on)
-            .child(text(name).font(theme::LABEL).color(if on { c } else { p.faint }).truncate().a11y_hidden())
-            .child(text(league).font(theme::SMALL).color(if on { p.muted } else { p.faint }).truncate().a11y_hidden());
+            .child(rune::icon(&theme::COMPASS, 29.0).color(if on { ink } else { p.faint.alpha(0.65) }))
+            .child(col().shrink().min_w(0.0)
+                .child(text(name).font(theme::LABEL).color(ink).truncate().a11y_hidden())
+                .child(text(league).font(theme::SMALL).color(if on { p.text } else { p.faint }).truncate().a11y_hidden()));
         if !on {
             cell = cell.hover_fill(c.alpha(0.08)).cursor(rune::Cursor::Pointer).help(format!("Switch to {name}")).on_press(move |s: &mut PanelState| s.bus.send(Cmd::SetGame(this)));
         }
@@ -182,18 +185,22 @@ pub fn saved_searches(s: &PanelState) -> El {
     col().w_full().gap(6.0).child(head).child(list)
 }
 
-fn change_text(change: Option<f32>) -> Option<El> {
+fn change_color(c: f32) -> rune::Color {
     let p = pal();
-    let c = change?;
-    let color = if c > 0.5 {
+    if c >= 0.5 {
         p.good
-    } else if c < -0.5 {
+    } else if c <= -0.5 {
         p.bad
     } else {
         p.muted
-    };
-    let sign = if c > 0.0 { "+" } else { "" };
-    Some(text(format!("{sign}{c:.0}%")).font(theme::SMALL_STRONG).color(color).w(40.0).align(rune::Align::End))
+    }
+}
+
+fn change_text(change: Option<f32>) -> Option<El> {
+    let c = change?.round() as i32;
+    let color = change_color(c as f32);
+    let sign = if c > 0 { "+" } else { "" };
+    Some(text(format!("{sign}{c}%")).font(theme::SMALL_STRONG).color(color).w(40.0).align(rune::Align::End))
 }
 
 pub fn refresh_trends(s: &mut PanelState) {
@@ -242,6 +249,11 @@ pub fn trends_tab(s: &PanelState) -> El {
     });
     body = body.child(chips.key("trends-chips")).child(order.key("trends-order")).child(filter);
     let mut list = col().w_full().radius(theme::R).border(1.0, p.border).clip_rounded(theme::R);
+    list = list.child(row().w_full().px(8.0).h(24.0).gap(8.0).center_y().fill(p.raised)
+        .child(theme::caption("Item").grow(1.0))
+        .child(theme::caption("7-day change").w(102.0).align(rune::Align::Center))
+        .child(theme::caption("Value").w(96.0).align(rune::Align::End))
+        .child(el().w(20.0)));
     for (i, r) in v.rows.iter().enumerate() {
         let mut line = row().key(format!("trend-{i}")).w_full().min_h(30.0).px(8.0).py(4.0).gap(8.0).center_y().fill(if i % 2 == 1 { p.surface.alpha(0.5) } else { rune::Color::TRANSPARENT });
         line = line.child(icons::icon(&r.icon, 22.0).unwrap_or_else(|| el().size(22.0, 22.0)));
@@ -250,13 +262,8 @@ pub fn trends_tab(s: &PanelState) -> El {
             names = names.child(text(r.detail.clone()).font(theme::SMALL).color(p.faint).truncate());
         }
         line = line.child(names);
-        if r.trend.len() > 1 {
-            let up = r.change.unwrap_or(0.0) >= 0.0;
-            line = line.child(theme::sparkline(&r.trend, if up { p.good } else { p.bad }));
-        }
-        if let Some(c) = change_text(r.change) {
-            line = line.child(c);
-        }
+        line = line.child(theme::sparkline(&r.trend, change_color(r.change.unwrap_or_default())))
+            .child(change_text(r.change).unwrap_or_else(|| el().w(40.0)));
         if let Some(m) = &r.value {
             // Every number names its unit, and one quoted in divines also gives its worth in the
             // currency the list is sorted by.
@@ -265,6 +272,8 @@ pub fn trends_tab(s: &PanelState) -> El {
                 worth = worth.child(text(format!("≈ {} {}", fmt_amount(b.amount), currency_short(&b.currency))).font(theme::SMALL).color(p.faint));
             }
             line = line.child(worth);
+        } else {
+            line = line.child(el().w(96.0));
         }
         let key = r.key.clone();
         let (glyph, hint) = if r.starred { (&rune_kit::glyphs::STAR_FILLED, "Take the star away") } else { (&rune_kit::glyphs::STAR, "Star: keep this in the Starred list") };

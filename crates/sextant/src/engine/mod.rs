@@ -13,6 +13,7 @@ mod stash;
 mod tools;
 pub mod listing;
 mod guide;
+pub mod guide_edit;
 mod forward;
 mod keep;
 mod live;
@@ -580,7 +581,7 @@ impl Engine {
                 self.on_action(action);
             }
             Cmd::Search { generation, edits } => self.search(generation, edits),
-            Cmd::Profile { generation, profile } => self.set_profile(generation, profile),
+            Cmd::Profile { generation, profile, edits } => self.set_profile(generation, profile, edits),
             Cmd::LoadMore { generation } => self.load_more(generation),
             Cmd::OpenTradeSite { generation } => self.open_trade_site(generation),
             Cmd::OpenUrl(url) => self.ui.open_url(url),
@@ -603,6 +604,17 @@ impl Engine {
             Cmd::GuideAutoResync(on) => self.guide_auto_resync(on),
             Cmd::GuideJump(pos) => self.guide_jump(pos),
             Cmd::GuideForget(name) => self.guide_forget(name),
+            Cmd::GuideSelect(id) => self.guide_select(id),
+            Cmd::GuideNew => self.guide_new(),
+            Cmd::GuideRename(name) => self.guide_rename(name),
+            Cmd::GuideDelete => self.guide_delete(),
+            Cmd::GuideExport => self.guide_export(),
+            Cmd::GuideImport => self.guide_import(),
+            Cmd::GuideBrowse(pos) => self.guide_browse(pos),
+            Cmd::GuideNote { key, text } => self.guide_note(key, text),
+            Cmd::GuideRow { key, op } => self.guide_edit_rows(key, op),
+            Cmd::GuideRestoreArea(key) => self.guide_restore_area(key),
+            Cmd::GuideRewards { kind, shown } => self.guide_rewards(kind, shown),
             Cmd::SessionPause(pause) => self.session_pause(pause),
             Cmd::SessionReset => self.session_reset(),
             Cmd::SplitsReset => self.splits_reset(),

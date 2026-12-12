@@ -12,6 +12,7 @@ use sextant_core::Game;
 use sextant_log::{Bandit, CampaignProgress, CampaignStep, EventKind, LogEvent, RouteOptions, StepRef};
 
 use super::Engine;
+use super::guide_edit::{self, MergedStep, RowOp};
 use crate::ui::model::*;
 
 /// The setting's spelling of each bandit choice, in `Bandit::ALL` order.
@@ -129,8 +130,9 @@ fn plural(n: u32, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-fn tasks_of(step: &CampaignStep, optional: bool) -> Vec<(String, bool, Vec<String>)> {
-    step.tasks.iter().filter(|t| optional || !t.optional).map(|t| (t.text.to_owned(), t.optional, t.hints.iter().map(|h| (*h).to_owned()).collect())).collect()
+/// The objectives to show of a step as the guide shown has it.
+fn tasks_of(merged: &MergedStep, optional: bool) -> Vec<(String, bool, Vec<String>)> {
+    merged.visible().filter(|t| optional || !t.optional).map(|t| (t.text.clone(), t.optional, t.hints.clone())).collect()
 }
 
 /// Keeps the first of each equal entry: several unnamed rewards of one kind read as one.
@@ -185,19 +187,40 @@ pub fn reward_kind(item: &str) -> String {
     if attrs.is_empty() || !matches!(dir, "BodyArmours" | "Boots" | "Gloves" | "Helmets" | "Shields") { kind.to_owned() } else { format!("{kind} ({})", attrs.join("/")) }
 }
 
-/// The reward offers of a step for `class` (every reward when the class is unknown).
-pub fn quest_rewards(step: &CampaignStep, class: &str) -> Vec<QuestRewards> {
+/// The reward offers of a step for `class` (every reward when the class is unknown), less the
+/// kinds in `hidden` (see [`guide_edit::reward_shown`]). The quest itself is always listed.
+pub fn quest_rewards(step: &CampaignStep, class: &str, hidden: &[String]) -> Vec<QuestRewards> {
     let known = sextant_log::class_bit(class).is_some();
     step.quest_rewards()
         .into_iter()
         .map(|(quest, offer)| {
             let name = |r: &sextant_log::Reward| r.name.map(str::to_owned).unwrap_or_else(|| reward_kind(r.item));
             let wanted = |r: &&sextant_log::Reward| !known || r.for_class(class);
+            let choose_all = dedup(offer.quest.iter().filter(wanted).map(|r| (name(r), r.name.is_some(), guide_edit::reward_shown(r, false, hidden))).collect());
+            let vendor_all: Vec<(String, bool)> = offer.vendor.iter().filter(wanted).map(|r| (if r.npc.is_empty() || r.npc == offer.npc { name(r) } else { format!("{} ({})", name(r), r.npc) }, guide_edit::reward_shown(r, true, hidden))).collect();
+            let hidden = choose_all.iter().filter(|c| !c.2).count() + vendor_all.iter().filter(|v| !v.1).count();
             QuestRewards {
                 quest: quest.name.to_owned(),
                 npc: offer.npc.to_owned(),
-                choose: dedup(offer.quest.iter().filter(wanted).map(|r| (name(r), r.name.is_some())).collect()),
-                vendor: offer.vendor.iter().filter(wanted).map(|r| if r.npc.is_empty() || r.npc == offer.npc { name(r) } else { format!("{} ({})", name(r), r.npc) }).collect(),
+                choose: choose_all.into_iter().filter(|c| c.2).map(|(n, gem, _)| (n, gem)).collect(),
+                vendor: vendor_all.into_iter().filter(|v| v.1).map(|(n, _)| n).collect(),
+                hidden,
+            }
+        })
+        .collect()
+}
+
+/// The HUD's line for each quest reward: what to pick, and how many the filter left out.
+pub fn reward_lines(quests: &[QuestRewards]) -> Vec<String> {
+    quests
+        .iter()
+        .filter(|q| !q.choose.is_empty() || q.hidden > 0)
+        .map(|q| {
+            let picks = q.choose.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
+            match (picks.is_empty(), q.hidden) {
+                (false, 0) => format!("{}: {picks}", q.quest),
+                (false, n) => format!("{}: {picks} (+{n} filtered)", q.quest),
+                (true, n) => format!("{}: {n} filtered", q.quest),
             }
         })
         .collect()
@@ -387,6 +410,160 @@ impl Engine {
         self.refresh_log_panel();
     }
 
+    /// A step as the guide shown for `game` has it.
+    pub(super) fn guide_merge(&self, game: Game, s: &StepRef) -> MergedStep {
+        let edit = self.logs.book.selected(game).and_then(|g| g.areas.get(&guide_edit::step_key(game, s)));
+        guide_edit::merge(s.step, edit)
+    }
+
+    /// Something about the user's guides changed: save soon and show it. Progress is untouched.
+    fn guide_book_changed(&mut self) {
+        self.logs.book_dirty = true;
+        self.refresh_hud();
+        self.refresh_log_panel();
+    }
+
+    pub(super) fn guide_select(&mut self, id: Option<String>) {
+        self.logs.book.select(self.active, id.as_deref());
+        self.guide_book_changed();
+    }
+
+    /// A new guide of the user's own, starting as a copy of the one shown.
+    pub(super) fn guide_new(&mut self) {
+        let game = self.active;
+        let (name, areas) = match self.logs.book.selected(game) {
+            Some(g) => (format!("{} copy", g.name), g.areas.clone()),
+            None => ("My guide".to_owned(), Default::default()),
+        };
+        match self.logs.book.add(game, &name, areas) {
+            Some(g) => {
+                let name = g.name.clone();
+                self.toast(format!("Made “{name}”. Edit any step with Edit; the shipped route stays as it is."), Tone::Good, 4);
+            }
+            None => self.toast(format!("You have {} guides already; delete one first.", guide_edit::MAX_GUIDES), Tone::Warn, 4),
+        }
+        self.guide_book_changed();
+    }
+
+    pub(super) fn guide_rename(&mut self, name: String) {
+        let game = self.active;
+        let Some(id) = self.logs.book.selected(game).map(|g| g.id.clone()) else { return };
+        let name = self.logs.book.unique_name(game, &guide_edit::clean(&name, guide_edit::MAX_NAME), Some(&id));
+        if let Some(g) = self.logs.book.selected_mut(game) {
+            g.name = name;
+        }
+        self.guide_book_changed();
+    }
+
+    pub(super) fn guide_delete(&mut self) {
+        let Some(id) = self.logs.book.selected(self.active).map(|g| g.id.clone()) else { return };
+        if let Some(g) = self.logs.book.remove(&id) {
+            self.toast(format!("Deleted “{}”; the guide shows the shipped route.", g.name), Tone::Neutral, 4);
+        }
+        self.guide_book_changed();
+    }
+
+    /// Copies the guide shown as a code (see [`guide_edit::encode`]).
+    pub(super) fn guide_export(&mut self) {
+        let Some(g) = self.logs.book.selected(self.active) else {
+            return self.toast("The shipped route has nothing to share: make a guide of your own first.", Tone::Warn, 4);
+        };
+        let (code, name) = (guide_edit::encode(g), g.name.clone());
+        match self.clipboard.as_ref().map(|cb| cb.set_text(&code)) {
+            Some(Ok(())) => self.toast(format!("Copied “{name}” as a code. Import it under Tools → Guide."), Tone::Good, 4),
+            Some(Err(e)) => self.toast(format!("Could not copy: {e}"), Tone::Bad, 4),
+            None => self.toast("There is no clipboard here. Settings → System says what is missing.", Tone::Bad, 4),
+        }
+    }
+
+    /// Adds the guide in the code on the clipboard, checked whole before anything is kept.
+    pub(super) fn guide_import(&mut self) {
+        let game = self.active;
+        let text = self.clipboard.as_ref().and_then(|cb| cb.get_text().ok().flatten()).unwrap_or_default();
+        if !guide_edit::is_code(&text) {
+            return self.toast("There is no guide code on the clipboard; it would start with “sextant-guide:”", Tone::Warn, 4);
+        }
+        let (name, areas) = match guide_edit::decode(&text, game) {
+            Ok(read) => read,
+            Err(e) => return self.toast(e, Tone::Warn, 5),
+        };
+        let unknown = areas.keys().filter(|k| guide_edit::find_step(game, k).is_none()).count();
+        match self.logs.book.add(game, &name, areas) {
+            Some(g) => {
+                let name = g.name.clone();
+                let note = if unknown > 0 { format!(" {} of its areas are not in this version's route; they are kept for a later one.", unknown) } else { String::new() };
+                self.toast(format!("Added “{name}”.{note}"), Tone::Good, 5);
+            }
+            None => self.toast(format!("You have {} guides already; delete one first.", guide_edit::MAX_GUIDES), Tone::Warn, 4),
+        }
+        self.guide_book_changed();
+    }
+
+    /// Shows a step in the editor (`None`: the current step). The character stays where it is.
+    pub(super) fn guide_browse(&mut self, pos: Option<usize>) {
+        let game = self.active;
+        self.logs.browse[game as usize] = pos.and_then(|p| self.g(game).campaign.steps().get(p).map(|s| guide_edit::step_key(game, s)));
+        self.refresh_log_panel();
+    }
+
+    /// Changes the edit of one area in the guide of the user's own that is shown; the shipped
+    /// route is never changed, so editing it first makes a guide of the user's own.
+    fn guide_edit_area(&mut self, key: &str, change: impl FnOnce(&CampaignStep, Option<&guide_edit::AreaEdit>) -> Option<guide_edit::AreaEdit>) {
+        let game = self.active;
+        let Some(step) = guide_edit::find_step(game, key) else { return };
+        if self.logs.book.selected(game).is_none() {
+            if self.logs.book.add(game, "My guide", Default::default()).is_none() {
+                return self.toast(format!("You have {} guides already; delete one first.", guide_edit::MAX_GUIDES), Tone::Warn, 4);
+            }
+            self.toast("Your edits go into a guide of your own, “My guide”. The shipped route stays as it is.", Tone::Info, 5);
+        }
+        let Some(g) = self.logs.book.selected_mut(game) else { return };
+        match change(step.step, g.areas.get(key)) {
+            Some(edit) if g.areas.len() < guide_edit::MAX_AREAS || g.areas.contains_key(key) => {
+                g.areas.insert(key.to_owned(), edit);
+            }
+            Some(_) => {}
+            None => {
+                g.areas.remove(key);
+            }
+        }
+        self.guide_book_changed();
+    }
+
+    pub(super) fn guide_note(&mut self, key: String, text: String) {
+        self.guide_edit_area(&key, |_, edit| guide_edit::edit_note(edit, &text));
+    }
+
+    pub(super) fn guide_edit_rows(&mut self, key: String, op: RowOp) {
+        self.guide_edit_area(&key, |step, edit| guide_edit::edit_rows(step, edit, &op));
+    }
+
+    pub(super) fn guide_restore_area(&mut self, key: String) {
+        if let Some(g) = self.logs.book.selected_mut(self.active) {
+            g.areas.remove(&key);
+        }
+        self.guide_book_changed();
+    }
+
+    /// Shows or hides a kind of quest reward in the guide and on the HUD.
+    pub(super) fn guide_rewards(&mut self, kind: String, shown: bool) {
+        if !guide_edit::REWARD_FILTERS.iter().any(|(id, _)| *id == kind) {
+            return;
+        }
+        let hidden = &mut self.cfg.hud.hide_rewards;
+        hidden.retain(|h| *h != kind);
+        if !shown {
+            hidden.push(kind);
+        }
+        if let Err(e) = self.cfg.save() {
+            self.toast(format!("Cannot save settings: {e}"), Tone::Bad, 5);
+        }
+        let cfg = self.cfg.clone();
+        self.ui.update_settings(move |s| s.set_config(cfg));
+        self.refresh_hud();
+        self.refresh_log_panel();
+    }
+
     /// The character's class, empty when the log has not shown it.
     pub(super) fn character_class(&self, game: Game) -> String {
         let ctx = self.g(game);
@@ -399,6 +576,7 @@ impl Engine {
         let hud = &self.cfg.hud;
         let ctx = self.g(game);
         let level = self.character_level(game);
+        let class = self.character_class(game);
         let current = ctx.campaign.current();
         if let Some(cur) = current {
             view.act = act_label(game, cur.act);
@@ -416,15 +594,18 @@ impl Engine {
                 break;
             }
             // The step being played is spelled out; later ones are only named.
-            let tasks = if i == 0 { tasks_of(s.step, hud.optional_steps) } else { Vec::new() };
+            let merged = self.guide_merge(game, &s);
+            let tasks = if i == 0 { tasks_of(&merged, hud.optional_steps) } else { Vec::new() };
+            let objective = merged.objective(s.step);
             let text = if i == 0 && !tasks.is_empty() {
                 s.step.zone.to_owned()
             } else if i == 0 {
-                s.step.objective.to_owned()
+                objective
             } else {
-                format!("{} · {}", s.step.zone, s.step.objective)
+                format!("{} · {objective}", s.step.zone)
             };
-            view.steps.push(GuideStep { text, zone: s.step.zone.to_owned(), current: i == 0, done: false, optional: s.step.optional, tags: step_tags(s.step), tasks });
+            let (note, rewards) = if i == 0 { (merged.note.clone(), reward_lines(&quest_rewards(s.step, &class, &hud.hide_rewards))) } else { (String::new(), Vec::new()) };
+            view.steps.push(GuideStep { text, zone: s.step.zone.to_owned(), current: i == 0, done: false, optional: s.step.optional, tags: step_tags(s.step), tasks, note, rewards });
         }
         if let (Some(level), Some(build)) = (level, self.active_build(game)) {
             view.gems = super::build::upcoming_gems(build, level);
@@ -486,7 +667,12 @@ impl Engine {
             (false, None, true) => name.clone(),
         };
         let current = c.current();
-        let shown_act = current.map(|s| s.act).or_else(|| c.steps().last().map(|s| s.act)).unwrap_or(1);
+        // The step the editor shows: browsed to, else the current one. Browsing shows its act
+        // without moving the character.
+        let browse_key = self.logs.browse[game as usize].clone();
+        let browsed = browse_key.as_deref().and_then(|k| c.steps().iter().position(|s| guide_edit::step_key(game, s) == k));
+        let edited = browsed.map(|i| c.steps()[i]).or(current);
+        let shown_act = edited.map(|s| s.act).or_else(|| c.steps().last().map(|s| s.act)).unwrap_or(1);
         let mut acts: Vec<(u8, String, bool)> = Vec::new();
         for s in c.steps() {
             if acts.last().is_none_or(|a| a.0 != s.act) {
@@ -495,14 +681,22 @@ impl Engine {
             }
         }
         let pos = c.position();
-        let row = |i: usize, s: &StepRef| GuideRow {
-            pos: i,
-            zone: s.step.zone.to_owned(),
-            objective: s.step.objective.to_owned(),
-            level: s.step.level.map(|l| l.to_string()).unwrap_or_default(),
-            state: if c.finished() || i < pos { 0 } else if i == pos { 1 } else { 2 },
-            optional: s.step.optional,
-            tags: step_tags(s.step),
+        let editing = edited.map(|s| guide_edit::step_key(game, &s));
+        let row = |i: usize, s: &StepRef| {
+            let merged = self.guide_merge(game, s);
+            let key = guide_edit::step_key(game, s);
+            GuideRow {
+                pos: i,
+                zone: s.step.zone.to_owned(),
+                objective: merged.objective(s.step),
+                level: s.step.level.map(|l| l.to_string()).unwrap_or_default(),
+                state: if c.finished() || i < pos { 0 } else if i == pos { 1 } else { 2 },
+                optional: s.step.optional,
+                tags: step_tags(s.step),
+                edited: merged.edited,
+                browsed: browse_key.is_some() && editing.as_deref() == Some(key.as_str()),
+                key,
+            }
         };
         let steps = c.steps().iter().enumerate().filter(|(_, s)| s.act == shown_act).map(|(i, s)| row(i, s)).collect();
         let here = ctx
@@ -537,8 +731,26 @@ impl Engine {
             images,
             images_note,
             start_gems: sextant_log::class_start_gems(&class).map(|(a, b)| (a.name.to_owned(), b.name.to_owned())),
+            guides: self.logs.book.guides.iter().filter(|g| g.game == game).map(|g| (g.id.clone(), g.name.clone())).collect(),
+            guide: self.logs.book.selected(game).map(|g| g.id.clone()),
+            // Only the Path of Exile route has reward data to filter.
+            rewards: guide_edit::REWARD_FILTERS.iter().filter(|_| game == Game::Poe1).map(|(id, label)| ((*id).to_owned(), (*label).to_owned(), !self.cfg.hud.hide_rewards.iter().any(|h| h == id))).collect(),
             ..GuidePanelView::default()
         };
+        if let Some(s) = edited {
+            let merged = self.guide_merge(game, &s);
+            let at = c.steps().iter().position(|o| o.act == s.act && o.index == s.index).unwrap_or(0);
+            view.edit = Some(GuideEditView {
+                key: guide_edit::step_key(game, &s),
+                zone: s.step.zone.to_owned(),
+                place: format!("{} · step {} of {}", act_label(game, s.act), at + 1, c.len()),
+                current: current.is_some_and(|cur| cur.act == s.act && cur.index == s.index),
+                note: merged.note.clone(),
+                rows: merged.tasks.iter().map(|t| GuideEditRow { text: t.text.clone(), custom: matches!(t.id, guide_edit::TaskId::Custom(_)), hidden: t.hidden, optional: t.optional }).collect(),
+                missing: merged.missing,
+                edited: merged.edited,
+            });
+        }
         if let Some(cur) = current {
             view.zone = cur.step.zone.to_owned();
             view.objective = cur.step.objective.to_owned();
@@ -554,8 +766,11 @@ impl Engine {
                 view.tags.push(Tag::new(format!("Waypoint appears after {boss}"), Tone::Info));
             }
             view.side_zones = cur.step.side_zones.iter().map(|z| (*z).to_owned()).collect();
-            view.tasks = tasks_of(cur.step, true);
-            view.quests = quest_rewards(cur.step, &class);
+            let merged = self.guide_merge(game, &cur);
+            view.objective = merged.objective(cur.step);
+            view.tasks = tasks_of(&merged, true);
+            view.note = merged.note;
+            view.quests = quest_rewards(cur.step, &class, &self.cfg.hud.hide_rewards);
             view.recipes = cur.step.recipes.iter().map(|r| (*r).to_owned()).collect();
         }
         if let (Some(level), Some(build)) = (level, self.active_build(game)) {
@@ -662,10 +877,10 @@ mod tests {
     #[test]
     fn rewards_are_filtered_by_class_and_shown_whole_without_one() {
         let step = sextant_log::route(Game::Poe1).iter().flat_map(|a| a.steps.iter()).find(|s| s.quest_rewards().iter().any(|(_, o)| o.quest.len() > 3 && o.quest.iter().any(|r| r.classes != 0x7F))).expect("a step with class-specific rewards");
-        let all: usize = quest_rewards(step, "").iter().map(|q| q.choose.len()).sum();
-        let witch: usize = quest_rewards(step, "Witch").iter().map(|q| q.choose.len()).sum();
-        let necro: usize = quest_rewards(step, "Necromancer").iter().map(|q| q.choose.len()).sum();
-        let unknown: usize = quest_rewards(step, "Huntress").iter().map(|q| q.choose.len()).sum();
+        let all: usize = quest_rewards(step, "", &[]).iter().map(|q| q.choose.len()).sum();
+        let witch: usize = quest_rewards(step, "Witch", &[]).iter().map(|q| q.choose.len()).sum();
+        let necro: usize = quest_rewards(step, "Necromancer", &[]).iter().map(|q| q.choose.len()).sum();
+        let unknown: usize = quest_rewards(step, "Huntress", &[]).iter().map(|q| q.choose.len()).sum();
         assert!(witch > 0 && witch < all, "{witch} of {all}");
         assert_eq!(necro, witch, "an ascendancy is its base class");
         assert_eq!(unknown, all, "a class the table does not know sees everything");
@@ -704,6 +919,79 @@ mod tests {
         assert_eq!(existing_layout_images(&dir.join("zones"), Game::Poe1, area), vec![dir.join("zones").join(names[1])]);
         assert!(existing_layout_images(&dir, Game::Poe1, "NotAnArea").is_empty());
         assert!(existing_layout_images(&dir.join("missing"), Game::Poe1, area).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_reward_filter_and_the_class_filter_work_together() {
+        let step = sextant_log::route(Game::Poe1).iter().flat_map(|a| a.steps.iter()).find(|s| s.quest_rewards().iter().any(|(_, o)| o.quest.iter().filter(|r| r.name.is_some()).count() > 3 && !o.vendor.is_empty())).expect("a step with gem rewards and vendor stock");
+        let all = quest_rewards(step, "Witch", &[]);
+        assert!(all.iter().all(|q| q.hidden == 0), "everything is shown by default");
+        let no_gems = quest_rewards(step, "Witch", &["gem".into()]);
+        assert!(no_gems.iter().all(|q| q.choose.iter().all(|(_, gem)| !gem)));
+        assert!(no_gems.iter().map(|q| q.hidden).sum::<usize>() > 0);
+        assert_eq!(no_gems.len(), all.len(), "the quest itself is still listed");
+        let witch_gems: usize = all.iter().map(|q| q.choose.iter().filter(|c| c.1).count()).sum();
+        let every_gem: usize = quest_rewards(step, "", &[]).iter().map(|q| q.choose.iter().filter(|c| c.1).count()).sum();
+        assert!(witch_gems < every_gem, "the class still narrows what is offered");
+        let no_vendor = quest_rewards(step, "Witch", &["vendor".into()]);
+        assert!(no_vendor.iter().all(|q| q.vendor.is_empty()));
+        let lines = reward_lines(&no_gems);
+        assert!(lines.iter().any(|l| l.contains("filtered")), "{lines:?}");
+    }
+
+    #[test]
+    fn editing_a_guide_never_moves_the_character() {
+        let mut c = CampaignProgress::new(Game::Poe1);
+        assert!(c.set_act(2));
+        c.advance();
+        let (pos, len, state) = (c.position(), c.len(), c.state());
+        // Every objective of every step hidden, notes everywhere: the route is the same route.
+        let mut book = guide_edit::GuideBook::default();
+        let mut areas = std::collections::BTreeMap::new();
+        for s in c.steps() {
+            let mut e = None;
+            for i in 0..s.step.tasks.len() {
+                e = guide_edit::edit_rows(s.step, e.as_ref(), &RowOp::Hide(i));
+            }
+            if let Some(e) = guide_edit::edit_note(e.as_ref(), "note") {
+                areas.insert(guide_edit::step_key(Game::Poe1, s), e);
+            }
+        }
+        book.add(Game::Poe1, "Everything hidden", areas);
+        let g = book.selected(Game::Poe1).unwrap();
+        for s in c.steps() {
+            let m = guide_edit::merge(s.step, g.areas.get(&guide_edit::step_key(Game::Poe1, s)));
+            assert_eq!(m.visible().count(), 0);
+            assert_eq!(m.note, "note");
+        }
+        assert_eq!((c.position(), c.len(), c.state()), (pos, len, state));
+        // Restoring one area leaves the others.
+        let first = guide_edit::step_key(Game::Poe1, &c.steps()[0]);
+        let mut g = g.clone();
+        g.areas.remove(&first);
+        assert_eq!(g.areas.len(), c.len() - 1);
+        // Starting the route over keeps the guide.
+        c.reset();
+        assert_eq!(book.selected(Game::Poe1).unwrap().areas.len(), c.len());
+    }
+
+    #[test]
+    fn the_users_guides_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("sextant-guide-book-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("guide-edits.json");
+        let s = sextant_log::steps_for(Game::Poe2, RouteOptions::default())[3];
+        let mut book = guide_edit::GuideBook::default();
+        let edit = guide_edit::edit_note(None, "Talk to the hooded one").unwrap();
+        book.add(Game::Poe2, "Mine", std::collections::BTreeMap::from([(guide_edit::step_key(Game::Poe2, &s), edit)]));
+        assert!(crate::store::save_reporting(&path, "Your guides", &book, false));
+        let back: guide_edit::GuideBook = crate::store::load(&path, "Your guides");
+        assert_eq!(back, book);
+        assert_eq!(back.selected(Game::Poe2).map(|g| g.name.as_str()), Some("Mine"));
+        let missing: guide_edit::GuideBook = crate::store::load(&dir.join("none.json"), "Your guides");
+        assert!(missing.guides.is_empty(), "no file: the shipped route, nothing else");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

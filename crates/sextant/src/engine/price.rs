@@ -26,9 +26,10 @@ use crate::ui::panel::Tab;
 pub enum Done {
     Data { game: Game, result: Result<(Box<GameData>, bool), String> },
     Prices { game: Game, league: String, result: Result<Box<PriceIndex>, String> },
-    Found { market: bool, generation: u64, result: Result<Found, NetError> },
-    /// More listings of a search: how many ids were asked for, and what came back.
-    More { market: bool, generation: u64, asked: usize, result: FetchMany },
+    /// A search came back. `serial` tells the searches of one check apart (see [`Check::serial`]).
+    Found { market: bool, generation: u64, serial: u64, result: Result<Found, NetError> },
+    /// More listings of the search `search`: how many ids were asked for, and what came back.
+    More { market: bool, generation: u64, search: String, asked: usize, result: FetchMany },
     Estimate { generation: u64, result: Result<PriceEstimate, String> },
     /// One search of a market test (see [`super::value`]); `None` when there was no room for it.
     Tested { alive: std::sync::Weak<()>, index: usize, result: Result<Option<Found>, NetError> },
@@ -154,6 +155,16 @@ pub struct Check {
     pub test_pending: bool,
     /// What items a little worse go for, when next to nothing matched the search itself.
     pub similar: Option<(Money, u64)>,
+    /// Counts the searches sent for this item. Only the answer to the latest is shown: a profile
+    /// switch or a second press of Search while one is out makes the earlier answer stale.
+    pub serial: u64,
+}
+
+impl Check {
+    /// Whether an answer to search `serial` of item `generation` is the one to show.
+    pub fn wants(&self, generation: u64, serial: u64) -> bool {
+        self.generation == generation && self.serial == serial
+    }
 }
 
 /// State of the price features that is not tied to one search.
@@ -345,6 +356,15 @@ fn priced_item(item: &ParsedItem) -> PricedItem<'_> {
     }
 }
 
+/// The profile a check of `item` starts with: the one set for its kind, else the default.
+pub(super) fn start_profile(pc: &crate::config::PriceCheck, item: &ParsedItem) -> Profile {
+    sextant_core::CheckKind::of(item)
+        .into_iter()
+        .find_map(|k| pc.kind_profiles.get(k.id()).filter(|p| !p.trim().is_empty()))
+        .map(|p| translate::profile_from(p))
+        .unwrap_or_else(|| translate::profile_from(&pc.default_profile))
+}
+
 /// The currency small prices of a game are given in.
 fn primary_currency(game: Game) -> &'static str {
     if game == Game::Poe1 { "chaos" } else { "exalted" }
@@ -505,8 +525,8 @@ impl Engine {
             Done::Leagues { game, names } => self.ui.update_settings(move |s| s.leagues[game as usize] = names),
             Done::Filters { game, result } => self.on_filters(game, result),
             Done::DefaultLeague { game, result } => self.on_default_league(game, result),
-            Done::Found { market, generation, result } => self.on_found(market, generation, result),
-            Done::More { market, generation, asked, result } => self.on_more(market, generation, asked, result),
+            Done::Found { market, generation, serial, result } => self.on_found(market, generation, serial, result),
+            Done::More { market, generation, search, asked, result } => self.on_more(market, generation, &search, asked, result),
             Done::Acted { market, generation, listing, seller, confirmed, result } => self.on_acted(market, generation, listing, seller, confirmed, result),
             Done::Refetched { market, generation, row, act, listing, result } => self.on_refetched(market, generation, row, act, listing, result),
             Done::Tested { alive, index, result } => self.on_tested(alive, index, result),
@@ -966,7 +986,7 @@ impl Engine {
         if let Some(map) = &mut item_view.map {
             self.label_map_check(game, map);
         }
-        let query = self.suggest(&item, translate::profile_from(&self.cfg.price_check.default_profile));
+        let query = self.suggest(&item, start_profile(&self.cfg.price_check, &item));
         let view = self.view_of(game, Some(&item), &query, &[]);
         let mut estimates = Vec::new();
         let mut notes: Vec<(String, String, Tone)> = Vec::new();
@@ -1017,7 +1037,7 @@ impl Engine {
                 bus.post(Msg::Done(Done::Estimate { generation, result }));
             });
         }
-        self.check = Some(Check { generation, game, league, item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None });
+        self.check = Some(Check { generation, game, league, item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None, serial: 0 });
         self.push_value();
         self.refresh_modref();
         self.show_panel(false);
@@ -1042,6 +1062,14 @@ impl Engine {
 
     /// Starts a search unless the trade site told us to wait.
     fn start_search(&mut self, market: bool, generation: u64, game: Game, league: String, body: Body) {
+        // A search that is not sent leaves an answer still out the latest one.
+        let serial = match self.check.as_mut().filter(|_| !market) {
+            Some(c) => {
+                c.serial += 1;
+                c.serial
+            }
+            None => 0,
+        };
         self.sync_trade_session();
         if league.trim().is_empty() {
             self.ensure_league(game);
@@ -1062,7 +1090,7 @@ impl Engine {
         let (client, bus) = (self.g(game).client.clone(), self.bus.clone());
         spawn("search", move || {
             let result = run_search(&client, &league, &body, count);
-            bus.post(Msg::Done(Done::Found { market, generation, result }));
+            bus.post(Msg::Done(Done::Found { market, generation, serial, result }));
         });
     }
 
@@ -1153,14 +1181,26 @@ impl Engine {
         });
     }
 
-    pub(super) fn set_profile(&mut self, generation: u64, profile: usize) {
-        let Some(c) = self.check.as_ref().filter(|c| c.generation == generation) else { return };
+    /// Another profile for the open check. Broad keeps what the user chose and only widens the
+    /// item's numbers (see [`PriceQuery::broaden`]); the others start over from their suggestion.
+    pub(super) fn set_profile(&mut self, generation: u64, profile: usize, edits: QueryEdits) {
         let Some(profile) = Profile::ALL.get(profile).copied() else { return };
-        let query = self.suggest(&c.item, profile);
+        // What was ticked and typed but not searched yet is part of what the user chose.
+        match self.apply_check_edits(generation, &edits) {
+            Err(e) if e.is_empty() => return,
+            _ => {}
+        }
+        let Some(c) = self.check.as_ref().filter(|c| c.generation == generation) else { return };
+        let fresh = self.suggest(&c.item, profile);
+        let broaden = profile == Profile::Broad;
+        let query = if broaden { PriceQuery::broaden(&c.query, fresh) } else { fresh };
         let game = c.game;
         let c = self.check.as_mut().expect("checked above");
+        let kept_rows = broaden && query.profile == Profile::Broad && c.query.profile != Profile::CraftingBase;
         c.query = query;
-        c.pinned.clear();
+        if !kept_rows {
+            c.pinned.clear();
+        }
         c.test = Default::default();
         self.rebuild_check_view(game, false);
         if self.cfg.price_check.auto_search {
@@ -1207,8 +1247,8 @@ impl Engine {
         }
     }
 
-    fn on_found(&mut self, market: bool, generation: u64, result: Result<Found, NetError>) {
-        let current = if market { self.market_generation == generation } else { self.check.as_ref().is_some_and(|c| c.generation == generation) };
+    fn on_found(&mut self, market: bool, generation: u64, serial: u64, result: Result<Found, NetError>) {
+        let current = if market { self.market_generation == generation } else { self.check.as_ref().is_some_and(|c| c.wants(generation, serial)) };
         if !current {
             return;
         }
@@ -1287,18 +1327,19 @@ impl Engine {
         self.set_status(market, generation, SearchStatus::Loading);
         spawn("fetch", move || {
             let result = client.fetch_many(&ids, &id);
-            bus.post(Msg::Done(Done::More { market, generation, asked: ids.len(), result }));
+            bus.post(Msg::Done(Done::More { market, generation, search: id, asked: ids.len(), result }));
         });
     }
 
-    fn on_more(&mut self, market: bool, generation: u64, asked: usize, got: FetchMany) {
+    fn on_more(&mut self, market: bool, generation: u64, search: &str, asked: usize, got: FetchMany) {
         if market && self.market_generation != generation {
             return;
         }
         let note = got.error.as_ref().map(|e| format!("Loading more listings stopped early: {} Use “Load more” for the rest.", self.net_text(e)));
         let wait = got.error.as_ref().and_then(NetError::retry_after);
         let expired = matches!(got.error, Some(NetError::SessionExpired));
-        let Some(r) = self.results_mut(market, generation) else { return };
+        // Listings of a search that has since been replaced belong to none on screen.
+        let Some(r) = self.results_mut(market, generation).filter(|r| r.id == search) else { return };
         r.fetched += asked - got.remaining.len().min(asked);
         r.listings.extend(got.listings);
         r.fetch_note = note;

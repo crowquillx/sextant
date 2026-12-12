@@ -449,7 +449,7 @@ impl Engine {
         self.logs.panel = Some(views.clone());
         self.ui.update_panel(move |s| {
             let (guide, session, trades) = *views;
-            s.logs.guide = guide;
+            s.logs.set_guide(guide);
             s.logs.session = session;
             s.logs.trades = trades;
         });

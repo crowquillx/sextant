@@ -561,9 +561,11 @@ fn tabs(s: &PanelState) -> El {
         let on = s.tab == t || (t == Tab::Market && s.tab == Tab::Trends);
         col()
             .key(format!("tab-{label}"))
-            .px(9.0)
+            .px(8.0)
+            .grow(1.0)
+            .center()
+            .hover_fill(p.raised)
             .h(30.0)
-            .justify_center()
             .cursor(rune::Cursor::Pointer)
             .role("tab")
             .label(label)
@@ -845,7 +847,7 @@ fn estimate_cards(cards: &[Estimate]) -> El {
             .child(theme::caption(&e.source));
         let mut line = row().w_full().gap(8.0).items_end().child(text(e.value.clone()).font(theme::BIG_NUM).color(if e.tone == Tone::Neutral { p.text } else { c }));
         if e.trend.len() > 2 {
-            line = line.child(spacer()).child(theme::sparkline(&e.trend, c));
+            line = line.child(spacer()).child(theme::sparkline(&e.trend, c).w(32.0));
         }
         card = card.child(line);
         if !e.detail.is_empty() {

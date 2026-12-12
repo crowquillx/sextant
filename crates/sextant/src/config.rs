@@ -172,6 +172,11 @@ pub struct PriceCheck {
     pub auto_search: bool,
     /// `quick`, `exact`, `broad` or `base`.
     pub default_profile: String,
+    /// Profiles for kinds of items, by kind (`relic`, `unique`, `map`, `gem`, `unmodifiable`,
+    /// `base`, `magic`, `rare`; see `CheckKind`). A kind that is not listed, or an empty value,
+    /// starts with `default_profile`. When an item is several kinds, the most specific listed
+    /// one decides, in that order.
+    pub kind_profiles: BTreeMap<String, String>,
     /// Percent of the rolled value used as the default minimum (e.g. 90).
     pub min_roll_percent: u8,
     pub online_only: bool,
@@ -343,6 +348,10 @@ pub struct Hud {
     /// Folder with zone layout pictures of your own. None are bundled; when the folder holds
     /// the files the guide names for a zone, they are shown under the current step.
     pub layout_dir: Option<PathBuf>,
+    /// Kinds of quest reward the guide and its HUD card leave out: `gem`, `flask`, `gear`,
+    /// `other`, `vendor`. Empty shows every reward. Quest items and books of skill are always
+    /// shown, and no step or objective is ever hidden by this.
+    pub hide_rewards: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -471,6 +480,7 @@ impl Default for PriceCheck {
             restore_clipboard: true,
             auto_search: true,
             default_profile: "quick".into(),
+            kind_profiles: BTreeMap::new(),
             min_roll_percent: 90,
             online_only: true,
             instant_buyout_only: false,
@@ -583,6 +593,7 @@ impl Default for Hud {
             bandit: "kill-all".into(),
             league_start: true,
             layout_dir: None,
+            hide_rewards: Vec::new(),
         }
     }
 }
@@ -743,6 +754,7 @@ impl Config {
         self.price_check.min_roll_percent = self.price_check.min_roll_percent.clamp(1, 100);
         self.price_check.broad_roll_percent = self.price_check.broad_roll_percent.clamp(1, 100);
         self.price_check.exchange_have.retain(|h| !h.trim().is_empty());
+        self.price_check.kind_profiles.retain(|kind, profile| !profile.trim().is_empty() && sextant_core::CheckKind::ALL.iter().any(|k| k.id() == kind));
         self.price_check.fetch_count = (self.price_check.fetch_count.clamp(10, 100) / 10) * 10;
         self.price_check.clipboard_timeout_ms = self.price_check.clipboard_timeout_ms.clamp(50, 3000);
         self.trade.max_visible = self.trade.max_visible.clamp(1, 12);
@@ -883,6 +895,16 @@ mod tests {
         assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), hand_written);
         assert!(Config::load_from(&path).1.is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_without_kind_profiles_starts_every_item_as_before() {
+        let cfg: Config = toml::from_str("[price_check]\ndefault_profile = \"exact\"\n").unwrap();
+        assert!(cfg.price_check.kind_profiles.is_empty());
+        assert_eq!(cfg.price_check.default_profile, "exact");
+        let mut cfg: Config = toml::from_str("[price_check.kind_profiles]\nunique = \"exact\"\nbase = \"\"\nnonsense = \"broad\"\n").unwrap();
+        cfg.sanitize();
+        assert_eq!(cfg.price_check.kind_profiles.into_iter().collect::<Vec<_>>(), vec![("unique".to_owned(), "exact".to_owned())]);
     }
 
     #[test]

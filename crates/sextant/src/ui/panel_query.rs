@@ -182,7 +182,8 @@ pub(super) fn query_section(s: &PanelState) -> El {
                     .on_press(move |s: &mut PanelState| {
                         if s.query.profile != i {
                             s.query.profile = i;
-                            s.bus.send(Cmd::Profile { generation: s.generation, profile: i });
+                            let edits = s.edits();
+                            s.bus.send(Cmd::Profile { generation: s.generation, profile: i, edits });
                         }
                     })
                     .child(theme::segment_text(name, on)),

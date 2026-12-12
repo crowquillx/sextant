@@ -960,6 +960,41 @@ fn segmented(key: &str, options: &[(&'static str, &'static str)], current: &str,
     seg
 }
 
+/// The starting profile of one kind of item: the default, or one of the four.
+fn kind_profile(kind: sextant_core::CheckKind, current: &str) -> El {
+    const OPTIONS: [(&str, &str); 5] = [("", "Default"), ("quick", "Quick"), ("exact", "Exact"), ("broad", "Broad"), ("base", "Base")];
+    let id = kind.id();
+    let current = match current {
+        "crafting" => "base",
+        c => c,
+    };
+    let mut seg = theme::segments_track();
+    for (value, label) in OPTIONS {
+        let on = value == current;
+        seg = seg.child(
+            el().key(format!("kind-{id}-{value}"))
+                .h(24.0)
+                .px(10.0)
+                .center()
+                .segment(on)
+                .cursor(rune::Cursor::Pointer)
+                .role("radio")
+                .label(format!("{}: {label}", kind.label()))
+                .checked(on)
+                .on_press(move |s: &mut SettingsState| {
+                    if value.is_empty() {
+                        s.draft.price_check.kind_profiles.remove(id);
+                    } else {
+                        s.draft.price_check.kind_profiles.insert(id.to_owned(), value.to_owned());
+                    }
+                    s.status = None;
+                })
+                .child(theme::segment_text(label, on)),
+        );
+    }
+    choice_row(kind.label(), "", seg)
+}
+
 fn choice_row(label: &str, hint: &str, seg: El) -> El {
     line().child(label_col(label, hint)).child(seg)
 }
@@ -1224,6 +1259,9 @@ fn price(s: &SettingsState) -> El {
             "Quick price picks the mods that matter; Exact matches every roll.",
             segmented("profile", &[("quick", "Quick price"), ("exact", "Exact"), ("broad", "Broad"), ("base", "Crafting base")], profile, |c, v| c.price_check.default_profile = v.into()),
         ))
+        .child(theme::caption("Filters by kind of item").pt(4.0))
+        .child(text("An item that is several kinds (a corrupted unique) starts with the first listed here that is not Default. Picking Broad on an open check keeps its ticks and only lowers the numbers.").font(theme::SMALL).color(pal().muted).wrap())
+        .children(sextant_core::CheckKind::ALL.iter().map(|k| kind_profile(*k, d.price_check.kind_profiles.get(k.id()).map(String::as_str).unwrap_or(""))))
         .child(field_row(s, "Minimum roll", "Percent of the item's own roll used as the search minimum.", F::MinRoll, 80.0, "90"))
         .child(field_row(s, "Broad minimum roll", "The same for the Broad filters, which leave more room below the item's roll.", F::BroadRoll, 80.0, "90"))
         .child(toggle("Exact filters also set a maximum", "Exact then matches the item's rolls on both sides instead of “at least”.", d, |c| &mut c.price_check.exact_sets_max))

@@ -11,6 +11,7 @@ use super::panel::{PanelState, empty_hint};
 use super::panel_tools::{copy_button, field, list_box, segments, stripe};
 use super::theme::{self, Btn, pal};
 use crate::bus::Cmd;
+use crate::engine::guide_edit::RowOp;
 
 /// The panel's side of the three sections.
 #[derive(Default)]
@@ -26,6 +27,39 @@ pub struct LogPanel {
     pub gem_filter: TextEdit,
     /// Show every step of the act, not only the ones around the current step.
     pub whole_act: bool,
+    /// The guide editor is open: a step's row opens it in the editor instead of moving there.
+    pub editing: bool,
+    /// The editor's note, and the step it was filled from.
+    pub note_edit: TextEdit,
+    note_for: String,
+    /// The editor's new objective.
+    pub row_edit: TextEdit,
+    /// Renaming the guide shown: the field, open or not.
+    pub name_edit: TextEdit,
+    pub renaming: bool,
+    /// Delete was pressed once; the second press deletes.
+    pub confirm_delete: bool,
+}
+
+impl LogPanel {
+    /// A new guide view from the engine. The editor's note is filled again when it shows
+    /// another step, or when the saved note changed; typing is not undone by a refresh.
+    pub fn set_guide(&mut self, guide: GuidePanelView) {
+        let old_note = self.guide.edit.as_ref().map(|e| e.note.clone());
+        match &guide.edit {
+            Some(e) if e.key != self.note_for || old_note.as_deref() != Some(e.note.as_str()) => {
+                self.note_edit = TextEdit::new(&e.note);
+                self.note_for = e.key.clone();
+            }
+            Some(_) => {}
+            None => self.note_for.clear(),
+        }
+        if self.guide.guide != guide.guide {
+            self.renaming = false;
+            self.confirm_delete = false;
+        }
+        self.guide = guide;
+    }
 }
 
 // ------------------------------------------------------------------ layout pictures
@@ -162,6 +196,133 @@ fn gem_lookup(s: &PanelState) -> El {
     body
 }
 
+/// Which guide is shown, and making, renaming, sharing and deleting guides of your own.
+fn guide_picker(s: &PanelState) -> El {
+    let v = &s.logs.guide;
+    let mut chips = row().w_full().gap(4.0).flex_wrap()
+        .child(theme::chip("Shipped route", v.guide.is_none().then_some(true)).key("guide-pick-builtin").help("The route as Sextant ships it").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideSelect(None))));
+    for (i, (id, name)) in v.guides.iter().cloned().enumerate() {
+        let on = v.guide.as_deref() == Some(id.as_str());
+        chips = chips.child(theme::chip(&name, on.then_some(true)).key(format!("guide-pick-{i}")).help("A guide of your own").on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideSelect(Some(id.clone())))));
+    }
+    let editing = s.logs.editing;
+    let mut tools = row().w_full().gap(6.0).center_y().flex_wrap()
+        .child(theme::chip("Edit", editing.then_some(true)).key("guide-edit").help("Notes and objectives per area. Picking a step shows it in the editor; your place in the route does not move.").on_press(|s: &mut PanelState| {
+            s.logs.editing = !s.logs.editing;
+            if !s.logs.editing {
+                s.bus.send(Cmd::GuideBrowse(None));
+            }
+        }))
+        .child(theme::button("New guide", Btn::Ghost).key("guide-new").help("A guide of your own, starting as a copy of the one shown").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideNew)))
+        .child(theme::button("Paste code", Btn::Ghost).key("guide-import").help("Add the guide whose code is on the clipboard").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideImport)));
+    if v.guide.is_some() {
+        tools = tools
+            .child(theme::button("Copy code", Btn::Ghost).key("guide-export").help("The guide's edits as a line of text to pass on. Nothing about you or your characters is in it.").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideExport)))
+            .child(theme::button("Rename", Btn::Ghost).key("guide-rename").on_press(|s: &mut PanelState| {
+                let name = s.logs.guide.guide.as_ref().and_then(|id| s.logs.guide.guides.iter().find(|(g, _)| g == id)).map(|(_, n)| n.clone()).unwrap_or_default();
+                s.logs.name_edit = TextEdit::new(&name);
+                s.logs.renaming = !s.logs.renaming;
+            }))
+            .child(theme::button(if s.logs.confirm_delete { "Delete: sure?" } else { "Delete" }, Btn::Ghost).key("guide-delete").help("Delete this guide of your own").on_press(|s: &mut PanelState| {
+                if s.logs.confirm_delete {
+                    s.logs.confirm_delete = false;
+                    s.bus.send(Cmd::GuideDelete);
+                } else {
+                    s.logs.confirm_delete = true;
+                }
+            }));
+    }
+    let mut body = section("Guide").child(chips).child(tools);
+    if s.logs.renaming && v.guide.is_some() {
+        body = body.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.name_edit, "guide-name", "Name of the guide", |s| &mut s.logs.name_edit, rename, None)).child(theme::button("Save", Btn::Normal).key("guide-name-save").on_press(rename)));
+    }
+    if !v.rewards.is_empty() {
+        let mut filters = row().w_full().gap(4.0).center_y().flex_wrap().child(theme::caption("Rewards").pr(4.0));
+        for (i, (id, label, shown)) in v.rewards.iter().cloned().enumerate() {
+            filters = filters.child(theme::chip(&label, shown.then_some(true)).key(format!("guide-reward-{i}")).help("Shown in the guide and on its HUD card. Quest items and books of skill are always shown.").on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideRewards { kind: id.clone(), shown: !shown })));
+        }
+        body = body.child(filters);
+    }
+    body
+}
+
+fn rename(s: &mut PanelState) {
+    s.logs.renaming = false;
+    s.bus.send(Cmd::GuideRename(s.logs.name_edit.text.trim().to_owned()));
+}
+
+fn save_note(s: &mut PanelState) {
+    if let Some(key) = s.logs.guide.edit.as_ref().map(|e| e.key.clone()) {
+        s.bus.send(Cmd::GuideNote { key, text: s.logs.note_edit.text.clone() });
+    }
+}
+
+fn add_row(s: &mut PanelState) {
+    let text = s.logs.row_edit.text.trim().to_owned();
+    if let (Some(key), false) = (s.logs.guide.edit.as_ref().map(|e| e.key.clone()), text.is_empty()) {
+        s.logs.row_edit = TextEdit::new("");
+        s.bus.send(Cmd::GuideRow { key, op: RowOp::Add(text) });
+    }
+}
+
+/// The editor: one visit of an area in the guide shown.
+fn guide_editor(s: &PanelState, e: &GuideEditView) -> El {
+    let p = pal();
+    let mut card = col().w_full().padding(11.0).gap(8.0).radius(theme::R).fill(p.surface).border(1.0, p.accent.alpha(0.45));
+    let mut head = row().w_full().gap(6.0).center_y().flex_wrap()
+        .child(col().grow(1.0).shrink().min_w(0.0).child(text(format!("Editing {}", e.zone)).font(theme::BODY_STRONG).color(p.text).wrap()).child(text(e.place.clone()).font(theme::SMALL).color(p.faint)));
+    if !e.current {
+        head = head.child(theme::button("Back to my step", Btn::Ghost).key("guide-browse-current").help("Edit the step you are on").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideBrowse(None))));
+    }
+    if e.edited {
+        let key = e.key.clone();
+        head = head.child(theme::button("Restore area", Btn::Ghost).key("guide-restore").help("Drop the note and objective changes of this area").on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideRestoreArea(key.clone()))));
+    }
+    card = card.child(head);
+    if s.logs.guide.guide.is_none() {
+        card = card.child(note("The shipped route is not changed: your first edit makes a guide of your own."));
+    }
+    card = card.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.note_edit, "guide-note", "A note for this area", |s| &mut s.logs.note_edit, save_note, None)).child(theme::button("Save note", Btn::Normal).key("guide-note-save").on_press(save_note)));
+    let mut list = list_box();
+    let last = e.rows.len().saturating_sub(1);
+    for (i, r) in e.rows.iter().enumerate() {
+        let key = e.key.clone();
+        let send = move |op: RowOp| {
+            let key = key.clone();
+            move |s: &mut PanelState| s.bus.send(Cmd::GuideRow { key: key.clone(), op: op.clone() })
+        };
+        let color = if r.hidden { p.faint } else if r.optional { p.muted } else { p.text };
+        let mut line = row().key(format!("guide-edit-row-{i}")).w_full().min_h(30.0).px(8.0).py(4.0).gap(6.0).center_y().fill(stripe(i))
+            .child(text(r.text.clone()).font(theme::BODY).color(color).wrap().grow(1.0).shrink().min_w(0.0));
+        if r.custom {
+            line = line.child(theme::tag(&Tag::new("yours", Tone::Info)));
+        } else if r.hidden {
+            line = line.child(theme::tag(&Tag::new("hidden", Tone::Neutral)));
+        }
+        if i > 0 {
+            line = line.child(theme::button("Up", Btn::Ghost).key(format!("guide-edit-up-{i}")).on_press(send(RowOp::Up(i))));
+        }
+        if i < last {
+            line = line.child(theme::button("Down", Btn::Ghost).key(format!("guide-edit-down-{i}")).on_press(send(RowOp::Down(i))));
+        }
+        line = if r.custom {
+            line.child(theme::button("Remove", Btn::Ghost).key(format!("guide-edit-remove-{i}")).on_press(send(RowOp::Remove(i))))
+        } else if r.hidden {
+            line.child(theme::button("Show", Btn::Ghost).key(format!("guide-edit-show-{i}")).on_press(send(RowOp::Show(i))))
+        } else {
+            line.child(theme::button("Hide", Btn::Ghost).key(format!("guide-edit-hide-{i}")).help("Leave this objective out of the guide and its HUD card").on_press(send(RowOp::Hide(i))))
+        };
+        list = list.child(line);
+    }
+    card = card.child(list);
+    card = card.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.row_edit, "guide-row-add", "An objective of your own", |s| &mut s.logs.row_edit, add_row, None)).child(theme::button("Add", Btn::Normal).key("guide-row-add-btn").on_press(add_row)));
+    if e.missing > 0 {
+        let one = e.missing == 1;
+        card = card.child(note(&format!("{} objective{} of this edit {} no longer in the route and {} left out.", e.missing, if one { "" } else { "s" }, if one { "is" } else { "are" }, if one { "is" } else { "are" })));
+    }
+    card
+}
+
 fn current_step(v: &GuidePanelView) -> El {
     let p = pal();
     let mut card = col().w_full().padding(11.0).gap(8.0).radius(theme::R).fill(p.surface).border(1.0, p.border_strong);
@@ -169,9 +330,12 @@ fn current_step(v: &GuidePanelView) -> El {
     for t in &v.tags {
         head = head.child(theme::tag(t));
     }
-    card = card.child(head);
+    card = card.child(head).child(theme::rule());
     if !v.objective.is_empty() {
         card = card.child(text(v.objective.clone()).font(theme::BODY).color(p.text).wrap());
+    }
+    if !v.note.is_empty() {
+        card = card.child(text(v.note.clone()).font(theme::SMALL_STRONG).color(theme::tone_color(Tone::Info)).wrap());
     }
     if !v.level.is_empty() {
         card = card.child(text(v.level.clone()).font(theme::SMALL_STRONG).color(if v.level_tone == Tone::Neutral { p.muted } else { theme::tone_color(v.level_tone) }).wrap());
@@ -186,8 +350,11 @@ fn current_step(v: &GuidePanelView) -> El {
         let mut block = col().w_full().gap(3.0).child(
             row().w_full().gap(6.0).center_y().child(theme::tag(&Tag::new("Reward", Tone::Good))).child(text(format!("{} · {}", q.quest, q.npc)).font(theme::SMALL_STRONG).color(p.text).wrap().shrink().min_w(0.0)),
         );
-        if q.choose.is_empty() && q.vendor.is_empty() {
+        if q.choose.is_empty() && q.vendor.is_empty() && q.hidden == 0 {
             block = block.child(note(if v.class.is_empty() { "Nothing is offered here." } else { "Nothing is offered to your class here." }));
+        }
+        if q.hidden > 0 {
+            block = block.child(note(&format!("{} more left out by the reward filter.", q.hidden)));
         }
         if !q.choose.is_empty() {
             let mut line = row().w_full().gap(4.0).flex_wrap().child(text("Choose").font(theme::CAPTION).color(p.faint));
@@ -233,21 +400,24 @@ pub fn guide_section(s: &PanelState) -> El {
         return body.child(empty_hint(&["The route is being read", "The guide appears as soon as the game log has been looked at."]));
     }
     // Whose guide, and how far.
+    let ink = if v.finished { p.good } else { theme::lettering() };
     body = body.child(
-        col().w_full().gap(5.0)
-            .child(text(v.character.clone()).font(theme::BODY_STRONG).color(p.text).wrap())
-            .child(el().w_full().h(5.0).radius(2.5).fill(p.surface).child(el().h(5.0).w_frac(v.fraction.clamp(0.01, 1.0)).radius(2.5).fill(if v.finished { p.good } else { p.accent })))
-            .child(text(v.progress.clone()).font(theme::SMALL).color(p.muted)),
+        col().w_full().gap(6.0)
+            .child(row().w_full().gap(8.0).center_y()
+                .child(text(v.character.clone()).font(theme::BODY_STRONG).color(p.text).grow(1.0).shrink().wrap())
+                .child(text(v.progress.clone()).font(theme::SMALL_STRONG).color(ink)))
+            .child(el().w_full().h(7.0).padding(1.0).fill(p.bg).border(1.0, p.border_strong)
+                .child(el().h(5.0).w_frac(v.fraction.clamp(0.0, 1.0)).gradient(ink, ink.brightness(0.55)))),
     );
     // Acts.
-    let mut acts = row().w_full().gap(4.0).flex_wrap();
+    let mut acts = row().w_full().gap(4.0).center_y().flex_wrap().child(theme::caption("Act").pr(4.0));
     for (number, title, shown) in v.acts.iter().cloned() {
         acts = acts.child(
-            theme::chip(&format!("Act {number}"), shown.then_some(true)).key(format!("guide-act-{number}")).help(if title.is_empty() { format!("Start at act {number}") } else { format!("{title}: start at its first step") })
+            theme::chip(&number.to_string(), shown.then_some(true)).w(32.0).grow(1.0).label(format!("Act {number}")).checked(shown).key(format!("guide-act-{number}")).help(if title.is_empty() { format!("Start at act {number}") } else { format!("{title}: start at its first step") })
                 .on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideAct(number))),
         );
     }
-    body = body.child(section("Act").child(acts));
+    body = body.child(acts);
     // The route variant.
     let (bandit, league_start, auto) = (v.bandit, v.league_start, v.auto_resync);
     let mut route = row().w_full().gap(6.0).center_y().flex_wrap();
@@ -266,6 +436,7 @@ pub fn guide_section(s: &PanelState) -> El {
         .child(
             theme::chip("Follow me", auto.then_some(true)).key("guide-auto").help("Jump to the step of an area you enter out of order. Off: only move forward one step at a time.").on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideAutoResync(!auto))),
         );
+    route = route.child(spacer()).child(theme::button("Start over", Btn::Ghost).key("guide-reset").help("Back to the first step of act 1").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideReset)));
     body = body.child(section("Route").child(route));
     // Moving by hand.
     let mut nav = row().w_full().gap(6.0).center_y().flex_wrap()
@@ -274,8 +445,13 @@ pub fn guide_section(s: &PanelState) -> El {
     if !v.here.is_empty() {
         nav = nav.child(theme::button(&format!("Jump to {}", v.here), Btn::Normal).key("guide-here").help("Make the area you are standing in the current step").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideHere)));
     }
-    nav = nav.child(spacer()).child(theme::button("Start over", Btn::Ghost).key("guide-reset").help("Back to the first step of act 1").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideReset)));
     body = body.child(nav);
+    body = body.child(guide_picker(s));
+    if s.logs.editing
+        && let Some(e) = &v.edit
+    {
+        body = body.child(guide_editor(s, e));
+    }
 
     if v.finished {
         body = body.child(banner("The campaign is complete. Pick an act to walk the route again, or start over for a new character.", Tone::Good));
@@ -307,17 +483,22 @@ pub fn guide_section(s: &PanelState) -> El {
         if r.optional {
             meta = meta.child(theme::tag(&Tag::new("optional", Tone::Neutral)));
         }
+        if r.edited {
+            meta = meta.child(theme::tag(&Tag::new("edited", Tone::Info)));
+        }
         for t in &r.tags {
             meta = meta.child(theme::tag(t));
         }
         list = list.child(
             row().key(format!("guide-row-{pos}")).w_full().min_h(32.0).px(8.0).py(5.0).gap(8.0).items_start()
-                .fill(if r.state == 1 { p.accent_dim } else { stripe(i) })
+                .fill(if r.browsed { p.surface } else if r.state == 1 { p.accent_dim } else { stripe(i) })
+                .border(if r.browsed { 1.0 } else { 0.0 }, p.accent.alpha(0.45))
                 .hover_fill(p.surface)
                 .cursor(rune::Cursor::Pointer)
                 .role("button")
-                .label(format!("Go to {}", r.zone))
-                .on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideJump(pos)))
+                .label(if s.logs.editing { format!("Edit {}", r.zone) } else { format!("Go to {}", r.zone) })
+                // While editing, a row opens in the editor; the character stays where it is.
+                .on_press(move |s: &mut PanelState| s.bus.send(if s.logs.editing { Cmd::GuideBrowse(Some(pos)) } else { Cmd::GuideJump(pos) }))
                 .child(marker.mt(5.0))
                 .child(
                     col().grow(1.0).shrink().min_w(0.0).gap(2.0)

@@ -557,7 +557,7 @@ fn check2(name: &str) -> Check {
     let mut query = PriceQuery::suggest(&item, Profile::QuickPrice, &defaults);
     crate::engine::value::tick_key_rows(&item, &mut query);
     let view = translate::query_view(Some(&item), &query, &ViewCtx { schema: None, data: Some(&data), pinned: &[] });
-    Check { generation: 1, game: Game::Poe2, league: "Standard".into(), item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None }
+    Check { generation: 1, game: Game::Poe2, league: "Standard".into(), item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None, serial: 0 }
 }
 
 #[test]
@@ -700,4 +700,42 @@ fn live_price_check() {
             println!("  similar: {} {:?}", w.search.total, crate::engine::listing::summarize_asks(&crate::engine::value::asks(&w.listings, unix_now()), None).map(|s| s.median));
         }
     }
+}
+
+// ---- the profile a check starts with, and switching it ------------------------------------------
+
+#[test]
+fn each_kind_of_item_can_start_with_its_own_profile() {
+    let rare = check2("boot_victory_hoof.txt").item;
+    let unique = check2("helmet_ironride.txt").item;
+    let corrupted = check2("ee2_weapon_storm_core_all_modifier_types.txt").item;
+    let mut pc = crate::config::PriceCheck::default();
+    // A configuration from before kinds existed starts everything as it did.
+    for i in [&rare, &unique, &corrupted] {
+        assert_eq!(start_profile(&pc, i), Profile::QuickPrice);
+    }
+    pc.default_profile = "exact".into();
+    assert_eq!(start_profile(&pc, &rare), Profile::ExactMatch);
+    pc.default_profile = "quick".into();
+    pc.kind_profiles.insert("unique".into(), "exact".into());
+    pc.kind_profiles.insert("unmodifiable".into(), "exact".into());
+    pc.kind_profiles.insert("base".into(), "base".into());
+    pc.kind_profiles.insert("rare".into(), "broad".into());
+    assert_eq!(start_profile(&pc, &unique), Profile::ExactMatch);
+    assert_eq!(start_profile(&pc, &rare), Profile::Broad, "an ordinary rare is not a crafting base");
+    assert_eq!(start_profile(&pc, &corrupted), Profile::ExactMatch, "unmodifiable is more specific than rare");
+    pc.kind_profiles.insert("unmodifiable".into(), String::new());
+    assert_eq!(start_profile(&pc, &corrupted), Profile::Broad, "an empty entry falls through to the next kind");
+}
+
+#[test]
+fn only_the_answer_to_the_latest_search_is_shown() {
+    let mut c = check2("boot_victory_hoof.txt");
+    c.serial = 1;
+    assert!(c.wants(1, 1));
+    // A second search goes out (another profile, Search pressed again) before the first is back.
+    c.serial = 2;
+    assert!(!c.wants(1, 1), "the first answer is stale");
+    assert!(c.wants(1, 2));
+    assert!(!c.wants(2, 2), "another item's answer never is");
 }

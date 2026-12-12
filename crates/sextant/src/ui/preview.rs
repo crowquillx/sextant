@@ -52,6 +52,7 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("guide", |s| { s.tab = Tab::Tools; s.tools_section = 3; s.logs.guide = mock_guide_panel(); }),
                     ("guide-whole-act", |s| { s.tab = Tab::Tools; s.tools_section = 3; s.logs.guide = mock_guide_panel(); s.logs.whole_act = true; s.logs.gem_filter = rune::TextEdit::new("flame"); }),
                     ("guide-unknown-class", |s| { s.tab = Tab::Tools; s.tools_section = 3; s.logs.guide = GuidePanelView { character: "No character named yet: the guide follows whoever is playing".into(), class: String::new(), start_gems: None, images_note: "The route names 3 layout pictures for this zone; none of them is in /games/layouts.".into(), ..mock_guide_panel() }; }),
+                    ("guide-edit", |s| { s.tab = Tab::Tools; s.tools_section = 3; s.logs.editing = true; s.logs.set_guide(GuidePanelView { edit: Some(mock_guide_edit()), ..mock_guide_panel() }); }),
                     ("guide-done", |s| { s.tab = Tab::Tools; s.tools_section = 3; s.logs.guide = GuidePanelView { finished: true, fraction: 1.0, progress: "All 212 steps done".into(), zone: String::new(), here: String::new(), ..mock_guide_panel() }; }),
                     ("session", |s| { s.tab = Tab::Tools; s.tools_section = 4; s.logs.session = mock_session_panel(); }),
                     ("session-paused", |s| { s.tab = Tab::Tools; s.tools_section = 4; s.logs.session = SessionPanelView { paused: true, pinned: false, character_note: "Picked up from the log (the first character seen levelling up or dying since the last login). Pin it if a party member was picked instead.".into(), log_warning: "This log is written by a Japanese client, which Sextant cannot read beyond area changes: no trade cards, level-ups, deaths or AFK state.".into(), ..mock_session_panel() }; }),
@@ -483,8 +484,22 @@ pub fn mock_trades() -> trades::TradesState {
     s
 }
 
+pub fn mock_guide_edit() -> GuideEditView {
+    let row = |text: &str, custom: bool, hidden: bool| GuideEditRow { text: text.into(), custom, hidden, optional: false };
+    GuideEditView {
+        key: "2/2_2_2/0".into(),
+        zone: "The Chamber of Sins Level 1".into(),
+        place: "Act 2 · step 34 of 212".into(),
+        current: false,
+        note: "Skip the left side: the stairs are always north".into(),
+        rows: vec![row("Take the waypoint", false, false), row("Look for the trial", false, true), row("Grab the jewel from the chest", true, false), row("Go to Level 2", false, false)],
+        missing: 1,
+        edited: true,
+    }
+}
+
 pub fn mock_guide_panel() -> GuidePanelView {
-    let row = |pos: usize, zone: &str, objective: &str, level: &str, state: u8, tags: &[(&str, Tone)]| GuideRow { pos, zone: zone.into(), objective: objective.into(), level: level.into(), state, optional: false, tags: tags.iter().map(|(t, tone)| Tag::new(*t, *tone)).collect() };
+    let row = |pos: usize, zone: &str, objective: &str, level: &str, state: u8, tags: &[(&str, Tone)]| GuideRow { pos, zone: zone.into(), objective: objective.into(), level: level.into(), state, optional: false, tags: tags.iter().map(|(t, tone)| Tag::new(*t, *tone)).collect(), key: format!("2/x/{pos}"), edited: pos == 33, browsed: false };
     GuidePanelView {
         character: "Mira_the_Witch · level 12 Witch".into(),
         class: "Witch".into(),
@@ -519,13 +534,18 @@ pub fn mock_guide_panel() -> GuidePanelView {
         tags: vec![Tag::new("Waypoint", Tone::Info), Tag::new("Boss", Tone::Bad)],
         side_zones: vec!["The Fellshrine Ruins".into()],
         tasks: vec![("Get the waypoint".into(), false, vec![]), ("Kill Kraityn".into(), false, vec!["He is at the far end of the bridge".into()]), ("Look for the crafting recipe".into(), true, vec![]), ("Logout to town".into(), false, vec![])],
-        quests: vec![QuestRewards { quest: "Intruders in Black".into(), npc: "Greust".into(), choose: vec![("Herald of Thunder".into(), true), ("Herald of Ice".into(), true), ("Herald of Ash".into(), true), ("Skill book".into(), false)], vendor: vec!["Clarity".into(), "Wrath (Yeena)".into()] }],
+        quests: vec![QuestRewards { quest: "Intruders in Black".into(), npc: "Greust".into(), choose: vec![("Herald of Thunder".into(), true), ("Herald of Ice".into(), true), ("Herald of Ash".into(), true), ("Skill book".into(), false)], vendor: vec!["Clarity".into(), "Wrath (Yeena)".into()], hidden: 1 }],
         recipes: vec!["+# to maximum Life (rank 1)".into()],
         start_gems: Some(("Fireball".into(), "Arcane Surge Support".into())),
         build_gems: vec!["Flame Wall (Nessa, level 4)".into()],
         images: Vec::new(),
         images_note: String::new(),
         saved: vec![("Bog_Ranger".into(), "Act 7 · The Causeway".into()), (String::new(), "Act 1 · The Twilight Strand".into())],
+        note: "Kraityn's archers hit hard: bring a life flask.".into(),
+        guides: vec![("a1".into(), "Speedrun".into())],
+        guide: Some("a1".into()),
+        rewards: crate::engine::guide_edit::REWARD_FILTERS.iter().map(|(id, label)| ((*id).into(), (*label).into(), *id != "vendor")).collect(),
+        edit: None,
     }
 }
 
@@ -920,6 +940,8 @@ pub fn mock_hud() -> hud::HudState {
                 current: true,
                 tags: vec![Tag::new("Waypoint", Tone::Info)],
                 tasks: vec![("Get the waypoint".into(), false, vec![]), ("Kill Kraityn".into(), false, vec!["He is at the far end of the bridge".into()]), ("Logout to town".into(), false, vec![])],
+                note: "Bring a life flask".into(),
+                rewards: vec!["Intruders in Black: Herald of Ice, Herald of Ash".into()],
                 ..Default::default()
             },
             GuideStep { text: "Find the Trial of Ascendancy in The Crypt Level 1".into(), zone: "The Crypt Level 1".into(), optional: true, tags: vec![Tag::new("trial", Tone::Info)], ..Default::default() },
