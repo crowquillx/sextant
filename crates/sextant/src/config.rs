@@ -149,8 +149,12 @@ pub enum HotkeyBackend {
 #[serde(default)]
 pub struct Hotkeys {
     pub backend: HotkeyBackend,
-    /// Action id → chord (`alt+d`, `ctrl+shift+f5`). An empty chord leaves the action unbound.
+    /// Action id → chord (`ctrl+d`, `ctrl+shift+f5`). An empty chord leaves the action unbound.
     pub bindings: BTreeMap<String, String>,
+    /// Which set of default bindings `bindings` was last brought up to (see
+    /// [`Hotkeys::migrate`]). A file from before this field existed reads as 0.
+    #[serde(default)]
+    pub defaults_version: u32,
     /// Ctrl+mouse wheel switches stash tabs (needs the evdev listener to see the wheel).
     pub stash_scroll: bool,
     /// Windows only: while the game has focus, the keyboard and mouse hooks keep a hotkey's keys
@@ -448,14 +452,48 @@ impl Default for Leagues {
     }
 }
 
+/// The current set of default bindings; see [`Hotkeys::migrate`].
+pub const HOTKEY_DEFAULTS_VERSION: u32 = 1;
+
+/// Version 1: Path of Exile 2's WASD movement puts W, A, S, D, Q, E, R, T and F under the left
+/// hand, and players hold Alt (item labels) while moving and casting, so Alt+W, Alt+D and Alt+Q
+/// fired by accident. Price check moves to Ctrl+D, the key other overlays use; inspect, wiki and
+/// PoEDB start unbound. (action, old default, new default; empty is unbound.)
+const HOTKEY_DEFAULTS_V1: &[(&str, &str, &str)] = &[("price-check", "alt+d", "ctrl+d"), ("inspect", "alt+q", ""), ("wiki", "alt+w", ""), ("poedb", "alt+g", "")];
+
+impl Hotkeys {
+    /// Brings bindings written under older defaults up to the current ones. Only a binding that
+    /// still holds the old default changes: one the user picked is kept, and so is an old default
+    /// whose new chord is already taken by another action. Returns whether anything changed.
+    pub fn migrate(&mut self) -> bool {
+        if self.defaults_version >= HOTKEY_DEFAULTS_VERSION {
+            return false;
+        }
+        let mut changed = false;
+        for (action, old, new) in HOTKEY_DEFAULTS_V1 {
+            if !self.bindings.get(*action).is_some_and(|c| c.trim().eq_ignore_ascii_case(old)) {
+                continue;
+            }
+            if new.is_empty() {
+                self.bindings.remove(*action);
+            } else if self.bindings.iter().any(|(a, c)| a != action && c.trim().eq_ignore_ascii_case(new)) {
+                continue;
+            } else {
+                self.bindings.insert((*action).to_owned(), (*new).to_owned());
+            }
+            changed = true;
+        }
+        self.defaults_version = HOTKEY_DEFAULTS_VERSION;
+        changed
+    }
+}
+
 impl Default for Hotkeys {
     fn default() -> Self {
+        // Kept off the WASD cluster and off Alt+letter (see HOTKEY_DEFAULTS_V1).
         let pairs: &[(&str, &str)] = &[
-            ("price-check", "alt+d"),
-            ("inspect", "alt+q"),
+            ("price-check", "ctrl+d"),
             ("market", "alt+m"),
-            ("wiki", "alt+w"),
-            ("poedb", "alt+g"),
             ("stash-search", "alt+f"),
             ("toggle-overlay", "alt+f8"),
             ("settings", "alt+f7"),
@@ -466,6 +504,7 @@ impl Default for Hotkeys {
         Hotkeys {
             backend: HotkeyBackend::Auto,
             bindings: pairs.iter().map(|(a, c)| ((*a).to_owned(), (*c).to_owned())).collect(),
+            defaults_version: HOTKEY_DEFAULTS_VERSION,
             stash_scroll: true,
             swallow: true,
         }
@@ -702,6 +741,8 @@ impl Config {
             Ok(text) => match toml::from_str::<Config>(&text) {
                 Ok(mut cfg) => {
                     cfg.sanitize();
+                    // In memory only, like everything else here: the file changes on the next save.
+                    cfg.hotkeys.migrate();
                     if cfg.trade.telegram_bot_token.is_some() || cfg.trade.discord_webhook.is_some() {
                         // A hand-written file may be world-readable; it holds a secret.
                         #[cfg(unix)]
@@ -873,9 +914,46 @@ mod tests {
         cfg.hotkeys.bindings.insert("bogus".into(), "alt+z".into());
         cfg.hotkeys.bindings.insert("command:missing".into(), "alt+y".into());
         let bound = cfg.bound_actions();
-        assert!(bound.iter().any(|(a, c)| *a == Action::PriceCheck && c == "alt+d"));
+        assert!(bound.iter().any(|(a, c)| *a == Action::PriceCheck && c == "ctrl+d"));
         assert!(!bound.iter().any(|(a, _)| *a == Action::Market));
         assert!(!bound.iter().any(|(_, c)| c == "alt+z" || c == "alt+y"));
+    }
+
+    #[test]
+    fn old_default_hotkeys_move_off_the_wasd_keys() {
+        let old = "[hotkeys.bindings]\nprice-check = \"alt+d\"\ninspect = \"alt+q\"\nwiki = \"Alt+W\"\npoedb = \"alt+g\"\nmarket = \"alt+m\"\n\"command:hideout\" = \"f5\"\n";
+        let mut cfg: Config = toml::from_str(old).unwrap();
+        assert_eq!(cfg.hotkeys.defaults_version, 0, "a file without the field is from before it");
+        assert!(cfg.hotkeys.migrate());
+        let b = &cfg.hotkeys.bindings;
+        assert_eq!(b.get("price-check").map(String::as_str), Some("ctrl+d"));
+        assert!(!b.contains_key("inspect") && !b.contains_key("wiki") && !b.contains_key("poedb"));
+        assert_eq!(b.get("market").map(String::as_str), Some("alt+m"));
+        assert_eq!(b.get("command:hideout").map(String::as_str), Some("f5"));
+        assert!(!cfg.hotkeys.migrate(), "runs once");
+        let back: Config = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        assert_eq!(back.hotkeys.defaults_version, HOTKEY_DEFAULTS_VERSION);
+    }
+
+    #[test]
+    fn hotkeys_the_user_chose_survive_the_migration() {
+        let old = "[hotkeys.bindings]\nprice-check = \"alt+d\"\nmarket = \"ctrl+d\"\ninspect = \"mouse5\"\nwiki = \"\"\n";
+        let mut cfg: Config = toml::from_str(old).unwrap();
+        cfg.hotkeys.migrate();
+        let b = &cfg.hotkeys.bindings;
+        assert_eq!(b.get("price-check").map(String::as_str), Some("alt+d"), "ctrl+d is taken, so the old key stays");
+        assert_eq!(b.get("inspect").map(String::as_str), Some("mouse5"));
+        assert_eq!(b.get("wiki").map(String::as_str), Some(""));
+    }
+
+    #[test]
+    fn new_and_partial_configs_start_on_the_current_defaults() {
+        assert!(!Config::default().hotkeys.clone().migrate());
+        let mut cfg: Config = toml::from_str("[hotkeys]\nstash_scroll = false\n").unwrap();
+        cfg.hotkeys.migrate();
+        assert_eq!(cfg.hotkeys.bindings, Hotkeys::default().bindings);
+        let cfg: Config = toml::from_str("[leagues]\npoe2 = \"Standard\"\n").unwrap();
+        assert_eq!(cfg.hotkeys.defaults_version, HOTKEY_DEFAULTS_VERSION);
     }
 
     #[test]

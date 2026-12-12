@@ -153,9 +153,15 @@ pub const BACKEND_CHOICES: &[(&str, &str)] = if cfg!(windows) {
 };
 
 pub const HOTKEYS_INTRO: &str = if cfg!(windows) {
-    "Press Record and then the keys, or write chords like alt+d, ctrl+shift+f, f5, mouse4 or numpadadd. Leave a field empty to unbind."
+    "Press Record and then the keys, or write chords like ctrl+d, ctrl+shift+f, f5, mouse4 or numpadadd. Leave a field empty to unbind."
 } else {
-    "Press Record and then the keys, or write chords like alt+d, ctrl+shift+f, f5, mouse4 or numpadadd. Leave a field empty to unbind. On Umbriel, KDE and GNOME the compositor owns the final binding and can change it in its own shortcut settings."
+    "Press Record and then the keys, or write chords like ctrl+d, ctrl+shift+f, f5, mouse4 or numpadadd. Leave a field empty to unbind. On Umbriel, KDE and GNOME the compositor owns the final binding and can change it in its own shortcut settings."
+};
+
+pub const THUMB_PRESET_HELP: &str = if cfg!(windows) {
+    "Price check on the back button (mouse4), inspect on the forward one (mouse5), so the hand on WASD can stay there. Needs the Automatic or Hook backend."
+} else {
+    "Price check on the back button (mouse4), inspect on the forward one (mouse5), so the hand on WASD can stay there. Mouse buttons are read from the input devices (the `input` group), never through the portal."
 };
 
 pub const BACKEND_HELP: &str = if cfg!(windows) {

@@ -34,9 +34,9 @@ The passive tree of a build, with the next passives for the character's level (s
 
 | Feature | How |
 |---|---|
-| **Price check** (`alt+d`) | Copies the hovered item and builds a search: Quick, Exact, Broad or Crafting base. Every stat shows the item's value, its roll range and tier; any stat or any filter the trade site knows can be added, stats can be grouped (and, count, weighted sum, …), and price, currency, seller status, listing age and sale type are editable. Listings expand to the full item. One button per listing does what the site allows: travel to the seller's hideout, whisper through the site, paste the whisper, or open the page. Marks beside the checkboxes show which stats usually set the price; what an item is rarely searched by is folded away so that the listings fit on screen. An unidentified unique lists what it can be and what each is worth. Armour and weapon bounds are set at the 20% quality the trade site compares at. Each kind of item (uniques, corrupted gear, white bases, rares, …) can start with its own preset, and Broad keeps the ticked rows and only lowers the item's numbers. Estimates from poe.ninja and poeprices.info sit beside the listings, with their age and caveats, and “Why this price?” says how the number came about, how sure it is, and can test on the market what each ticked box is worth. |
+| **Price check** (`ctrl+d`) | Copies the hovered item and builds a search: Quick, Exact, Broad or Crafting base. Every stat shows the item's value, its roll range and tier; any stat or any filter the trade site knows can be added, stats can be grouped (and, count, weighted sum, …), and price, currency, seller status, listing age and sale type are editable. Listings expand to the full item. One button per listing does what the site allows: travel to the seller's hideout, whisper through the site, paste the whisper, or open the page. Marks beside the checkboxes show which stats usually set the price; what an item is rarely searched by is folded away so that the listings fit on screen. An unidentified unique lists what it can be and what each is worth. Armour and weapon bounds are set at the 20% quality the trade site compares at. Each kind of item (uniques, corrupted gear, white bases, rares, …) can start with its own preset, and Broad keeps the ticked rows and only lowers the item's numbers. Estimates from poe.ninja and poeprices.info sit beside the listings, with their age and caveats, and “Why this price?” says how the number came about, how sure it is, and can test on the market what each ticked box is worth. |
 | **Bulk exchange** | Currency, fragments and other stackables are priced as exchange offers: lots, what you pay and receive, unit price, and whether the seller's stock covers the quantity you want. |
-| **Inspect** (`alt+q`) | Mod tiers and roll ranges, DPS and defence totals, what a Path of Exile 1 unique disenchants for, links to the wiki, PoEDB and Craft of Exile. |
+| **Inspect** (unbound; a thumb button suits it) | Mod tiers and roll ranges, DPS and defence totals, what a Path of Exile 1 unique disenchants for, links to the wiki, PoEDB and Craft of Exile. |
 | **Map check** | Dangerous, good, recognised and unknown mods of a map or waystone, from built-in rules plus your own (text or `/regex/`). Each build can carry its own profile (cannot run, ignore, wanted), suggested from the build's keystones and skills. A regex tool writes the stash search string for the mods you want. |
 | **Market** (`alt+m`) | Type a name: Sextant works out whether that is an exchange item, a unique or an item search. A search link copied from the trade site works too, in the league you play. Searches can be saved, renamed, ordered and run again with one click, and passed to a friend as a code they paste into the search box. Signed in, up to five saved searches can be watched live: a new listing makes a sound and a notice, and nothing is bought or whispered for you. |
 | **Market history** | What currency, fragments, cards, uniques and more are worth on poe.ninja, with the 7-day change and a sparkline. Sort by worth or by what is rising or falling, and star what you follow. |
@@ -50,7 +50,15 @@ The passive tree of a build, with the next passives for the character's level (s
 | **Reference sheets** | Anoints, essences, timeless jewels, Sanctum and trial relics, eldritch altars, Betrayal rewards, vendor recipes, lab trials, bandits and more, searchable across both games. |
 | **Chat commands** | `/hideout`, `/dnd`, `/kick`, anything you like, on hotkeys. `{last}` is the last player who whispered you, `{char}` your character. |
 | **Stash keys** | `alt+f` searches the stash for the hovered item; Ctrl+wheel switches tabs. |
-| **Wiki / PoEDB** (`alt+w`, `alt+g`) | Opens the hovered item's page. |
+| **Wiki / PoEDB** (unbound) | Opens the hovered item's page. |
+
+Default keys stay off the WASD keys and off Alt+letter, which Path of Exile 2 players hold for
+item labels while they move and cast: price check is `ctrl+d` (the key other overlays use too),
+market `alt+m`, stash search `alt+f`, `/hideout` and `/dnd` on F5 and F6; everything else is
+unbound. Settings → Hotkeys can put price check and inspect on the mouse's thumb buttons
+(`mouse4`, `mouse5`). A config written with the older defaults (`alt+d`, `alt+q`, `alt+w`,
+`alt+g`) is moved over once; keys you chose yourself are kept. On Umbriel, KDE and GNOME a
+shortcut you already approved keeps the key the desktop stored, so rebind it there.
 
 Settings → System lists every part of Sextant and whether it is working right now, with what to
 do about what is not. The same goes to `~/.local/state/sextant/sextant.log`.

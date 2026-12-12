@@ -604,6 +604,22 @@ impl SettingsState {
         &self.fields.iter().find(|(k, _)| *k == f).expect("every field is registered").1
     }
 
+    /// Puts price check on the back thumb button and inspect on the forward one, away from the
+    /// keyboard hand that moves the character. Another row holding either button gives it up.
+    /// Like Record, it only fills the fields; Save applies it.
+    fn thumb_preset(&mut self) {
+        const PRESET: &[(&str, &str)] = &[("price-check", "mouse4"), ("inspect", "mouse5")];
+        for (id, _, edit) in &mut self.hotkeys {
+            let chord = edit.text.trim().to_lowercase();
+            if let Some((_, button)) = PRESET.iter().find(|(action, _)| action == id) {
+                edit.replace_text((*button).to_owned());
+            } else if PRESET.iter().any(|(_, button)| *button == chord) {
+                edit.replace_text(String::new());
+            }
+        }
+        self.status = Some(("Price check is on mouse4 and inspect on mouse5. Press Save to use them.".into(), true));
+    }
+
     fn save(&mut self) {
         let mut cfg = self.draft.clone();
         for (f, edit) in &self.fields {
@@ -1175,7 +1191,12 @@ fn hotkeys(s: &SettingsState) -> El {
         ))
         .child(list_editor(s, L::Commands))
         .child(theme::divider())
-        .child(section_title("Keys", ""));
+        .child(section_title("Keys", ""))
+        .child(
+            line()
+                .child(label_col("Use the mouse's thumb buttons", crate::desktop::THUMB_PRESET_HELP))
+                .child(theme::button("Use", Btn::Ghost).key("hotkey-thumb-preset").on_press(|s: &mut SettingsState| s.thumb_preset())),
+        );
     for (i, (id, describe, edit)) in s.hotkeys.iter().enumerate() {
         // Keys for what only the game not shown has: left out, unless one is bound already
         // (so it can still be cleared).

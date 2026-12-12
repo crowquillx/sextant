@@ -120,7 +120,7 @@ what they mean differs:
   Ctrl+wheel, from reaching the game, like a desktop shortcut does on Linux. It does this
   **only while the game has focus**: the engine's focus state is forwarded to the listener
   (`HotkeyListener::swallow_switch`, a `SwallowSwitch` added to sextant-platform for this). In other windows the
-  hooks only observe, so Alt+D still types in a browser and Ctrl+wheel still zooms. The setting
+  hooks only observe, so Ctrl+D still bookmarks in a browser and Ctrl+wheel still zooms. The setting
   applies after a restart.
 - The Linux "shadow" watchdog (notice portal shortcuts that are never delivered) is off on
   Windows: `RegisterHotKey` reports a refused chord immediately (`take_shortcut_errors`), which
@@ -315,8 +315,8 @@ Report the step number and what you saw when something differs.
    holds a token, if any. [7]
 7. **Hotkeys (Hook, swallowing on).** Game in Windowed Fullscreen, focused. Hover an item and
    press the price-check hotkey: the panel opens and the game does **not** receive the key
-   (e.g. Alt+D does nothing in game). Ctrl+wheel switches stash tabs and the game does not
-   scroll. Switch to a browser: Alt+D and Ctrl+wheel reach the browser (zoom works). Turn
+   (e.g. Ctrl+D does nothing in game). Ctrl+wheel switches stash tabs and the game does not
+   scroll. Switch to a browser: Ctrl+D and Ctrl+wheel reach the browser (bookmark dialog, zoom). Turn
    "Keep hotkeys from the game" off, restart: the game receives the keys too. [13]
 8. **DPI.** Set the monitor to 150 % scaling, game windowed and then Windowed Fullscreen. The
    price panel sits beside the inventory inside the game's picture, at the right size; the stash
