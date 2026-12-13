@@ -275,7 +275,7 @@ fn parse_iso8601(s: &str) -> Option<u64> {
                 _ => return None,
             };
             let digits: String = zone[1..].chars().filter(|c| *c != ':').collect();
-            if digits.len() != 4 {
+            if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
             sign * (digits[..2].parse::<i64>().ok()? * 3600 + digits[2..].parse::<i64>().ok()? * 60)
@@ -890,7 +890,7 @@ mod tests {
         assert_eq!(parse_iso8601("2024-12-07T14:34:56+02:00"), Some(1_733_574_896));
         assert_eq!(parse_iso8601("2024-12-07T07:04:56-0530"), Some(1_733_574_896));
         assert_eq!(parse_iso8601("2024-02-29T00:00:00Z"), Some(1_709_164_800));
-        for bad in ["", "yesterday", "2024-13-07T12:34:56Z", "2024-12-07T12:34:56+2", "2024-12-07T12:34:56 UTC", "1969-12-31T23:59:59Z", "2024-12-07T12:34:5é"] {
+        for bad in ["", "yesterday", "2024-13-07T12:34:56Z", "2024-12-07T12:34:56+2", "2024-12-07T12:34:56 UTC", "1969-12-31T23:59:59Z", "2024-12-07T12:34:5é", "2024-12-07T12:34:56+0é0", "2024-12-07T12:34:56+é00"] {
             assert_eq!(parse_iso8601(bad), None, "{bad}");
         }
         assert_eq!(parse_time(&serde_json::json!(1_733_574_896u64)), Some(1_733_574_896));
