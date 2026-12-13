@@ -24,11 +24,17 @@ pub struct Reference {
     maps: Vec<MapMod>,
     /// Text the search string must not hit by accident (map names, header lines).
     background: Vec<String>,
+    /// The table's age in days when it is past its time and could not be downloaded again.
+    stale_days: Option<u64>,
+    loaded: Instant,
 }
 
 /// How long after a failed download of the modifier data it is tried again, when something
 /// asks for it: a session started offline gets the data once the network is back.
 const REFERENCE_RETRY: Duration = Duration::from_secs(60);
+
+/// How often a table past its time is downloaded again while it is in use.
+const STALE_RETRY: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Default)]
 pub struct ReferenceState {
@@ -188,25 +194,36 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
 impl Engine {
     fn reference(&mut self, game: Game) -> Option<Arc<Reference>> {
         let i = game as usize;
-        if let Some(r) = &self.reference.tables[i] {
-            return Some(r.clone());
+        if let Some(r) = self.reference.tables[i].clone() {
+            // A table past its time (the download failed) serves until a new one arrives.
+            let quiet = |at: &Instant| at.elapsed() >= STALE_RETRY;
+            if r.stale_days.is_some() && quiet(&r.loaded) && !self.reference.loading[i] && self.reference.failed[i].as_ref().is_none_or(|(_, at)| quiet(at)) {
+                self.load_reference(game);
+            }
+            return Some(r);
         }
         if !self.reference.loading[i] && self.reference.failed[i].as_ref().is_none_or(|(_, at)| at.elapsed() >= REFERENCE_RETRY) {
-            self.reference.loading[i] = true;
-            let (cfg, cache, bus) = (self.net_config(), self.cache.clone(), self.bus.clone());
-            spawn("reference", move || {
-                let result = RepoeClient::new(game, &cfg)
-                    .and_then(|c| c.mod_table(&cache))
-                    .map(|cached| {
-                        let table = cached.table;
-                        let (maps, background) = maps_and_background(&table);
-                        Arc::new(Reference { table, maps, background })
-                    })
-                    .map_err(|e| e.to_string());
-                bus.post(Msg::Done(Done::Reference { game, result }));
-            });
+            self.load_reference(game);
         }
         None
+    }
+
+    /// Loads the game's modifier table on a worker: from the cache, or downloaded.
+    fn load_reference(&mut self, game: Game) {
+        self.reference.loading[game as usize] = true;
+        let (cfg, cache, bus) = (self.net_config(), self.cache.clone(), self.bus.clone());
+        spawn("reference", move || {
+            let result = RepoeClient::new(game, &cfg)
+                .and_then(|c| c.mod_table(&cache))
+                .map(|cached| {
+                    let stale_days = cached.stale.then_some(cached.age.as_secs() / 86_400);
+                    let table = cached.table;
+                    let (maps, background) = maps_and_background(&table);
+                    Arc::new(Reference { table, maps, background, stale_days, loaded: Instant::now() })
+                })
+                .map_err(|e| e.to_string());
+            bus.post(Msg::Done(Done::Reference { game, result }));
+        });
     }
 
     pub(super) fn on_reference(&mut self, game: Game, result: Result<Arc<Reference>, String>) {
@@ -219,6 +236,8 @@ impl Engine {
                 }
                 self.reference.tables[i] = Some(r);
             }
+            // A table already in use is kept, and the download is tried again later.
+            Err(e) if self.reference.tables[i].is_some() => self.reference.failed[i] = Some((e, Instant::now())),
             Err(e) => {
                 crate::status::warn("modref", "Modifier reference", e.to_string(), "");
                 self.reference.failed[i] = Some((e, Instant::now()));
@@ -243,7 +262,13 @@ impl Engine {
             return self.ui.update_panel(|s| s.modref = ModRefView::default());
         };
         let view = match self.reference(item.game) {
-            Some(r) => modref_view(&r.table, &item).unwrap_or_default(),
+            Some(r) => {
+                let mut view = modref_view(&r.table, &item).unwrap_or_default();
+                if let Some(days) = r.stale_days.filter(|_| !view.note.is_empty()) {
+                    view.note.push_str(&format!(" This copy of the data is {days} days old: a newer one could not be downloaded."));
+                }
+                view
+            }
             None => ModRefView { note: self.reference_note(item.game), ..ModRefView::default() },
         };
         self.ui.update_panel(move |s| s.modref = view);
