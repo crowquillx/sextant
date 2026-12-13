@@ -187,6 +187,24 @@ impl ClipboardData {
     pub fn get(&self, name: &str) -> Option<&[u8]> {
         self.formats.iter().find(|f| f.name == name).map(|f| &*f.data)
     }
+
+    /// The same, with `text` added in the usual text formats if it holds none: a save cut short
+    /// by a slow or large format may have left the text out.
+    fn with_text(mut self, text: &str) -> ClipboardData {
+        const TEXT: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
+        if !self.formats.iter().any(|f| TEXT.contains(&f.name.as_str())) {
+            let bytes: Arc<[u8]> = text.as_bytes().into();
+            // STRING is Latin-1 on X11, so it is left out; TEXT says which encoding it is in.
+            let added = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT"].map(|name| Format {
+                name: name.into(),
+                kind: if name == "TEXT" { "UTF8_STRING" } else { name }.into(),
+                unit: 8,
+                data: Arc::clone(&bytes),
+            });
+            self.formats.splice(0..0, added);
+        }
+        self
+    }
 }
 
 /// What a session answers [`Command::Save`] with.
@@ -208,6 +226,8 @@ struct Snapshot {
     generation: u64,
     /// Bumped each time another program reads what we put on the clipboard.
     reads: u64,
+    /// When the last of those reads was.
+    read_at: Option<Instant>,
     content: Option<ClipboardContent>,
     /// Set while there is no working connection; waiters fail with it.
     failure: Option<String>,
@@ -228,7 +248,14 @@ impl Shared {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn publish(&self, content: ClipboardContent) {
+    fn publish(&self, mut content: ClipboardContent) {
+        // Backends read a little past the limit, and decoding Latin-1 can grow the text; past
+        // it, the text could not be put back with `set_text`.
+        if let ClipboardContent::Text(text) = &mut content
+            && text.len() > MAX_TEXT
+        {
+            *text = text::truncate_utf8(std::mem::take(text), MAX_TEXT);
+        }
         let mut snapshot = self.lock();
         snapshot.generation += 1;
         snapshot.content = Some(content);
@@ -240,6 +267,7 @@ impl Shared {
     fn served(&self) {
         let mut snapshot = self.lock();
         snapshot.reads += 1;
+        snapshot.read_at = Some(Instant::now());
         self.changed.notify_all();
     }
 
@@ -538,6 +566,7 @@ impl Clipboard {
             snapshot: Mutex::new(Snapshot {
                 generation: 0,
                 reads: 0,
+                read_at: None,
                 content: None,
                 failure: None,
                 protocol: None,
@@ -805,10 +834,16 @@ impl Clipboard {
     }
 
     /// Waits up to `timeout` for another program to read what Sextant put on the clipboard
-    /// after `mark`. False on timeout, and at once where reads are not reported.
-    pub fn wait_for_read_since(&self, mark: ReadMark, timeout: Duration) -> bool {
-        self.reports_reads()
-            && matches!(self.wait(Instant::now() + timeout, |snapshot| (snapshot.reads > mark.0).then_some(())), Ok(Some(())))
+    /// after `mark`, and says when it did (the last time, if more than once). `None` on
+    /// timeout, and at once where reads are not reported.
+    pub fn wait_for_read_since(&self, mark: ReadMark, timeout: Duration) -> Option<Instant> {
+        if !self.reports_reads() {
+            return None;
+        }
+        self.wait(Instant::now() + timeout, |snapshot| (snapshot.reads > mark.0).then_some(snapshot.read_at))
+            .ok()
+            .flatten()
+            .flatten()
     }
 
     /// Runs `operation`, then puts the clipboard back the way it was.
@@ -827,6 +862,7 @@ impl Clipboard {
         let result = operation(self);
         if self.mark() != mark {
             let _ = match (data, saved) {
+                (Some(data), Some(ClipboardContent::Text(text))) => self.restore(&data.with_text(&text)),
                 (Some(data), _) => self.restore(&data),
                 (None, Some(ClipboardContent::Text(text))) => self.set_text(&text),
                 (None, Some(ClipboardContent::Empty)) => self.clear(),
@@ -1020,5 +1056,33 @@ mod tests {
         wait_for("the connection", || clipboard.state().is_working());
         let big = "x".repeat(MAX_TEXT + 1);
         assert!(clipboard.set_text(&big).is_err());
+    }
+
+    #[test]
+    fn text_read_past_the_limit_is_cut_to_what_can_be_put_back() {
+        let shared = Clipboard::new_shared();
+        // A two-byte character straddles the limit.
+        let long = format!("{}é and more", "x".repeat(MAX_TEXT - 1));
+        shared.publish(ClipboardContent::Text(long));
+        let Some(ClipboardContent::Text(text)) = shared.lock().content.clone() else { panic!("text") };
+        assert_eq!(text.len(), MAX_TEXT - 1);
+        assert!(text.chars().all(|c| c == 'x'));
+    }
+
+    #[test]
+    fn a_save_without_its_text_gets_the_text_back() {
+        let image = ClipboardData::new([("image/png".to_string(), b"\x89PNG".to_vec())]);
+        let both = image.clone().with_text("Doom Grip");
+        let names: Vec<&str> = both.formats().map(|(name, _)| name).collect();
+        assert_eq!(names, ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "image/png"]);
+        assert_eq!(both.get("UTF8_STRING"), Some(&b"Doom Grip"[..]));
+        assert_eq!(both.get("image/png"), Some(&b"\x89PNG"[..]));
+
+        // Text that was saved is kept as it was.
+        let html = ClipboardData::new([
+            ("text/html".to_string(), b"<b>Doom</b> Grip".to_vec()),
+            ("text/plain".to_string(), b"Doom Grip".to_vec()),
+        ]);
+        assert_eq!(html.clone().with_text("something else"), html);
     }
 }

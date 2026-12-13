@@ -445,9 +445,9 @@ fn inner_clipboard_puts_back_more_than_text() {
     assert!(clipboard.reports_reads());
     clipboard.set_text("/hideout").unwrap();
     let reads = clipboard.reads();
-    assert!(!clipboard.wait_for_read_since(reads, Duration::from_millis(100)));
+    assert!(clipboard.wait_for_read_since(reads, Duration::from_millis(100)).is_none());
     assert_eq!(output_of("wl-paste", &["-n"]), "/hideout");
-    assert!(clipboard.wait_for_read_since(reads, Duration::from_secs(2)));
+    assert!(clipboard.wait_for_read_since(reads, Duration::from_secs(2)).is_some());
 }
 
 #[test]
@@ -719,15 +719,34 @@ fn inner_x11_clipboard_backend() {
         assert!(targets.lines().any(|t| t == "image/png"), "{targets}");
     }
 
+    // An image too large to serve back in one property is not kept (its transfer is left part
+    // way through), and the image after it is saved whole.
+    let huge: Vec<u8> = (0..20_000_000u32).map(|n| (n % 253) as u8).collect();
+    let mark = clipboard.mark();
+    xclip_copy(&["-t", "image/png"], &huge);
+    wait_for("the huge image to be noticed", || {
+        clipboard.mark() != mark && clipboard.content().unwrap() == ClipboardContent::NonText
+    });
+    assert_eq!(clipboard.save(), None);
+    let image: Vec<u8> = (0..2_000_000u32).map(|n| (n * 11 % 241) as u8).collect();
+    let mark = clipboard.mark();
+    xclip_copy(&["-t", "image/png"], &image);
+    wait_for("the next image to be noticed", || {
+        clipboard.mark() != mark && clipboard.content().unwrap() == ClipboardContent::NonText
+    });
+    clipboard.with_restored(price_check);
+    let back = bytes_of("xclip", &["-selection", "clipboard", "-o", "-t", "image/png"]);
+    assert!(back == image, "an image of {} bytes came back as {} bytes", image.len(), back.len());
+
     // Reads of what Sextant put there are seen, as the game's paste would be; asking only
     // what is offered is not a read.
     assert!(clipboard.reports_reads());
     clipboard.set_text("/hideout").unwrap();
     let reads = clipboard.reads();
     output_of("xclip", &["-selection", "clipboard", "-o", "-t", "TARGETS"]);
-    assert!(!clipboard.wait_for_read_since(reads, Duration::from_millis(100)));
+    assert!(clipboard.wait_for_read_since(reads, Duration::from_millis(100)).is_none());
     assert_eq!(output_of("xclip", &["-selection", "clipboard", "-o"]), "/hideout");
-    assert!(clipboard.wait_for_read_since(reads, Duration::from_secs(2)));
+    assert!(clipboard.wait_for_read_since(reads, Duration::from_secs(2)).is_some());
 
     clipboard.clear().unwrap();
     wait_for("an empty clipboard", || {

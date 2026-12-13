@@ -49,8 +49,9 @@ struct Atoms {
     timestamp: Atom,
     /// Conversion targets that are not data (`MULTIPLE`, `SAVE_TARGETS`, ...).
     meta: [Atom; 5],
-    /// Property on our window that `Clipboard::save` reads each format into.
-    save: Atom,
+    /// Properties on our window that `Clipboard::save` reads formats into, one per transfer
+    /// (see `X11Session::abandoned`).
+    save: [Atom; 4],
     /// Properties on our window that conversions are delivered to. Two, used
     /// alternately, so that the answer to a superseded request is recognisable.
     transfer: [Atom; 2],
@@ -132,7 +133,14 @@ struct X11Session {
     truncated: bool,
     /// Bumped on every change of owner, so that a long read notices one.
     changes: u64,
+    /// When a transfer into each of `Atoms::save` was left unfinished. Its owner may still write
+    /// the rest there, so the property is not used again for [`ABANDONED`].
+    abandoned: [Option<Instant>; 4],
 }
+
+/// How long a property that a transfer was left unfinished on stays unused (GTK gives up on a
+/// stalled transfer after about 30 s).
+const ABANDONED: Duration = Duration::from_secs(60);
 
 impl X11Session {
     fn request(&mut self, target: Atom, stage: Stage) -> Result<()> {
@@ -466,7 +474,8 @@ impl X11Session {
                 continue;
             }
             let unit = match format.unit {
-                16 | 32 => format.unit,
+                // Whole items only: a request whose length disagrees is malformed.
+                16 | 32 if format.data.len() % usize::from(format.unit / 8) == 0 => format.unit,
                 _ => 8,
             };
             out.push(Served { format: Format { unit, ..format.clone() }, target, kind: self.x.atom(&format.kind)? });
@@ -482,22 +491,30 @@ impl X11Session {
             None => {}
         }
         let text = [self.atoms.utf8_string, self.atoms.text_plain_utf8, self.atoms.text_plain, self.atoms.text, AtomEnum::STRING.into()];
-        let mut wanted: Vec<Atom> = Vec::new();
-        for target in &self.offered {
-            if *target != self.atoms.targets && *target != self.atoms.timestamp && !self.atoms.meta.contains(target) && !wanted.contains(target) {
-                wanted.push(*target);
+        let mut wanted: Vec<(usize, Atom)> = Vec::new();
+        for (index, target) in self.offered.iter().enumerate() {
+            if *target != self.atoms.targets
+                && *target != self.atoms.timestamp
+                && !self.atoms.meta.contains(target)
+                && !wanted.iter().any(|(_, t)| t == target)
+            {
+                wanted.push((index, *target));
             }
         }
-        if !self.truncated && wanted.iter().all(|t| text.contains(t)) {
+        if !self.truncated && wanted.iter().all(|(_, t)| text.contains(t)) {
             return Ok(Saved::Plain);
         }
+        // Text first: a slow or large format ahead of it must not leave it out. The formats
+        // are offered again in the owner's order.
+        wanted.sort_by_key(|(_, t)| !text.contains(t));
+        wanted.truncate(MAX_FORMATS);
         let deadline = Instant::now() + SAVE_TIME;
         let changes = self.changes;
         let mut total = 0;
         let mut formats = Vec::new();
-        for target in wanted.into_iter().take(MAX_FORMATS) {
+        for (index, target) in wanted {
             if let Some(format) = self.convert(target, deadline, &mut total)? {
-                formats.push(format);
+                formats.push((index, format));
             }
             if self.changes != changes {
                 // Another program took the selection meanwhile: what was read is not all of anything.
@@ -507,16 +524,35 @@ impl X11Session {
                 break;
             }
         }
-        if formats.iter().all(|f: &Format| f.data.is_empty()) {
+        if formats.iter().all(|(_, f): &(usize, Format)| f.data.is_empty()) {
             return Ok(Saved::Unreadable);
         }
-        Ok(Saved::Data(ClipboardData::from_formats(formats)))
+        formats.sort_by_key(|(index, _)| *index);
+        Ok(Saved::Data(ClipboardData::from_formats(formats.into_iter().map(|(_, f)| f).collect())))
     }
 
     /// Converts the selection to `target` and reads the answer, `INCR` transfers included.
-    /// `None` when the owner refuses, does not answer by `deadline`, or sends more than fits.
+    /// `None` when the owner refuses, does not answer by `deadline`, or sends more than can be
+    /// kept or served back.
     fn convert(&mut self, target: Atom, deadline: Instant, total: &mut usize) -> Result<Option<Format>> {
-        let property = self.atoms.save;
+        let now = Instant::now();
+        let Some(slot) = self.abandoned.iter().position(|at| at.is_none_or(|at| now.duration_since(at) >= ABANDONED)) else {
+            return Ok(None);
+        };
+        // Taken as abandoned until the transfer is seen through.
+        self.abandoned[slot] = Some(now);
+        let (format, finished) = self.receive(target, self.atoms.save[slot], deadline, total)?;
+        if finished {
+            self.abandoned[slot] = None;
+        }
+        Ok(format)
+    }
+
+    /// The transfer of [`convert`](Self::convert) through `property`, and whether it finished:
+    /// one cut short may still be under way at its owner.
+    fn receive(&mut self, target: Atom, property: Atom, deadline: Instant, total: &mut usize) -> Result<(Option<Format>, bool)> {
+        // What is kept must also go back in one property: there is no INCR when serving.
+        let limit = self.x.conn.maximum_request_bytes().saturating_sub(64).min(MAX_SAVED);
         let changes = self.changes;
         self.x.conn.delete_property(self.window, property)?;
         self.x.conn.convert_selection(self.window, self.atoms.clipboard, target, property, x11rb::CURRENT_TIME)?;
@@ -525,26 +561,29 @@ impl X11Session {
         let mut incr: Option<(Atom, u8, Vec<u8>)> = None;
         loop {
             if self.changes != changes {
-                return Ok(None);
+                return Ok((None, false));
             }
             let Some(event) = self.x.conn.poll_for_event()? else {
                 let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                    return Ok(None);
+                    return Ok((None, false));
                 };
                 self.x.wait(&[], Some(left.min(Duration::from_millis(50))))?;
                 continue;
             };
             match event {
-                // A late answer about an earlier target of ours: its data is not this one.
-                Event::SelectionNotify(event) if event.requestor == self.window && event.property == property && event.target != target => {}
+                // A late answer to an earlier transfer of ours: its data is not this one.
+                Event::SelectionNotify(event)
+                    if event.requestor == self.window
+                        && self.atoms.save.contains(&event.property)
+                        && (event.property != property || event.target != target) => {}
                 Event::SelectionNotify(event) if event.requestor == self.window && event.target == target && (event.property == property || event.property == x11rb::NONE) => {
                     if event.property == x11rb::NONE {
-                        return Ok(None);
+                        return Ok((None, true));
                     }
                     let reply = self.x.conn.get_property(true, self.window, property, AtomEnum::ANY, 0, u32::MAX)?.reply()?;
                     if reply.type_ == x11rb::NONE {
                         // The property is not there after all.
-                        return Ok(None);
+                        return Ok((None, true));
                     }
                     if reply.type_ == self.atoms.incr {
                         // Deleting the property (done by the read above) starts the transfer.
@@ -552,11 +591,11 @@ impl X11Session {
                         continue;
                     }
                     *total += reply.value.len();
-                    if *total > MAX_SAVED {
-                        return Ok(None);
+                    if *total > MAX_SAVED || reply.value.len() > limit {
+                        return Ok((None, true));
                     }
                     let (name, kind) = (self.atom_name(target)?, self.atom_name(reply.type_)?);
-                    return Ok(Some(Format { name, kind, unit: reply.format, data: reply.value.into() }));
+                    return Ok((Some(Format { name, kind, unit: reply.format, data: reply.value.into() }), true));
                 }
                 Event::PropertyNotify(event) if event.window == self.window && event.atom == property => {
                     let Some((kind, unit, data)) = incr.as_mut() else { continue };
@@ -567,14 +606,14 @@ impl X11Session {
                     if reply.value.is_empty() {
                         let (kind, unit, data) = (*kind, *unit, std::mem::take(data));
                         if kind == x11rb::NONE {
-                            return Ok(None);
+                            return Ok((None, true));
                         }
                         let (name, kind) = (self.atom_name(target)?, self.atom_name(kind)?);
-                        return Ok(Some(Format { name, kind, unit, data: data.into() }));
+                        return Ok((Some(Format { name, kind, unit, data: data.into() }), true));
                     }
                     *total += reply.value.len();
-                    if *total > MAX_SAVED {
-                        return Ok(None);
+                    if *total > MAX_SAVED || data.len() + reply.value.len() > limit {
+                        return Ok((None, false));
                     }
                     (*kind, *unit) = (reply.type_, reply.format);
                     data.extend_from_slice(&reply.value);
@@ -695,7 +734,7 @@ pub(super) fn connect(shared: &Arc<Shared>) -> Result<Box<dyn Session>> {
         incr: x.atom("INCR")?,
         timestamp: x.atom("TIMESTAMP")?,
         meta: [x.atom("MULTIPLE")?, x.atom("SAVE_TARGETS")?, x.atom("DELETE")?, x.atom("INSERT_SELECTION")?, x.atom("INSERT_PROPERTY")?],
-        save: x.atom("SEXTANT_SAVE")?,
+        save: [x.atom("SEXTANT_SAVE_0")?, x.atom("SEXTANT_SAVE_1")?, x.atom("SEXTANT_SAVE_2")?, x.atom("SEXTANT_SAVE_3")?],
         transfer: [x.atom("SEXTANT_SELECTION_0")?, x.atom("SEXTANT_SELECTION_1")?],
         clock: x.atom("SEXTANT_CLOCK")?,
     };
@@ -736,6 +775,7 @@ pub(super) fn connect(shared: &Arc<Shared>) -> Result<Box<dyn Session>> {
         offered: Vec::new(),
         truncated: false,
         changes: 0,
+        abandoned: [None; 4],
     };
     // Learn the current content before the handle is handed out, so that
     // `content()` and `with_restored` start from the truth.

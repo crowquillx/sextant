@@ -44,6 +44,17 @@ const TEXT_MIMES: &[&str] = &[
     "TEXT",
 ];
 
+/// One format being read by `Worker::save`.
+struct FormatRead {
+    name: String,
+    /// Where the source listed it.
+    index: usize,
+    pipe: File,
+    /// `None` once it is known not to be kept.
+    data: Option<Vec<u8>>,
+    done: bool,
+}
+
 /// X11 conversion targets a bridged selection may list, which are not data to keep.
 const META_MIMES: &[&str] = &["TARGETS", "MULTIPLE", "TIMESTAMP", "SAVE_TARGETS", "DELETE"];
 
@@ -305,20 +316,26 @@ impl Worker {
         if !self.truncated && mimes.iter().all(|m| TEXT_MIMES.contains(&m.as_str())) {
             return Saved::Plain;
         }
-        // Every format is asked for at once, each through a pipe of its own, and read as it
-        // comes: a source may write them one after another.
-        let mut reads: Vec<(String, File, Option<Vec<u8>>, bool)> = Vec::new();
-        let mut ends = Vec::new();
-        for mime in mimes.iter().filter(|m| !META_MIMES.contains(&m.as_str())).take(MAX_FORMATS) {
-            if reads.iter().any(|r| r.0 == *mime) {
-                continue;
+        let mut wanted: Vec<(usize, &String)> = Vec::new();
+        for (index, mime) in mimes.iter().enumerate() {
+            if !META_MIMES.contains(&mime.as_str()) && !wanted.iter().any(|(_, m)| *m == mime) {
+                wanted.push((index, mime));
             }
+        }
+        // Text first: a source that writes one format after another, or a large one, must not
+        // leave it out. The formats are offered again in the source's order.
+        wanted.sort_by_key(|(_, mime)| !TEXT_MIMES.contains(&mime.as_str()));
+        wanted.truncate(MAX_FORMATS);
+        // Every format is asked for at once, each through a pipe of its own, and read as it comes.
+        let mut reads: Vec<FormatRead> = Vec::new();
+        let mut ends = Vec::new();
+        for (index, mime) in wanted {
             let Ok((read, write)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else {
                 return Saved::Unreadable;
             };
             offer.receive(mime, &write);
             let _ = rustix::fs::fcntl_setfl(&read, rustix::fs::OFlags::NONBLOCK);
-            reads.push((mime.clone(), File::from(read), Some(Vec::new()), false));
+            reads.push(FormatRead { name: mime.clone(), index, pipe: File::from(read), data: Some(Vec::new()), done: false });
             ends.push(write);
         }
         // The write ends travel with the requests; they are closed once sent, so that each
@@ -328,24 +345,24 @@ impl Worker {
         let deadline = Instant::now() + SAVE_TIME;
         let mut total = 0usize;
         let mut chunk = vec![0u8; 64 * 1024];
-        while reads.iter().any(|r| !r.3) {
+        while reads.iter().any(|r| !r.done) {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
-            let waiting: Vec<std::os::fd::BorrowedFd<'_>> = reads.iter().filter(|r| !r.3).map(|r| r.1.as_fd()).collect();
+            let waiting: Vec<std::os::fd::BorrowedFd<'_>> = reads.iter().filter(|r| !r.done).map(|r| r.pipe.as_fd()).collect();
             let _ = wl::poll_readable(&waiting, Some(left.min(Duration::from_millis(50))));
-            for (_, pipe, data, done) in reads.iter_mut().filter(|r| !r.3) {
+            for read in reads.iter_mut().filter(|r| !r.done) {
                 loop {
-                    match pipe.read(&mut chunk) {
+                    match read.pipe.read(&mut chunk) {
                         Ok(0) => {
-                            *done = true;
+                            read.done = true;
                             break;
                         }
                         Ok(n) => {
                             total += n;
-                            match data.as_mut() {
+                            match read.data.as_mut() {
                                 // Too much to keep: this format is left out.
                                 Some(_) if total > MAX_SAVED => {
-                                    *data = None;
-                                    *done = true;
+                                    read.data = None;
+                                    read.done = true;
                                     break;
                                 }
                                 Some(data) => data.extend_from_slice(&chunk[..n]),
@@ -355,8 +372,8 @@ impl Worker {
                         Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
                         Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
                         Err(_) => {
-                            *data = None;
-                            *done = true;
+                            read.data = None;
+                            read.done = true;
                             break;
                         }
                     }
@@ -364,10 +381,11 @@ impl Worker {
             }
         }
         // A format that did not arrive in time, or in full, is left out.
+        reads.sort_by_key(|r| r.index);
         let formats: Vec<Format> = reads
             .into_iter()
-            .filter(|r| r.3)
-            .filter_map(|(name, _, data, _)| Some(Format { kind: name.clone(), name, unit: 8, data: data?.into() }))
+            .filter(|r| r.done)
+            .filter_map(|r| Some(Format { kind: r.name.clone(), name: r.name, unit: 8, data: r.data?.into() }))
             .collect();
         if formats.iter().all(|f| f.data.is_empty()) {
             return Saved::Unreadable;

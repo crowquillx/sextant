@@ -1388,14 +1388,17 @@ impl Engine {
             // The game reads the clipboard when it handles the paste, a frame or two later; one
             // that hitched reads it later still (see `PasteReads`).
             std::thread::sleep(Duration::from_millis(120));
-            Ok(cb.wait_for_read_since(reads, late).then(|| pasted.elapsed()))
+            Ok(cb.wait_for_read_since(reads, late).map(|at| at.saturating_duration_since(pasted)))
         });
         match result {
             Ok(read) => {
                 if reported {
+                    let first = !self.paste_reads.seen;
                     self.paste_reads.record(read.is_some());
                     match read {
-                        Some(after) if after > Duration::from_millis(200) => {
+                        // The first, as a measure of this game and desktop, and any that the
+                        // usual wait alone would have missed.
+                        Some(after) if first || after > Duration::from_millis(150) => {
                             crate::status::log(&format!("the game read a paste {} ms after Ctrl+V", after.as_millis()));
                         }
                         None if !late.is_zero() => crate::status::log(&format!(
