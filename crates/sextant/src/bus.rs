@@ -140,8 +140,10 @@ pub enum Cmd {
     PanelClosed,
     /// Trade notification actions, by request id.
     Trade { id: u64, op: TradeOp },
-    /// The user changed settings; persist and re-apply.
-    ConfigChanged(Box<crate::config::Config>),
+    /// The user changed settings; persist and re-apply. `base` is the configuration the
+    /// settings window had when the edits were made, so that what the engine changed since
+    /// (an ignored player, a sign-in) is not undone by them.
+    ConfigChanged { cfg: Box<crate::config::Config>, base: Box<crate::config::Config> },
     /// Price check this text as if it had just been copied in game (`sextant check`).
     CheckText(String),
     /// Check again an item from the Recent list, by its id.

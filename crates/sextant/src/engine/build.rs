@@ -810,13 +810,6 @@ fn character_line(c: &CharacterEntry) -> String {
     parts.join(" · ")
 }
 
-fn expand_home(path: &str) -> PathBuf {
-    match path.trim().strip_prefix("~/") {
-        Some(rest) => crate::os::home_dir().map(|h| h.join(rest)).unwrap_or_else(|| PathBuf::from(path.trim())),
-        None => PathBuf::from(path.trim()),
-    }
-}
-
 /// Marks the sets on screen as the active ones, so an export writes what the user is looking at.
 pub fn with_shown_active(b: &Build, shown: &Shown) -> Build {
     let mut out = b.clone();
@@ -915,7 +908,7 @@ impl Engine {
     }
 
     fn planner_chosen(&self) -> Vec<PathBuf> {
-        self.cfg.builds.planner_dir.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(expand_home).into_iter().collect()
+        self.cfg.builds.planner_dir.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(crate::os::expand_home).into_iter().collect()
     }
 
     pub(super) fn refresh_build_view(&mut self) {

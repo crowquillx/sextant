@@ -1449,6 +1449,13 @@ impl Engine {
             self.market = Some(results);
         } else if let Some(c) = self.check.as_mut() {
             c.results = Some(results);
+            // The row that was open is another listing now, whoever started the search (a
+            // profile switch, the market test, the league arriving).
+            self.ui.update_panel(move |s| {
+                if s.generation == generation {
+                    s.clear_open_row(false);
+                }
+            });
         }
         self.push_results(market, generation, wait);
         if !market {

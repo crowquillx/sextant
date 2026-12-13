@@ -362,15 +362,21 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
                 cfg.leagues.set(i, t.to_owned(), false);
             }
         }
-        F::Log1 => cfg.general.poe1_log = opt().map(PathBuf::from),
-        F::Log2 => cfg.general.poe2_log = opt().map(PathBuf::from),
+        F::Log1 => cfg.general.poe1_log = opt().map(|p| crate::os::expand_home(&p)),
+        F::Log2 => cfg.general.poe2_log = opt().map(|p| crate::os::expand_home(&p)),
         F::Proxy => cfg.general.proxy = opt(),
         F::PlannerDir => cfg.builds.planner_dir = opt(),
-        F::Opacity => cfg.general.opacity = num::<f32>(t, "Opacity")? / 100.0,
-        F::UiScale => cfg.general.ui_scale = num(t, "Overlay size")?,
+        // Shown rounded: a value set finer by hand stays as it is until the number is changed.
+        F::Opacity => {
+            let percent = t.trim_end_matches('%').trim();
+            if percent != format!("{:.0}", cfg.general.opacity * 100.0) {
+                cfg.general.opacity = num::<f32>(percent, "Opacity")? / 100.0;
+            }
+        }
+        F::UiScale => cfg.general.ui_scale = num(t.trim_end_matches('%').trim(), "Overlay size")?,
         F::Timeout => cfg.price_check.clipboard_timeout_ms = num(t, "Clipboard wait")?,
-        F::MinRoll => cfg.price_check.min_roll_percent = num(t, "Minimum roll")?,
-        F::BroadRoll => cfg.price_check.broad_roll_percent = num::<u8>(t, "Broad minimum roll")?.clamp(1, 100),
+        F::MinRoll => cfg.price_check.min_roll_percent = num(t.trim_end_matches('%').trim(), "Minimum roll")?,
+        F::BroadRoll => cfg.price_check.broad_roll_percent = num::<u8>(t.trim_end_matches('%').trim(), "Broad minimum roll")?.clamp(1, 100),
         F::PriceCurrency => cfg.price_check.price_currency = t.to_lowercase(),
         F::ExchangeHave => cfg.price_check.exchange_have = t.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
         F::FetchCount => cfg.price_check.fetch_count = num(t, "Listings to load")?,
@@ -402,7 +408,7 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
         }
         F::Hideout1 => cfg.trade.poe1_hideout = opt(),
         F::Hideout2 => cfg.trade.poe2_hideout = opt(),
-        F::LayoutDir => cfg.hud.layout_dir = opt().map(PathBuf::from),
+        F::LayoutDir => cfg.hud.layout_dir = opt().map(|p| crate::os::expand_home(&p)),
         F::StashAuto => {
             let n = if t.is_empty() { 0 } else { num::<u32>(t, "Stash timer")? };
             if n != 0 && n < 10 {
@@ -477,7 +483,8 @@ pub struct SettingsState {
     installed: (bool, bool),
     lists: Vec<(L, Vec<ListRow>)>,
     /// The hotkey row waiting for the keys to be pressed.
-    recording: Option<usize>,
+    /// The action whose hotkey row is recording: by id, since rows move when commands change.
+    recording: Option<String>,
     /// What works and what does not, from [`crate::status`].
     pub health: Vec<crate::status::Entry>,
     /// Characters, hideouts and log files the game logs have shown.
@@ -516,39 +523,6 @@ fn tone(freqs: &[(f32, f32)], secs: f32) -> Vec<f32> {
 /// Whether two edited lists hold the same rows.
 fn same_rows(a: &[ListRow], b: &[ListRow]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.id == y.id && x.flag == y.flag && x.cells.len() == y.cells.len() && x.cells.iter().zip(&y.cells).all(|(c, d)| c.text == d.text))
-}
-
-/// `theirs`, with every value `mine` changed from `old` taken from `mine`: the settings the
-/// engine wrote, under the edits not saved yet.
-fn merge_unsaved(old: &Config, mine: &Config, theirs: &Config) -> Config {
-    use serde_json::Value;
-    fn merge(old: &Value, mine: &Value, theirs: &mut Value) {
-        if mine == old {
-            return;
-        }
-        let (Value::Object(o), Value::Object(m), Value::Object(t)) = (old, mine, &mut *theirs) else {
-            *theirs = mine.clone();
-            return;
-        };
-        for (k, mv) in m {
-            if let (Some(ov), Some(tv)) = (o.get(k), t.get_mut(k)) {
-                merge(ov, mv, tv);
-                continue;
-            }
-            t.insert(k.clone(), mv.clone());
-        }
-        for (k, ov) in o {
-            if !m.contains_key(k) && t.get(k) == Some(ov) {
-                t.remove(k);
-            }
-        }
-    }
-    if mine == old {
-        return theirs.clone();
-    }
-    let (Ok(o), Ok(m), Ok(mut t)) = (serde_json::to_value(old), serde_json::to_value(mine), serde_json::to_value(theirs)) else { return theirs.clone() };
-    merge(&o, &m, &mut t);
-    serde_json::from_value(t).unwrap_or_else(|_| theirs.clone())
 }
 
 /// The proxy as the network clients read it: blank means none.
@@ -637,7 +611,7 @@ impl SettingsState {
     /// stays as it is; everything else takes the engine's values.
     pub fn set_config(&mut self, cfg: Config) {
         let old = std::mem::replace(&mut self.cfg, cfg);
-        self.draft = merge_unsaved(&old, &self.draft, &self.cfg);
+        self.draft = crate::config::merge_changes(&old, &self.draft, &self.cfg);
         let (fields, lists, hotkeys) = (std::mem::take(&mut self.fields), std::mem::take(&mut self.lists), std::mem::take(&mut self.hotkeys));
         self.rebuild();
         for (f, edit) in fields {
@@ -706,27 +680,34 @@ impl SettingsState {
             if id.strip_prefix("command:").is_some_and(|c| cfg.command(c).is_none()) {
                 continue;
             }
-            let chord = edit.text.trim().to_lowercase();
-            if chord.is_empty() {
+            let typed = edit.text.trim().to_lowercase();
+            if typed.is_empty() {
                 continue;
             }
-            if let Err(e) = sextant_platform::Chord::parse(&chord).and_then(|c| c.validate_hotkey()) {
-                self.status = Some((format!("Hotkey “{chord}” for {id}: {e}"), false));
+            let chord = match sextant_platform::Chord::parse(&typed).and_then(|c| c.validate_hotkey().map(|()| c)) {
+                Ok(chord) => chord,
+                Err(e) => {
+                    self.status = Some((format!("Hotkey “{typed}” for {id}: {e}"), false));
+                    return;
+                }
+            };
+            // Compared as keys, not as text: `control+d`, `ctrl + d` and `ctrl+d` are one key.
+            if let Some((other, _)) = cfg.hotkeys.bindings.iter().find(|(_, c)| sextant_platform::Chord::parse(c).is_ok_and(|c| c == chord)) {
+                self.status = Some((format!("“{typed}” is bound to both {other} and {id}"), false));
                 return;
             }
-            if let Some((other, _)) = cfg.hotkeys.bindings.iter().find(|(_, c)| **c == chord) {
-                self.status = Some((format!("“{chord}” is bound to both {other} and {id}"), false));
-                return;
-            }
-            cfg.hotkeys.bindings.insert(id.clone(), chord);
+            // Kept in the one spelling the rest of Sextant writes.
+            cfg.hotkeys.bindings.insert(id.clone(), chord.to_string());
         }
         cfg.sanitize();
         self.draft = cfg.clone();
-        self.cfg = cfg.clone();
+        // What these edits were made on: the engine keeps its own changes made since.
+        let base = std::mem::replace(&mut self.cfg, cfg.clone());
         self.binds = bind_help(&cfg);
+        self.recording = None;
         self.rebuild();
         self.status = Some(("Saved".into(), true));
-        self.bus.send(Cmd::ConfigChanged(Box::new(cfg)));
+        self.bus.send(Cmd::ConfigChanged { cfg: Box::new(cfg), base: Box::new(base) });
     }
 
     /// First run: open on the page that says what works here and what to set up.
@@ -861,7 +842,12 @@ pub fn chord_text(ev: &rune::KeyEvent, base: Option<char>) -> Option<String> {
 
 /// Window-wide: while a hotkey row is recording, the next key press becomes its chord.
 pub fn on_key_capture(s: &mut SettingsState, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
-    let Some(row) = s.recording else { return false };
+    let Some(id) = s.recording.clone() else { return false };
+    // Only while its row is on screen: from another page, the keys belong to that page.
+    if s.section != Section::Hotkeys {
+        s.recording = None;
+        return false;
+    }
     if ev.key == rune::Key::Escape && !(ev.mods.ctrl || ev.mods.alt || ev.mods.shift || ev.mods.logo) {
         s.recording = None;
         return true;
@@ -870,7 +856,7 @@ pub fn on_key_capture(s: &mut SettingsState, ev: &rune::KeyEvent, tx: &mut Tx) -
     s.recording = None;
     match sextant_platform::Chord::parse(&chord) {
         Ok(_) => {
-            if let Some((_, _, edit)) = s.hotkeys.get_mut(row) {
+            if let Some((_, _, edit)) = s.hotkeys.iter_mut().find(|(k, _, _)| *k == id) {
                 edit.replace_text(chord);
             }
             s.status = None;
@@ -1283,17 +1269,18 @@ fn hotkeys(s: &SettingsState) -> El {
             .placeholder("unbound", p.faint)
             .on_edit(edit_access(move |s: &mut SettingsState| &mut s.hotkeys[i].2))
             .on_submit(|s: &mut SettingsState, _| s.save());
-        let recording = s.recording == Some(i);
+        let recording = s.recording.as_deref() == Some(id.as_str());
         let slot = if recording {
             el().w(150.0).h(28.0).px(9.0).radius(theme::R).fill(p.accent_dim).border(1.0, p.accent).center_y().child(text("Press the keys… Esc cancels").font(theme::SMALL).color(p.text).truncate())
         } else {
             el().w(150.0).h(28.0).px(9.0).well().center_y().child(field)
         };
+        let row_id = id.clone();
         c = c.child(
             line()
                 .child(label_col(describe, id))
                 .child(theme::button(if recording { "Cancel" } else { "Record" }, Btn::Ghost).key(format!("hotkey-{id}-record")).on_press_tx(move |s: &mut SettingsState, tx: &mut Tx| {
-                    s.recording = if s.recording == Some(i) { None } else { Some(i) };
+                    s.recording = if s.recording.as_deref() == Some(row_id.as_str()) { None } else { Some(row_id.clone()) };
                     // A focused field would take the keys as text.
                     tx.blur();
                 }))
@@ -1852,6 +1839,7 @@ fn view_in(s: &SettingsState, _: &mut Cx<SettingsState>) -> El {
     footer = footer
         .child(theme::button("Revert", Btn::Ghost).key("revert").on_press(|s: &mut SettingsState| {
             s.draft = s.cfg.clone();
+            s.recording = None;
             s.rebuild();
             s.status = None;
         }))
@@ -1962,6 +1950,20 @@ mod tests {
         assert!(write(&mut cfg, F::SalesOffset, "30").is_err());
         assert!(write(&mut cfg, F::GridScale, "10").is_err());
         write(&mut cfg, F::GridScale, "104%").unwrap();
+        // Percent fields take the sign; a finer opacity set by hand survives an unrelated Save.
+        write(&mut cfg, F::MinRoll, "85%").unwrap();
+        assert_eq!(cfg.price_check.min_roll_percent, 85);
+        cfg.general.opacity = 0.955;
+        let shown = read(&cfg, F::Opacity);
+        write(&mut cfg, F::Opacity, &shown).unwrap();
+        assert!((cfg.general.opacity - 0.955).abs() < 1e-6);
+        write(&mut cfg, F::Opacity, "80 %").unwrap();
+        assert!((cfg.general.opacity - 0.8).abs() < 1e-6);
+        // A path typed the way a shell takes it.
+        if let Some(home) = crate::os::home_dir() {
+            write(&mut cfg, F::Log1, "~/Games/poe/logs/Client.txt").unwrap();
+            assert_eq!(cfg.general.poe1_log, Some(home.join("Games/poe/logs/Client.txt")));
+        }
         write(&mut cfg, F::GridX, "-3.5").unwrap();
         assert_eq!((cfg.stash.grid_scale_percent, cfg.stash.grid_offset_x), (104.0, -3.5));
         // Everything written reads back as typed and survives the file.
@@ -2028,6 +2030,18 @@ mod tests {
         s.hotkeys[1].2.replace_text(chord);
         s.save();
         assert!(matches!(&s.status, Some((_, false))));
+
+        // Spelled another way, it is still the same key.
+        let mut s = SettingsState::new(Bus::dead(), Config::default());
+        s.hotkeys[0].2.replace_text("ctrl+alt+x".to_owned());
+        s.hotkeys[1].2.replace_text("Alt + Control + X".to_owned());
+        s.save();
+        assert!(matches!(&s.status, Some((t, false)) if t.contains("bound to both")), "{:?}", s.status);
+        // One spelling alone saves, written the way the rest of Sextant writes it.
+        s.hotkeys[1].2.replace_text(String::new());
+        s.save();
+        assert!(!matches!(&s.status, Some((_, false))), "{:?}", s.status);
+        assert_eq!(s.cfg.hotkeys.bindings.get(&s.hotkeys[0].0).map(String::as_str), Some("ctrl+alt+x"));
     }
 
     #[test]

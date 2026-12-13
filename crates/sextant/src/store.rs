@@ -35,8 +35,8 @@ pub fn load_with<T: Default>(path: &Path, what: &str, parse: impl Fn(&str) -> Re
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
         Err(e) => {
-            // Unreadable (permissions, I/O): leave it where it is, but say so. Saves still go
-            // through `save`, which keeps a `.bak` of whatever was there.
+            // Unreadable (permissions, I/O): leave it where it is, but say so. A save moves it
+            // aside (see `save_bytes`) rather than writing over it.
             status::error(&key, what, format!("{} cannot be read: {e}", path.display()), "Fix the file's permissions; until then this starts empty.");
             return T::default();
         }
@@ -94,8 +94,12 @@ pub fn save_bytes(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<(
         // rename swaps the directory entry, the old inode stays reachable as `.bak`.
         let bak = backup_path(path);
         let _ = std::fs::remove_file(&bak);
-        if std::fs::hard_link(path, &bak).is_err() {
-            let _ = std::fs::copy(path, &bak);
+        // Neither linked nor copied (a file left owned by root cannot be read, nor linked under
+        // the kernel's hard-link protection): moved aside whole, as a damaged file is, rather
+        // than replaced by what this run started with in its place.
+        if std::fs::hard_link(path, &bak).is_err() && std::fs::copy(path, &bak).is_err() && quarantine(path).is_none() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(std::io::Error::other("the file there could not be kept, so it was not replaced"));
         }
     }
     std::fs::rename(&tmp, path)

@@ -11,6 +11,14 @@ pub fn home_dir() -> Option<PathBuf> {
     home_from(std::env::var_os("HOME"), if cfg!(windows) { std::env::var_os("USERPROFILE") } else { None })
 }
 
+/// A path typed in settings, with a leading `~/` taken as the home folder as a shell would.
+pub fn expand_home(path: &str) -> PathBuf {
+    match path.trim().strip_prefix("~/") {
+        Some(rest) => home_dir().map(|h| h.join(rest)).unwrap_or_else(|| PathBuf::from(path.trim())),
+        None => PathBuf::from(path.trim()),
+    }
+}
+
 fn home_from(home: Option<OsString>, profile: Option<OsString>) -> Option<PathBuf> {
     [home, profile].into_iter().flatten().filter(|v| !v.is_empty()).map(PathBuf::from).next()
 }

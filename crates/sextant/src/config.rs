@@ -796,12 +796,19 @@ impl Config {
         // A hand-edited file with a typo holds work (commands, replies, rules) that the defaults
         // about to be written do not: keep it.
         // That includes a file that is not UTF-8 text (saved in Latin-1 by an editor).
-        if let Ok(old) = std::fs::read(path)
-            && std::str::from_utf8(&old).ok().is_none_or(|text| toml::from_str::<Config>(text).is_err())
-        {
-            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let aside = path.with_extension(format!("toml.bad-{secs}"));
-            write_private(&aside, &old).map_err(|e| format!("{}: {e} (the unreadable config was not replaced)", aside.display()))?;
+        match std::fs::read(path) {
+            Ok(old) if std::str::from_utf8(&old).ok().is_none_or(|text| toml::from_str::<Config>(text).is_err()) => {
+                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let aside = path.with_extension(format!("toml.bad-{secs}"));
+                write_private(&aside, &old).map_err(|e| format!("{}: {e} (the unreadable config was not replaced)", aside.display()))?;
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // A file that cannot even be read (left owned by root, say) is moved aside whole:
+            // the defaults this run started with must not take its place unseen.
+            Err(e) => {
+                crate::store::quarantine(path).ok_or_else(|| format!("{}: {e} (it could not be moved aside, so it was not replaced)", path.display()))?;
+            }
         }
         let tmp = path.with_extension("toml.tmp");
         // Private: the file can hold a Telegram bot token or a Discord webhook on systems without a keyring.
@@ -832,6 +839,19 @@ impl Config {
         self.stash.grid_offset_y = finite(self.stash.grid_offset_y, -400.0, 400.0, 0.0);
         self.stash.grid_scale_percent = finite(self.stash.grid_scale_percent, 50.0, 200.0, 100.0);
         self.sales.utc_offset_minutes = self.sales.utc_offset_minutes.map(|m| m.clamp(-14 * 60, 14 * 60));
+        // Two chat commands written by hand with one id would share one hotkey row, and every
+        // Save would find that key "bound to both". The later ones are numbered, keeping their
+        // text; the hotkey stays with the first.
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..self.commands.len() {
+            if seen.insert(self.commands[i].id.clone()) {
+                continue;
+            }
+            let base = self.commands[i].id.clone();
+            let id = (2..).map(|n| format!("{base}-{n}")).find(|id| !self.commands.iter().any(|c| &c.id == id) && !seen.contains(id)).unwrap_or(base);
+            seen.insert(id.clone());
+            self.commands[i].id = id;
+        }
     }
 
     /// Bound actions with their chords, skipping unbound and unknown ones.
@@ -879,6 +899,40 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
             home.join(fallback)
         })
         .join("sextant")
+}
+
+/// `theirs`, with every value `mine` changed from `old` taken from `mine`. The settings window
+/// keeps its edits not saved yet over what the engine wrote; the engine keeps what it wrote
+/// over a Save made on an older copy.
+pub fn merge_changes(old: &Config, mine: &Config, theirs: &Config) -> Config {
+    use serde_json::Value;
+    fn merge(old: &Value, mine: &Value, theirs: &mut Value) {
+        if mine == old {
+            return;
+        }
+        let (Value::Object(o), Value::Object(m), Value::Object(t)) = (old, mine, &mut *theirs) else {
+            *theirs = mine.clone();
+            return;
+        };
+        for (k, mv) in m {
+            if let (Some(ov), Some(tv)) = (o.get(k), t.get_mut(k)) {
+                merge(ov, mv, tv);
+                continue;
+            }
+            t.insert(k.clone(), mv.clone());
+        }
+        for (k, ov) in o {
+            if !m.contains_key(k) && t.get(k) == Some(ov) {
+                t.remove(k);
+            }
+        }
+    }
+    if mine == old {
+        return theirs.clone();
+    }
+    let (Ok(o), Ok(m), Ok(mut t)) = (serde_json::to_value(old), serde_json::to_value(mine), serde_json::to_value(theirs)) else { return theirs.clone() };
+    merge(&o, &m, &mut t);
+    serde_json::from_value(t).unwrap_or_else(|_| theirs.clone())
 }
 
 #[cfg(test)]
@@ -1029,6 +1083,57 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(std::fs::read(kept[0].path()).unwrap(), latin1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_save_made_on_an_older_copy_keeps_what_the_engine_changed_since() {
+        let base = Config::default();
+        let mut saved = base.clone();
+        saved.general.opacity = 0.5;
+        let mut engine = base.clone();
+        engine.trade.ignored.push("Spammer".into());
+        let merged = merge_changes(&base, &saved, &engine);
+        assert_eq!((merged.general.opacity, merged.trade.ignored.as_slice()), (0.5, ["Spammer".to_owned()].as_slice()));
+        // A list both changed: the save's version, as it was typed.
+        let mut saved_list = saved.clone();
+        saved_list.trade.ignored = vec!["Other".into()];
+        assert_eq!(merge_changes(&base, &saved_list, &engine).trade.ignored, ["Other"]);
+    }
+
+    #[test]
+    fn chat_commands_sharing_an_id_are_told_apart() {
+        let text = "[[commands]]\nid = \"hideout\"\nlabel = \"Hideout\"\ntext = \"/hideout\"\n[[commands]]\nid = \"hideout\"\nlabel = \"Guild hideout\"\ntext = \"/guild\"\n[[commands]]\nid = \"hideout-2\"\nlabel = \"Other\"\ntext = \"/other\"\n";
+        let mut cfg: Config = toml::from_str(text).unwrap();
+        cfg.sanitize();
+        let ids: Vec<&str> = cfg.commands.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["hideout", "hideout-3", "hideout-2"]);
+        assert_eq!(cfg.command("hideout-3").map(|c| c.text.as_str()), Some("/guild"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_that_cannot_be_read_is_moved_aside_not_replaced() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("sextant-config-locked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[[commands]]\nid = \"hideout\"\ntext = \"/hideout\"\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads it anyway; then there is nothing to test.
+        if std::fs::read(&path).is_ok() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let (cfg, warning) = Config::load_from(&path);
+        assert!(warning.is_some());
+        cfg.save_to(&path).unwrap();
+        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("config.toml.bad-")).collect();
+        assert_eq!(kept.len(), 1, "the unreadable file is kept beside the new one");
+        std::fs::set_permissions(kept[0].path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(std::fs::read_to_string(kept[0].path()).unwrap().contains("hideout"));
+        assert!(Config::load_from(&path).1.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

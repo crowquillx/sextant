@@ -597,7 +597,17 @@ impl Engine {
             Cmd::PanelKeys(on) => self.ui.set_panel_keys(on),
             Cmd::PanelClosed => self.close_panel(),
             Cmd::Trade { id, op } => self.trade_op(self.active, id, op),
-            Cmd::ConfigChanged(cfg) => self.set_config(*cfg),
+            Cmd::ConfigChanged { cfg, base } => {
+                if *base == self.cfg {
+                    self.set_config(*cfg);
+                } else {
+                    // Changed here while the settings were edited: both kept, and the settings
+                    // window shown the result.
+                    self.set_config(crate::config::merge_changes(&base, &cfg, &self.cfg));
+                    let cfg = self.cfg.clone();
+                    self.ui.update_settings(move |s| s.set_config(cfg));
+                }
+            }
             Cmd::Guide(step) => self.guide_step(step),
             Cmd::GuideAct(act) => self.guide_act(act),
             Cmd::GuideReset => self.guide_reset(),
@@ -1027,6 +1037,7 @@ impl Engine {
             self.toast(format!("Cannot save settings: {e}"), Tone::Bad, 5);
         }
         if game_changed {
+            crate::follow_games_in_tray(self.cfg.general.game);
             match self.cfg.general.game {
                 GameChoice::Poe1 => self.set_active(Game::Poe1),
                 GameChoice::Poe2 => self.set_active(Game::Poe2),

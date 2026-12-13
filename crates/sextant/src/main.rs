@@ -237,6 +237,34 @@ const SLOTS: [fn(&mut SettingsState, &mut Tx); 48] = slots!(
     24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47
 );
 
+/// The tray icon, once it is up.
+static TRAY: std::sync::OnceLock<Tray> = std::sync::OnceLock::new();
+
+/// The tray's menu. A switch between the games only for someone who asked for both;
+/// otherwise the game being played is the only one there is.
+fn tray_menu(game: config::GameChoice) -> Vec<TrayItem> {
+    let mut menu = vec![
+        TrayItem::action("settings", "Settings"),
+        TrayItem::action("toggle-overlay", "Show or hide overlays"),
+        TrayItem::action("market", "Market search"),
+        TrayItem::action("build", "Build"),
+        TrayItem::action("tree", "Passive tree"),
+        TrayItem::action("tools", "Tools"),
+    ];
+    if game == config::GameChoice::Both {
+        menu.extend([TrayItem::Separator, TrayItem::action("game:poe1", "Path of Exile"), TrayItem::action("game:poe2", "Path of Exile 2")]);
+    }
+    menu.extend([TrayItem::Separator, TrayItem::action("quit", "Quit")]);
+    menu
+}
+
+/// Gives the tray the menu for the games chosen now (Settings → General → Games).
+pub(crate) fn follow_games_in_tray(game: config::GameChoice) {
+    if let Some(tray) = TRAY.get() {
+        tray.set_menu(tray_menu(game));
+    }
+}
+
 /// A gold compass point on transparency, for the tray.
 fn tray_icon() -> TrayIcon {
     const N: u32 = 32;
@@ -427,21 +455,7 @@ fn run() -> i32 {
 
         if !rune::tooling::is_headless() {
             let bus = bus.clone();
-            let mut menu = vec![
-                TrayItem::action("settings", "Settings"),
-                TrayItem::action("toggle-overlay", "Show or hide overlays"),
-                TrayItem::action("market", "Market search"),
-                TrayItem::action("build", "Build"),
-                TrayItem::action("tree", "Passive tree"),
-                TrayItem::action("tools", "Tools"),
-            ];
-            // A switch between the games only for someone who asked for both; otherwise the
-            // game being played is the only one there is.
-            if cfg.general.game == config::GameChoice::Both {
-                menu.extend([TrayItem::Separator, TrayItem::action("game:poe1", "Path of Exile"), TrayItem::action("game:poe2", "Path of Exile 2")]);
-            }
-            menu.extend([TrayItem::Separator, TrayItem::action("quit", "Quit")]);
-            let spec = TraySpec::new(APP_ID, "Sextant", tray_icon()).tooltip("Sextant: Path of Exile overlay").menu(menu);
+            let spec = TraySpec::new(APP_ID, "Sextant", tray_icon()).tooltip("Sextant: Path of Exile overlay").menu(tray_menu(cfg.general.game));
             let tray = Tray::new(spec, move |event| match event {
                 TrayEvent::Activate { .. } => bus.send(Cmd::Action(Action::Settings)),
                 TrayEvent::Menu(id) => {
@@ -455,8 +469,10 @@ fn run() -> i32 {
                 _ => {}
             });
             match tray {
-                // The icon lives as long as the process.
-                Ok(tray) => std::mem::forget(tray),
+                // The icon lives as long as the process; its menu follows the settings.
+                Ok(tray) => {
+                    let _ = TRAY.set(tray);
+                }
                 Err(e) => status::warn("tray", "Tray icon", format!("No tray host ({e:?})."), "Open settings with `sextant settings` or the settings hotkey."),
             }
         }
