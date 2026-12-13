@@ -178,7 +178,24 @@ pub struct Book {
     /// Speakers already listed for the current area.
     #[serde(skip)]
     speakers: Vec<String>,
+    /// Sessions that ended, oldest first, for the Session tab's "Earlier sessions".
+    #[serde(default)]
+    pub earlier: Vec<PastSession>,
 }
+
+/// A session that ended, as "Earlier sessions" lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PastSession {
+    /// When it started; also what tells a session rebuilt from the log again from a new one.
+    pub started: LogTime,
+    /// The session on one line ([`super::session::summary_line`]).
+    pub line: String,
+}
+
+/// Earlier sessions kept per game.
+pub const EARLIER_SESSIONS: usize = 30;
+/// A session with less play than this (Sextant started and closed again, say) is not kept.
+const KEEP_SESSION_SECS: i64 = 5 * 60;
 
 fn area_key(s: &SessionTracker) -> Option<(Option<String>, Option<u64>, LogTime)> {
     s.current_area().map(|a| (a.area_id.clone(), a.seed, a.entered))
@@ -275,6 +292,19 @@ impl Book {
         let mut out: Vec<&SeenCharacter> = self.chars.iter().filter(|c| !c.other && c.played).collect();
         out.sort_by_key(|c| std::cmp::Reverse(c.last));
         out
+    }
+
+    /// Keeps `session`, which is about to end, among the earlier sessions: as it stood at
+    /// `now`, or at its last line. A session already kept (rebuilt from the log again after a
+    /// restart) replaces its copy rather than being listed twice.
+    pub fn keep_session(&mut self, session: &SessionTracker, now: Option<LogTime>) {
+        let sum = session.summary(now);
+        let Some(started) = sum.started.filter(|_| sum.duration_secs >= KEEP_SESSION_SECS) else { return };
+        self.earlier.retain(|p| p.started != started);
+        self.earlier.push(PastSession { started, line: super::session::summary_line(&sum) });
+        self.earlier.sort_by_key(|p| p.started);
+        let excess = self.earlier.len().saturating_sub(EARLIER_SESSIONS);
+        self.earlier.drain(..excess);
     }
 
     /// Starts the session log and its counters over.
@@ -492,6 +522,7 @@ impl Trackers<'_> {
     pub fn feed(&mut self, ev: &LogEvent) -> Fed {
         let login = matches!(ev.kind, EventKind::Connecting { server: ServerKind::Login, .. });
         if login && ev.game == self.session.game() && session_is_over(self.session.last_event(), ev.time) {
+            self.book.keep_session(self.session, Some(ev.time));
             self.session.new_session();
             self.book.reset_session();
         }
@@ -547,6 +578,7 @@ fn same_trade(a: &CompletedTrade, b: &CompletedTrade) -> bool {
 pub fn start_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bool) -> (StartUp, Vec<TradeChange>) {
     let (how, changes) = catch_up(t, events, restored, stale);
     if stale {
+        t.book.keep_session(t.session, None);
         t.session.new_session();
         t.book.reset_session();
     }
@@ -1703,10 +1735,57 @@ mod tests {
         t.feed(&line("2026/11/21 18:00:06", ": You have entered Mesa."));
         t.feed(&line("2026/11/21 18:05:00", "Async connecting to login.pathofexile.com:20481"));
         assert_eq!(t.session.summary(None).maps_entered, 1, "a relog a few minutes later is the same session");
+        t.feed(&line("2026/11/21 18:06:00", "Generating level 83 area \"MapWorldsMesa\" with seed 2"));
+        t.feed(&line("2026/11/21 18:06:01", ": You have entered Mesa."));
+        t.feed(&line("2026/11/21 18:20:00", ": Trade accepted."));
         t.feed(&line("2026/12/08 20:00:00", "Async connecting to login.pathofexile.com:20481"));
         let summary = t.session.summary(None);
         assert_eq!(summary.maps_entered, 0);
         assert_eq!(summary.started, sextant_log::LogTime::parse("2026/12/08 20:00:00"));
+        // The session that ended is kept, with the ten minutes its clock held after the last
+        // line, as it was shown.
+        assert_eq!(t.book.earlier.len(), 1);
+        assert_eq!(t.book.earlier[0].started, LogTime::parse("2026/11/21 18:00:00").unwrap());
+        let line = &t.book.earlier[0].line;
+        assert!(line.starts_with("Session 28m 55s · 2 maps"), "{line}");
+    }
+
+    #[test]
+    fn earlier_sessions_are_kept_once_and_only_when_played() {
+        let mut book = Book::default();
+        let session = |start: &str, minutes: i64| {
+            let mut s = SessionTracker::new(Game::Poe1);
+            let at = LogTime::parse(start).unwrap();
+            for (secs, payload) in [(0, "Generating level 60 area \"HideoutFelled\" with seed 1"), (1, ": You have entered Felled Hideout."), (minutes * 60, ": Trade accepted.")] {
+                let t = log_time_plus(at, secs);
+                s.feed(&sextant_log::parse_line(&format!("{:04}/{:02}/{:02} {:02}:{:02}:{:02} 1 abc [INFO Client 1] {payload}", t.year, t.month, t.day, t.hour, t.minute, t.second), Game::Poe1).unwrap());
+            }
+            s
+        };
+        // Sextant started and closed again: nothing worth keeping.
+        book.keep_session(&session("2026/12/01 10:00:00", 2), None);
+        assert!(book.earlier.is_empty());
+        book.keep_session(&session("2026/12/02 10:00:00", 30), None);
+        // The same session rebuilt from the log after a restart, and longer: listed once.
+        book.keep_session(&session("2026/12/02 10:00:00", 40), None);
+        assert_eq!(book.earlier.len(), 1);
+        assert!(book.earlier[0].line.starts_with("Session 40m"), "{}", book.earlier[0].line);
+        // The oldest go first.
+        let new_year = LogTime::parse("2027/01/01 10:00:00").unwrap();
+        for day in 0..EARLIER_SESSIONS as i64 + 3 {
+            let t = log_time_plus(new_year, day * 86_400);
+            book.keep_session(&session(&format!("{:04}/{:02}/{:02} 10:00:00", t.year, t.month, t.day), 30 + day), None);
+        }
+        assert_eq!(book.earlier.len(), EARLIER_SESSIONS);
+        assert!(book.earlier.windows(2).all(|w| w[0].started < w[1].started));
+        assert!(book.earlier.iter().all(|p| p.started.year == 2027));
+        // Shown newest first, with the day.
+        let rows = super::super::session::earlier_rows(&book.earlier);
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[0].0, "Feb 2 10:00");
+        // Forgetting the session's own log keeps them.
+        book.reset_session();
+        assert_eq!(book.earlier.len(), EARLIER_SESSIONS);
     }
 
     #[test]

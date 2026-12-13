@@ -193,6 +193,8 @@ pub enum Cmd {
     SessionReset,
     /// Campaign act splits: start over.
     SplitsReset,
+    /// Forget the earlier sessions of the active game.
+    EarlierSessionsClear,
     /// Follow this character of the active game (`None`: whoever the log shows playing).
     SetCharacter(Option<String>),
     /// Take a player off the trade ignore list.

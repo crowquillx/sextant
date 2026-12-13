@@ -241,7 +241,7 @@ impl Engine {
         let live = sum.live_secs;
         let pinned = self.configured_character(game);
         let followed = ctx.session.character().map(|c| c.name.clone());
-        let mut view = SessionPanelView { pinned: pinned.is_some(), paused: sum.paused, summary: summary_line(&sum), ..SessionPanelView::default() };
+        let mut view = SessionPanelView { pinned: pinned.is_some(), paused: sum.paused, summary: summary_line(&sum), earlier: earlier_rows(&book.earlier), ..SessionPanelView::default() };
         view.character = match &sum.character {
             Some(c) => {
                 let mut text = c.name.clone();
@@ -506,6 +506,7 @@ impl Engine {
         let afk = ctx.session.summary(None).afk;
         // What is known about the character carries over; a guess stays a guess, so a new
         // character after the reset is still followed.
+        ctx.log.book.keep_session(&ctx.session, now);
         let mut fresh = ctx.session.clone();
         fresh.new_session();
         fresh.set_character(character);
@@ -530,6 +531,15 @@ impl Engine {
         ctx.log.touch();
         self.toast("New session started", Tone::Neutral, 3);
         self.refresh_hud();
+        self.refresh_log_panel();
+    }
+
+    /// Forgets the earlier sessions of the active game.
+    pub(super) fn earlier_sessions_clear(&mut self) {
+        let game = self.active;
+        let ctx = self.g_mut(game);
+        ctx.log.book.earlier.clear();
+        ctx.log.touch();
         self.refresh_log_panel();
     }
 
@@ -607,6 +617,19 @@ pub fn summary_line(sum: &sextant_log::SessionSummary) -> String {
         });
     }
     parts.join(" · ")
+}
+
+/// Earlier sessions shown in the Session tab.
+const EARLIER_ROWS: usize = 10;
+
+/// The newest earlier sessions: when each started, and the session on one line.
+pub fn earlier_rows(earlier: &[super::logwatch::PastSession]) -> Vec<(String, String)> {
+    earlier
+        .iter()
+        .rev()
+        .take(EARLIER_ROWS)
+        .map(|p| (day_clock(p.started), p.line.clone()))
+        .collect()
 }
 
 /// Starts a paused session clock at `now`, counting nothing of the pause.

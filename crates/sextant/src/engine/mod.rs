@@ -633,6 +633,7 @@ impl Engine {
             Cmd::SessionPause(pause) => self.session_pause(pause),
             Cmd::SessionReset => self.session_reset(),
             Cmd::SplitsReset => self.splits_reset(),
+            Cmd::EarlierSessionsClear => self.earlier_sessions_clear(),
             Cmd::SetCharacter(name) => self.set_character(name),
             Cmd::Unignore(player) => self.unignore(player),
             Cmd::LogPanel(open) => self.log_panel(open),

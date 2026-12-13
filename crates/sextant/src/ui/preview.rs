@@ -56,6 +56,7 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("guide-done", |s| { s.tab = Tab::Tools; s.tools_section = 3; s.logs.guide = GuidePanelView { finished: true, fraction: 1.0, progress: "All 212 steps done".into(), zone: String::new(), here: String::new(), ..mock_guide_panel() }; }),
                     ("session", |s| { s.tab = Tab::Tools; s.tools_section = 4; s.logs.session = mock_session_panel(); }),
                     ("session-paused", |s| { s.tab = Tab::Tools; s.tools_section = 4; s.logs.session = SessionPanelView { paused: true, pinned: false, character_note: "Picked up from the log (the first character seen levelling up or dying since the last login). Pin it if a party member was picked instead.".into(), log_warning: "This log is written by a Japanese client, which Sextant cannot read beyond area changes: no trade cards, level-ups, deaths or AFK state.".into(), ..mock_session_panel() }; }),
+                    ("session-new", |s| { s.tab = Tab::Tools; s.tools_section = 4; let m = mock_session_panel(); s.logs.session = SessionPanelView { totals: m.totals.iter().take(2).cloned().collect(), by_kind: Vec::new(), splits: Vec::new(), summary: String::new(), area: "Felled Hideout · Hideout · 00:41".into(), ..m }; }),
                     ("session-maps", |s| { s.tab = Tab::Tools; s.tools_section = 4; s.logs.session = mock_session_panel(); s.logs.session_tab = 1; }),
                     ("session-levels", |s| { s.tab = Tab::Tools; s.tools_section = 4; s.logs.session = mock_session_panel(); s.logs.session_tab = 2; }),
                     ("session-log", |s| { s.tab = Tab::Tools; s.tools_section = 4; s.logs.session = mock_session_panel(); s.logs.session_tab = 3; }),
@@ -569,6 +570,10 @@ pub fn mock_session_panel() -> SessionPanelView {
         paused: false,
         area: "Mesa (level 83) · Map · 03:12".into(),
         summary: "Session 2h 31m · 23 maps (9.1 an hour, 4m 2s each) · 1 death · +1 level · Mira_the_Witch, level 94 Occultist".into(),
+        earlier: vec![
+            ("Dec 6 19:40".into(), "Session 3h 2m · 31 maps (10.2 an hour, 3m 51s each) · 0 deaths · +2 levels · Mira_the_Witch, level 93 Occultist".into()),
+            ("Dec 5 21:15".into(), "Session 48m 10s · 6 maps (7.5 an hour, 4m 40s each) · 2 deaths · Mira_the_Witch, level 92 Occultist".into()),
+        ],
         totals: vec![
             pair("Started", "Dec 7 10:02"), pair("Active time", "2h 31m"), pair("AFK time", "12m 4s"), pair("Active + AFK", "2h 43m"), pair("Areas entered", "41"), pair("Areas / hour", "16.3"), pair("Maps", "23"), pair("Maps / hour", "9.1"),
             pair("Average map", "4m 2s"), pair("In side areas", "9m 40s"), pair("Deaths", "1"), pair("Party deaths", "2"), pair("Levels gained", "1"), pair("Here", "More than 50 monsters remain"), pair("/played", "18 days 22 hours"), pair("/deaths", "263"),

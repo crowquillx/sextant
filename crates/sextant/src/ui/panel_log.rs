@@ -591,6 +591,24 @@ fn session_overview(s: &PanelState) -> El {
         }
         body = body.child(section("Where the time went").child(bars));
     }
+    if !v.earlier.is_empty() {
+        let mut list = list_box();
+        for (i, (when, line)) in v.earlier.iter().enumerate() {
+            // The line starts "Session 2h 5m · …": the time is what the row leads with.
+            let shown = line.strip_prefix("Session ").unwrap_or(line);
+            list = list.child(
+                row().key(format!("earlier-{i}")).w_full().min_h(28.0).px(8.0).py(3.0).gap(8.0).center_y().fill(stripe(i))
+                    .child(text(when.clone()).font(theme::SMALL).color(p.faint).w(84.0))
+                    .child(text(shown.to_owned()).font(theme::SMALL).color(p.text).wrap().grow(1.0).shrink().min_w(0.0))
+                    .child(super::panel_tools::copy_button(format!("earlier-{i}-copy"), line.clone(), "Copy").help("Copy this session as one line")),
+            );
+        }
+        body = body.child(
+            section("Earlier sessions").child(list).child(
+                row().w_full().child(spacer()).child(theme::button("Clear", Btn::Ghost).key("earlier-clear").help("Forget the earlier sessions of this game").on_press(|s: &mut PanelState| s.bus.send(Cmd::EarlierSessionsClear))),
+            ),
+        );
+    }
     if !v.splits.is_empty() {
         let mut list = list_box();
         for (i, (act, at, took)) in v.splits.iter().enumerate() {
