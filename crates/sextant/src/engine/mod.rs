@@ -904,6 +904,8 @@ impl Engine {
     fn set_active(&mut self, game: Game) {
         let switched = game != self.active;
         if switched {
+            // The tree on screen is a build of the game that was left.
+            self.tree_close();
             self.swap_workspace();
             // Not looked up at start while the other game was played.
             self.recheck_league(game);

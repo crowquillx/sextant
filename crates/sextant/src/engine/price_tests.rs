@@ -710,6 +710,14 @@ fn a_market_test_replaces_the_rule_of_thumb() {
     assert_eq!((v.stats[0].level, v.stats[i].level), (0, 3));
     assert_eq!(v.stats[i].why, "Tested: without it, items like this go for ≈ 10 ex instead of 50 ex");
     assert_eq!(v.drivers.iter().map(|d| (d.label.as_str(), d.note.as_str())).collect::<Vec<_>>(), [("speed", "−80% · ≈ 10 ex without"), ("resistance", "no difference")]);
+    // Dearer without it: the modifier adds nothing, and it is not called "about the same".
+    let j = (1..c.query.stats.len()).find(|j| *j != i).unwrap();
+    c.test.parts.push((Part::Stat(j), "other".into()));
+    c.test.done.push(Tested { part: Part::Stat(j), label: "other".into(), price: Some(ex(75.0)), total: 300, drop: Some(-0.5) });
+    let v = crate::engine::value::value_view(&c);
+    assert_eq!(v.stats[j].level, 0);
+    assert!(v.stats[j].why.contains("go for more") && !v.stats[j].why.contains("about the same"), "{}", v.stats[j].why);
+    assert!(v.drivers.iter().any(|d| d.label == "other" && d.note == "+50% · ≈ 75 ex without"), "{:?}", v.drivers.iter().map(|d| &d.note).collect::<Vec<_>>());
 }
 
 #[test]

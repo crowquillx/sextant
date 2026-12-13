@@ -50,9 +50,24 @@ pub fn encode(game: Game, searches: &[&Saved]) -> String {
     format!("{PREFIX}{VERSION}:{}", URL_SAFE_NO_PAD.encode(serde_json::to_vec(&shared).unwrap_or_default()))
 }
 
-/// Reads a code. The text comes from somewhere else, so everything about it is checked; the
-/// queries themselves are only ever sent to the trade site, which checks them again.
-pub fn decode(text: &str) -> Result<(Game, Vec<Import>), String> {
+/// A code of as many of `searches`, from the first, as one code may hold (the number
+/// [`decode`] reads and its size), and how many that is.
+pub fn encode_fitting(game: Game, searches: &[&Saved]) -> (String, usize) {
+    let mut n = searches.len().min(MAX_SEARCHES);
+    loop {
+        let code = encode(game, &searches[..n]);
+        if code.len() <= MAX_CODE || n <= 1 {
+            return (code, n);
+        }
+        // Base64 of JSON grows about as the searches do: start near the size that fits.
+        n = (n * MAX_CODE / code.len()).clamp(1, n - 1);
+    }
+}
+
+/// Reads a code, and says how many of its searches were left out (unreadable, or past the
+/// number one code may hold). The text comes from somewhere else, so everything about it is
+/// checked; the queries themselves are only ever sent to the trade site, which checks them again.
+pub fn decode(text: &str) -> Result<(Game, Vec<Import>, usize), String> {
     let text = text.trim();
     if text.len() > MAX_CODE {
         return Err("That code is too long to be saved searches".into());
@@ -67,6 +82,7 @@ pub fn decode(text: &str) -> Result<(Game, Vec<Import>), String> {
     let bytes = URL_SAFE_NO_PAD.decode(packed.trim_end_matches('=')).map_err(|_| "That search code is damaged or cut short")?;
     let shared: Shared = serde_json::from_slice(&bytes).map_err(|_| "That search code is damaged or cut short")?;
     let game = Game::ALL.into_iter().find(|g| g.short() == shared.game).ok_or("That search code is for a game Sextant does not know")?;
+    let total = shared.searches.len();
     let searches: Vec<Import> = shared
         .searches
         .into_iter()
@@ -81,7 +97,8 @@ pub fn decode(text: &str) -> Result<(Game, Vec<Import>), String> {
     if searches.is_empty() {
         return Err("There is no search in that code".into());
     }
-    Ok((game, searches))
+    let left_out = total - searches.len();
+    Ok((game, searches, left_out))
 }
 
 #[cfg(test)]
@@ -99,8 +116,8 @@ mod tests {
         let code = encode(Game::Poe2, &[&a, &b]);
         assert!(is_code(&code) && code.starts_with("sextant-search:1:"));
         assert!(code.bytes().all(|c| c.is_ascii_graphic()), "safe to paste anywhere");
-        let (game, back) = decode(&code).unwrap();
-        assert_eq!(game, Game::Poe2);
+        let (game, back, left_out) = decode(&code).unwrap();
+        assert_eq!((game, left_out), (Game::Poe2, 0));
         assert_eq!(back, [Import { name: a.name, exchange: false, body: a.body }, Import { name: b.name, exchange: true, body: b.body }]);
         // Line breaks from a chat window, and spaces around it.
         let (head, tail) = code.split_at(60);
@@ -128,8 +145,24 @@ mod tests {
             let e = decode(&bad).expect_err(&bad.chars().take(80).collect::<String>());
             assert!(!e.is_empty());
         }
-        let (_, got) = decode(&pack(json!({"game": "poe1", "searches": [{"name": format!("a\u{7}b{}", "x".repeat(500)), "body": {"query": {}}}, {"name": " ", "body": {"query": {}}}]}))).unwrap();
+        let (_, got, left_out) = decode(&pack(json!({"game": "poe1", "searches": [{"name": format!("a\u{7}b{}", "x".repeat(500)), "body": {"query": {}}}, {"name": " ", "body": {"query": {}}}, {"name": "y", "body": 1}]}))).unwrap();
         assert!(got[0].name.starts_with("abx") && got[0].name.chars().count() == MAX_NAME);
-        assert_eq!(got[1].name, "Shared search");
+        assert_eq!((got[1].name.as_str(), left_out), ("Shared search", 1));
+    }
+
+    #[test]
+    fn a_code_never_holds_more_than_can_be_read_back() {
+        let many: Vec<Saved> = (0..150).map(|i| saved(&format!("search {i}"))).collect();
+        let refs: Vec<&Saved> = many.iter().collect();
+        let (code, n) = encode_fitting(Game::Poe2, &refs);
+        assert_eq!(n, MAX_SEARCHES);
+        let (_, back, left_out) = decode(&code).unwrap();
+        assert_eq!((back.len(), left_out, back[0].name.as_str()), (MAX_SEARCHES, 0, "search 0"));
+        // Big queries: as many as fit in a code's size.
+        let big: Vec<Saved> = (0..100).map(|i| Saved { body: json!({"query": {"name": "x".repeat(4000)}}), ..saved(&format!("big {i}")) }).collect();
+        let refs: Vec<&Saved> = big.iter().collect();
+        let (code, n) = encode_fitting(Game::Poe2, &refs);
+        assert!(n > 1 && n < 100 && code.len() <= MAX_CODE, "{n} {}", code.len());
+        assert_eq!(decode(&code).unwrap().1.len(), n);
     }
 }

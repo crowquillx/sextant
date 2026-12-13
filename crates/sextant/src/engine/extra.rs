@@ -500,8 +500,12 @@ impl Engine {
         if chosen.is_empty() {
             return;
         }
-        let code = super::share::encode(game, &chosen);
-        let what = if chosen.len() == 1 { format!("“{}”", chosen[0].name) } else { format!("{} searches", chosen.len()) };
+        let (code, held) = super::share::encode_fitting(game, &chosen);
+        let what = match (chosen.len(), held) {
+            (1, _) => format!("“{}”", chosen[0].name),
+            (all, held) if held < all => format!("the first {held} of {all} searches (as many as one code holds)"),
+            (all, _) => format!("{all} searches"),
+        };
         match self.clipboard.as_ref().map(|cb| cb.set_text(&code)) {
             Some(Ok(())) => self.toast(format!("Copied {what} as a code. Anyone can paste it into the Market search box."), Tone::Good, 4),
             Some(Err(e)) => self.toast(format!("Could not copy: {e}"), Tone::Bad, 4),
@@ -517,7 +521,7 @@ impl Engine {
     }
 
     pub(super) fn import_saved(&mut self, code: &str) {
-        let (game, searches) = match super::share::decode(code) {
+        let (game, searches, left_out) = match super::share::decode(code) {
             Ok(read) => read,
             Err(e) => return self.toast(e, Tone::Warn, 5),
         };
@@ -528,10 +532,15 @@ impl Engine {
             }
         }
         let place = if game == self.active { String::new() } else { format!(" for {}", game.label()) };
+        let skipped = match left_out {
+            0 => String::new(),
+            1 => "; 1 search in it could not be read".to_owned(),
+            n => format!("; {n} searches in it could not be read"),
+        };
         match added.as_slice() {
-            [] => return self.toast("Every search in that code is saved already", Tone::Neutral, 3),
-            [one] => self.toast(format!("Saved “{one}”{place}"), Tone::Good, 4),
-            many => self.toast(format!("Saved {} searches{place}", many.len()), Tone::Good, 4),
+            [] => return self.toast(format!("Every search in that code is saved already{skipped}"), Tone::Neutral, 3),
+            [one] => self.toast(format!("Saved “{one}”{place}{skipped}"), Tone::Good, 4),
+            many => self.toast(format!("Saved {} searches{place}{skipped}", many.len()), Tone::Good, 4),
         }
         self.persist_saved();
     }

@@ -1056,6 +1056,8 @@ impl Engine {
             BuildCmd::Duplicate(choice) => return self.build_duplicate(choice),
             BuildCmd::Rename { id, name } => {
                 self.builds.library.rename(id, &name);
+                // The tree viewer's title names the build.
+                self.builds.revision += 1;
                 self.save_library();
             }
             BuildCmd::Folder { id, folder } => {

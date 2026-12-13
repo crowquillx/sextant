@@ -126,6 +126,9 @@ fn measured(t: &Tested, baseline: &Money) -> Option<Mark> {
     let money = |m: &Money| format!("{} {}", fmt_amount(m.amount), currency_short(&m.currency));
     let why = if drop >= 0.05 {
         format!("Tested: without it, items like this go for ≈ {} instead of {}", money(price), money(baseline))
+    } else if drop <= -0.05 {
+        // Items without it are dearer: something else they have sells, not this.
+        format!("Tested: without it, items like this go for more (≈ {} instead of {}), so it adds nothing to the price", money(price), money(baseline))
     } else {
         format!("Tested: the price is about the same without it (≈ {})", money(price))
     };
@@ -322,6 +325,7 @@ pub(super) fn value_view(c: &Check) -> ValueView {
                 let without = t.price.as_ref().map(|m| format!("≈ {} {}", fmt_amount(m.amount), currency_short(&m.currency)));
                 let note = match (&without, t.drop) {
                     (Some(w), Some(d)) if d >= 0.05 => format!("−{:.0}% · {w} without", d * 100.0),
+                    (Some(w), Some(d)) if d <= -0.05 => format!("+{:.0}% · {w} without", -d * 100.0),
                     (Some(_), Some(_)) => "no difference".into(),
                     (Some(w), None) => format!("{w} without"),
                     (None, _) => "no prices without".into(),

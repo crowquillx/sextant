@@ -282,11 +282,20 @@ impl TreeClient {
         String::from_utf8(self.get_bytes(url, accept, max_bytes)?).map_err(|_| NetError::Decode("response is not UTF-8 text".into()))
     }
 
+    /// The file keeps `name` with a short hash of `url` before its extension: a new tree can
+    /// name a sheet of the same name at another address (the CDN tells versions apart by a
+    /// query), and must not be drawn with the old one.
     fn art_file(&self, url: &str, dir: &Path, name: &str) -> Result<PathBuf, NetError> {
         let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
         if safe.is_empty() || safe.starts_with('.') {
             return Err(NetError::InvalidInput("the tree data names no usable file".into()));
         }
+        let hash = blake3::hash(url.as_bytes()).to_hex();
+        let tag = &hash.as_str()[..12];
+        let safe = match safe.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => format!("{stem}-{tag}.{ext}"),
+            _ => format!("{safe}-{tag}"),
+        };
         let path = dir.join(safe);
         if fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0) {
             return Ok(path);
@@ -309,7 +318,8 @@ impl TreeClient {
     /// and returns the file; a sheet already there is not downloaded again. Only
     /// `https://web.poecdn.com`, the host PoE1 tree files name, and GGG's PoE2 export are
     /// contacted. The file keeps the sheet's name with the zoom, or for PoE2 the tree's tag,
-    /// prefixed (`0.3835-skills-3.jpg`, `poe2-1.0.0-skills.webp`).
+    /// prefixed and a hash of the address added (`0.3835-skills-3-<hash>.jpg`,
+    /// `poe2-1.0.0-skills-<hash>.webp`).
     pub fn sprite_sheet(&self, sheet: &SpriteSheet, dir: &Path) -> Result<PathBuf, NetError> {
         let url = sheet.url();
         let export = format!("{TREE_RAW_ORIGIN}/{POE2_REPO}/");
@@ -680,7 +690,8 @@ mod tests {
         assert_eq!(sheet.url(), export2("1.0.0", "assets/skills.webp"));
         web.serve(&sheet.url(), 200, "WEBP");
         let file = client.sprite_sheet(sheet, &dir.path().join("art")).unwrap();
-        assert_eq!(file.file_name().unwrap(), "poe2-1.0.0-skills.webp");
+        let name = file.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("poe2-1.0.0-skills-") && name.ends_with(".webp"), "{name}");
     }
 
     #[test]
@@ -828,6 +839,14 @@ mod tests {
         web.clear();
         assert_eq!(client.sprite_sheet(sheet, &art).unwrap(), file);
         assert!(web.urls().is_empty());
+        // A later tree's sheet of the same name at a new address is a new file.
+        let mut newer = sheet.clone();
+        newer.file = format!("{}?other", newer.file.split('?').next().unwrap());
+        assert_ne!(newer.url(), url);
+        web.serve(&newer.url(), 200, "NEWJPEG");
+        let again = client.sprite_sheet(&newer, &art).unwrap();
+        assert_ne!(again, file);
+        assert_eq!(fs::read(&again).unwrap(), b"NEWJPEG");
         // Nothing but the CDN the tree names is contacted, and an error page is not kept.
         let mut elsewhere = sheet.clone();
         elsewhere.file = "https://example.invalid/skills.jpg".into();
