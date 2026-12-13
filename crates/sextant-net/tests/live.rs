@@ -148,3 +148,37 @@ fn live_ninja_every_default_type_and_its_icons() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// The searches Sextant builds for real items, as the trade site sees them today: every stat
+/// id, filter and exchange id they carry is one the site still accepts. A few items of each
+/// kind per game, paced well inside the search limits.
+#[test]
+#[ignore = "live network"]
+fn live_searches_built_for_items_are_accepted() {
+    use sextant_core::{GameData, PriceQuery, Profile, QueryDefaults, parse_item};
+    let picks: [(Game, &[&str]); 2] = [
+        (Game::Poe1, &["glove_dragon_talons", "helmet_starkonjas_head", "jewel_watchers_eye", "gem_vaal_double_strike", "map_poorjoy_asylum", "weapon_carrion_stinger", "currency_weeping_essenceof_anger"]),
+        (Game::Poe2, &["weapon_brood_fletch", "boot_atziris_step", "gem_uncut_skill_gem_level9", "waystone_putrid_navigation", "jewel_megalomaniac", "currency_essenceof_enhancement"]),
+    ];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/items");
+    for (game, names) in picks {
+        let c = TradeClient::new(game, ClientConfig::default()).unwrap();
+        // The current challenge league: Standard is quiet, and in Path of Exile 2 often empty.
+        let leagues = stop_on_429(c.leagues());
+        let league = leagues.iter().map(|l| l.id.as_str()).find(|id| !id.contains("Standard") && !id.contains("Hardcore") && !id.contains("SSF") && !id.contains("Ruthless")).unwrap_or("Standard").to_owned();
+        let data = |kind| stop_on_429(c.data_raw(kind));
+        let gd = GameData::from_json(game, &data(sextant_net::DataKind::Stats), &data(sextant_net::DataKind::Items), &data(sextant_net::DataKind::Static)).unwrap();
+        for name in names {
+            let text = std::fs::read_to_string(root.join(game.short()).join(format!("{name}.txt"))).unwrap();
+            let item = parse_item(&text, game, &gd).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let query = PriceQuery::suggest(&item, Profile::QuickPrice, &QueryDefaults::default());
+            // Well inside the site's search limits, whatever this IP did a moment ago.
+            std::thread::sleep(std::time::Duration::from_secs(7));
+            let total = match query.to_exchange_json() {
+                Some(body) => stop_on_429(c.exchange(&league, &body)).total,
+                None => stop_on_429(c.search(&league, &query.to_trade_json())).total,
+            };
+            println!("{game:?} {league} {name}: {total} found");
+        }
+    }
+}
