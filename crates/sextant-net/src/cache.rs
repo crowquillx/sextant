@@ -70,11 +70,16 @@ impl DataCache {
     pub fn read(&self, key: &str) -> Option<Cached> {
         let path = self.path(key);
         let body = fs::read_to_string(&path).ok()?;
-        let age = fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| SystemTime::now().duration_since(t).ok())
-            .unwrap_or_default();
+        // A file dated in the future (written while the clock was ahead) counts as old rather
+        // than as written this instant; a few minutes of disagreement are let pass.
+        let age = match fs::metadata(&path).and_then(|m| m.modified()) {
+            Ok(t) => match SystemTime::now().duration_since(t) {
+                Ok(age) => age,
+                Err(e) if e.duration() > Duration::from_secs(300) => Duration::MAX,
+                Err(_) => Duration::ZERO,
+            },
+            Err(_) => Duration::ZERO,
+        };
         Some(Cached { body, age, stale: age > self.max_age, from_cache: true })
     }
 

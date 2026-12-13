@@ -13,6 +13,10 @@ base64 = "0.22"
 thiserror = "2"
 zeroize = "1"
 blake3 = "1"
+# poe.ninja serves Path of Exile 2 icons as WebP; they are turned into PNG once, on download.
+# Both crates are already in the lock file through Rune's image support.
+image-webp = "0.2"
+png = "0.18"
 # The trade site's live search. rustls with the bundled roots, like ureq.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 

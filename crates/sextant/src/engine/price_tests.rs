@@ -522,6 +522,13 @@ fn the_footer_tells_how_old_and_how_complete_the_prices_are() {
     let e = ninja_estimate(&item(&data, "currency_exalted_orb.txt"), &index).unwrap();
     assert_eq!(e.tone, Tone::Warn);
     assert!(e.notes.iter().any(|n| n.contains("old")), "{:?}", e.notes);
+
+    // Prices saved by a clock a day ahead are not "just updated".
+    index.fetched_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 24 * 3600;
+    let (ahead, _) = price_footer(&index);
+    assert!(ahead.contains("prices of unknown age"), "{ahead}");
+    let e = ninja_estimate(&item(&data, "currency_exalted_orb.txt"), &index).unwrap();
+    assert!(e.notes.iter().any(|n| n.contains("of unknown age")), "{:?}", e.notes);
 }
 
 #[test]

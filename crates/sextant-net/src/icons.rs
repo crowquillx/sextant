@@ -2,8 +2,9 @@
 //!
 //! The trade static data and the poe.ninja exchange overviews give CDN-relative paths
 //! (`/gen/image/…/CurrencyRerollMagic.png`); poe.ninja item overviews and stash items
-//! give absolute URLs. Every icon seen in this project's poe.ninja fixtures lives on
-//! `web.poecdn.com`. No cookie or session is ever sent with these requests.
+//! give absolute URLs, on `web.poecdn.com` or, for Path of Exile 2 exchange items,
+//! `assets.poe.ninja`. Those are WebP images and are stored as PNG, the one format the
+//! overlay draws. No cookie or session is ever sent with these requests.
 
 use crate::error::NetError;
 use crate::http::{DEFAULT_USER_AGENT, HttpRequest, Transport, UreqTransport};
@@ -18,12 +19,40 @@ use std::sync::{Arc, Mutex};
 pub const ICON_CDN: &str = "https://web.poecdn.com";
 
 /// Hosts an icon may be downloaded from.
-pub const ICON_HOSTS: &[&str] = &["web.poecdn.com", "www.pathofexile.com", "poe.ninja"];
+pub const ICON_HOSTS: &[&str] = &["web.poecdn.com", "www.pathofexile.com", "poe.ninja", "assets.poe.ninja"];
 
 /// Largest icon accepted, in bytes.
 pub const MAX_ICON_BYTES: u64 = 1024 * 1024;
 
+/// Largest width or height of an icon, in pixels.
+const MAX_ICON_SIDE: u32 = 512;
+
 const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+fn is_webp(bytes: &[u8]) -> bool {
+    bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+}
+
+/// A WebP image as PNG; for an animated one, its first frame.
+fn webp_to_png(bytes: &[u8]) -> Result<Vec<u8>, NetError> {
+    let bad = |e: &dyn std::fmt::Display| NetError::Decode(format!("icon is not a readable WebP image: {e}"));
+    let mut dec = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| bad(&e))?;
+    let (w, h) = dec.dimensions();
+    if w == 0 || h == 0 || w > MAX_ICON_SIDE || h > MAX_ICON_SIDE {
+        return Err(NetError::Decode(format!("icon is {w}×{h} pixels")));
+    }
+    let mut pixels = vec![0; dec.output_buffer_size().ok_or_else(|| bad(&"too large"))?];
+    dec.read_image(&mut pixels).map_err(|e| bad(&e))?;
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(if dec.has_alpha() { png::ColorType::Rgba } else { png::ColorType::Rgb });
+    enc.set_depth(png::BitDepth::Eight);
+    let encode = |e: png::EncodingError| NetError::Decode(format!("icon could not be stored as PNG: {e}"));
+    let mut writer = enc.write_header().map_err(encode)?;
+    writer.write_image_data(&pixels).map_err(encode)?;
+    writer.finish().map_err(encode)?;
+    Ok(out)
+}
 
 /// Absolute URL of an icon: CDN-relative paths (`/gen/image/…`, with or without the
 /// leading slash) are placed on [`ICON_CDN`], protocol-relative URLs get `https:`,
@@ -107,7 +136,8 @@ impl IconCache {
     ///
     /// Fails with [`NetError::InvalidInput`] for a host outside [`ICON_HOSTS`] and with
     /// [`NetError::Decode`] when the download is larger than [`MAX_ICON_BYTES`] or is
-    /// not a PNG; nothing is stored in either case.
+    /// neither a PNG nor a WebP image; nothing is stored in either case. A WebP image is
+    /// returned and stored as PNG.
     pub fn get(&self, url_or_path: &str) -> Result<Vec<u8>, NetError> {
         let url = checked_url(url_or_path)?;
         let path = self.file(&url);
@@ -125,7 +155,9 @@ impl IconCache {
                 // A failed write must not hide a successful download.
                 let _ = self.store(&path, bytes);
             }
-            Err(e) if !e.is_offline() && e.retry_after().is_none() && !matches!(e, NetError::Http { status: 500.., .. }) => {
+            // Remembered: a final answer (not found, not an image). Not: being offline, a rate
+            // limit (429) or a server error, which pass.
+            Err(e) if !e.is_offline() && e.retry_after().is_none() && !matches!(e, NetError::Http { status: 429 | 500.., .. }) => {
                 self.failed.lock().unwrap().insert(url, e.clone());
             }
             Err(_) => {}
@@ -135,13 +167,16 @@ impl IconCache {
 
     fn download(&self, url: &str) -> Result<Vec<u8>, NetError> {
         // Deliberately no Cookie header: the CDN never sees the session.
-        let req = HttpRequest::get(url).header("User-Agent", self.user_agent.clone()).header("Accept", "image/png");
+        let req = HttpRequest::get(url).header("User-Agent", self.user_agent.clone()).header("Accept", "image/png, image/webp");
         let resp = self.transport.execute_bytes(&req, MAX_ICON_BYTES)?;
         if !(200..300).contains(&resp.status) {
             return Err(NetError::Http { status: resp.status, message: "icon download failed".into() });
         }
         if resp.body.len() as u64 > MAX_ICON_BYTES {
             return Err(NetError::Decode("icon is larger than 1 MB".into()));
+        }
+        if is_webp(&resp.body) {
+            return webp_to_png(&resp.body);
         }
         if !resp.body.starts_with(PNG_SIGNATURE) {
             return Err(NetError::Decode("icon is not a PNG image".into()));
@@ -316,6 +351,51 @@ mod tests {
         assert!(cache.get(other).unwrap_err().is_offline());
         mock.push(200, &png(3));
         assert_eq!(cache.get(other).unwrap(), png(3));
+    }
+
+    fn webp(w: u32, h: u32) -> Vec<u8> {
+        let rgba: Vec<u8> = (0..w * h).flat_map(|i| [i as u8, 40, 200, if i % 2 == 0 { 255 } else { 128 }]).collect();
+        let mut out = Vec::new();
+        image_webp::WebPEncoder::new(&mut out).encode(&rgba, w, h, image_webp::ColorType::Rgba8).unwrap();
+        out
+    }
+
+    #[test]
+    fn webp_icons_are_kept_as_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cache, mock) = cache(dir.path());
+        // Where poe.ninja keeps Path of Exile 2 exchange icons.
+        let url = "https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp";
+        mock.push(200, &webp(4, 3));
+        let png_bytes = cache.get(url).unwrap();
+        assert!(png_bytes.starts_with(PNG_SIGNATURE));
+        assert_eq!(cache.cached(url).unwrap(), png_bytes);
+        assert!(mock.requests.lock().unwrap()[0].headers.iter().any(|(k, v)| k == "Accept" && v.contains("image/webp")));
+        // The pixels survive the change of format.
+        let mut dec = png::Decoder::new(std::io::Cursor::new(png_bytes)).read_info().unwrap();
+        let mut px = vec![0; dec.output_buffer_size().unwrap()];
+        let info = dec.next_frame(&mut px).unwrap();
+        assert_eq!((info.width, info.height, info.color_type), (4, 3, png::ColorType::Rgba));
+        assert_eq!(&px[4..8], &[1, 40, 200, 128]);
+        // A huge or broken WebP is refused and not stored.
+        mock.push(200, &webp(MAX_ICON_SIDE + 1, 1));
+        assert!(matches!(cache.get("https://assets.poe.ninja/big.webp"), Err(NetError::Decode(_))));
+        let mut broken = webp(4, 4);
+        broken.truncate(20);
+        mock.push(200, &broken);
+        assert!(matches!(cache.get("https://assets.poe.ninja/broken.webp"), Err(NetError::Decode(_))));
+        assert!(!cache.path("https://assets.poe.ninja/broken.webp").unwrap().exists());
+    }
+
+    #[test]
+    fn a_rate_limit_is_not_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cache, mock) = cache(dir.path());
+        mock.push(429, b"");
+        assert!(matches!(cache.get(PATH), Err(NetError::Http { status: 429, .. })));
+        mock.push(200, &png(2));
+        assert_eq!(cache.get(PATH).unwrap(), png(2));
+        assert_eq!(mock.count(), 2);
     }
 
     #[test]

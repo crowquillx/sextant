@@ -212,7 +212,10 @@ pub fn trends_view(game: Game, index: &PriceIndex, query: &TrendsQuery, stars: &
     let mut note = format!("poe.ninja · {} · 7-day change · sorted by {sorted}", index.league);
     note.push_str(&match age_mins {
         0 => " · just updated".to_owned(),
-        m => format!(" · updated {m} min ago"),
+        m @ ..120 => format!(" · updated {m} min ago"),
+        m @ ..525_600 => format!(" · updated {} h ago", m / 60),
+        // Over a year: the prices were saved by a clock far ahead of this one.
+        _ => " · age unknown".to_owned(),
     });
     if total > rows.len() {
         note.push_str(&format!(" · top {} of {total}, type a name to narrow", rows.len()));
@@ -734,6 +737,10 @@ mod tests {
         assert_eq!(v.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Dear Orb", "Cheap Orb"]);
         assert_eq!(v.rows[0].value, Some(Money { amount: 2.0, currency: "divine".into() }));
         assert_eq!(v.rows[0].trend, [0.0, 4.0]);
+        assert!(v.note.ends_with("updated 3 min ago"), "{}", v.note);
+        let note = |mins| trends_view(Game::Poe1, &index, &TrendsQuery::default(), &[], mins).0.note;
+        assert!(note(185).ends_with("updated 3 h ago"));
+        assert!(note(u64::MAX / 60).ends_with("age unknown"));
         let (v, _) = trends_view(Game::Poe1, &index, &TrendsQuery { category: 0, filter: "cheap".into(), ..TrendsQuery::default() }, &[], 0);
         assert_eq!(v.rows.len(), 1);
         let (v, _) = trends_view(Game::Poe1, &index, &TrendsQuery { category: 9, filter: "".into(), ..TrendsQuery::default() }, &[], 0);

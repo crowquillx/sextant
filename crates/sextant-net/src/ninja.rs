@@ -35,6 +35,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// How far in the future a download time may lie (clocks disagree a little) before the
+/// prices count as old.
+const FUTURE_TOLERANCE_SECS: u64 = 300;
+
 pub use crate::cache::DEFAULT_PRICE_MAX_AGE;
 
 /// Exchange overview types fetched by default for PoE1: every type the exchange
@@ -638,7 +642,13 @@ impl PriceIndex {
     }
 
     /// Age at a given Unix time.
+    ///
+    /// Prices saved with a clock that was ahead (more than a few minutes in the future now)
+    /// count as old: they would otherwise pass for fresh until the clock caught up.
     pub fn age_at(&self, now_unix: u64) -> Duration {
+        if self.fetched_at > now_unix.saturating_add(FUTURE_TOLERANCE_SECS) {
+            return Duration::MAX;
+        }
         Duration::from_secs(now_unix.saturating_sub(self.fetched_at))
     }
 
@@ -843,7 +853,14 @@ impl PriceIndex {
             score += if eb.eq_ignore_ascii_case(b) { 40 } else { -40 };
         }
         let wanted_links = hints.links.filter(|n| *n >= 5);
-        score += if e.links == wanted_links { 30 } else { -30 };
+        // Without the item's own link count, a line with fewer links is the better guess: a
+        // five-link is priced as the unlinked item rather than as the six-link.
+        score += match (e.links, wanted_links) {
+            (have, want) if have == want => 30,
+            (Some(have), Some(want)) if have > want => -40,
+            (Some(_), None) => -40,
+            _ => -30,
+        };
         match (&hints.variant, &e.variant) {
             (Some(a), Some(b)) if a.eq_ignore_ascii_case(b) => {
                 score += 50;
@@ -857,22 +874,23 @@ impl PriceIndex {
         if let Some(c) = hints.corrupted {
             score += if e.corrupted == c { 10 } else { -10 };
         }
+        // A gem with no line of its own is priced as the closest one. A corrupted line above it
+        // is an outcome of corruption the gem did not get (21 levels, 23% quality), worth many
+        // times more: it counts heavily, while levelling and quality are cheap to add.
         if let Some(lvl) = hints.gem_level {
-            score -= 6 * (i64::from(e.gem_level.unwrap_or(1)) - i64::from(lvl)).abs();
+            let d = i64::from(e.gem_level.unwrap_or(1)) - i64::from(lvl);
+            score -= if d > 0 && e.corrupted { 30 * d } else { 6 * d.abs() };
         }
         if let Some(q) = hints.gem_quality {
-            score -= (i64::from(e.gem_quality.unwrap_or(0)) - i64::from(q)).abs();
+            let d = i64::from(e.gem_quality.unwrap_or(0)) - i64::from(q);
+            score -= if d > 0 && e.corrupted { 20 * d } else { d.abs() };
         }
         if let (Some(want), Some(have)) = (hints.map_tier, e.map_tier) {
             score += if want == have { 40 } else { -40 };
         }
         // Relic / foil is part of what the item is and outweighs links: a six-linked
         // foil is priced as the foil, never as the ordinary six-link.
-        score += match (hints.relic.unwrap_or(false), e.is_relic()) {
-            (true, true) => 60,
-            (false, false) => 0,
-            _ => -60,
-        };
+        score += if hints.relic.unwrap_or(false) == e.is_relic() { 60 } else { -60 };
         // Brackets: the price of a cluster jewel / flask / crafting base applies from
         // `level_required` upwards, so an item below it does not qualify and the
         // highest bracket at or below the item level is the right one.
@@ -980,10 +998,12 @@ impl PriceIndex {
                     Some(rest.split(" if you have the matching modifier on").next()?.trim().to_string())
                 });
                 let Some(passive) = passive else { return Err(Unpriced::UnknownUnique) };
+                // A foil and a normal jewel are different items: never price one as the other.
+                let foil = hints.relic.unwrap_or(false);
                 return self
                     .lookup_all(&passive)
                     .into_iter()
-                    .find(|e| e.category == "ForbiddenJewel" && e.variant.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(item.name)))
+                    .find(|e| e.category == "ForbiddenJewel" && e.is_relic() == foil && e.variant.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(item.name)))
                     .map(|entry| PriceMatch { entry, ambiguous: false })
                     .ok_or(Unpriced::UnknownUnique);
             }
@@ -1058,7 +1078,8 @@ impl PriceIndex {
         }
         // Everything else poe.ninja lists is found by its own name: currency, fragments,
         // cards, fossils, beasts, invitations, vials, flasks, …
-        let gear_like = |e: &&PriceEntry| e.category.starts_with("Unique") || e.category.contains("Gem") || matches!(e.category.as_str(), "ClusterJewel" | "ForbiddenJewel" | "ShrineBelt" | "ValdoMap" | "Viscera");
+        // Uncut gems (Path of Exile 2) are currency, not gems.
+        let gear_like = |e: &&PriceEntry| e.category.starts_with("Unique") || (e.category.contains("Gem") && e.category != "UncutGems") || matches!(e.category.as_str(), "ClusterJewel" | "ForbiddenJewel" | "ShrineBelt" | "ValdoMap" | "Viscera");
         // The name of a rare is a random label and never a key: a rare called
         // "Chaos Orb" is not one. It is only used for items that have nothing else.
         let name_key = if base.is_empty() && item.type_line.is_empty() { item.name } else { "" };
@@ -1608,6 +1629,11 @@ mod tests {
         // No exact match for 19/18 uncorrupted: the closest (20/20) wins.
         let e = idx.lookup("Determination", None, &h(19, 18, false)).unwrap();
         assert_eq!((e.gem_level, e.gem_quality, e.corrupted), (Some(20), Some(20), false));
+        // A corrupted gem with no line of its own is not priced as a luckier corruption.
+        for (lvl, q, want) in [(1, 21, (1, 20)), (21, 22, (21, 20)), (20, 22, (20, 20))] {
+            let e = idx.lookup("Determination", None, &h(lvl, q, true)).unwrap();
+            assert_eq!((e.gem_level, e.gem_quality), (Some(want.0), Some(want.1)), "{lvl}/{q}");
+        }
         let e = idx.lookup("Empower Support", None, &h(4, 0, true)).unwrap();
         assert_eq!((e.gem_level, e.corrupted), (Some(4), true));
         let e = idx.lookup("Empower Support", None, &h(3, 0, false)).unwrap();
@@ -1927,6 +1953,9 @@ mod tests {
         assert_eq!(idx.price_item(&flame), Err(Unpriced::UnknownUnique));
         flame.hints.mod_lines.clear();
         assert_eq!(idx.price_item(&flame), Err(Unpriced::UnknownUnique));
+        // A foil jewel is another item: with no foil line, it has no price rather than the normal one's.
+        flesh.frame_type = 10;
+        assert_eq!(idx.price_item(&flesh), Err(Unpriced::UnknownUnique));
     }
 
     #[test]
@@ -2025,6 +2054,9 @@ mod tests {
         idx.fetched_at = 1_000_000;
         assert_eq!(idx.age_at(1_000_000 + 45 * 60), Duration::from_secs(45 * 60));
         assert_eq!(idx.age_at(999_999), Duration::ZERO);
+        // Saved by a clock far ahead of this one: old, not fresh for hours.
+        assert_eq!(idx.age_at(1_000_000 - FUTURE_TOLERANCE_SECS - 1), Duration::MAX);
+        assert_eq!(idx.age_at(1_000_000 - FUTURE_TOLERANCE_SECS), Duration::ZERO);
         assert!(idx.is_older_than(DEFAULT_PRICE_MAX_AGE));
         idx.fetched_at = unix_now();
         assert!(!idx.is_older_than(DEFAULT_PRICE_MAX_AGE));
@@ -2177,6 +2209,36 @@ mod tests {
         assert!(close(plain.entry.value.exalted.unwrap(), 90.0) && !plain.ambiguous);
         // The price of the worst rare tablet is not the price of this one.
         assert_eq!(idx.price_item(&tablet(2)).unwrap_err(), Unpriced::RareGear);
+    }
+
+    #[test]
+    fn uncut_gems_are_priced_by_level() {
+        let json = r#"{"core":{"items":[{"id":"divine","name":"Divine Orb"},{"id":"exalted","name":"Exalted Orb"}],"rates":{"exalted":70.0},"primary":"divine"},
+            "items":[{"id":"uncut-spirit-gem-16","name":"Uncut Spirit Gem (Level 16)","category":"UncutGems"},{"id":"uncut-spirit-gem-18","name":"Uncut Spirit Gem (Level 18)","category":"UncutGems"}],
+            "lines":[{"id":"uncut-spirit-gem-16","primaryValue":0.1},{"id":"uncut-spirit-gem-18","primaryValue":0.5}]}"#;
+        let mut idx = PriceIndex::new(Game::Poe2, "Standard");
+        assert_eq!(idx.add_exchange_overview("UncutGems", json).unwrap(), 2);
+        // The type line of an uncut gem is its poe.ninja name, level included.
+        let gem = PricedItem { type_line: "Uncut Spirit Gem (Level 16)", base_type: "Uncut Spirit Gem (Level 16)", frame_type: 5, identified: true, ..Default::default() };
+        let m = idx.price_item(&gem).unwrap();
+        assert!(close(m.entry.value.exalted.unwrap(), 7.0) && m.entry.trade_id.as_deref() == Some("uncut-spirit-gem-16"));
+    }
+
+    #[test]
+    fn a_five_link_without_its_own_line_is_priced_unlinked() {
+        let json = r#"{"lines":[
+            {"name":"Tabula Rasa","baseType":"Simple Robe","itemClass":3,"chaosValue":10.0,"listingCount":50},
+            {"name":"Tabula Rasa","baseType":"Simple Robe","links":6,"itemClass":3,"chaosValue":40.0,"listingCount":900}]}"#;
+        let mut idx = PriceIndex::new(Game::Poe1, "Standard");
+        idx.add_item_overview("UniqueArmour", json).unwrap();
+        let robe = |links: Option<u8>| {
+            let mut it = item("Tabula Rasa", "Simple Robe", 3);
+            it.hints.links = links;
+            idx.price_item(&it).unwrap().entry.value.chaos.unwrap()
+        };
+        assert_eq!(robe(Some(6)), 40.0);
+        assert_eq!(robe(Some(5)), 10.0);
+        assert_eq!(robe(None), 10.0);
     }
 
     #[test]

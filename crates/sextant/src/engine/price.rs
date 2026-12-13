@@ -438,7 +438,7 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
         notes.push("poe.ninja lists several variants of this item at different prices and nothing here tells them apart: this is a guess.".to_owned());
     }
     if prices.stale {
-        notes.push(format!("These prices are {} old; refreshing them failed.", fmt_span(prices.age().as_secs() as i64)));
+        notes.push(format!("These prices are {}; refreshing them failed.", prices_age(prices).unwrap_or_else(|| "of unknown age".to_owned())));
     }
     Ok(Estimate {
         source: "poe.ninja".into(),
@@ -476,11 +476,22 @@ pub fn poeprices_estimate(e: &PriceEstimate) -> Option<Estimate> {
     })
 }
 
+/// How old prices are (`2h 5m old`, to the minute); `None` when that is unknown: they were
+/// saved by a clock far ahead of this one.
+fn prices_age(index: &PriceIndex) -> Option<String> {
+    let age = i64::try_from(index.age().as_secs()).ok().filter(|a| *a < 365 * 24 * 3600)?;
+    Some(format!("{} old", fmt_span(age - age % 60)))
+}
+
 /// The line under the price panel: where the prices come from, how old they are, and what is
 /// missing from them.
 pub fn price_footer(index: &PriceIndex) -> (String, Tone) {
-    let age = index.age().as_secs() as i64;
-    let mut parts = vec![format!("poe.ninja · {} · prices {}", index.league, if age < 90 { "just updated".to_owned() } else { format!("{} old", fmt_span(age - age % 60)) })];
+    let age = match prices_age(index) {
+        Some(_) if index.age().as_secs() < 90 => "just updated".to_owned(),
+        Some(age) => age,
+        None => "of unknown age".to_owned(),
+    };
+    let mut parts = vec![format!("poe.ninja · {} · prices {age}", index.league)];
     let mut tone = Tone::Neutral;
     if index.stale {
         tone = Tone::Warn;
