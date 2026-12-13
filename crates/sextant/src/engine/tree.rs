@@ -155,11 +155,6 @@ fn list(title: &str, entries: &[SummaryEntry], note: &str) -> Option<TreeList> {
     (!entries.is_empty()).then(|| TreeList { title: title.to_owned(), rows: entries.iter().map(|e| entry_row(e, Tone::Neutral)).collect(), note: note.to_owned() })
 }
 
-/// Points a stage has spent in the main tree: what a character must have earned to hold it.
-fn main_points(tree: &PassiveTree, alloc: &Allocation) -> u32 {
-    tree.allocated_ids(alloc).into_iter().filter_map(|id| tree.node(id)).filter(|n| !n.is_ascendancy() && !n.free && !matches!(n.kind, TreeKind::ClassStart | TreeKind::AscendancyStart)).count() as u32
-}
-
 /// The stage a Path of Building stage builds on: the one whose levels end where this one's
 /// begin, else the stage listed before it when that one is smaller.
 fn previous_stage(build: &Build, spec: usize) -> Option<usize> {
@@ -189,13 +184,14 @@ pub fn next_passives(build: &Build, spec: usize, level: Option<u32>, tree: &Pass
     };
     if build.source == BuildSource::BuildFile {
         // The file lists its passives in the order to take them, each with the levels it is held.
-        let target = build.planner_allocation(None, Some(tree));
         let (steps, note) = match level {
             Some(level) => {
+                // What is still held or comes later; passives whose levels have passed are gone.
+                let target = build.planner_allocation_from(level, Some(tree));
                 let have = build.planner_allocation(Some(level), Some(tree));
                 (tree.levelling_order(Some(&have), &target), format!("In the order the build file lists them, after what it has taken by level {level}."))
             }
-            None => (tree.levelling_order(None, &target), "The whole order of the build file. Your character's level is not known yet: it is read from the game's log when you log in or level up.".to_owned()),
+            None => (tree.levelling_order(None, &build.planner_allocation(None, Some(tree))), "The whole order of the build file. Your character's level is not known yet: it is read from the game's log when you log in or level up.".to_owned()),
         };
         return (!steps.is_empty()).then(|| TreeList { title: "Next passives".into(), rows: steps.iter().map(row).collect(), note });
     }
@@ -212,7 +208,7 @@ pub fn next_passives(build: &Build, spec: usize, level: Option<u32>, tree: &Pass
     let mut skip = 0usize;
     if let Some(level) = level {
         let budget = points_at(build.game, level);
-        let held = previous.as_ref().map(|(_, a)| main_points(tree, a)).unwrap_or(0);
+        let held = previous.as_ref().map(|(_, a)| tree.main_points(a)).unwrap_or(0);
         let paid = steps.iter().filter(|s| !s.refund && !s.ascendancy && !s.free).count();
         skip = (budget.saturating_sub(held) as usize).min(paid);
         note.push_str(&match build.game {
@@ -357,6 +353,9 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
             Some(t) => format!("{} of {} ascendancy", layout.ascendancy_points, t.ascendancy),
             None => format!("{} ascendancy", layout.ascendancy_points),
         });
+    }
+    if layout.bloodline_points > 0 {
+        points.push(format!("{} bloodline", layout.bloodline_points));
     }
     if let Some(a) = alloc.ascendancy.as_deref().and_then(|a| tree.ascendancy(alloc.class.as_deref(), a)).map(|a| a.name.clone()).or_else(|| build.ascendancy.clone()).filter(|a| !a.is_empty()) {
         points.push(a);

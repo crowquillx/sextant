@@ -3180,12 +3180,23 @@ impl Build {
     /// to have allocated at `level` (all of it for `None`), in the order the file lists it,
     /// which is the order to take the passives in.
     pub fn planner_allocation(&self, level: Option<u32>, tree: Option<&PassiveTree>) -> Allocation {
+        self.planner_merge(|range| match (level, range) {
+            (Some(level), Some((from, to))) => from <= level && level <= to,
+            _ => true,
+        }, tree)
+    }
+
+    /// Like [`Build::planner_allocation`], but everything a character of `level` still holds or
+    /// takes later: the passives whose level stage ended before `level` are left out.
+    pub fn planner_allocation_from(&self, level: u32, tree: Option<&PassiveTree>) -> Allocation {
+        self.planner_merge(|range| range.is_none_or(|(_, to)| to >= level), tree)
+    }
+
+    fn planner_merge(&self, keep: impl Fn(Option<(u32, u32)>) -> bool, tree: Option<&PassiveTree>) -> Allocation {
         let mut merged = Allocation { ordered: true, ..Allocation::default() };
         let mut entries: Vec<(usize, String)> = Vec::new();
         for (index, t) in self.trees.iter().enumerate() {
-            if let (Some(level), Some((from, to))) = (level, t.level_range)
-                && (from > level || to < level)
-            {
+            if !keep(t.level_range) {
                 continue;
             }
             let a = match tree {
@@ -4536,6 +4547,22 @@ Implicits: 0
                     assert!(node.kind == NodeKind::Mastery || reached.contains(id), "{name}: {} ({id}) is cut off from socket {}", node.name, graph.socket);
                 }
             }
+            // The point count and the route take the cluster passives in, reached through
+            // their socket before the ascendancy.
+            assert_eq!(tree.main_points(&alloc), layout.main_points, "{name}");
+            let steps = tree.levelling_order(None, &alloc);
+            assert_eq!(steps.iter().filter(|s| !s.ascendancy && !s.free).count() as u32, layout.main_points, "{name}");
+            let main = steps.iter().take_while(|s| !s.ascendancy).count();
+            for notable in &layout.summary.cluster_notables {
+                assert!(steps[..main].iter().any(|s| s.id == notable.id), "{name}: {} is not on the route", notable.name);
+            }
+            // Comparing stages counts what each one spends.
+            for pair in build.trees.windows(2).enumerate().map(|(i, _)| (i, i + 1)) {
+                let (from, to) = (build.allocation_in(pair.0, &tree), build.allocation_in(pair.1, &tree));
+                let diff = tree.diff(&from, &to);
+                let (a, b) = (TreeLayout::new(&tree, &from).main_points, TreeLayout::new(&tree, &to).main_points);
+                assert_eq!(i64::from(diff.added_points) - i64::from(diff.removed_points), i64::from(b) - i64::from(a), "{name}: stages {pair:?}");
+            }
         }
         // An old jewel without Path of Building's skill line, in a nested socket.
         let build = load("pob_real_cospri_coc_clusters_3_13.xml");
@@ -4807,6 +4834,10 @@ Forge Maul
         assert_eq!(staged.trees.len(), 3);
         assert_eq!(staged.planner_allocation(None, Some(&tree)).nodes, ["melee17", "melee25", "melee18"]);
         assert_eq!(staged.planner_allocation(Some(10), Some(&tree)).nodes, ["melee17", "melee18"]);
+        // A passive held only early on is not still to take later.
+        let ended = parse_build_file(r#"{"name":"E","passives":[{"id":"melee17","level_interval":[1,10]},{"id":"melee18","level_interval":[1,100]},{"id":"melee25","level_interval":[50,100]}]}"#).unwrap();
+        assert_eq!(ended.planner_allocation_from(40, Some(&tree)).nodes, ["melee18", "melee25"]);
+        assert_eq!(ended.planner_allocation_from(5, Some(&tree)).nodes, ["melee17", "melee18", "melee25"]);
         assert_eq!(staged.planner_allocation(None, Some(&tree)).weapon_sets, [(tree.resolve_node("melee18").unwrap(), 1)]);
         assert_eq!((staged.item_sets[0].slots[0].1.slot_x, staged.item_sets[0].slots[0].1.slot_y), (Some(1), Some(0)));
         assert_eq!(staged.extras.other, [("build.future_key".to_string(), "{\"a\":1}".to_string())]);

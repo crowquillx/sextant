@@ -925,7 +925,7 @@ fn from_poe2_export(mut doc: Value) -> Value {
             }
             ascendancy_names.insert(id, name);
         }
-        let mut out = class.clone();
+        let Some(mut out) = class.as_object().cloned().map(Value::Object) else { continue };
         out["integerId"] = i.into();
         out["ascendancies"] = listed.into();
         classes.push(out);
@@ -1991,9 +1991,11 @@ pub struct TreeLayout {
     pub allocated_main_bounds: Option<Bounds>,
     /// Passive points spent in the main tree (class starts and free nodes excluded).
     pub main_points: u32,
-    /// Points spent in ascendancies and bloodlines (their start nodes and free
-    /// multiple-choice options excluded).
+    /// Points spent in the class's ascendancy (its start node and free multiple-choice
+    /// options excluded).
     pub ascendancy_points: u32,
+    /// PoE1: points spent in a bloodline, which has points of its own.
+    pub bloodline_points: u32,
     /// Names of the allocated keystones, sorted.
     pub keystones: Vec<String>,
     /// Names of the allocated main-tree notables, sorted.
@@ -2340,6 +2342,37 @@ struct GeneratedNode {
 /// `(from, to, Some((centre, radius)))` for a connection along the ring.
 type ClusterEdge = (u32, u32, Option<([f32; 2], f32)>);
 
+/// What a build has allocated ([`PassiveTree::held`]): tree passives and cluster-jewel
+/// passives, in the build's order, with the connections the cluster jewels add.
+struct Held {
+    ids: Vec<u32>,
+    generated: HashMap<u32, GeneratedNode>,
+    links: HashMap<u32, Vec<u32>>,
+}
+
+impl Held {
+    fn entry(&self, tree: &PassiveTree, id: u32) -> Option<SummaryEntry> {
+        match self.generated.get(&id) {
+            Some(g) => Some(SummaryEntry { id, name: g.name.clone(), stats: g.stats.clone(), kind: g.kind, x: g.x, y: g.y }),
+            None => tree.entry(id),
+        }
+    }
+
+    fn neighbours<'a>(&'a self, tree: &'a PassiveTree, id: u32) -> impl Iterator<Item = u32> + 'a {
+        let node = tree.node(id);
+        node.into_iter().flat_map(|n| n.out.iter().map(|l| l.id).chain(n.incoming.iter().copied())).chain(self.links.get(&id).into_iter().flatten().copied())
+    }
+
+    /// Whether the passive takes a point of the main tree.
+    fn costs_point(&self, tree: &PassiveTree, id: u32) -> bool {
+        match (self.generated.get(&id), tree.node(id)) {
+            (Some(_), _) => true,
+            (None, Some(n)) => !n.free && !n.is_ascendancy() && !matches!(n.kind, NodeKind::ClassStart | NodeKind::AscendancyStart),
+            (None, None) => false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct ClusterBuild {
     nodes: Vec<GeneratedNode>,
@@ -2606,24 +2639,67 @@ impl PassiveTree {
         alloc.nodes.iter().filter_map(|raw| self.resolve_node(raw)).filter(|id| self.node(*id).is_some() && seen.insert(*id)).collect()
     }
 
-    fn entry(&self, id: u32) -> Option<SummaryEntry> {
-        let n = self.node(id)?;
-        Some(SummaryEntry { id, name: n.name.clone(), stats: n.stats.clone(), kind: n.kind, x: n.x, y: n.y })
+    /// What a build has allocated, with the passives its cluster jewels add.
+    fn held(&self, alloc: &Allocation) -> Held {
+        let resolved: Vec<u32> = alloc.nodes.iter().filter_map(|raw| self.resolve_node(raw)).collect();
+        let cluster = self.cluster_build(&resolved.iter().copied().collect(), alloc);
+        let mut links: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (a, b, _) in &cluster.edges {
+            links.entry(*a).or_default().push(*b);
+            links.entry(*b).or_default().push(*a);
+        }
+        let generated: HashMap<u32, GeneratedNode> = cluster.nodes.into_iter().map(|n| (n.id, n)).collect();
+        let mut seen = HashSet::new();
+        // Old Path of Building numbering of cluster passives is translated first.
+        let mut ids: Vec<u32> = resolved
+            .into_iter()
+            .map(|id| cluster.legacy.get(&id).copied().filter(|to| generated.contains_key(to)).unwrap_or(id))
+            .filter(|id| (self.node(*id).is_some() || generated.contains_key(id)) && seen.insert(*id))
+            .collect();
+        let mut imported: Vec<u32> = generated.values().filter(|n| n.imported && !seen.contains(&n.id)).map(|n| n.id).collect();
+        imported.sort_unstable();
+        ids.extend(imported);
+        Held { ids, generated, links }
+    }
+
+    /// Passive points a build spends in the main tree, cluster-jewel passives included: what a
+    /// character must have earned to hold it.
+    pub fn main_points(&self, alloc: &Allocation) -> u32 {
+        let held = self.held(alloc);
+        held.ids.iter().filter(|id| held.costs_point(self, **id)).count() as u32
     }
 
     /// What changes between two stages of a build: the passives `to` has and `from` has not,
     /// the ones it drops, and the masteries whose chosen effect differs. Each list is in tree
-    /// order (by id); cluster-jewel passives are not compared.
+    /// order (by id). Cluster-jewel passives are compared too; one whose place holds a
+    /// different passive in the other stage counts as dropped and taken.
     pub fn diff(&self, from: &Allocation, to: &Allocation) -> TreeDiff {
-        let a: HashSet<u32> = self.allocated_ids(from).into_iter().collect();
-        let b: HashSet<u32> = self.allocated_ids(to).into_iter().collect();
-        let mut added: Vec<SummaryEntry> = b.difference(&a).filter_map(|id| self.entry(*id)).collect();
-        let mut removed: Vec<SummaryEntry> = a.difference(&b).filter_map(|id| self.entry(*id)).collect();
-        added.sort_by_key(|e| e.id);
-        removed.sort_by_key(|e| e.id);
+        let (a, b) = (self.held(from), self.held(to));
+        let a_set: HashSet<u32> = a.ids.iter().copied().collect();
+        let b_set: HashSet<u32> = b.ids.iter().copied().collect();
+        let same = |id: u32| a.entry(self, id).map(|e| e.name) == b.entry(self, id).map(|e| e.name);
         let chosen = |alloc: &Allocation, node: u32| alloc.mastery_effects.iter().rev().find(|(n, _)| *n == node).map(|(_, e)| *e);
-        let mut masteries: Vec<SummaryEntry> = a
-            .intersection(&b)
+        // A PoE1 mastery has no stats of its own: show the effect the stage chose.
+        let listed = |held: &Held, other: &HashSet<u32>, alloc: &Allocation| -> Vec<SummaryEntry> {
+            let mut list: Vec<SummaryEntry> = held
+                .ids
+                .iter()
+                .filter(|id| !other.contains(id) || !same(**id))
+                .filter_map(|id| {
+                    let mut entry = held.entry(self, *id)?;
+                    if entry.kind == NodeKind::Mastery {
+                        entry.stats = chosen(alloc, *id).and_then(|e| self.mastery_effect_text(*id, e)).map(<[String]>::to_vec).unwrap_or_default();
+                    }
+                    Some(entry)
+                })
+                .collect();
+            list.sort_by_key(|e| e.id);
+            list
+        };
+        let added = listed(&b, &a_set, to);
+        let removed = listed(&a, &b_set, from);
+        let mut masteries: Vec<SummaryEntry> = a_set
+            .intersection(&b_set)
             .filter(|id| chosen(from, **id) != chosen(to, **id))
             .filter_map(|id| {
                 let mut entry = self.entry(*id)?;
@@ -2632,61 +2708,103 @@ impl PassiveTree {
             })
             .collect();
         masteries.sort_by_key(|e| e.id);
-        let points = |list: &[SummaryEntry]| {
-            // Ascendancy passives come out of their own points.
-            list.iter().filter(|e| !matches!(e.kind, NodeKind::ClassStart | NodeKind::AscendancyStart) && self.node(e.id).is_some_and(|n| !n.free && !n.is_ascendancy())).count() as u32
-        };
-        TreeDiff { added_points: points(&added), removed_points: points(&removed), unchanged: a.intersection(&b).count(), added, removed, masteries_changed: masteries }
+        // Ascendancy passives come out of their own points.
+        let points = |held: &Held, list: &[SummaryEntry]| list.iter().filter(|e| held.costs_point(self, e.id)).count() as u32;
+        TreeDiff {
+            added_points: points(&b, &added),
+            removed_points: points(&a, &removed),
+            unchanged: a_set.intersection(&b_set).filter(|id| same(**id)).count(),
+            added,
+            removed,
+            masteries_changed: masteries,
+        }
+    }
+
+    fn entry(&self, id: u32) -> Option<SummaryEntry> {
+        let n = self.node(id)?;
+        Some(SummaryEntry { id, name: n.name.clone(), stats: n.stats.clone(), kind: n.kind, x: n.x, y: n.y })
     }
 
     /// An order in which to take the passives of `alloc`, starting from what `previous` (an
     /// earlier stage of the same build, if any) already has.
     ///
-    /// * Passives `previous` has and `alloc` drops come first, as refunds.
+    /// * Passives `previous` has and `alloc` drops come first, as refunds, the far end of each
+    ///   branch before what it hangs on.
     /// * When [`Allocation::ordered`] is set (Build Planner files) the remaining passives keep
     ///   the build's own order.
     /// * Otherwise the source has no order (Path of Building saves a sorted id list), so one is
     ///   derived: starting at the class start and at what is already allocated, each step takes a
     ///   passive connected to an earlier one, following a branch to its end before going back.
     ///   Every step is therefore allocatable when its turn comes, but the author may have
-    ///   intended another route. Passives that cannot be reached that way (allocated through a
-    ///   jewel such as Thread of Hope) come last.
+    ///   intended another route. Cluster-jewel passives are reached through their socket.
+    ///   Passives that cannot be reached that way (allocated through a jewel such as Thread of
+    ///   Hope) come last.
     /// * Ascendancy passives are earned separately, so they are listed after the main tree,
     ///   flagged [`LevellingStep::ascendancy`].
     ///
     /// Class and ascendancy start nodes are not steps.
     pub fn levelling_order(&self, previous: Option<&Allocation>, alloc: &Allocation) -> Vec<LevellingStep> {
-        let listed = self.allocated_ids(alloc);
-        let target: HashSet<u32> = listed.iter().copied().collect();
-        let before: Vec<u32> = previous.map(|p| self.allocated_ids(p)).unwrap_or_default();
-        let have: HashSet<u32> = before.iter().copied().filter(|id| target.contains(id)).collect();
-        let step = |id: u32, refund: bool| -> Option<LevellingStep> {
-            let n = self.node(id)?;
-            (!matches!(n.kind, NodeKind::ClassStart | NodeKind::AscendancyStart)).then(|| LevellingStep {
+        let now = self.held(alloc);
+        let target: HashSet<u32> = now.ids.iter().copied().collect();
+        let earlier = previous.map(|p| self.held(p));
+        let same = |id: u32| earlier.as_ref().is_some_and(|e| e.entry(self, id).map(|e| e.name) == now.entry(self, id).map(|e| e.name));
+        let have: HashSet<u32> = earlier.iter().flat_map(|e| e.ids.iter().copied()).filter(|id| target.contains(id) && same(*id)).collect();
+        let step = |held: &Held, id: u32, refund: bool| -> Option<LevellingStep> {
+            let e = held.entry(self, id)?;
+            let node = self.node(id);
+            (!matches!(e.kind, NodeKind::ClassStart | NodeKind::AscendancyStart)).then(|| LevellingStep {
                 id,
-                name: n.name.clone(),
-                kind: n.kind,
-                ascendancy: n.is_ascendancy(),
+                name: e.name,
+                kind: e.kind,
+                ascendancy: node.is_some_and(TreeNode::is_ascendancy),
                 refund,
-                free: n.free,
+                free: node.is_some_and(|n| n.free),
             })
         };
-        let mut out: Vec<LevellingStep> = before.iter().filter(|id| !target.contains(id)).filter_map(|id| step(*id, true)).collect();
-        out.sort_by_key(|s| s.id);
+        // Refunds go leaves first: the reverse of a route out from what stays to what goes, so
+        // each one leaves the rest connected.
+        let mut out: Vec<LevellingStep> = match (previous, &earlier) {
+            (Some(p), Some(e)) if e.ids.iter().any(|id| !have.contains(id)) => {
+                let all: HashSet<u32> = e.ids.iter().copied().collect();
+                self.route(e, &all, &have, p).into_iter().rev().filter_map(|id| step(e, id, true)).collect()
+            }
+            _ => Vec::new(),
+        };
         if alloc.ordered {
-            out.extend(listed.iter().filter(|id| !have.contains(id)).filter_map(|id| step(*id, false)));
+            out.extend(now.ids.iter().filter(|id| !have.contains(id)).filter_map(|id| step(&now, *id, false)));
             return out;
         }
+        out.extend(self.route(&now, &target, &have, alloc).into_iter().filter_map(|id| step(&now, id, false)));
+        out
+    }
+
+    /// The route of [`PassiveTree::levelling_order`] through `target` (the passives of `held`),
+    /// starting from the class start and from `have`: the passives of `target` not in `have`,
+    /// main tree first, then ascendancies, then the ones no walk reaches, by id.
+    fn route(&self, held: &Held, target: &HashSet<u32>, have: &HashSet<u32>, alloc: &Allocation) -> Vec<u32> {
         let class = alloc.class.as_deref().map(str::trim).filter(|c| !c.is_empty());
+        // An Ascendant's "Path of the …" passive lets the main tree be taken from another
+        // class's start as well.
+        let other_starts: Vec<String> = target
+            .iter()
+            .filter_map(|id| self.node(*id))
+            .filter(|n| n.is_ascendancy())
+            .flat_map(|n| n.stats.iter())
+            .filter_map(|s| s.strip_prefix("Can Allocate Passives from the ")?.strip_suffix("'s starting point").map(str::to_owned))
+            .collect();
+        let ascendancy_of = |id: u32| self.node(id).is_some_and(TreeNode::is_ascendancy);
+        let kind_of = |id: u32| held.generated.get(&id).map(|g| g.kind).or_else(|| self.node(id).map(|n| n.kind));
         let mut visited: HashSet<u32> = have.clone();
         let mut order: Vec<u32> = Vec::new();
         for ascendancy in [false, true] {
             // Where the walk may start: the start node (allocated or not) and everything already taken.
-            let mut stack: Vec<u32> = have.iter().copied().filter(|id| self.node(*id).is_some_and(|n| n.is_ascendancy() == ascendancy)).collect();
+            let mut stack: Vec<u32> = have.iter().copied().filter(|id| ascendancy_of(*id) == ascendancy).collect();
             stack.sort_unstable_by(|a, b| b.cmp(a));
             let starts = self.nodes.iter().filter(|n| match (ascendancy, n.kind) {
-                (false, NodeKind::ClassStart) => target.contains(&n.id) || class.is_some_and(|c| n.class_starts.iter().any(|s| s.eq_ignore_ascii_case(c))),
-                (true, NodeKind::AscendancyStart) => target.contains(&n.id) || n.out.iter().chain(n.incoming.iter().map(|i| TreeLink { id: *i, orbit: 0 }).collect::<Vec<_>>().iter()).any(|l| target.contains(&l.id) && self.node(l.id).is_some_and(TreeNode::is_ascendancy)),
+                (false, NodeKind::ClassStart) => {
+                    target.contains(&n.id) || n.class_starts.iter().any(|s| class.is_some_and(|c| s.eq_ignore_ascii_case(c)) || other_starts.iter().any(|o| s.eq_ignore_ascii_case(o)))
+                }
+                (true, NodeKind::AscendancyStart) => target.contains(&n.id) || n.out.iter().map(|l| l.id).chain(n.incoming.iter().copied()).any(|l| target.contains(&l) && ascendancy_of(l)),
                 _ => false,
             });
             for start in starts {
@@ -2694,21 +2812,20 @@ impl PassiveTree {
                 stack.push(start.id);
             }
             while let Some(&top) = stack.last() {
-                let Some(node) = self.node(top) else {
+                // A PoE1 mastery is reached from a notable but leads nowhere: the notables
+                // around it are not connected through it.
+                if kind_of(top).is_none_or(|k| k == NodeKind::Mastery) {
                     stack.pop();
                     continue;
-                };
-                let mut next: Vec<u32> = node
-                    .out
-                    .iter()
-                    .map(|l| l.id)
-                    .chain(node.incoming.iter().copied())
+                }
+                let mut next: Vec<u32> = held
+                    .neighbours(self, top)
                     .filter(|id| target.contains(id) && !visited.contains(id))
-                    .filter(|id| self.node(*id).is_some_and(|n| n.is_ascendancy() == ascendancy && !matches!(n.kind, NodeKind::ClassStart | NodeKind::AscendancyStart)))
+                    .filter(|id| ascendancy_of(*id) == ascendancy && kind_of(*id).is_some_and(|k| !matches!(k, NodeKind::ClassStart | NodeKind::AscendancyStart)))
                     .collect();
                 next.sort_unstable();
                 // A mastery is picked once its notable is taken, so it never opens a branch on its own.
-                match next.iter().copied().find(|id| self.node(*id).is_some_and(|n| n.kind != NodeKind::Mastery)).or(next.first().copied()) {
+                match next.iter().copied().find(|id| kind_of(*id) != Some(NodeKind::Mastery)).or(next.first().copied()) {
                     Some(id) => {
                         visited.insert(id);
                         order.push(id);
@@ -2720,10 +2837,10 @@ impl PassiveTree {
                 }
             }
         }
-        let mut unreachable: Vec<u32> = listed.iter().copied().filter(|id| !visited.contains(id)).collect();
+        let mut unreachable: Vec<u32> = held.ids.iter().copied().filter(|id| !visited.contains(id)).collect();
         unreachable.sort_unstable();
-        out.extend(order.into_iter().chain(unreachable).filter_map(|id| step(id, false)));
-        out
+        order.extend(unreachable);
+        order
     }
 
     /// The PoE2 `PassiveSkills` ids of a build's passives, in the build's order, for writing a
@@ -2881,7 +2998,7 @@ impl TreeLayout {
         let jewels: HashMap<u32, &SocketedJewel> = alloc.jewels.iter().map(|j| (cluster.legacy.get(&j.socket).copied().unwrap_or(j.socket), j)).collect();
         let mut nodes: Vec<DrawNode> = Vec::new();
         let mut drawn: HashSet<u32> = HashSet::new();
-        let (mut main_points, mut ascendancy_points) = (0u32, 0u32);
+        let (mut main_points, mut ascendancy_points, mut bloodline_points) = (0u32, 0u32, 0u32);
         let mut summary = TreeSummary::default();
         let entry = |n: &DrawNode| SummaryEntry { id: n.id, name: n.name.clone(), stats: n.stats.clone(), kind: n.kind, x: n.x, y: n.y };
         // Those replace placeholders in the same spots (Master at Arms: "Select a Warband to reveal…").
@@ -2964,6 +3081,7 @@ impl TreeLayout {
                 match n.kind {
                     NodeKind::ClassStart | NodeKind::AscendancyStart => {}
                     _ if n.free => {}
+                    _ if n.is_ascendancy() && n.bloodline => bloodline_points += 1,
                     _ if n.is_ascendancy() => ascendancy_points += 1,
                     _ => main_points += 1,
                 }
@@ -3100,6 +3218,7 @@ impl TreeLayout {
             allocated_main_bounds,
             main_points,
             ascendancy_points,
+            bloodline_points,
             keystones,
             notables,
             ascendancy_notables,
@@ -3952,6 +4071,9 @@ mod tests {
         // Multiple-choice options are free; their parent costs a point.
         let choice = TreeLayout::new(&poe1(), &Allocation::new(["35754", "15435", "30919"]).class("Scion").ascendancy("Ascendant"));
         assert_eq!((choice.ascendancy_points, choice.main_points), (1, 0));
+        // A bloodline's points are its own, not the ascendancy's.
+        let bloodline = TreeLayout::new(&poe1(), &Allocation::new(["17765", "49153", "41389", "18519", "32216"]).class("Marauder").ascendancy("Juggernaut"));
+        assert_eq!((bloodline.ascendancy_points, bloodline.bloodline_points), (1, 2));
     }
 
     #[test]
@@ -4255,10 +4377,13 @@ mod tests {
         let asc = tree.diff(&late, &with_notable);
         assert_eq!((asc.added.len(), asc.added_points), (1, 0));
 
-        let followable = |have: &mut HashSet<u32>, steps: &[LevellingStep]| {
+        // Each step must sit next to something taken before it, a mastery not counting:
+        // nothing is connected through one.
+        let followable = |have: &mut HashSet<u32>, steps: &[LevellingStep], alloc: &Allocation| {
+            let held = tree.held(alloc);
             for step in steps.iter().filter(|s| !s.refund) {
-                let node = tree.node(step.id).unwrap();
-                assert!(node.out.iter().map(|l| l.id).chain(node.incoming.iter().copied()).any(|n| have.contains(&n)), "{} ({}) is taken before anything next to it", step.name, step.id);
+                let next_to = held.neighbours(&tree, step.id).any(|n| have.contains(&n) && tree.node(n).is_none_or(|n| n.kind != NodeKind::Mastery));
+                assert!(next_to, "{} ({}) is taken before anything next to it", step.name, step.id);
                 have.insert(step.id);
             }
         };
@@ -4266,11 +4391,11 @@ mod tests {
         assert_eq!(first.len(), 5);
         assert!(first.iter().all(|s| !s.refund && !s.ascendancy));
         let mut have = HashSet::from([start]);
-        followable(&mut have, &first);
+        followable(&mut have, &first, &early);
         // The next stage continues from what is there.
         let second = tree.levelling_order(Some(&early), &late);
         assert_eq!(second.len(), 5);
-        followable(&mut have, &second);
+        followable(&mut have, &second, &late);
         // Going back a stage starts with what to give up.
         let third = tree.levelling_order(Some(&full), &late);
         assert_eq!(third.iter().map(|s| (s.id, s.refund)).collect::<Vec<_>>(), [(given_up, true)]);
@@ -4281,9 +4406,47 @@ mod tests {
         let mut have: HashSet<u32> = tree.nodes().iter().filter(|n| n.kind == NodeKind::ClassStart || n.kind == NodeKind::AscendancyStart).map(|n| n.id).collect();
         let reachable = steps.iter().take_while(|s| !s.ascendancy).count();
         assert!(reachable > 60, "{reachable}");
-        followable(&mut have, &steps[..reachable.min(60)]);
+        followable(&mut have, &steps[..reachable], &alloc);
         let ascendancy: Vec<&LevellingStep> = steps.iter().filter(|s| s.ascendancy).collect();
         assert_eq!(ascendancy.len(), 8);
-        assert_eq!(steps.len(), tree.allocated_ids(&alloc).len() - 2, "all but the two start nodes");
+        assert_eq!(steps.len(), tree.held(&alloc).ids.len() - 2, "all but the two start nodes");
+        assert!(steps.iter().any(|s| tree.node(s.id).is_none()), "the cluster-jewel passives are steps too");
+    }
+
+    /// A PoE1 mastery is reached from a notable but connects nothing: the route may not cross
+    /// it to the notables around it, and refunds give up the farthest passive first.
+    #[test]
+    fn the_route_does_not_cross_a_mastery_and_refunds_go_leaves_first() {
+        let tree = poe1();
+        let ids = |list: &[&str]| Allocation::new(list.iter().copied()).class("Marauder");
+        // Elemental Damage → Physical and Lightning Damage → Divine Wrath → Elemental Mastery,
+        // and Elemental Damage → Elemental Damage → Ailment Effect → Divine Judgement.
+        let full = ids(&["29061", "7092", "14665", "44298", "55993", "41251", "13164"]);
+        let steps = tree.levelling_order(Some(&ids(&["29061"])), &full);
+        let mut have: HashSet<u32> = HashSet::from([29061]);
+        for step in &steps {
+            let node = tree.node(step.id).unwrap();
+            let next_to = node.out.iter().map(|l| l.id).chain(node.incoming.iter().copied()).any(|n| have.contains(&n) && tree.node(n).is_some_and(|n| n.kind != NodeKind::Mastery));
+            assert!(next_to, "{} is taken before anything it connects to", step.name);
+            have.insert(step.id);
+        }
+        assert_eq!(steps.len(), 6);
+        // Going back to the start gives up the far end of each branch before what it hangs on.
+        let back = tree.levelling_order(Some(&full), &ids(&["29061"]));
+        assert!(back.iter().all(|s| s.refund) && back.len() == 6);
+        let at = |id: u32| back.iter().position(|s| s.id == id).unwrap();
+        assert!(at(13164) < at(41251) && at(41251) < at(55993), "{back:?}");
+        assert!(at(14665) < at(7092), "{back:?}");
+    }
+
+    /// An Ascendant's "Path of the …" passive lets the main tree be taken from another start.
+    #[test]
+    fn a_path_of_passive_starts_the_route_at_another_class() {
+        let mut tree = poe1();
+        let path = tree.nodes.iter_mut().find(|n| n.id == 30919).unwrap();
+        path.stats = vec!["Can Allocate Passives from the Templar's starting point".into()];
+        let alloc = Allocation::new(["58833", "35754", "15435", "30919", "20228"]).class("Scion").ascendancy("Ascendant");
+        let steps = tree.levelling_order(None, &alloc);
+        assert_eq!((steps[0].id, steps[0].ascendancy), (20228, false), "{steps:?}");
     }
 }
