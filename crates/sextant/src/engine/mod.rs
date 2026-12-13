@@ -523,6 +523,14 @@ impl Engine {
             self.sync_game();
         }
         self.open_secrets();
+        // The map check's rules are compiled once and kept; doing it now, away from this
+        // thread, spares the first map checked a pause of some tens of milliseconds.
+        let games: Vec<Game> = Game::ALL.into_iter().filter(|g| self.shows(*g)).collect();
+        price::spawn("map-rules", move || {
+            for game in games {
+                let _ = sextant_core::map_danger::RuleSet::defaults(game);
+            }
+        });
         self.league_checked = Instant::now();
         let mut next_tick = Instant::now() + Duration::from_secs(1);
         loop {
