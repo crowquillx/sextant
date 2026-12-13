@@ -174,6 +174,7 @@ mod keyring {
     use secret_service::EncryptionType;
     use secret_service::blocking::{Collection, SecretService};
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use zeroize::Zeroize;
 
     fn connect() -> Result<SecretService<'static>, String> {
@@ -194,14 +195,39 @@ mod keyring {
         collection(&ss).map(|_| ())
     }
 
+    /// Set once the player turned down the keyring's unlock prompt, so reading the other
+    /// secrets at start-up does not ask again; storing one (an explicit sign-in) still asks.
+    static DECLINED: AtomicBool = AtomicBool::new(false);
+
+    /// Unlocks a locked keyring: the desktop shows its password prompt and this waits for it.
+    fn unlock(col: &Collection<'_>, ask: bool) -> Result<(), String> {
+        if !col.is_locked().map_err(|e| format!("the desktop keyring did not answer: {e}"))? {
+            return Ok(());
+        }
+        if !ask {
+            return Err("the desktop keyring is locked".into());
+        }
+        match col.unlock() {
+            Ok(()) => {
+                DECLINED.store(false, Ordering::Relaxed);
+                Ok(())
+            }
+            Err(e) => {
+                DECLINED.store(true, Ordering::Relaxed);
+                Err(format!("the desktop keyring stayed locked: {e}"))
+            }
+        }
+    }
+
     pub fn get(name: &str) -> Result<Option<Secret>, String> {
         let ss = connect()?;
         let col = collection(&ss)?;
-        col.ensure_unlocked().map_err(|e| format!("the desktop keyring is locked: {e}"))?;
+        // A locked keyring is still searched, so nothing is asked for a secret never stored.
         let items = col.search_items(attributes(name)).map_err(|e| format!("keyring search failed: {e}"))?;
         let Some(item) = items.first() else {
             return Ok(None);
         };
+        unlock(&col, !DECLINED.load(Ordering::Relaxed))?;
         let bytes = item.get_secret().map_err(|e| format!("keyring read failed: {e}"))?;
         match String::from_utf8(bytes) {
             Ok(s) => Ok(Some(Secret::from(s))),
@@ -215,7 +241,7 @@ mod keyring {
     pub fn set(name: &str, value: &str) -> Result<(), String> {
         let ss = connect()?;
         let col = collection(&ss)?;
-        col.ensure_unlocked().map_err(|e| format!("the desktop keyring is locked: {e}"))?;
+        unlock(&col, true)?;
         let label = format!("Sextant: {name}");
         col.create_item(&label, attributes(name), value.as_bytes(), true, "text/plain")
             .map(|_| ())
@@ -225,8 +251,10 @@ mod keyring {
     pub fn delete(name: &str) -> Result<(), String> {
         let ss = connect()?;
         let col = collection(&ss)?;
-        col.ensure_unlocked().map_err(|e| format!("the desktop keyring is locked: {e}"))?;
         let items = col.search_items(attributes(name)).map_err(|e| format!("keyring search failed: {e}"))?;
+        if !items.is_empty() {
+            unlock(&col, true)?;
+        }
         for item in &items {
             item.delete().map_err(|e| format!("keyring delete failed: {e}"))?;
         }

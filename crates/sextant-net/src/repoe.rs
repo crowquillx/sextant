@@ -172,9 +172,12 @@ impl RepoeClient {
         let raw = cache.clone().with_max_age(self.max_age);
         let get = |path: &str| raw.get_or_fetch(&self.raw_key(path), || self.fetch_raw(path)).map(|c| c.body);
         let mut builder = ModTableBuilder::new(self.game);
+        // A document that parses but holds nothing (`{}`, a renamed field) is as unusable as
+        // one that does not parse: it must be downloaded again, not kept for days.
+        let some = |what: &str, kept: usize| if kept == 0 { Err(ModRefError(format!("no {what} in it"))) } else { Ok(kept) };
         // Each document is dropped before the next one is fetched.
-        self.reduce(&raw, files.base_items, get(files.base_items)?, |json| builder.add_base_items(json))?;
-        self.reduce(&raw, files.mods, get(files.mods)?, |json| builder.add_mods(json))?;
+        self.reduce(&raw, files.base_items, get(files.base_items)?, |json| builder.add_base_items(json).and_then(|n| some("base items", n)))?;
+        self.reduce(&raw, files.mods, get(files.mods)?, |json| builder.add_mods(json).and_then(|n| some("modifiers", n)))?;
         if builder.needs_translations() {
             for path in files.translations {
                 self.reduce(&raw, path, get(path)?, |json| builder.add_translations(json))?;
@@ -339,6 +342,28 @@ mod tests {
         assert!(matches!(&err, NetError::Decode(m) if m.contains("base_items.min.json")), "{err}");
         assert!(cache.read("poe1_repoe_base_items").is_none());
         assert!(from_compact_json("{}").is_err());
+    }
+
+    #[test]
+    fn empty_documents_are_downloaded_again_and_never_cached_as_a_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DataCache::new(dir.path());
+        let (client, mock) = client(Game::Poe1);
+        mock.push(200, &[], "{}");
+        let err = client.mod_table(&cache).unwrap_err();
+        assert!(matches!(&err, NetError::Decode(m) if m.contains("base_items.min.json") && m.contains("no base items")), "{err}");
+        assert!(cache.read("poe1_repoe_base_items").is_none());
+        mock.push(200, &[], &fixture("poe1_base_items.json"));
+        mock.push(200, &[], "{}");
+        let err = client.mod_table(&cache).unwrap_err();
+        assert!(matches!(&err, NetError::Decode(m) if m.contains("mods.min.json") && m.contains("no modifiers")), "{err}");
+        assert!(cache.read("poe1_repoe_mods").is_none());
+        assert!(cache.read("poe1_repoe_base_items").is_some());
+        assert!(cache.read("poe1_modref").is_none());
+        // The next attempt downloads only the bad document.
+        mock.push(200, &[], &fixture("poe1_mods.json"));
+        assert!(!client.mod_table(&cache).unwrap().from_cache);
+        assert_eq!(mock.sent().len(), 4);
     }
 
     #[test]

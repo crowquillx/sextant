@@ -65,7 +65,16 @@ impl NetError {
     pub fn is_offline(&self) -> bool {
         matches!(self, NetError::Offline(_))
     }
+
+    /// Whether the request never reached the server (the name did not resolve, the connection
+    /// was refused or not made), so the server did not count it against a rate limit.
+    pub fn never_sent(&self) -> bool {
+        matches!(self, NetError::Offline(m) if m.starts_with(NOT_CONNECTED))
+    }
 }
+
+/// How an [`NetError::Offline`] message begins when no connection was made at all.
+pub(crate) const NOT_CONNECTED: &str = "could not connect: ";
 
 impl From<serde_json::Error> for NetError {
     fn from(e: serde_json::Error) -> Self {

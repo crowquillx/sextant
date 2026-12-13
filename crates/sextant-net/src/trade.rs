@@ -1857,8 +1857,7 @@ impl TradeClient {
         if with_session && let Some(s) = &self.session {
             req = req.header("Cookie", format!("POESESSID={}", s.expose()));
         }
-        self.limiter.acquire(endpoint)?;
-        let resp = self.transport.execute(&req).map_err(|e| self.scrub_error(e))?;
+        let resp = self.limiter.run(endpoint, || self.transport.execute(&req)).map_err(|e| self.scrub_error(e))?;
         let blocked = self.limiter.update(endpoint, &resp);
         if resp.status == 429 {
             return Err(NetError::RateLimited {

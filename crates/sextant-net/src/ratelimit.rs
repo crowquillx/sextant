@@ -149,7 +149,7 @@ impl RateLimitHeaders {
     pub fn parse(resp: &HttpResponse) -> Self {
         let mut out = RateLimitHeaders {
             policy: resp.header("x-rate-limit-policy").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-            retry_after: resp.header("retry-after").and_then(|s| s.trim().parse::<u64>().ok()).map(Duration::from_secs),
+            retry_after: resp.header("retry-after").and_then(|s| s.trim().parse::<u64>().ok()).map(header_secs),
             ..Default::default()
         };
         let Some(rule_names) = resp.header("x-rate-limit-rules") else {
@@ -157,23 +157,13 @@ impl RateLimitHeaders {
         };
         for name in rule_names.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(v) = resp.header(&format!("x-rate-limit-{name}")) {
-                for (a, b, c) in parse_triples(v) {
-                    out.rules.push(RateRule {
-                        rule: name.to_string(),
-                        max_hits: a as u32,
-                        period: Duration::from_secs(b),
-                        penalty: Duration::from_secs(c),
-                    });
+                for (max_hits, period, penalty) in parse_triples(v) {
+                    out.rules.push(RateRule { rule: name.to_string(), max_hits, period, penalty });
                 }
             }
             if let Some(v) = resp.header(&format!("x-rate-limit-{name}-state")) {
-                for (a, b, c) in parse_triples(v) {
-                    out.states.push(RuleState {
-                        rule: name.to_string(),
-                        hits: a as u32,
-                        period: Duration::from_secs(b),
-                        restricted: Duration::from_secs(c),
-                    });
+                for (hits, period, restricted) in parse_triples(v) {
+                    out.states.push(RuleState { rule: name.to_string(), hits, period, restricted });
                 }
             }
         }
@@ -181,16 +171,36 @@ impl RateLimitHeaders {
     }
 }
 
-fn parse_triples(v: &str) -> Vec<(u64, u64, u64)> {
+/// The longest period, penalty or wait a header is believed to name: GGG's longest penalty is
+/// half an hour, and a larger number (a broken or hostile answer) must not overflow the clock.
+const MAX_HEADER_SECS: u64 = 6 * 3600;
+
+/// The most hits a header is believed to allow or report in one window: GGG's windows hold a
+/// few dozen at most, and each hit believed to be in a window is kept in memory, so a larger
+/// number (a broken or hostile answer) must not become billions of entries.
+const MAX_HEADER_HITS: u32 = 1000;
+
+/// Seconds from a header, capped at [`MAX_HEADER_SECS`].
+fn header_secs(secs: u64) -> Duration {
+    Duration::from_secs(secs.min(MAX_HEADER_SECS))
+}
+
+fn parse_triples(v: &str) -> Vec<(u32, Duration, Duration)> {
     v.split(',')
         .filter_map(|part| {
             let mut it = part.trim().split(':').map(|n| n.trim().parse::<u64>());
             match (it.next(), it.next(), it.next()) {
-                (Some(Ok(a)), Some(Ok(b)), Some(Ok(c))) => Some((a, b, c)),
+                (Some(Ok(a)), Some(Ok(b)), Some(Ok(c))) => Some((u32::try_from(a).unwrap_or(u32::MAX).min(MAX_HEADER_HITS), header_secs(b), header_secs(c))),
                 _ => None,
             }
         })
         .collect()
+}
+
+/// Locks a mutex, carrying on with its data when another thread panicked while holding it:
+/// the limiter's counts stay usable, where a poisoned lock would stop every later request.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 struct Window {
@@ -248,6 +258,15 @@ impl Policy {
     fn record(&mut self, now: Duration) {
         for w in &mut self.windows {
             w.hits.push_back(now);
+        }
+    }
+
+    /// Takes back the hit recorded at `at`, for a request that never reached the server.
+    fn unrecord(&mut self, at: Duration) {
+        for w in &mut self.windows {
+            if let Some(i) = w.hits.iter().rposition(|t| *t == at) {
+                w.hits.remove(i);
+            }
         }
     }
 }
@@ -332,22 +351,23 @@ impl RateLimiter {
         // Undocumented endpoints: stay very conservative until headers say otherwise.
         self.set_default_policy("whisper", "trade-whisper-request-limit", &[RateRule::new("Ip", 3, 10, 60)]);
         self.set_default_policy("data", "trade-data-request-limit", &[RateRule::new("Ip", 4, 4, 60)]);
+        self.set_default_policy("leagues", "league-list-request-limit", &[RateRule::new("Ip", 4, 4, 60)]);
     }
 
     /// Changes the blocking behaviour and margins.
     pub fn set_config(&self, cfg: LimiterConfig) {
-        *self.cfg.lock().unwrap() = cfg;
+        *lock(&self.cfg) = cfg;
     }
 
     /// Current configuration.
     pub fn config(&self) -> LimiterConfig {
-        *self.cfg.lock().unwrap()
+        *lock(&self.cfg)
     }
 
     /// Associates `endpoint` with `policy` and gives it initial rules, unless the
     /// policy is already known from real headers.
     pub fn set_default_policy(&self, endpoint: &str, policy: &str, rules: &[RateRule]) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = lock(&self.inner);
         inner.endpoint_policy.insert(endpoint.to_string(), policy.to_string());
         let p = inner.policies.entry(policy.to_string()).or_default();
         if p.windows.is_empty() {
@@ -359,7 +379,7 @@ impl RateLimiter {
     pub fn wait_time(&self, endpoint: &str) -> Duration {
         let cfg = self.config();
         let now = self.clock.now();
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = lock(&self.inner);
         let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else {
             return Duration::ZERO;
         };
@@ -374,7 +394,7 @@ impl RateLimiter {
         loop {
             let (wait, policy) = {
                 let now = self.clock.now();
-                let mut inner = self.inner.lock().unwrap();
+                let mut inner = lock(&self.inner);
                 let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else {
                     return Ok(()); // nothing known yet; the response will teach us
                 };
@@ -398,16 +418,49 @@ impl RateLimiter {
         }
     }
 
+    /// Takes a slot for `endpoint` ([`RateLimiter::acquire`]) and runs the request, giving the
+    /// slot back when the request never reached the server ([`NetError::never_sent`]).
+    pub fn run<T>(&self, endpoint: &str, request: impl FnOnce() -> Result<T, NetError>) -> Result<T, NetError> {
+        self.acquire(endpoint)?;
+        let result = request();
+        if result.as_ref().is_err_and(NetError::never_sent) {
+            self.release(endpoint);
+        }
+        result
+    }
+
+    /// Gives back the slot the last [`RateLimiter::acquire`] for `endpoint` took, when its
+    /// request never reached the server (no connection, no name resolution): the server did not
+    /// count it, and on a flaky connection such slots would otherwise hold later requests back.
+    pub fn release(&self, endpoint: &str) {
+        let mut inner = lock(&self.inner);
+        let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else { return };
+        if let Some(p) = inner.policies.get_mut(&name) {
+            let latest = p.windows.iter().filter_map(|w| w.hits.back().copied()).max();
+            if let Some(at) = latest {
+                p.unrecord(at);
+            }
+        }
+    }
+
     /// Feeds the headers of a response back into the limiter. Returns the lock-out
     /// duration when the response was a 429 (or reports an active restriction).
     pub fn update(&self, endpoint: &str, resp: &HttpResponse) -> Option<Duration> {
         let cfg = self.config();
         let h = RateLimitHeaders::parse(resp);
         let now = self.clock.now();
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = lock(&self.inner);
         let name = match &h.policy {
             Some(p) => {
-                inner.endpoint_policy.insert(endpoint.to_string(), p.clone());
+                // A policy met for the first time without its rules keeps the windows the
+                // endpoint had, rather than going unlimited.
+                let before = inner.endpoint_policy.insert(endpoint.to_string(), p.clone());
+                if h.rules.is_empty()
+                    && inner.policies.get(p).is_none_or(|n| n.windows.is_empty())
+                    && let Some(rules) = before.and_then(|b| inner.policies.get(&b)).map(|b| b.windows.iter().map(|w| w.rule.clone()).collect::<Vec<_>>())
+                {
+                    inner.policies.entry(p.clone()).or_default().set_rules(&rules);
+                }
                 p.clone()
             }
             None => match inner.endpoint_policy.get(endpoint) {
@@ -428,16 +481,19 @@ impl RateLimiter {
         let mut block = Duration::ZERO;
         for s in &h.states {
             if let Some(w) = p.windows.iter_mut().find(|w| w.rule.rule == s.rule && w.rule.period == s.period) {
-                // Hits we did not send (another tool or a browser on the same IP/account).
-                for _ in w.hits.len()..s.hits as usize {
+                // Hits we did not send (another tool or a browser on the same IP/account); more
+                // than the window holds says no more than a full window does.
+                for _ in w.hits.len()..(s.hits.min(w.rule.max_hits) as usize) {
                     w.hits.push_back(now);
                 }
             }
             block = block.max(s.restricted);
         }
         if resp.status == 429 {
-            let fallback = p.windows.iter().map(|w| w.rule.penalty).min().unwrap_or(Duration::from_secs(60));
+            let fallback = p.windows.iter().map(|w| w.rule.penalty).filter(|d| !d.is_zero()).min().unwrap_or(Duration::from_secs(60));
             block = block.max(h.retry_after.unwrap_or(if block.is_zero() { fallback } else { block }));
+            // A refusal always holds the next request back a little.
+            block = block.max(Duration::from_secs(1));
         }
         if block.is_zero() {
             return None;
@@ -451,7 +507,7 @@ impl RateLimiter {
     pub fn snapshot(&self) -> Vec<PolicySnapshot> {
         let cfg = self.config();
         let now = self.clock.now();
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = lock(&self.inner);
         let mut out: Vec<PolicySnapshot> = inner
             .policies
             .iter_mut()
@@ -705,5 +761,100 @@ mod tests {
         );
         l.update("search", &r);
         assert!(l.acquire("search").is_err());
+    }
+    #[test]
+    fn absurd_header_numbers_are_capped_not_overflowed() {
+        let (clock, l) = limiter(LimitMode::Refuse);
+        let huge = "99999999999:99999999999999999:99999999999999999";
+        let r = resp(
+            429,
+            &[
+                ("X-Rate-Limit-Policy", "p"),
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", huge),
+                ("X-Rate-Limit-Ip-State", huge),
+                ("Retry-After", "18446744073709551615"),
+            ],
+        );
+        let h = RateLimitHeaders::parse(&r);
+        assert_eq!(h.rules[0].max_hits, MAX_HEADER_HITS);
+        assert_eq!(h.states[0].hits, MAX_HEADER_HITS);
+        assert_eq!(h.rules[0].period, S(MAX_HEADER_SECS));
+        assert_eq!(l.update("e", &r), Some(S(MAX_HEADER_SECS)));
+        // The window holds no more phantom hits than its limit, however many the server claims.
+        assert_eq!(l.snapshot()[0].windows[0].used, MAX_HEADER_HITS);
+        clock.advance(S(MAX_HEADER_SECS + 1));
+        assert!(l.wait_time("e") <= S(MAX_HEADER_SECS));
+    }
+
+    #[test]
+    fn phantom_hits_stop_at_the_window_limit() {
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.acquire("search").unwrap();
+        l.update("search", &search_resp("1000000:10:0,3:60:0,1:300:0"));
+        let snap = l.snapshot();
+        assert_eq!(snap[0].windows[0].used, 5);
+        assert_eq!(snap[0].windows[1].used, 3);
+    }
+
+    #[test]
+    fn a_refusal_always_holds_the_next_request_back() {
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.acquire("search").unwrap();
+        let mut r = search_resp("1:10:0,1:60:0,1:300:0");
+        r.status = 429;
+        r.headers.push(("Retry-After".into(), "0".into()));
+        assert_eq!(l.update("search", &r), Some(S(1)));
+        assert!(l.acquire("search").is_err());
+        // Without Retry-After or a restriction, the policy's shortest penalty applies.
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.acquire("search").unwrap();
+        let mut r = search_resp("1:10:0,1:60:0,1:300:0");
+        r.status = 429;
+        assert_eq!(l.update("search", &r), Some(S(60)));
+    }
+
+    #[test]
+    fn a_request_that_never_left_gives_its_slot_back() {
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        let unsent = || NetError::Offline(format!("{}host not found", crate::error::NOT_CONNECTED));
+        for _ in 0..10 {
+            assert!(l.run("search", || Err::<(), _>(unsent())).unwrap_err().never_sent());
+        }
+        assert_eq!(l.snapshot().iter().find(|p| p.policy == "trade-search-request-limit").unwrap().windows[0].used, 0);
+        // A request that reached the server keeps its slot, even when it failed.
+        for _ in 0..4 {
+            assert!(l.run("search", || Err::<(), _>(NetError::Offline("connection reset".into()))).is_err());
+        }
+        assert!(matches!(l.acquire("search"), Err(NetError::RateLimited { local: true, .. })));
+    }
+
+    #[test]
+    fn a_renamed_policy_without_rules_keeps_the_old_windows() {
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        for _ in 0..4 {
+            l.acquire("search").unwrap();
+        }
+        l.update("search", &resp(200, &[("X-Rate-Limit-Policy", "trade-search-request-limit-2")]));
+        let snap = l.snapshot();
+        let renamed = snap.iter().find(|p| p.policy == "trade-search-request-limit-2").unwrap();
+        assert_eq!(renamed.windows.len(), 3);
+        l.acquire("search").unwrap();
+        for _ in 0..3 {
+            l.acquire("search").unwrap();
+        }
+        assert!(l.acquire("search").is_err());
+    }
+
+    #[test]
+    fn the_league_list_is_limited_from_the_start() {
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        for _ in 0..3 {
+            l.acquire("leagues").unwrap();
+        }
+        assert!(l.acquire("leagues").is_err());
     }
 }

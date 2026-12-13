@@ -813,8 +813,7 @@ impl StashClient {
             .header("User-Agent", self.user_agent.clone())
             .header("Accept", accept)
             .header("Cookie", format!("POESESSID={}", self.session.expose()));
-        self.limiter.acquire(endpoint)?;
-        let resp = self.transport.execute(&req)?;
+        let resp = self.limiter.run(endpoint, || self.transport.execute(&req))?;
         let blocked = self.limiter.update(endpoint, &resp);
         match resp.status {
             429 => Err(NetError::RateLimited {

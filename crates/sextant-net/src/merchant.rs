@@ -516,8 +516,7 @@ impl MerchantClient {
             .header("Referer", format!("{MERCHANT_ORIGIN}/{}", self.game.trade_api_segment()))
             .header("X-Requested-With", "XMLHttpRequest")
             .header("Cookie", format!("POESESSID={}", self.session.expose()));
-        self.limiter.acquire(MERCHANT_ENDPOINT)?;
-        let resp = self.transport.execute(&req)?;
+        let resp = self.limiter.run(MERCHANT_ENDPOINT, || self.transport.execute(&req))?;
         let blocked = self.limiter.update(MERCHANT_ENDPOINT, &resp);
         match resp.status {
             429 => Err(NetError::RateLimited {

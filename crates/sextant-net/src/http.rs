@@ -222,7 +222,19 @@ fn map_ureq_error(e: ureq::Error) -> NetError {
     match e {
         ureq::Error::StatusCode(status) => NetError::Http { status, message: String::new() },
         ureq::Error::BadUri(u) => NetError::InvalidInput(format!("bad URL: {u}")),
+        other if before_connecting(&other) => NetError::Offline(format!("{}{other}", crate::error::NOT_CONNECTED)),
         other => NetError::Offline(other.to_string()),
+    }
+}
+
+/// Failures that happen before a request can reach the server (see [`NetError::never_sent`]).
+fn before_connecting(e: &ureq::Error) -> bool {
+    use std::io::ErrorKind;
+    match e {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
+        ureq::Error::Timeout(t) => matches!(t, ureq::Timeout::Resolve | ureq::Timeout::Connect),
+        ureq::Error::Io(io) => matches!(io.kind(), ErrorKind::ConnectionRefused | ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable | ErrorKind::AddrNotAvailable | ErrorKind::NotConnected),
+        _ => false,
     }
 }
 

@@ -250,8 +250,7 @@ impl CharacterImporter {
             .header("User-Agent", self.user_agent.clone())
             .header("Accept", "application/json")
             .header("Cookie", format!("POESESSID={}", self.session.expose()));
-        self.limiter.acquire(CHARACTER_ENDPOINT)?;
-        let resp = self.transport.execute(&req)?;
+        let resp = self.limiter.run(CHARACTER_ENDPOINT, || self.transport.execute(&req))?;
         let blocked = self.limiter.update(CHARACTER_ENDPOINT, &resp);
         match resp.status {
             429 => Err(NetError::RateLimited { retry_after: blocked.unwrap_or(Duration::from_secs(60)), policy: resp.header("x-rate-limit-policy").map(str::to_string), local: false }),
