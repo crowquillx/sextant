@@ -814,6 +814,42 @@ fn regex_section(s: &PanelState) -> El {
     if !v.note.is_empty() {
         body = body.child(text(v.note.clone()).font(theme::SMALL).color(p.warn).wrap());
     }
+    if !v.numbers.is_empty() {
+        let mut mins = row().w_full().flex_wrap().gaps(6.0, 12.0).center_y().child(text("At least").font(theme::SMALL).color(p.faint));
+        for (i, n) in v.numbers.iter().enumerate() {
+            let id = n.id.clone();
+            let input = text_input(s.regex_mins.get(i).unwrap_or(&s.saved_scratch), theme::NUM)
+                .key(format!("regex-min-{}", n.id))
+                .label(format!("{}: at least, in percent", n.line))
+                .single_line()
+                .w_full()
+                .color(p.text)
+                .placeholder("–", p.faint)
+                .max_len(4)
+                // The view can be a step behind the field list; a missing field edits a scratch.
+                .on_edit(move |s: &mut PanelState| if i < s.regex_mins.len() { &mut s.regex_mins[i] } else { &mut s.saved_scratch })
+                .on_focus_change(|s: &mut PanelState, on, _| {
+                    if on {
+                        s.take_keys();
+                    }
+                })
+                .on_input_change(move |s: &mut PanelState, _| {
+                    let typed = s.regex_mins.get(i).map(|e| e.text.trim().to_owned()).unwrap_or_default();
+                    // Only digits count; anything else asks no minimum until it is corrected.
+                    let min = typed.parse::<u32>().unwrap_or(0);
+                    s.bus.send(Cmd::RegexMinimum { id: id.clone(), min });
+                })
+                .on_submit(|s: &mut PanelState, tx| s.give_keys_back(tx));
+            mins = mins.child(
+                row().gap(4.0).center_y()
+                    .child(text(n.label.clone()).font(theme::SMALL).color(if n.min > 0 { p.text } else { p.muted }))
+                    .child(el().h(22.0).w(44.0).px(6.0).well().center_y().child(input))
+                    .child(text("%").font(theme::SMALL).color(p.faint))
+                    .help(format!("Only maps whose {} is at least this many percent", n.line)),
+            );
+        }
+        body = body.child(mins);
+    }
     body = body.child(
         row().w_full().gap(10.0).center_y()
             .child(row().gap(5.0).center_y().child(el().size(6.0, 6.0).radius(3.0).fill(p.warn)).child(text(format!("{rated_bad} rated dangerous")).font(theme::SMALL).color(p.faint)))

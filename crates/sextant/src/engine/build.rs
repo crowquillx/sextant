@@ -1462,7 +1462,7 @@ impl Engine {
 
     pub(super) fn refresh_tools_view(&mut self) {
         let view = self.tools_view();
-        self.ui.update_panel(move |s| s.tools = view);
+        self.ui.update_panel(move |s| s.adopt_tools(view));
     }
 
     /// The guide shows the build's next gems, so a new build redraws it.

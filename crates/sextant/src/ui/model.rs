@@ -1340,6 +1340,23 @@ pub struct RegexView {
     pub limit: usize,
     /// Mods that did not fit, or why there is no list.
     pub note: String,
+    /// The numbers above the modifiers a minimum can be asked of.
+    pub numbers: Vec<RegexNumber>,
+    /// Changes when the minimums were cleared, so the fields empty too.
+    pub numbers_rev: u64,
+}
+
+/// A number of the map (`Item Quantity`) and the minimum asked of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RegexNumber {
+    /// `quantity`, `pack-size`...
+    pub id: String,
+    /// Short name: `Quantity`.
+    pub label: String,
+    /// The line as the map shows it, for the tooltip: `Item Quantity`.
+    pub line: String,
+    /// 0 when none is asked.
+    pub min: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -80,6 +80,8 @@ pub enum Cmd {
     RegexToggle(usize),
     /// Clear the regex builder; `true` starts from the mods marked dangerous.
     RegexReset(bool),
+    /// A minimum for one of the numbers above a map's modifiers (`quantity`...); 0 for none.
+    RegexMinimum { id: String, min: u32 },
     Sheet(usize),
     /// Something was copied from a panel; say so.
     Copied,

@@ -105,6 +105,10 @@ pub struct PanelState {
     /// What the rename field edits for the moment between its rename ending (Enter, Save) and
     /// the field leaving the screen, when it may still be asked for its text.
     pub saved_scratch: TextEdit,
+    /// The regex builder's minimum fields, one per number of the map, and what they were
+    /// filled from (the numbers' ids and the view's clear count).
+    pub regex_mins: Vec<TextEdit>,
+    pub regex_mins_key: (Vec<String>, u64),
     pub stash: StashView,
     /// The panel holds the keyboard; the game gets no keys until it is released.
     pub keys: bool,
@@ -187,6 +191,8 @@ impl PanelState {
             saved_undo: None,
             saved_edit: None,
             saved_scratch: TextEdit::new(""),
+            regex_mins: Vec::new(),
+            regex_mins_key: (Vec::new(), 0),
             stash: StashView::default(),
             keys: false,
             build: BuildView::default(),
@@ -235,6 +241,17 @@ impl PanelState {
         }
         old.keys = false;
         self.parked = Some(Box::new(old));
+    }
+
+    /// Takes a new Tools view. The regex builder's minimum fields are filled again only when
+    /// their numbers or a clear changed them, so what is being typed is never overwritten.
+    pub fn adopt_tools(&mut self, view: ToolsView) {
+        let key = (view.regex.numbers.iter().map(|n| n.id.clone()).collect::<Vec<_>>(), view.regex.numbers_rev);
+        if key != self.regex_mins_key {
+            self.regex_mins = view.regex.numbers.iter().map(|n| TextEdit::new(if n.min > 0 { n.min.to_string() } else { String::new() })).collect();
+            self.regex_mins_key = key;
+        }
+        self.tools = view;
     }
 
     /// A text field got focus: take the keyboard from the game.

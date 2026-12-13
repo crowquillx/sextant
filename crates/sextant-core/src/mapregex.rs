@@ -418,9 +418,88 @@ pub fn map_background(table: &ModTable) -> Vec<String> {
     names.into_iter().chain(unlisted.iter().filter(|line| !known.contains(&searchable(line))).map(|line| line.to_string())).collect()
 }
 
+/// A number a map or waystone shows above its modifiers (`Item Quantity: +110%`) that a
+/// search can ask a minimum of; see [`at_least_term`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapNumber {
+    /// Stable key, for settings: `quantity`, `rarity`, `pack-size`...
+    pub id: &'static str,
+    /// The line's name as the map shows it.
+    pub label: &'static str,
+    /// The end of that name, as the term spells it: unique to the line on every map.
+    term: &'static str,
+}
+
+const POE1_NUMBERS: &[MapNumber] = &[
+    MapNumber { id: "quantity", label: "Item Quantity", term: "quantity" },
+    MapNumber { id: "rarity", label: "Item Rarity", term: "item rarity" },
+    MapNumber { id: "pack-size", label: "Monster Pack Size", term: "pack size" },
+    MapNumber { id: "currency", label: "More Currency", term: "more currency" },
+    MapNumber { id: "maps", label: "More Maps", term: "more maps" },
+    MapNumber { id: "cards", label: "More Divination Cards", term: "divination cards" },
+];
+
+const POE2_NUMBERS: &[MapNumber] = &[
+    MapNumber { id: "rarity", label: "Item Rarity", term: "item rarity" },
+    MapNumber { id: "pack-size", label: "Monster Pack Size", term: "pack size" },
+    MapNumber { id: "waystones", label: "Waystone Drop Chance", term: "drop chance" },
+    MapNumber { id: "rare-monsters", label: "Rare Monsters", term: "rare monsters" },
+    MapNumber { id: "magic-monsters", label: "Magic Monsters", term: "magic monsters" },
+];
+
+/// The numbers of `game`'s maps or waystones a search can ask a minimum of: those seen on
+/// maps copied from the game (`testdata/items`).
+pub fn map_numbers(game: Game) -> &'static [MapNumber] {
+    match game {
+        Game::Poe1 => POE1_NUMBERS,
+        Game::Poe2 => POE2_NUMBERS,
+    }
+}
+
+/// A pattern matching a whole decimal number of at least `min` (without leading zeros),
+/// made of the regular expression forms map searches use: digits, `[a-b]`, `\d`, `+` and
+/// `(...|...)`.
+fn at_least_pattern(min: u32) -> String {
+    let digits: Vec<u32> = min.to_string().chars().filter_map(|c| c.to_digit(10)).collect();
+    let k = digits.len();
+    let class = |lo: u32| match lo {
+        0 => "\\d".to_owned(),
+        9 => "9".to_owned(),
+        lo => format!("[{lo}-9]"),
+    };
+    // Trailing zeros ask nothing of their digits: 80 is "[8-9]\d", not "9\d|8\d".
+    let significant = k - digits.iter().rev().take_while(|d| **d == 0).count().min(k - 1);
+    let mut alternatives: Vec<String> = Vec::new();
+    for i in 0..significant {
+        let lo = if i + 1 == significant { digits[i] } else { digits[i] + 1 };
+        if lo > 9 {
+            continue;
+        }
+        let prefix: String = digits[..i].iter().map(u32::to_string).collect();
+        alternatives.push(format!("{prefix}{}{}", class(lo), "\\d".repeat(k - i - 1)));
+    }
+    // Any number with more digits.
+    alternatives.push(format!("{}\\d+", "[1-9]".to_owned() + &"\\d".repeat(k - 1)));
+    format!("({})", alternatives.join("|"))
+}
+
+/// The search term asking for `number` to be at least `min` percent:
+/// `"quantity: \+([8-9]\d|[1-9]\d\d+)%"`. `None` for a minimum of 0, which every map meets.
+/// A map without the line (a white map has no quantity) does not match.
+pub fn at_least_term(number: &MapNumber, min: u32) -> Option<String> {
+    (min > 0).then(|| format!("\"{}: \\+{}%\"", number.term, at_least_pattern(min)))
+}
+
 /// [`build_regex`] with extra `background` lines no term may match (see
 /// [`map_background`]); a caller can add anything else it knows to sit next to maps.
 pub fn build_regex_with(all: &[MapMod], avoid: &[usize], want: &[usize], limit: usize, background: &[String]) -> RegexResult {
+    build_regex_full(all, avoid, want, limit, background, &[])
+}
+
+/// [`build_regex_with`] that also requires every term of `required` (from
+/// [`at_least_term`]). Those are kept whole: modifier terms make way for them when the
+/// expression would not fit in `limit`.
+pub fn build_regex_full(all: &[MapMod], avoid: &[usize], want: &[usize], limit: usize, background: &[String], required: &[String]) -> RegexResult {
     let background: Vec<String> = BACKGROUND_TEXT.iter().map(|line| searchable(line)).chain(background.iter().map(|line| searchable(line))).collect();
     let avoid: BTreeSet<usize> = avoid.iter().copied().filter(|&i| i < all.len()).collect();
     let want: BTreeSet<usize> = want.iter().copied().filter(|&i| i < all.len() && !avoid.contains(&i)).collect();
@@ -437,7 +516,10 @@ pub fn build_regex_with(all: &[MapMod], avoid: &[usize], want: &[usize], limit: 
     let reachable: BTreeSet<usize> = want.iter().copied().filter(|i| !dragged.contains(i)).collect();
     let mut want_group = choose_terms(&effect, &full, &lines, &background, &reachable);
 
-    let mut text = render(&avoid_group, &want_group);
+    let whole = |avoid: &Group, want: &Group| {
+        [render(avoid, want)].into_iter().chain(required.iter().cloned()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+    };
+    let mut text = whole(&avoid_group, &want_group);
     while text.chars().count() > limit {
         let group = if want_group.terms.is_empty() { &mut avoid_group } else { &mut want_group };
         // Longest term first; among equals the one covering the fewest modifiers.
@@ -445,7 +527,7 @@ pub fn build_regex_with(all: &[MapMod], avoid: &[usize], want: &[usize], limit: 
             break;
         };
         group.terms.remove(drop);
-        text = render(&avoid_group, &want_group);
+        text = whole(&avoid_group, &want_group);
     }
 
     let (avoided, wanted) = (avoid_group.matched(&effect), want_group.matched(&effect));
@@ -670,6 +752,21 @@ mod tests {
     fn fixture(name: &str) -> String {
         let path = format!("{}/../../testdata/reference/{name}", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    #[test]
+    fn at_least_matches_exactly_the_numbers_from_its_minimum() {
+        for min in (1..=1200).chain([1999, 2000, 9999]) {
+            let pattern = at_least_pattern(min);
+            let re = Regex::new(&format!("^{pattern}$")).unwrap();
+            for v in 0..=2500u32 {
+                assert_eq!(re.is_match(&v.to_string()), v >= min, "{min}: {pattern} on {v}");
+            }
+            assert!(re.is_match(&(min as u64 * 10).to_string()), "{min}: {pattern}");
+        }
+        assert_eq!(at_least_pattern(80), r"([8-9]\d|[1-9]\d\d+)");
+        assert_eq!(at_least_pattern(85), r"(9\d|8[5-9]|[1-9]\d\d+)");
+        assert_eq!(at_least_pattern(100), r"([1-9]\d\d|[1-9]\d\d\d+)");
     }
 
     fn table(game: Game) -> ModTable {
@@ -1061,6 +1158,23 @@ mod tests {
         let avoid = [find(&all, "Burning Ground"), find(&all, "Hexproof")];
         let r = build_regex_with(&all, &avoid, &[find(&all, "Maven interferes")], CONSERVATIVE_SEARCH_LIMIT, &background);
         assert!(r.fits && r.uncovered.is_empty() && search_matches(&r.text, &cruel), "{r:?}");
+        // A minimum on the numbers above the modifiers.
+        let quantity = map_numbers(Game::Poe1).iter().find(|n| n.id == "quantity").unwrap();
+        assert_eq!(at_least_term(quantity, 0), None);
+        let term = at_least_term(quantity, 80).unwrap();
+        assert_eq!(term, r#""quantity: \+([8-9]\d|[1-9]\d\d+)%""#);
+        assert!(search_matches(&term, &cruel), "Item Quantity: +110%");
+        assert!(search_matches(&at_least_term(quantity, 110).unwrap(), &cruel));
+        assert!(!search_matches(&at_least_term(quantity, 111).unwrap(), &cruel));
+        let rarity = map_numbers(Game::Poe1).iter().find(|n| n.id == "rarity").unwrap();
+        assert!(search_matches(&at_least_term(rarity, 111).unwrap(), &cruel) && !search_matches(&at_least_term(rarity, 112).unwrap(), &cruel));
+        // A map without the line, or with another line ending the same way, does not pass.
+        assert!(!search_matches(&term, "Item Rarity: +110% (augmented)\nMore Currency: +110% (augmented)"));
+        // Required terms stay whole; the modifier terms make way for them.
+        let r = build_regex_full(&all, &[find(&all, "cannot Regenerate")], &[], term.chars().count() + 3, &background, std::slice::from_ref(&term));
+        assert_eq!((r.text.as_str(), r.uncovered.len()), (term.as_str(), 1), "{r:?}");
+        let r = build_regex_full(&all, &[find(&all, "cannot Regenerate")], &[], CONSERVATIVE_SEARCH_LIMIT, &background, std::slice::from_ref(&term));
+        assert!(r.fits && r.uncovered.is_empty() && r.text.ends_with(&term) && !search_matches(&r.text, &cruel), "{r:?}");
         // A line the export lists is searchable, not background.
         let table2 = self::table(Game::Poe2);
         let (all2, background2) = (map_mods(&table2), map_background(&table2));

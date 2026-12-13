@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use sextant_core::item::Affix;
-use sextant_core::mapregex::{MapMod, build_regex_with, dangerous_mods_at_least, map_background, map_mods, search_limit, wanted_mods};
+use sextant_core::mapregex::{MapMod, at_least_term, build_regex_full, dangerous_mods_at_least, map_background, map_mods, map_numbers, search_limit, wanted_mods};
 use sextant_core::modref::{BaseMods, ModTable, influence_tags, text_template};
 use sextant_core::{Game, ParsedItem, Rarity, Severity};
 use sextant_net::repoe::RepoeClient;
@@ -32,11 +32,35 @@ pub struct ReferenceState {
     failed: [Option<String>; 2],
     /// What the user chose in the regex builder, by modifier id: 1 avoid, 2 want.
     chosen: [BTreeMap<String, u8>; 2],
+    /// Minimums asked of the numbers above the modifiers, by [`map_numbers`] id.
+    minimums: [BTreeMap<String, u32>; 2],
+    /// Bumped when the minimums are cleared, for the fields showing them.
+    minimums_rev: u64,
     loaded_choices: bool,
 }
 
 fn choices_path() -> PathBuf {
     Config::state_dir().join("map-regex.json")
+}
+
+fn minimums_path() -> PathBuf {
+    Config::state_dir().join("map-regex-minimums.json")
+}
+
+/// The short name the regex builder shows for a number of the map.
+fn number_label(id: &str, line: &str) -> String {
+    match id {
+        "quantity" => "Quantity".to_owned(),
+        "rarity" => "Rarity".to_owned(),
+        "pack-size" => "Pack size".to_owned(),
+        "currency" => "Currency".to_owned(),
+        "maps" => "Maps".to_owned(),
+        "cards" => "Cards".to_owned(),
+        "waystones" => "Waystones".to_owned(),
+        "rare-monsters" => "Rare".to_owned(),
+        "magic-monsters" => "Magic".to_owned(),
+        _ => line.to_owned(),
+    }
 }
 
 /// Whether "what can roll here" means anything for this item.
@@ -166,13 +190,42 @@ impl Engine {
     }
 
     fn load_choices(&mut self) {
-        if !std::mem::replace(&mut self.reference.loaded_choices, true) && choices_path().exists() {
+        if std::mem::replace(&mut self.reference.loaded_choices, true) {
+            return;
+        }
+        if choices_path().exists() {
             self.reference.chosen = crate::store::load(&choices_path(), "Map search choices");
+        }
+        if minimums_path().exists() {
+            self.reference.minimums = crate::store::load(&minimums_path(), "Map search minimums");
         }
     }
 
     fn store_choices(&self) {
         crate::store::save_reporting(&choices_path(), "Map search choices", &self.reference.chosen, false);
+        crate::store::save_reporting(&minimums_path(), "Map search minimums", &self.reference.minimums, false);
+    }
+
+    /// Asks a minimum of a number above the modifiers (0 asks none).
+    pub(super) fn regex_minimum(&mut self, id: &str, min: u32) {
+        self.load_choices();
+        let game = self.active;
+        if !map_numbers(game).iter().any(|n| n.id == id) {
+            return;
+        }
+        let minimums = &mut self.reference.minimums[game as usize];
+        let before = minimums.get(id).copied().unwrap_or(0);
+        let min = min.min(9999);
+        if before == min {
+            return;
+        }
+        if min == 0 {
+            minimums.remove(id);
+        } else {
+            minimums.insert(id.to_owned(), min);
+        }
+        self.store_choices();
+        self.refresh_tools_view();
     }
 
     /// The map regex builder for the active game.
@@ -195,7 +248,13 @@ impl Engine {
         let state = |m: &MapMod| chosen.get(&m.id).copied().unwrap_or(0);
         let avoid: Vec<usize> = (0..r.maps.len()).filter(|i| state(&r.maps[*i]) == 1).collect();
         let want: Vec<usize> = (0..r.maps.len()).filter(|i| state(&r.maps[*i]) == 2).collect();
-        let built = build_regex_with(&r.maps, &avoid, &want, limit, &r.background);
+        let minimums = &self.reference.minimums[game as usize];
+        let numbers: Vec<RegexNumber> = map_numbers(game)
+            .iter()
+            .map(|n| RegexNumber { id: n.id.to_owned(), label: number_label(n.id, n.label), line: n.label.to_owned(), min: minimums.get(n.id).copied().unwrap_or(0) })
+            .collect();
+        let required: Vec<String> = map_numbers(game).iter().zip(&numbers).filter_map(|(n, v)| at_least_term(n, v.min)).collect();
+        let built = build_regex_full(&r.maps, &avoid, &want, limit, &r.background, &required);
         let mut notes = Vec::new();
         if !built.uncovered.is_empty() {
             let names: Vec<&str> = built.uncovered.iter().take(3).filter_map(|i| r.maps.get(*i)).map(|m| m.text.as_str()).collect();
@@ -218,6 +277,8 @@ impl Engine {
             result: built.text,
             limit,
             note: notes.join(" "),
+            numbers,
+            numbers_rev: self.reference.minimums_rev,
         }
     }
 
@@ -243,6 +304,10 @@ impl Engine {
         self.load_choices();
         let game = self.active;
         let mut chosen = BTreeMap::new();
+        if !dangerous {
+            self.reference.minimums[game as usize].clear();
+            self.reference.minimums_rev += 1;
+        }
         if dangerous && let Some(r) = self.reference.tables[game as usize].clone() {
             let rules = self.danger_rules(game);
             for i in dangerous_mods_at_least(&r.maps, &rules, Severity::Warning) {
@@ -258,6 +323,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sextant_core::mapregex::build_regex_with;
 
     fn fixture(name: &str) -> String {
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference").join(name)).unwrap()

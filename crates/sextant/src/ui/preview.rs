@@ -38,7 +38,7 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("build-export", |s| { s.switch_game(true); s.tab = Tab::Build; s.build = BuildView { export: Some(mock_export()), can_export: true, ..mock_build() }; }),
                     ("build-real-clusters", |s| { s.tab = Tab::Build; s.build = real_cluster_build(); s.build_section = 2; }),
                     ("build-empty", |s| { s.tab = Tab::Build; s.build = BuildView { library: mock_build().library.into_iter().take(1).map(|r| LibraryRow { active: false, ..r }).collect(), import_hint: mock_build().import_hint, meta: mock_build().meta, meta_note: "poe.ninja · Covens · 124,452 characters".into(), ..Default::default() }; }),
-                    ("regex", |s| { s.tab = Tab::Tools; s.tools = mock_tools(); }),
+                    ("regex", |s| { s.tab = Tab::Tools; s.adopt_tools(mock_tools()); }),
                     ("strings", |s| { s.tab = Tab::Tools; s.tools = mock_tools(); s.tools_section = 1; }),
                     ("sheets", |s| { s.tab = Tab::Tools; s.tools = mock_tools(); s.tools_section = 2; }),
                     ("sheets-search", |s| { s.tab = Tab::Tools; s.tools = mock_tools_search(); s.tools_section = 2; s.local.sheet_search = rune::TextEdit::new("scarab"); }),
@@ -714,10 +714,15 @@ pub fn mock_tools() -> ToolsView {
                 m(4, "Monsters have 100% increased Area of Effect", 0, false),
                 m(5, "Players are Cursed with Temporal Chains", 0, false),
             ],
-            result: "\"!f el|gen\" \"two u\"".into(),
-            len: 20,
-            limit: 50,
+            result: "\"!f el|gen\" \"two u\" \"quantity: \\+([8-9]\\d|[1-9]\\d\\d+)%\"".into(),
+            len: 59,
+            limit: 250,
             note: String::new(),
+            numbers: [("quantity", "Quantity", "Item Quantity", 80), ("rarity", "Rarity", "Item Rarity", 0), ("pack-size", "Pack size", "Monster Pack Size", 0), ("currency", "Currency", "More Currency", 0), ("maps", "Maps", "More Maps", 0), ("cards", "Cards", "More Divination Cards", 0)]
+                .into_iter()
+                .map(|(id, label, line, min)| RegexNumber { id: id.into(), label: label.into(), line: line.into(), min })
+                .collect(),
+            numbers_rev: 0,
         },
         strings: vec![("Vendor: movement speed boots".into(), "\"nne|rint\"".into()), ("Vendor: linked sockets".into(), "\"-\\w-.-|(-\\w){4}\"".into())],
         sheets: vec!["Betrayal".into(), "Bandits".into(), "Vendor recipes".into()],

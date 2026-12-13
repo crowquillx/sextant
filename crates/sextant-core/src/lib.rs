@@ -60,8 +60,8 @@ pub use map_danger::{
     classify_map_line, default_danger_rules, map_mod_rule, map_mod_rules, suggest_profile, validate_rules,
 };
 pub use mapregex::{
-    CONSERVATIVE_SEARCH_LIMIT, EXTENDED_SEARCH_LIMIT, MapDanger, MapMod, RegexResult, SearchExpr, build_regex, build_regex_with, dangerous_mods, dangerous_mods_at_least,
-    map_background, map_mods,
+    CONSERVATIVE_SEARCH_LIMIT, EXTENDED_SEARCH_LIMIT, MapDanger, MapMod, MapNumber, RegexResult, SearchExpr, at_least_term, build_regex, build_regex_full, build_regex_with,
+    dangerous_mods, dangerous_mods_at_least, map_background, map_mods, map_numbers,
     search_limit, search_matches, wanted_mods,
 };
 pub use modref::{
