@@ -83,6 +83,7 @@ Stated here rather than discovered in play:
   would be.
 - Timeless jewels in builds saved by current Path of Building are shown on their socket only; the
   passives they change are not computed. Blight-ravaged cluster jewels are not laid out.
+- Inspect does not list the notables a cluster jewel can roll: they depend on its enchantment.
 - poe.ninja character pages are recognised but cannot be imported at present; the reason is shown.
 - The Path of Exile 2 guide covers Acts 1 to 4. Of Acts 5 and 6, new in 1.0, it has the zones in
   the order they connect, with their levels, waypoints and bosses, but no quests; those steps are
