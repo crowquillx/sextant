@@ -2273,7 +2273,7 @@ fn cluster_spec(jewel: &SocketedJewel) -> Option<ClusterSpec> {
 fn cluster_notable_indices(spec: &ClusterSpec, notable_count: usize) -> Vec<u8> {
     let size = spec.size;
     let socket_count = spec.socket_override.or(spec.socket_count).unwrap_or(0) as usize;
-    let node_count = spec.node_count.unwrap_or(socket_count as u32 + notable_count as u32 + spec.nothingness.unwrap_or(0));
+    let node_count = spec.node_count.unwrap_or_else(|| (socket_count as u32).saturating_add(notable_count as u32).saturating_add(spec.nothingness.unwrap_or(0)));
     let mut sockets: Vec<u8> = Vec::new();
     if size.size_index == 2 && socket_count == 1 {
         sockets.push(6);
@@ -2439,7 +2439,7 @@ impl PassiveTree {
             let mut notables: Vec<&LooseNode> = spec.notables.iter().filter_map(|n| self.loose_node(n)).collect();
             notables.sort_by_key(|n| data.sort_order.get(n.name.as_str()).copied().unwrap_or(u32::MAX));
             let socket_count = spec.socket_override.or(spec.socket_count).unwrap_or(0) as usize;
-            let node_count = spec.node_count.unwrap_or(socket_count as u32 + notables.len() as u32 + spec.nothingness.unwrap_or(0)) as usize;
+            let node_count = spec.node_count.unwrap_or_else(|| (socket_count as u32).saturating_add(notables.len() as u32).saturating_add(spec.nothingness.unwrap_or(0))) as usize;
             let small_count = node_count.saturating_sub(socket_count + notables.len());
             let (small_name, small_icon, small_stats): (String, Option<String>, Vec<String>) = match spec.skill {
                 Some(s) if spec.own_stats.is_empty() => (s.name.to_string(), Some(s.icon.clone()), s.stats.iter().map(|l| (*l).to_string()).collect()),
@@ -2633,7 +2633,8 @@ impl PassiveTree {
             .collect();
         masteries.sort_by_key(|e| e.id);
         let points = |list: &[SummaryEntry]| {
-            list.iter().filter(|e| !matches!(e.kind, NodeKind::ClassStart | NodeKind::AscendancyStart) && self.node(e.id).is_some_and(|n| !n.free)).count() as u32
+            // Ascendancy passives come out of their own points.
+            list.iter().filter(|e| !matches!(e.kind, NodeKind::ClassStart | NodeKind::AscendancyStart) && self.node(e.id).is_some_and(|n| !n.free && !n.is_ascendancy())).count() as u32
         };
         TreeDiff { added_points: points(&added), removed_points: points(&removed), unchanged: a.intersection(&b).count(), added, removed, masteries_changed: masteries }
     }
@@ -2751,7 +2752,7 @@ pub struct TreeDiff {
     pub unchanged: usize,
     /// Masteries both stages have but with another effect; `stats` is the later stage's choice.
     pub masteries_changed: Vec<SummaryEntry>,
-    /// Passive points the additions cost (start nodes and free nodes excluded).
+    /// Passive points the additions cost (start nodes, free nodes and ascendancy passives excluded).
     pub added_points: u32,
     /// Passive points the removals give back.
     pub removed_points: u32,
@@ -4248,6 +4249,11 @@ mod tests {
         assert_eq!(back.removed.iter().map(|e| e.id).collect::<Vec<_>>(), [given_up]);
         assert_eq!((back.added.len(), back.unchanged, back.removed_points), (0, 11, 1));
         assert_eq!(tree.diff(&late, &late), TreeDiff { unchanged: 11, ..TreeDiff::default() });
+        // Ascendancy passives are listed but cost no passive points.
+        let notable = tree.nodes().iter().find(|n| n.is_ascendancy() && n.kind == NodeKind::AscendancyNotable).unwrap().id;
+        let with_notable = sorted(&[&walk[..11], &[notable]].concat());
+        let asc = tree.diff(&late, &with_notable);
+        assert_eq!((asc.added.len(), asc.added_points), (1, 0));
 
         let followable = |have: &mut HashSet<u32>, steps: &[LevellingStep]| {
             for step in steps.iter().filter(|s| !s.refund) {

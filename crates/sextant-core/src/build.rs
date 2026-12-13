@@ -28,7 +28,7 @@ use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::Read;
 use std::sync::OnceLock;
@@ -885,8 +885,16 @@ fn other_attributes(node: roxmltree::Node<'_, '_>, known: &[&str]) -> Vec<(Strin
     node.attributes().filter(|a| !known.contains(&a.name())).map(|a| (a.name().to_string(), a.value().to_string())).collect()
 }
 
+/// How deep [`dump_element`] follows nested elements. Path of Building nests a few levels; a
+/// pasted code nesting thousands would otherwise overflow the stack.
+const MAX_DUMP_DEPTH: usize = 16;
+
 /// Records every attribute and text of `node` and its descendants as `(path, value)`.
 fn dump_element(node: roxmltree::Node<'_, '_>, path: &str, out: &mut Vec<(String, String)>) {
+    dump_element_at(node, path, out, 0);
+}
+
+fn dump_element_at(node: roxmltree::Node<'_, '_>, path: &str, out: &mut Vec<(String, String)>, depth: usize) {
     for a in node.attributes() {
         out.push((format!("{path}.{}", a.name()), a.value().to_string()));
     }
@@ -894,8 +902,11 @@ fn dump_element(node: roxmltree::Node<'_, '_>, path: &str, out: &mut Vec<(String
     if !text.is_empty() {
         out.push((path.to_string(), text));
     }
+    if depth >= MAX_DUMP_DEPTH {
+        return;
+    }
     for c in node.children().filter(|c| c.is_element()) {
-        dump_element(c, &format!("{path}.{}", c.tag_name().name()), out);
+        dump_element_at(c, &format!("{path}.{}", c.tag_name().name()), out, depth + 1);
     }
 }
 
@@ -936,19 +947,25 @@ pub fn parse_pob_xml(xml: &str) -> Result<Build, BuildError> {
 
     let (skill_groups, skill_sets) = child(root, "Skills").map(|s| pob_skills(s, main_group, game)).unwrap_or_default();
     let all_items = child(root, "Items").map(pob_item_list).unwrap_or_default();
+    // Every slot and jewel socket keeps its own copy of the item it names: a short code that
+    // names one huge item from thousands of slots would otherwise run the memory out.
+    let sizes = items_by_id(&all_items);
+    let copied: usize = root
+        .descendants()
+        .filter(|n| n.has_tag_name("Slot") || n.has_tag_name("Socket"))
+        .filter_map(|n| sizes.get(n.attribute("itemId")?.trim()))
+        .map(|item| item_weight(item))
+        .fold(0, usize::saturating_add);
+    if copied > MAX_ITEM_COPY_BYTES {
+        return Err(BuildError::Xml("it puts its items into far more slots than a character has".into()));
+    }
     let item_sets = child(root, "Items").map(|i| pob_items(i, &all_items, game)).unwrap_or_default();
     let trees = child(root, "Tree").map(|t| pob_trees(t, &all_items, game)).unwrap_or_default();
     let mut extras = pob_extras(root, build_node);
     extras.skill_sets = skill_sets;
     extras.raw = encode_pob_code(text).ok();
-    extras.spare_items = all_items
-        .iter()
-        .filter(|(_, item)| {
-            let used = |other: &BuildItem| other.pob_id == item.pob_id;
-            !item_sets.iter().any(|s| s.slots.iter().any(|(_, i)| used(i))) && !trees.iter().any(|t| t.jewels.iter().any(|(_, i)| used(i)))
-        })
-        .map(|(_, item)| item.clone())
-        .collect();
+    let used: HashSet<Option<u32>> = item_sets.iter().flat_map(|s| s.slots.iter().map(|(_, i)| i.pob_id)).chain(trees.iter().flat_map(|t| t.jewels.iter().map(|(_, i)| i.pob_id))).collect();
+    extras.spare_items = all_items.iter().filter(|(_, item)| !used.contains(&item.pob_id)).map(|(_, item)| item.clone()).collect();
     let notes = child(root, "Notes").and_then(|n| n.text()).map(strip_pob_colors).unwrap_or_default();
 
     let who = ascendancy.clone().unwrap_or_else(|| class.clone());
@@ -980,7 +997,11 @@ pub fn parse_pob_xml(xml: &str) -> Result<Build, BuildError> {
 /// `Item:Mageblood` → `Mageblood`; `Tree:12345` → `Passive tree`.
 fn skill_source(text: &str) -> String {
     match text.split_once(':') {
-        Some(("Item", name)) => name.split(',').next().unwrap_or(name).trim().to_string(),
+        // Path of Building writes `Item:<id>:<name>, <base>`.
+        Some(("Item", name)) => {
+            let name = name.split_once(':').filter(|(id, _)| !id.is_empty() && id.trim().bytes().all(|b| b.is_ascii_digit())).map_or(name, |(_, n)| n);
+            name.split(',').next().unwrap_or(name).trim().to_string()
+        }
         Some(("Tree", _)) => "Passive tree".to_string(),
         Some((kind, rest)) if rest.trim().is_empty() => kind.trim().to_string(),
         Some((_, rest)) => rest.trim().to_string(),
@@ -1115,6 +1136,7 @@ fn stat_label(name: &str) -> String {
 
 fn stat_rows(parent: roxmltree::Node<'_, '_>, element: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     for n in children(parent, element) {
         let (Some(name), Some(value)) = (opt_text(n.attribute("stat")), n.attribute("value").and_then(|v| v.trim().parse::<f64>().ok())) else { continue };
         if !value.is_finite() || value == 0.0 {
@@ -1129,7 +1151,7 @@ fn stat_rows(parent: roxmltree::Node<'_, '_>, element: &str) -> Vec<(String, Str
         } else {
             stat_label(&name)
         };
-        if !out.iter().any(|(l, _)| *l == label) {
+        if seen.insert(label.clone()) {
             out.push((label, format_number(value)));
         }
     }
@@ -1606,7 +1628,16 @@ fn parse_pob_item(text: &str, ranges: &[(usize, f64)]) -> Option<BuildItem> {
         })
         // Path of Building falls back to the newest (last) variant.
         .unwrap_or(variant_count);
+    let key_value = |key: &str| lines.iter().find_map(|l| pob_item_key(l).filter(|(k, _)| *k == key).map(|(_, v)| v));
+    // Items that combine several variants (Forbidden Shako, Precursor's Emblem) also keep the
+    // lines of each "alt variant" they have, as Path of Building does.
+    let alts: Vec<u32> = ["", " Two", " Three", " Four", " Five"]
+        .iter()
+        .filter(|n| key_value(&format!("Has Alt Variant{n}")).is_some_and(|v| v.eq_ignore_ascii_case("true")))
+        .filter_map(|n| key_value(&format!("Selected Alt Variant{n}"))?.parse::<u32>().ok())
+        .collect();
     let wanted = |tagged: &TaggedLine<'_>| tagged.variants.as_ref().is_none_or(|v| variant_count == 0 || v.contains(&selected));
+    let wanted_mod = |tagged: &TaggedLine<'_>| wanted(tagged) || tagged.variants.as_ref().is_some_and(|v| alts.iter().any(|a| v.contains(a)));
 
     // Rare and unique items have a separate base line; a unique with several bases tags each with a variant.
     if matches!(item.rarity.as_str(), "Rare" | "Unique" | "Relic" | "") {
@@ -1666,6 +1697,11 @@ fn parse_pob_item(text: &str, ranges: &[(usize, f64)]) -> Option<BuildItem> {
             }
             continue;
         }
+        // Path of Building writes a class restriction without a colon; it is not a modifier.
+        if let Some(class) = line.strip_prefix("Requires Class ").map(str::trim).filter(|c| !c.is_empty()) {
+            item.facts.push(("Class".to_string(), class.to_string()));
+            continue;
+        }
         if matches!(*line, "Corrupted" | "Mirrored" | "Split" | "Unidentified" | "Sanctified" | "Desecrated") {
             if *line == "Corrupted" {
                 item.corrupted = true;
@@ -1689,7 +1725,7 @@ fn parse_pob_item(text: &str, ranges: &[(usize, f64)]) -> Option<BuildItem> {
         let implicit = implicits_left > 0;
         implicits_left = implicits_left.saturating_sub(1);
         let tagged = split_item_tags(line);
-        if tagged.text.is_empty() || !wanted(&tagged) {
+        if tagged.text.is_empty() || !wanted_mod(&tagged) {
             continue;
         }
         let mut text = match tagged.range.or_else(|| ranges.iter().find(|(i, _)| *i == mod_index).map(|(_, r)| *r)) {
@@ -1730,8 +1766,28 @@ fn pob_item_list(items: roxmltree::Node<'_, '_>) -> Vec<(String, BuildItem)> {
         .collect()
 }
 
+/// How much item text the slots and sockets of one document may copy between them. A real
+/// build copies well under a megabyte.
+const MAX_ITEM_COPY_BYTES: usize = 64 * 1024 * 1024;
+
+/// About how many bytes a copy of `item` holds.
+fn item_weight(item: &BuildItem) -> usize {
+    let text = |v: &[String]| v.iter().map(|l| l.len() + 24).sum::<usize>();
+    256 + item.raw.as_ref().map_or(0, String::len) + text(&item.mods) + item.other.iter().map(|(k, v)| k.len() + v.len() + 48).sum::<usize>()
+}
+
+/// The items of a document by id; the first of two with the same id wins.
+fn items_by_id(parsed: &[(String, BuildItem)]) -> HashMap<&str, &BuildItem> {
+    let mut by_id = HashMap::with_capacity(parsed.len());
+    for (id, item) in parsed {
+        by_id.entry(id.as_str()).or_insert(item);
+    }
+    by_id
+}
+
 fn pob_items(items: roxmltree::Node<'_, '_>, parsed: &[(String, BuildItem)], game: Game) -> Vec<ItemSet> {
-    let find = |id: &str| parsed.iter().find(|(i, _)| i == id).map(|(_, item)| item.clone());
+    let by_id = items_by_id(parsed);
+    let find = |id: &str| by_id.get(id).map(|item| (*item).clone());
     let slots_of = |container: roxmltree::Node<'_, '_>| -> Vec<(String, BuildItem)> {
         let mut out: Vec<(String, BuildItem)> = children(container, "Slot")
             .filter_map(|slot| {
@@ -1812,6 +1868,7 @@ fn slot_order(name: &str) -> (usize, String) {
 }
 
 fn pob_trees(tree: roxmltree::Node<'_, '_>, items: &[(String, BuildItem)], game: Game) -> Vec<TreeSpec> {
+    let by_id = items_by_id(items);
     let titles: Vec<String> = children(tree, "Spec").map(|s| opt_text(s.attribute("title")).unwrap_or_else(|| "Default".to_string())).collect();
     let ranges = title_level_ranges(&titles.iter().map(String::as_str).collect::<Vec<_>>(), game);
     let active = tree.attribute("activeSpec").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1);
@@ -1868,7 +1925,7 @@ fn pob_trees(tree: roxmltree::Node<'_, '_>, items: &[(String, BuildItem)], game:
                             .filter_map(|socket| {
                                 let node = attr_u32(socket, "nodeId")?;
                                 let id = socket.attribute("itemId")?.trim();
-                                let item = items.iter().find(|(i, _)| i == id && id != "0")?.1.clone();
+                                let item = (*by_id.get(id).filter(|_| id != "0")?).clone();
                                 Some((node, item))
                             })
                             .collect()
@@ -2847,7 +2904,7 @@ fn title_patterns() -> Option<&'static TitlePatterns> {
             bare_range: Regex::new(r"(?:^|[(\[])\s*(\d{1,3})\s*(?:-|–|—|to)\s*(\d{1,3})\s*(?:$|[)\]])").ok()?,
             level_single: Regex::new(r"\b(?:levels?|lvls?|lv)\.?\s*(\d{1,3})\b|\bl(\d{1,3})\b").ok()?,
             plus: Regex::new(r"\b(\d{2,3})\s*\+").ok()?,
-            act: Regex::new(r"\b(?:acts?\s*|a)(\d{1,2})(?:\s*(?:-|–|—|to|&|and|\+)\s*(?:acts?\s*)?(\d{1,2}))?\b").ok()?,
+            act: Regex::new(r"\b(?:acts?\s*|a)(\d{1,2})(?:\s*(?:-|–|—|to|&|and|\+)\s*(?:acts?\s*|a)?(\d{1,2}))?\b").ok()?,
         })
     })
     .as_ref()
@@ -2915,11 +2972,14 @@ pub fn title_level_range(title: &str, game: Game) -> Option<(u32, Option<u32>)> 
 /// starts ends one level before the next set starts, or at level 100.
 pub fn title_level_ranges(titles: &[&str], game: Game) -> Vec<Option<(u32, u32)>> {
     let parsed: Vec<Option<(u32, Option<u32>)>> = titles.iter().map(|t| title_level_range(t, game)).collect();
+    let mut starts: Vec<u32> = parsed.iter().flatten().map(|(f, _)| *f).collect();
+    starts.sort_unstable();
+    starts.dedup();
     parsed
         .iter()
         .map(|r| {
             let (from, to) = (*r)?;
-            let to = to.unwrap_or_else(|| parsed.iter().flatten().map(|(f, _)| *f).filter(|f| *f > from).min().map_or(100, |next| next - 1));
+            let to = to.unwrap_or_else(|| starts.get(starts.partition_point(|f| *f <= from)).map_or(100, |next| next - 1));
             Some((from, to))
         })
         .collect()
@@ -3786,6 +3846,41 @@ mod tests {
     }
 
     #[test]
+    fn alt_variants_keep_their_lines() {
+        let shako = |has_alt: &str| {
+            let text = format!(
+                "Rarity: UNIQUE\nForbidden Shako\nGreat Crown\nVariant: Added Fire\nVariant: Attributes\nVariant: Faster Attacks\nSelected Variant: 1\n{has_alt}Selected Alt Variant: 3\nImplicits: 0\n\
+                 {{variant:1}}Socketed Gems are Supported by Level 20 Added Fire Damage\n{{variant:2}}+30 to all Attributes\n\
+                 {{variant:3}}Socketed Gems are Supported by Level 20 Faster Attacks\n+25 to all Attributes"
+            );
+            parse_pob_item(&text, &[]).unwrap().mods
+        };
+        assert_eq!(shako("Has Alt Variant: true\n"), ["Socketed Gems are Supported by Level 20 Added Fire Damage", "Socketed Gems are Supported by Level 20 Faster Attacks", "+25 to all Attributes"]);
+        // An alt variant counts only when the item says it has one.
+        assert_eq!(shako(""), ["Socketed Gems are Supported by Level 20 Added Fire Damage", "+25 to all Attributes"]);
+    }
+
+    #[test]
+    fn a_class_restriction_is_not_a_modifier() {
+        let text = "Rarity: RARE\nDoom Coil\nTwo-Stone Ring\nRequires Class Witch\nImplicits: 0\n{range:0.5}+(10-20) to maximum Life";
+        let item = parse_pob_item(text, &[(1, 1.0)]).unwrap();
+        assert_eq!(item.mods, ["+15 to maximum Life"], "the range numbering skips the class line");
+        assert!(item.facts.contains(&("Class".to_string(), "Witch".to_string())), "{:?}", item.facts);
+    }
+
+    #[test]
+    fn hostile_codes_are_refused_or_read_without_harm() {
+        // Thousands of nested elements under an unknown section: no stack overflow.
+        let deep = format!("<PathOfBuilding><Party>{}{}</Party></PathOfBuilding>", "<a>".repeat(100_000), "</a>".repeat(100_000));
+        assert!(parse_pob_xml(&deep).is_ok());
+        // One big item named from thousands of slots: refused before it is copied into each.
+        let lines = "+10 to maximum Life\n".repeat(20_000);
+        let slots = "<Slot name=\"Ring 1\" itemId=\"1\"/>".repeat(400);
+        let wide = format!("<PathOfBuilding><Build level=\"1\" className=\"Witch\"/><Items><Item id=\"1\">Rarity: RARE\nA\nRing\n{lines}</Item><ItemSet id=\"1\">{slots}</ItemSet></Items></PathOfBuilding>");
+        assert!(matches!(parse_pob_xml(&wide), Err(BuildError::Xml(_))));
+    }
+
+    #[test]
     fn old_documents_without_sets_are_read() {
         let xml = r#"<PathOfBuilding><Build level="3" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
             <Skills><Skill enabled="true"><Gem skillId="Fireball" nameSpec="Fireball" level="1" quality="0" enabled="true"/></Skill></Skills>
@@ -4293,6 +4388,9 @@ mod real_builds {
         // Minion-style gem settings and labelled groups survive.
         assert!(b.skill_groups.iter().any(|g| g.main));
         assert!(b.skill_groups.iter().flat_map(|g| &g.gems).any(|g| g.minion.is_some()));
+        // Skills granted by an item are named after it, without Path of Building's item number.
+        let granted: Vec<&str> = b.skill_groups.iter().filter_map(|g| g.source.as_deref()).filter(|s| s.contains("Saviour")).collect();
+        assert!(!granted.is_empty() && granted.iter().all(|s| *s == "The Saviour"), "{granted:?}");
     }
 
     #[test]
@@ -4503,6 +4601,8 @@ Historic
             ("Act 4", Game::Poe1, Some((33, Some(40)))),
             ("Acts 1-3", Game::Poe1, Some((1, Some(32)))),
             ("A10", Game::Poe1, Some((65, Some(67)))),
+            ("A1-A3", Game::Poe1, Some((1, Some(32)))),
+            ("A1 - A3", Game::Poe1, Some((1, Some(32)))),
             ("Act 2", Game::Poe2, Some((16, Some(30)))),
             ("Act 4", Game::Poe2, Some((45, Some(54)))),
             ("Act 7", Game::Poe2, None),
