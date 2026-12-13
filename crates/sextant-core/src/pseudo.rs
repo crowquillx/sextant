@@ -175,7 +175,9 @@ fn build_rules(game: Game) -> Vec<Rule> {
             required: None,
         },
         rule("pseudo.pseudo_increased_movement_speed", &[("#% increased movement speed", 1.0)]),
-        rule("pseudo.pseudo_increased_rarity", &[("#% increased rarity of items found", 1.0)]),
+        // Path of Exile writes the same stat as "+#% to Item Rarity" now; Path of Exile 2 and
+        // older items as "increased Rarity of Items found".
+        rule("pseudo.pseudo_increased_rarity", &[("#% increased rarity of items found", 1.0), ("#% to item rarity", 1.0)]),
         rule("pseudo.pseudo_total_attack_speed", &[("#% increased attack speed", 1.0)]),
         rule("pseudo.pseudo_total_cast_speed", &[("#% increased cast speed", 1.0)]),
         rule("pseudo.pseudo_increased_physical_damage", &[("#% increased global physical damage", 1.0)]),

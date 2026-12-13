@@ -1780,13 +1780,19 @@ impl PriceQuery {
                 };
                 if s.alt_ids.is_empty() {
                     filters.push(filter(&s.id));
-                } else if matches!(kind, StatGroupKind::And | StatGroupKind::If) {
-                    // The same text under several ids: any one of them satisfies the filter.
+                } else if kind == StatGroupKind::And {
+                    // The same text under several ids: any one of them satisfies the filter. The
+                    // group it stands for is switched off with the user's group.
                     let mut alts = vec![filter(&s.id)];
                     alts.extend(s.alt_ids.iter().map(|id| filter(id)));
-                    alternatives.push(json!({ "type": "count", "value": { "min": 1 }, "filters": alts }));
+                    let mut count = json!({ "type": "count", "value": { "min": 1 }, "filters": alts });
+                    if gi > 0 && !group.enabled {
+                        count["disabled"] = json!(true);
+                    }
+                    alternatives.push(count);
                 } else {
-                    // In not / count / weighted groups every id takes part: an item only ever carries one of them.
+                    // In if / not / count / weighted groups every id takes part: an item only ever
+                    // carries one of them, and "if" asks nothing of the ids it does not carry.
                     filters.push(filter(&s.id));
                     filters.extend(s.alt_ids.iter().map(|id| filter(id)));
                 }

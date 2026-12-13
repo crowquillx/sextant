@@ -128,6 +128,9 @@ fn poe1_unique_with_variable_rolls() {
     assert!(s.text.contains("increased"));
     assert_eq!(res.ranges, vec![Some(RollRange { min: -15.0, max: 15.0 })]);
     assert!(item.modifiers.iter().all(Modifier::matched));
+    // "+13% to Item Rarity" (implicit) and "+21% to Item Rarity" add up to the site's rarity total.
+    let rarity = compute_item_pseudos(data(Game::Poe1), &item).into_iter().find(|p| p.id == "pseudo.pseudo_increased_rarity").expect("a rarity total");
+    assert_eq!(rarity.value, 34.0);
     assert_eq!(item.mods_of(ModKind::Implicit).count(), 1);
 }
 

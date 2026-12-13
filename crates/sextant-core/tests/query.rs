@@ -360,6 +360,26 @@ fn same_text_under_several_ids_becomes_a_count_group() {
     assert_eq!(groups[1]["type"], "count");
     assert_eq!(groups[1]["value"], json!({ "min": 1 }));
     assert_eq!(groups[1]["filters"].as_array().unwrap().len(), spirit.ids.len());
+
+    // In an "if" group every id goes into that group: an item carries one of them, and "if"
+    // asks nothing of the others. No count group makes the stat required after all.
+    let spirit_row = q.stats.iter().position(|s| s.alt_ids.len() + 1 == spirit.ids.len()).unwrap();
+    let mut maybe = q.clone();
+    let g = maybe.add_stat_group(StatGroupKind::If);
+    maybe.set_stat_group(spirit_row, g);
+    let groups = maybe.to_trade_json()["query"]["stats"].as_array().unwrap().clone();
+    assert!(groups.iter().all(|g| g["type"] != "count"), "{groups:#?}");
+    let iff = groups.iter().find(|g| g["type"] == "if").unwrap();
+    assert_eq!(iff["filters"].as_array().unwrap().len(), spirit.ids.len());
+
+    // A switched-off "and" group switches off the count group standing for the stat.
+    let mut off = q.clone();
+    let g = off.add_stat_group(StatGroupKind::And);
+    off.set_stat_group(spirit_row, g);
+    off.stat_groups[g].enabled = false;
+    let groups = off.to_trade_json()["query"]["stats"].as_array().unwrap().clone();
+    let count = groups.iter().find(|g| g["type"] == "count").unwrap();
+    assert_eq!(count["disabled"], json!(true), "{groups:#?}");
 }
 
 #[test]
