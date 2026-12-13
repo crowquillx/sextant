@@ -911,12 +911,14 @@ impl ModTable {
                 allowed: item_level.is_none_or(|level| level >= entry.required_level),
             });
         }
+        // Better tiers need a higher item level, except on Deepwater charts, whose levels do
+        // not follow strength ("High" charges need level 1, "Med" 68): there strength decides.
+        let by_strength = base.domain == "deepwater_chart";
         for family in &mut families {
             family.tiers.sort_by(|a, b| {
-                b.required_level
-                    .cmp(&a.required_level)
-                    .then_with(|| stat_strength(b).total_cmp(&stat_strength(a)))
-                    .then_with(|| a.mod_id.cmp(&b.mod_id))
+                let level = b.required_level.cmp(&a.required_level);
+                let strength = stat_strength(b).total_cmp(&stat_strength(a));
+                if by_strength { strength.then(level) } else { level.then(strength) }.then_with(|| a.mod_id.cmp(&b.mod_id))
             });
             let count = family.tiers.len() as u32;
             for (i, tier) in family.tiers.iter_mut().enumerate() {
