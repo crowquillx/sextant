@@ -539,7 +539,7 @@ pub fn mock_guide_panel() -> GuidePanelView {
         ],
         zone: "The Broken Bridge".into(),
         objective: "Kill Kraityn".into(),
-        level: "Area level 16 · recommended level 14–16 · you are 2 levels below".into(),
+        level: "Area level 16 · recommended level 16–18 · you are 2 levels below".into(),
         level_tone: Tone::Warn,
         tags: vec![Tag::new("Waypoint", Tone::Info), Tag::new("Boss", Tone::Bad)],
         side_zones: vec!["The Fellshrine Ruins".into()],
@@ -580,7 +580,7 @@ pub fn mock_session_panel() -> SessionPanelView {
         xp_penalty: false,
         levels: vec![("94 · Occultist".into(), "11:19 · Mesa".into(), "3h 51m on level 93".into())],
         maps: vec![
-            MapRow { name: "Mesa".into(), tier: "T16".into(), started: "12:28".into(), duration: "03:12".into(), notes: vec![Tag::new("hideout", Tone::Accent)], detail: "level 83 · seed 2913554201".into() },
+            MapRow { name: "Mesa".into(), tier: "T16".into(), started: "12:28".into(), duration: "03:12".into(), notes: vec![Tag::new("hideout to find", Tone::Accent)], detail: "level 83 · seed 2913554201".into() },
             MapRow { name: "Crimson Temple".into(), tier: "T16".into(), started: "12:21".into(), duration: "05:48".into(), notes: vec![Tag::new("1 death", Tone::Bad), Tag::new("412 kills", Tone::Neutral), Tag::new("entered 3×", Tone::Neutral), Tag::new("1 side area · 1m 10s", Tone::Info)], detail: "level 83 · seed 77120 · heard: The Shaper, Zana".into() },
             MapRow { name: "Strand".into(), tier: "T14".into(), started: "12:15".into(), duration: "03:31".into(), notes: Vec::new(), detail: "level 81 · seed 1900234".into() },
         ],
@@ -974,7 +974,7 @@ pub fn mock_hud() -> hud::HudState {
         splits: vec![("Act 2".into(), "38:02".into()), ("Campaign".into(), "1:19:22".into())],
         paused: false,
         progress: "31 / 212".into(),
-        step_level: "Area level 16 · recommended level 14–16 · you are 2 levels below".into(),
+        step_level: "Area level 16 · recommended level 16–18 · you are 2 levels below".into(),
         step_level_tone: Tone::Warn,
     };
     s

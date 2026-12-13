@@ -81,7 +81,10 @@ fn saved_rename(id: u64, edit: &TextEdit) -> El {
                 .shrink()
                 .color(p.text)
                 .max_len(80)
-                .on_edit(edit_access(|s: &mut PanelState| &mut s.saved_edit.as_mut().expect("a rename is open").1))
+                .on_edit(edit_access(|s: &mut PanelState| match &mut s.saved_edit {
+                    Some((_, edit)) => edit,
+                    None => &mut s.saved_scratch,
+                }))
                 .on_focus_change(|s: &mut PanelState, on, _| {
                     if on {
                         s.take_keys();

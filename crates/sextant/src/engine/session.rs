@@ -50,7 +50,7 @@ fn map_row(run: &MapRun, live: i64) -> MapRow {
         notes.push(Tag::new(format!("{} side area{} · {}", run.side_areas, if run.side_areas == 1 { "" } else { "s" }, fmt_span(run.side_secs)), Tone::Info));
     }
     if run.hideout_discoverable {
-        notes.push(Tag::new("hideout", Tone::Accent));
+        notes.push(Tag::new("hideout to find", Tone::Accent));
     }
     let mut detail = format!("level {} · seed {}", run.level, run.seed);
     if !run.speakers.is_empty() {

@@ -102,6 +102,9 @@ pub struct PanelState {
     pub saved_undo: Option<String>,
     /// The saved search being renamed.
     pub saved_edit: Option<(u64, TextEdit)>,
+    /// What the rename field edits for the moment between its rename ending (Enter, Save) and
+    /// the field leaving the screen, when it may still be asked for its text.
+    pub saved_scratch: TextEdit,
     pub stash: StashView,
     /// The panel holds the keyboard; the game gets no keys until it is released.
     pub keys: bool,
@@ -183,6 +186,7 @@ impl PanelState {
             saved_open: None,
             saved_undo: None,
             saved_edit: None,
+            saved_scratch: TextEdit::new(""),
             stash: StashView::default(),
             keys: false,
             build: BuildView::default(),
