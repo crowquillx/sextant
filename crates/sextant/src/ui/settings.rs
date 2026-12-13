@@ -142,7 +142,7 @@ struct ListSpec {
 
 fn list_spec(l: L) -> ListSpec {
     match l {
-        L::Commands => ListSpec { cols: &[("Name", 120.0), ("/hideout", 0.0), ("both", 54.0)], flag: Some("Send"), add: "Add a chat command", empty: "No chat commands." },
+        L::Commands => ListSpec { cols: &[("Name", 190.0), ("/hideout", 0.0), ("both", 54.0)], flag: Some("Send"), add: "Add a chat command", empty: "No chat commands." },
         L::Replies => ListSpec { cols: &[("Button", 120.0), ("Message to the player", 0.0)], flag: Some("Dismiss"), add: "Add a quick reply", empty: "No quick replies." },
         L::Notes => ListSpec { cols: &[("Name", 150.0), ("Search string", 0.0)], flag: None, add: "Add a search string", empty: "No search strings saved." },
         L::Rules => ListSpec { cols: &[("Text or /regex/", 0.0), ("warning", 70.0), ("Note shown beside it", 170.0)], flag: None, add: "Add a rule", empty: "No rules of your own." },
