@@ -106,6 +106,41 @@ struct Parked {
 /// How soon the same line typed again counts as a duplicate delivery (see [`Engine::paste`]).
 const REPEAT_TYPING_WINDOW: Duration = Duration::from_millis(1500);
 
+/// How much longer than usual a paste waits for the game to read it (see [`PasteReads`]).
+const LATE_PASTE_READ: Duration = Duration::from_millis(600);
+
+/// Whether the game's reads of a paste are seen, learnt from the pastes so far.
+///
+/// The game reads the clipboard when it handles Ctrl+V. If it hitches and reads after Sextant
+/// has put the player's own clipboard back, it pastes that instead, and with Enter sends it to
+/// chat. Where the clipboard tells of reads (Linux), a paste is not undone until the read has
+/// been seen, up to [`LATE_PASTE_READ`] past the usual wait. If several pastes in a row see no
+/// read at all, this game or desktop reads some other way (ahead of time, say), and waiting
+/// would only slow every paste down.
+#[derive(Debug, Default)]
+struct PasteReads {
+    seen: bool,
+    missed: u8,
+}
+
+impl PasteReads {
+    /// Pastes in a row without a read, before reads are taken as not reported.
+    const GIVE_UP: u8 = 3;
+
+    /// Whether to wait for the game to read the next paste.
+    fn wait(&self) -> bool {
+        self.seen || self.missed < Self::GIVE_UP
+    }
+
+    fn record(&mut self, read: bool) {
+        if read {
+            self.seen = true;
+        } else {
+            self.missed = self.missed.saturating_add(1);
+        }
+    }
+}
+
 /// Prefix of the ids of bindings that only shadow a portal shortcut.
 const SHADOW: &str = "shadow:";
 
@@ -177,6 +212,7 @@ pub struct Engine {
     /// The last line typed into the game and when, so a hotkey delivered twice does not send
     /// it twice (see [`Engine::paste`]).
     last_typed: Option<(String, Instant)>,
+    paste_reads: PasteReads,
     /// The last portal shortcut and when it arrived, to log one delivered twice.
     last_portal: Option<(String, Instant)>,
     /// Who whispered last, per game: `{last}` in a chat command.
@@ -358,6 +394,7 @@ impl Engine {
             px: price::PriceState::new(Config::cache_dir()),
             retry: [None, None],
             last_typed: None,
+            paste_reads: PasteReads::default(),
             last_portal: None,
             last_whisper: [None, None],
             toast_until: None,
@@ -1331,23 +1368,44 @@ impl Engine {
             std::thread::sleep(Duration::from_millis(90));
         }
         let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_ref()) else { return false };
+        let reported = cb.reports_reads();
+        let late = if reported && self.paste_reads.wait() { LATE_PASTE_READ } else { Duration::ZERO };
         let chords = [open, "ctrl+a", "ctrl+v", "enter"].map(|c| Chord::parse(c).expect("chord"));
-        let result = cb.with_restored(|cb| -> sextant_platform::Result<()> {
+        // How long after Ctrl+V the game read the paste, if that was seen.
+        let result = cb.with_restored(|cb| -> sextant_platform::Result<Option<Duration>> {
             cb.set_text(text)?;
             keys.tap_clean(&chords[0], held)?;
             std::thread::sleep(Duration::from_millis(35));
             keys.tap_clean(&chords[1], held)?;
+            // Reads from here on are the game's: a clipboard manager reads a new selection at once.
+            let reads = cb.reads();
             keys.tap_clean(&chords[2], held)?;
+            let pasted = Instant::now();
             std::thread::sleep(Duration::from_millis(35));
             if confirm {
                 keys.tap_clean(&chords[3], held)?;
             }
-            // The game reads the clipboard when it handles the paste, a frame or two later.
+            // The game reads the clipboard when it handles the paste, a frame or two later; one
+            // that hitched reads it later still (see `PasteReads`).
             std::thread::sleep(Duration::from_millis(120));
-            Ok(())
+            Ok(cb.wait_for_read_since(reads, late).then(|| pasted.elapsed()))
         });
         match result {
-            Ok(()) => {
+            Ok(read) => {
+                if reported {
+                    self.paste_reads.record(read.is_some());
+                    match read {
+                        Some(after) if after > Duration::from_millis(200) => {
+                            crate::status::log(&format!("the game read a paste {} ms after Ctrl+V", after.as_millis()));
+                        }
+                        None if !late.is_zero() => crate::status::log(&format!(
+                            "the game did not read a paste within {} ms of Ctrl+V{}",
+                            (Duration::from_millis(155) + late).as_millis(),
+                            if self.paste_reads.wait() { "" } else { "; later pastes will not wait for it" }
+                        )),
+                        _ => {}
+                    }
+                }
                 // Timed from the end: the typing itself blocks the engine, and a duplicate queued
                 // meanwhile is handled right after.
                 self.last_typed = Some((line, Instant::now()));
@@ -1460,6 +1518,29 @@ impl Engine {
 
     fn save_history(&self, game: Game) {
         trade::save_history(game, self.g(game).tracker.history(), self.cfg.trade.history_days);
+    }
+}
+
+#[cfg(test)]
+mod paste_read_tests {
+    use super::PasteReads;
+
+    #[test]
+    fn a_paste_waits_for_its_read_until_reads_prove_not_to_be_reported() {
+        let mut reads = PasteReads::default();
+        for _ in 0..PasteReads::GIVE_UP {
+            assert!(reads.wait());
+            reads.record(false);
+        }
+        assert!(!reads.wait(), "no read in three pastes: this desktop does not report them");
+
+        let mut reads = PasteReads::default();
+        reads.record(false);
+        reads.record(true);
+        for _ in 0..10 {
+            reads.record(false);
+        }
+        assert!(reads.wait(), "once a read was seen, a missing one is a hitch worth waiting out");
     }
 }
 
