@@ -332,7 +332,8 @@ fn diamond(shape: Shape, c: [f32; 2], r: f32, color: Color) -> Shape {
 /// What marks a passive beyond being taken or not.
 #[derive(Clone, Copy, Default)]
 struct Marks<'a> {
-    needle: &'a str,
+    /// Per node, whether the search finds it (empty when nothing is searched).
+    found: &'a [bool],
     hover: Option<usize>,
     selected: Option<u32>,
 }
@@ -367,7 +368,7 @@ fn draw(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], marks: Marks<
                 continue;
             }
             let ring = (r * 0.28).clamp(1.0, 4.0);
-            let found = matches(n, marks.needle);
+            let found = marks.found.get(i).copied().unwrap_or(false);
             let chosen = marks.selected == Some(n.id) && n.id != 0;
             // Against the stage compared with: a ring around what only one of the two takes.
             if n.diff != 0 {
@@ -822,10 +823,15 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
 
     // The drawing itself. The closure owns a snapshot, so panning repaints without a rebuild.
     let paint = Paint { line: p.border_strong.alpha(0.7), taken: p.accent, idle: p.faint.alpha(0.75), idle_strong: p.muted, bg: p.bg, socket: p.info, found: p.warn, hover: p.text, attrs: [rune::color::hex("#e2604f").unwrap_or(p.bad), p.good, p.info], added: p.good, removed: p.bad };
-    let (snapshot, hover, selected, needle_draw) = (s.view.clone(), s.hover, s.selected, needle.clone());
+    // Found once here, so that panning with a search open repaints without searching again.
+    let mut found_mask = vec![false; if matches.is_empty() { 0 } else { v.nodes.len() }];
+    for i in &matches {
+        found_mask[*i] = true;
+    }
+    let (snapshot, hover, selected) = (s.view.clone(), s.hover, s.selected);
     let art_layer = icons(v, cam, zoom, size, &paint);
     let mut stage = el().key("tree-canvas").size(size[0], size[1]).clip_rounded(0.0).cursor(rune::Cursor::Grab)
-        .child(canvas_with(move |_, _| draw(&snapshot, cam, zoom, size, Marks { needle: &needle_draw, hover, selected }, &paint)).size(size[0], size[1]).pin(Some(0.0), Some(0.0), None, None))
+        .child(canvas_with(move |_, _| draw(&snapshot, cam, zoom, size, Marks { found: &found_mask, hover, selected }, &paint)).size(size[0], size[1]).pin(Some(0.0), Some(0.0), None, None))
         .on_drag(move |s: &mut TreeState, d, _| {
             let (cam, zoom) = camera(s, size);
             match d.phase {
@@ -990,6 +996,9 @@ mod tests {
         s.set(v);
         let shape = draw(&s.view, [150.0, 0.0], 1.0, [800.0, 600.0], Marks::default(), &paint());
         assert!(shape.ops.len() >= 3);
+        // A found passive gets a ring; the mask stands in for searching while panning.
+        let ringed = draw(&s.view, [150.0, 0.0], 1.0, [800.0, 600.0], Marks { found: &[false, true], ..Marks::default() }, &paint());
+        assert_eq!(ringed.ops.len(), shape.ops.len() + 2);
     }
 
     #[test]
