@@ -1374,7 +1374,7 @@ fn price(s: &SettingsState) -> El {
         .child(theme::divider())
         .child(section_title("Estimates", ""))
         .child(toggle("poe.ninja", "Market value for uniques, currency, gems, maps and more.", d, |c| &mut c.price_check.ninja))
-        .children(s.games[0].then(|| toggle("poeprices.info", if s.both_games() { "Machine-learned estimate for rare items (Path of Exile 1). Sends the item text to poeprices.info." } else { "Machine-learned estimate for rare items. Sends the item text to poeprices.info." }, d, |c| &mut c.price_check.poeprices)))
+        .children(s.games[0].then(|| toggle("poeprices.info", if s.both_games() { "Machine-learned estimate for rare items (Path of Exile 1). Sends the item text to poeprices.info, whose address showed a parked page in December 2026." } else { "Machine-learned estimate for rare items. Sends the item text to poeprices.info, whose address showed a parked page in December 2026." }, d, |c| &mut c.price_check.poeprices)))
         .child(theme::divider())
         .child(section_title("Copying the item", ""))
         .child(toggle("Advanced copy (Ctrl+Alt+C)", "Includes mod tiers and roll ranges.", d, |c| &mut c.price_check.advanced_copy))

@@ -50,7 +50,7 @@ pub use ninja::{
     Confidence, Conversion, DEFAULT_PRICE_MAX_AGE, LookupHints, NinjaClient, NinjaLeague, NinjaTypes, POE1_EXCHANGE_TYPES, POE1_HEAVY_ITEM_TYPES,
     POE1_ITEM_TYPES, POE2_EXCHANGE_TYPES, POE2_ITEM_TYPES, PriceEntry, PriceIndex, PriceMatch, PriceValue, PricedItem, Rates, TradeStat, Unpriced, template_matches,
 };
-pub use poeprices::{PoePricesClient, PriceEstimate, parse_estimate, plain_item_text};
+pub use poeprices::{PoePricesClient, PriceEstimate, SERVICE_GONE, parse_estimate, plain_item_text};
 pub use ratelimit::{Clock, FakeClock, LimitMode, LimiterConfig, PolicySnapshot, RateLimitHeaders, RateLimiter, RateRule, SystemClock};
 pub use repoe::{CachedModTable, DEFAULT_REPOE_MAX_AGE, REPOE_ORIGIN, RepoeClient, RepoeFiles};
 pub use secrets::{POESESSID_KEY, SECRET_APPLICATION, Secret, SecretBackend, SecretStore, valid_poesessid};

@@ -193,8 +193,13 @@ pub struct PriceCheck {
     pub exclude_corrupted: bool,
     /// How many listings to fetch per search (multiples of 10, max 100).
     pub fetch_count: u8,
-    /// Ask poeprices.info for a machine-learned estimate on PoE1 rares.
+    /// Ask poeprices.info for a machine-learned estimate on PoE1 rares. Off by default: in
+    /// December 2026 its address showed a domain parking page (see [`PriceCheck::migrate`]).
     pub poeprices: bool,
+    /// The poeprices switch was turned off once, when the service's address was found parked; a
+    /// file from before reads as `false` (not the struct's default, which is `true`).
+    #[serde(default)]
+    pub poeprices_retired: bool,
     /// Show poe.ninja values for uniques, gems, currency and other tracked items.
     pub ninja: bool,
     /// Where the panel opens over the game window: `auto` (left of the inventory, so neither the
@@ -511,6 +516,19 @@ impl Default for Hotkeys {
     }
 }
 
+impl PriceCheck {
+    /// Turns poeprices.info off once in a config from before December 2026: its address now
+    /// shows a domain parking page, and the item text would go to whoever holds the domain. It
+    /// can be turned on again in Settings. Returns whether anything changed.
+    pub fn migrate(&mut self) -> bool {
+        if self.poeprices_retired {
+            return false;
+        }
+        self.poeprices_retired = true;
+        std::mem::replace(&mut self.poeprices, false)
+    }
+}
+
 impl Default for PriceCheck {
     fn default() -> Self {
         PriceCheck {
@@ -527,7 +545,8 @@ impl Default for PriceCheck {
             include_item_level: false,
             exclude_corrupted: false,
             fetch_count: 20,
-            poeprices: true,
+            poeprices: false,
+            poeprices_retired: true,
             ninja: true,
             panel_side: "auto".into(),
             status: String::new(),
@@ -743,6 +762,7 @@ impl Config {
                     cfg.sanitize();
                     // In memory only, like everything else here: the file changes on the next save.
                     cfg.hotkeys.migrate();
+                    cfg.price_check.migrate();
                     if cfg.trade.telegram_bot_token.is_some() || cfg.trade.discord_webhook.is_some() {
                         // A hand-written file may be world-readable; it holds a secret.
                         #[cfg(unix)]
@@ -935,6 +955,28 @@ mod tests {
         assert!(!cfg.hotkeys.migrate(), "runs once");
         let back: Config = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
         assert_eq!(back.hotkeys.defaults_version, HOTKEY_DEFAULTS_VERSION);
+    }
+
+    #[test]
+    fn poeprices_is_turned_off_once() {
+        // Written before its address was found parked: on, as it was by default.
+        let mut cfg: Config = toml::from_str("[price_check]\npoeprices = true\n").unwrap();
+        assert!(cfg.price_check.poeprices && !cfg.price_check.poeprices_retired);
+        assert!(cfg.price_check.migrate());
+        assert!(!cfg.price_check.poeprices);
+        // Turned on again afterwards, it stays on.
+        cfg.price_check.poeprices = true;
+        let mut back: Config = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        assert!(!back.price_check.migrate());
+        assert!(back.price_check.poeprices);
+        assert!(!Config::default().price_check.poeprices && !Config::default().price_check.clone().migrate());
+        // Loading a file runs it.
+        let dir = std::env::temp_dir().join(format!("sextant-config-poeprices-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[price_check]\npoeprices = true\n").unwrap();
+        assert!(!Config::load_from(&path).0.price_check.poeprices);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

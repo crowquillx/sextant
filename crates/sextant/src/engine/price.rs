@@ -184,6 +184,8 @@ pub struct PriceState {
     footer_tick: u32,
     /// Items checked lately.
     recent: RecentList,
+    /// poeprices.info answered with a web page: it is not asked again until restart.
+    poeprices_gone: bool,
 }
 
 /// Items kept in the Recent list, per game.
@@ -265,6 +267,7 @@ impl PriceState {
             price_error: [None, None],
             footer_tick: 0,
             recent: RecentList::default(),
+            poeprices_gone: false,
         }
     }
 }
@@ -580,9 +583,14 @@ pub fn price_footer(index: &PriceIndex) -> (String, Tone) {
         let names: Vec<&str> = index.type_errors.iter().map(|(t, _)| t.as_str()).collect();
         parts.push(format!("failed to download: {} ({})", names.join(", "), index.type_errors[0].1));
     }
-    let absent: Vec<&str> = index.missing_types.iter().map(String::as_str).filter(|t| !index.type_errors.iter().any(|(e, _)| e == t)).collect();
-    if !absent.is_empty() {
-        parts.push(format!("no data for: {}", absent.join(", ")));
+    // Named as people say them (`Kalguuran Rune`), and only the first few: a league often has
+    // several kinds poe.ninja lists nothing for.
+    let absent: Vec<String> = index.missing_types.iter().filter(|t| !index.type_errors.iter().any(|(e, _)| e == *t)).map(|t| super::extra::category_label(t)).collect();
+    const NAMED: usize = 3;
+    match absent.len() {
+        0 => {}
+        n if n <= NAMED + 1 => parts.push(format!("no data for: {}", absent.join(", "))),
+        n => parts.push(format!("no data for: {} and {} more", absent[..NAMED].join(", "), n - NAMED)),
     }
     (parts.join(" · "), tone)
 }
@@ -629,6 +637,12 @@ impl Engine {
             Done::Estimate { generation, result } => {
                 let outcome = match result {
                     Ok(e) => poeprices_estimate(&e).ok_or_else(|| "poeprices.info has no estimate for this item.".to_owned()),
+                    Err(e) if e.contains(sextant_net::SERVICE_GONE) => {
+                        // Its address shows someone else's page: the item text is not sent there again.
+                        self.px.poeprices_gone = true;
+                        crate::status::warn("poeprices", "poeprices.info", "Its address answers with a web page instead of estimates, so it is not asked again until Sextant restarts.", "Turn it off in Settings → Price check.");
+                        Err("poeprices.info is not answering as a price service; it is not asked again until restart.".to_owned())
+                    }
                     Err(e) => {
                         crate::status::warn("poeprices", "poeprices.info", format!("No estimate: {e}"), "");
                         Err(format!("poeprices.info gave no estimate: {e}"))
@@ -1142,6 +1156,7 @@ impl Engine {
             });
         }
         if self.cfg.price_check.poeprices
+            && !self.px.poeprices_gone
             && game == Game::Poe1
             && item.rarity == Rarity::Rare
             && !is_private_league(&league)

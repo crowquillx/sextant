@@ -516,6 +516,11 @@ fn the_footer_tells_how_old_and_how_complete_the_prices_are() {
     assert!(old.contains("out of date: refreshing failed (poe.ninja is unreachable)"), "{old}");
     assert!(old.contains("failed to download: SkillGem (HTTP 500)"), "{old}");
     assert!(old.contains("no data for: Memory") && !old.contains("no data for: SkillGem"), "a failed type is not also reported as empty: {old}");
+    // Many empty kinds are named as people say them, and only the first few.
+    index.missing_types = ["Scarab", "DjinnCoin", "KalguuranRune", "Incubator", "Vial", "Memory"].map(String::from).into();
+    index.type_errors.clear();
+    let (many, _) = price_footer(&index);
+    assert!(many.ends_with("no data for: Scarab, Djinn Coin, Kalguuran Rune and 3 more"), "{many}");
 
     // An estimate from stale prices says so on the card.
     let data = data(Game::Poe1);

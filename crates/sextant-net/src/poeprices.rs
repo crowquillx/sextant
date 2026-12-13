@@ -136,6 +136,10 @@ pub fn parse_estimate(json: &str) -> Result<PriceEstimate, NetError> {
     })
 }
 
+/// The start of the error [`PoePricesClient::estimate`] gives when the address answers with a
+/// web page instead of an estimate.
+pub const SERVICE_GONE: &str = "poeprices.info is not answering as a price service";
+
 /// Blocking client for `https://www.poeprices.info/api`.
 #[derive(Clone)]
 pub struct PoePricesClient {
@@ -192,6 +196,11 @@ impl PoePricesClient {
         }
         if !resp.is_success() {
             return Err(http_error(&resp));
+        }
+        // A web page where the answer should be: the address no longer runs the service (in
+        // December 2026 it showed a domain parking page).
+        if resp.body.trim_start().starts_with('<') {
+            return Err(NetError::Decode(format!("{SERVICE_GONE} (it answered with a web page)")));
         }
         parse_estimate(&resp.body)
     }
@@ -282,6 +291,18 @@ mod tests {
         assert!((shares.iter().map(|s| s.1).sum::<f64>() - 100.0).abs() < 1e-9);
         assert!(shares[0].0.contains("Lightning Resistance") && (shares[0].1 - 41.0).abs() < 1e-9);
         assert!(!parse_estimate(SAMPLE).unwrap().is_low_confidence());
+    }
+
+    #[test]
+    fn a_parked_page_is_told_apart_from_an_answer() {
+        let t = Arc::new(MockTransport::default());
+        let c = PoePricesClient::with_transport(t.clone(), "");
+        // What the address answered in December 2026.
+        t.push(200, &[], r#"<!DOCTYPE html><html><head><script>window.onload=function(){window.location.href="/lander"}</script></head></html>"#);
+        match c.estimate("Covens", ADVANCED) {
+            Err(NetError::Decode(m)) => assert!(m.starts_with(SERVICE_GONE), "{m}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

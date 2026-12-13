@@ -57,9 +57,11 @@ fn live_ninja_currency_rates_both_games() {
     println!("PoE1 Standard: 1 divine = {cpd:.1} chaos, {} entries", poe1.len());
     assert!(cpd > 1.0);
     assert!(poe1.lookup("Divine Orb", None, &LookupHints::default()).is_some());
-    let poe2 = stop_on_429(c.price_index(Game::Poe2, "Standard", &NinjaTypes::currency_only()));
+    // poe.ninja keeps no Path of Exile 2 Standard prices (December 2026): the current league.
+    let league = stop_on_429(c.default_league(Game::Poe2)).expect("a current PoE2 league").name;
+    let poe2 = stop_on_429(c.price_index(Game::Poe2, &league, &NinjaTypes::currency_only()));
     let epd = poe2.rates.exalted_per_divine().expect("exalted per divine");
-    println!("PoE2 Standard: 1 divine = {epd:.1} exalted, {} entries", poe2.len());
+    println!("PoE2 {league}: 1 divine = {epd:.1} exalted, {} entries", poe2.len());
     assert!(epd > 1.0);
     assert!(!stop_on_429(c.leagues(Game::Poe2)).is_empty());
 }
@@ -80,9 +82,15 @@ fn live_ninja_poe1_unique_items() {
 fn live_poeprices_estimate() {
     let item = "Item Class: Rings\r\nRarity: Rare\r\nDread Loop\r\nTwo-Stone Ring\r\n--------\r\nRequirements:\r\nLevel: 49\r\n--------\r\nItem Level: 84\r\n--------\r\n+14% to Fire and Lightning Resistances (implicit)\r\n--------\r\n+62 to maximum Life\r\n+38% to Cold Resistance\r\n+29% to Chaos Resistance\r\n+44 to Dexterity\r\n";
     let c = PoePricesClient::new(&ClientConfig::default()).unwrap();
-    let e = stop_on_429(c.estimate("Standard", item));
-    println!("{e:?}");
-    assert!(e.max >= e.min);
+    // In December 2026 the address showed a domain parking page; that must be recognised.
+    match c.estimate("Standard", item) {
+        Err(NetError::Decode(m)) if m.starts_with(sextant_net::SERVICE_GONE) => println!("{m}"),
+        other => {
+            let e = stop_on_429(other);
+            println!("{e:?}");
+            assert!(e.max >= e.min);
+        }
+    }
 }
 
 #[test]
@@ -106,5 +114,37 @@ fn live_stash_refuses_a_bogus_session() {
     assert!(matches!(c.account_name(), Err(NetError::SessionExpired)));
     for p in c.limiter().snapshot() {
         println!("{p:?}");
+    }
+}
+
+/// Every type Sextant downloads by default, in each game's current league: all of them parse,
+/// and the icons poe.ninja names can be downloaded and shown (PNG, or WebP made into PNG).
+#[test]
+#[ignore = "live network"]
+fn live_ninja_every_default_type_and_its_icons() {
+    let c = NinjaClient::new(&ClientConfig::default()).unwrap();
+    for game in [Game::Poe1, Game::Poe2] {
+        let league = stop_on_429(c.default_league(game)).map(|l| l.name).unwrap_or_else(|| "Standard".into());
+        let idx = stop_on_429(c.price_index(game, &league, &NinjaTypes::defaults(game)));
+        println!("{game:?} {league}: {} entries, missing {:?}, errors {:?}", idx.len(), idx.missing_types, idx.type_errors);
+        assert!(idx.type_errors.is_empty(), "{:?}", idx.type_errors);
+        assert!(idx.len() > 100);
+        // One icon of each host poe.ninja uses.
+        let dir = std::env::temp_dir().join(format!("sextant-live-ninja-icons-{}", std::process::id()));
+        let cache = sextant_net::IconCache::new(&dir, &ClientConfig::default()).unwrap();
+        let mut hosts: Vec<String> = Vec::new();
+        for e in idx.entries.iter() {
+            let Some(icon) = e.icon.as_deref() else { continue };
+            let url = sextant_net::icons::static_icon_url(icon);
+            let host = url.trim_start_matches("https://").split('/').next().unwrap_or_default().to_owned();
+            if hosts.contains(&host) {
+                continue;
+            }
+            let bytes = stop_on_429(cache.get(icon));
+            assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']), "{url}");
+            println!("  icon from {host}: {} bytes", bytes.len());
+            hosts.push(host);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
