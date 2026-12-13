@@ -647,7 +647,8 @@ impl ModTableBuilder {
             // Map modifiers are kept even when nothing spawns them any more: maps in a stash
             // still carry them, and the search expression builder must know their text.
             let spawnable = raw.spawn_weights.iter().any(|w| w.weight > 0.0) || raw.domain == "area";
-            if raw.is_essence_only || !domains.contains(&raw.domain) || !spawnable {
+            // PoE Royale's event mods still carry weights but never roll in a league.
+            if raw.is_essence_only || !domains.contains(&raw.domain) || !spawnable || id.contains("Royale") {
                 return;
             }
             let mut spawn_weights = weights(raw.spawn_weights);
@@ -738,7 +739,7 @@ fn fallback_text(stats: &[ModStat]) -> String {
 // ---------------------------------------------------------------------------------------
 
 /// Version of the compact JSON form; bumped whenever its shape or the reduction rules change.
-pub const COMPACT_VERSION: u32 = 1;
+pub const COMPACT_VERSION: u32 = 2;
 
 /// Every prefix and suffix that can spawn in one game, with the base items they spawn on.
 #[derive(Debug, Clone, PartialEq)]
@@ -864,7 +865,20 @@ impl ModTable {
     /// Tier 1 is the best tier among those that can spawn on this base; `item_level`
     /// only decides [`ModTier::allowed`], never the numbering.
     pub fn for_base(&self, base_type_name: &str, item_level: Option<u32>, extra_tags: &[&str]) -> Option<BaseMods> {
-        let base = self.base(base_type_name)?;
+        self.for_base_tagged(base_type_name, None, item_level, extra_tags)
+    }
+
+    /// Looks a base up by name, ignoring case; of several bases sharing the name (the three
+    /// Two-Toned Boots), the one carrying the tag `prefer` (see [`defence_tag`]).
+    pub fn base_tagged(&self, base_type_name: &str, prefer: Option<&str>) -> Option<&BaseEntry> {
+        let first = self.base(base_type_name)?;
+        let Some(tag) = prefer.filter(|t| !first.tags.iter().any(|f| f == t)) else { return Some(first) };
+        Some(self.bases.iter().find(|b| b.name.eq_ignore_ascii_case(&first.name) && b.tags.iter().any(|t| t == tag)).unwrap_or(first))
+    }
+
+    /// [`ModTable::for_base`] for the base of that name carrying the tag `prefer`.
+    pub fn for_base_tagged(&self, base_type_name: &str, prefer: Option<&str>, item_level: Option<u32>, extra_tags: &[&str]) -> Option<BaseMods> {
+        let base = self.base_tagged(base_type_name, prefer)?;
         let tags: HashSet<&str> = extra_tags.iter().copied().chain(base.tags.iter().map(String::as_str)).collect();
         let mut families: Vec<ModFamily> = Vec::new();
         let mut index: HashMap<(Affix, &str, &[String]), usize> = HashMap::new();
@@ -1086,6 +1100,8 @@ pub struct ItemModLine {
     pub name: Option<String>,
     /// Prefix or suffix, when known.
     pub affix: Option<Affix>,
+    /// Made at the crafting bench: it takes the family's place, but at none of its tiers.
+    pub crafted: bool,
 }
 
 /// Where one item modifier was found by [`BaseMods::mark_existing`].
@@ -1150,8 +1166,26 @@ impl BaseMods {
     /// A modifier is matched by its affix name when one is given (advanced copy format),
     /// with the text template and roll ranges settling ties; otherwise by text template,
     /// the tier being the best one whose ranges contain the item's values.
+    ///
+    /// Without annotations the lines of a hybrid modifier come apart; two or three lines in a
+    /// row that together are one modifier of this base, at a tier holding their values, are
+    /// taken as that modifier. A map modifier's reward lines ("increased Pack size"), which a
+    /// plain copy does not show, are left out of the comparison.
     pub fn mark_existing(&mut self, mods: &[ItemModLine]) -> Vec<Option<ExistingMod>> {
-        let hits: Vec<Option<ExistingMod>> = mods.iter().map(|m| self.locate(m)).collect();
+        let rewards = self.reward_lines();
+        let plain = |l: &ItemModLine| l.name.is_none() && l.affix.is_none() && !l.crafted;
+        let mut hits: Vec<Option<ExistingMod>> = vec![None; mods.len()];
+        let mut i = 0;
+        while i < mods.len() {
+            let joined = [3, 2].into_iter().filter(|k| i + k <= mods.len() && mods[i..i + k].iter().all(plain)).find_map(|k| {
+                let text = mods[i..i + k].iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n");
+                let line = ItemModLine { text, name: None, affix: None, crafted: false };
+                self.locate(&line, &rewards).filter(|(score, _)| *score >= 3).map(|(_, hit)| (k, hit))
+            });
+            let (k, hit) = joined.map_or_else(|| (1, self.locate(&mods[i], &rewards).map(|(_, hit)| hit)), |(k, hit)| (k, Some(hit)));
+            hits[i..i + k].fill(hit);
+            i += k;
+        }
         for hit in hits.iter().flatten() {
             let family = &mut self.families_mut(hit.affix)[hit.family];
             family.present = true;
@@ -1168,7 +1202,24 @@ impl BaseMods {
         self.mark_existing(&item_mod_lines(item)).iter().flatten().count()
     }
 
-    fn locate(&self, line: &ItemModLine) -> Option<ExistingMod> {
+    /// Line templates of this base's map modifiers that many kinds of modifier carry: the
+    /// rewards a modifier adds, not what it does.
+    fn reward_lines(&self) -> HashSet<String> {
+        if self.domain != "area" {
+            return HashSet::new();
+        }
+        let mut groups: HashMap<&str, HashSet<&[String]>> = HashMap::new();
+        for family in self.prefixes.iter().chain(&self.suffixes) {
+            for line in family.template.lines() {
+                groups.entry(line).or_default().insert(family.groups.as_slice());
+            }
+        }
+        groups.into_iter().filter(|(_, g)| g.len() >= crate::mapregex::REWARD_LINE_MIN_GROUPS).map(|(line, _)| line.to_owned()).collect()
+    }
+
+    /// The family `line` belongs to, with how sure that is: 4 by name and text, 3 by text with
+    /// a tier holding its values, 2 by name only, 1 by text only.
+    fn locate(&self, line: &ItemModLine, rewards: &HashSet<String>) -> Option<(u8, ExistingMod)> {
         let template = text_template(&line.text);
         let item_lines: Vec<(&str, Vec<(f64, f64)>)> =
             template.lines().zip(strip_markup(&line.text).lines().map(text_ranges).collect::<Vec<_>>()).collect();
@@ -1180,7 +1231,8 @@ impl BaseMods {
         let mut best: Option<(u8, ExistingMod)> = None;
         for &affix in kinds {
             for (family_index, family) in self.families(affix).iter().enumerate() {
-                let same_text = same_lines(&family.template, &template);
+                let effect: Vec<&str> = family.template.lines().filter(|l| !rewards.contains(*l)).collect();
+                let same_text = same_lines(&family.template, &template) || (!effect.is_empty() && same_lines(&effect.join("\n"), &template));
                 let named = line.name.as_deref().filter(|n| !n.is_empty());
                 let named_tier = named.and_then(|n| {
                     let mut candidates = family.tiers.iter().enumerate().filter(|(_, t)| t.name == n);
@@ -1203,7 +1255,7 @@ impl BaseMods {
                 }
             }
         }
-        best.map(|(_, hit)| hit)
+        best.map(|(score, hit)| (score, if line.crafted { ExistingMod { tier: None, by_name: false, ..hit } } else { hit }))
     }
 }
 
@@ -1255,11 +1307,20 @@ pub fn item_mod_lines(item: &ParsedItem) -> Vec<ItemModLine> {
                     text: m.text.clone(),
                     name: m.info.as_ref().and_then(|i| i.name.clone()),
                     affix: m.info.as_ref().and_then(|i| i.affix),
+                    crafted: m.kind == ModKind::Crafted,
                 },
             )),
         }
     }
     out.into_iter().map(|(_, _, line)| line).collect()
+}
+
+/// The armour tag of a base with these defences: `str_dex_armour` for armour and evasion.
+/// Tells apart bases that share a name but not their defences (Two-Toned Boots).
+pub fn defence_tag(defences: &crate::item::Defences) -> Option<String> {
+    let parts: Vec<&str> =
+        [(defences.armour, "str"), (defences.evasion, "dex"), (defences.energy_shield, "int")].into_iter().filter(|(v, _)| v.is_some_and(|v| v > 0.0)).map(|(_, name)| name).collect();
+    (!parts.is_empty()).then(|| format!("{}_armour", parts.join("_")))
 }
 
 /// PoE1 influence tags of an item class, to pass as `extra_tags` of
@@ -1318,7 +1379,7 @@ mod tests {
     }
 
     fn line(text: &str, name: Option<&str>, affix: Option<Affix>) -> ItemModLine {
-        ItemModLine { text: text.to_string(), name: name.map(str::to_string), affix }
+        ItemModLine { text: text.to_string(), name: name.map(str::to_string), affix, crafted: false }
     }
 
     #[test]
@@ -1451,6 +1512,13 @@ mod tests {
         assert_eq!(t.coverage().mods, t.mods().len());
         assert_eq!(t.coverage().upstream, t.mods().len());
         assert!(t.base("Exalted Orb").is_none());
+        // PoE Royale's event mods carry weights but never roll in a league.
+        let mut mods: serde_json::Value = serde_json::from_str(&fixture("poe1_mods.json")).unwrap();
+        let kept = t.mods().iter().find(|m| m.domain == "item").unwrap().id.clone();
+        let copy = mods[&kept].clone();
+        mods[format!("{kept}Royale")] = copy;
+        let royale = ModTable::from_repoe(Game::Poe1, &fixture("poe1_base_items.json"), &mods.to_string(), &[&fixture("poe1_stat_translations.json")]).unwrap();
+        assert!(!royale.mods().iter().any(|m| m.id.contains("Royale")));
     }
 
     #[test]
@@ -1495,6 +1563,27 @@ mod tests {
         assert_eq!(influence_tags("Body Armour", &[Influence::Redeemer]), ["body_armour_eyrie"]);
     }
 
+    /// The three Two-Toned Boots share a name; the item's defences tell which it is.
+    #[test]
+    fn same_named_bases_are_told_apart_by_their_defences() {
+        let mut bases: serde_json::Value = serde_json::from_str(&fixture("poe1_base_items.json")).unwrap();
+        let (key, boots) = bases.as_object().unwrap().iter().find(|(_, b)| b["item_class"] == "Body Armour").map(|(k, b)| (k.clone(), b.clone())).unwrap();
+        for (i, tag) in ["dex_int_armour", "str_dex_armour", "str_int_armour"].into_iter().enumerate() {
+            let mut b = boots.clone();
+            b["name"] = "Two-Toned Boots".into();
+            b["tags"] = serde_json::json!([tag, "body_armour", "armour", "default"]);
+            bases[format!("{key}TwoToned{i}")] = b;
+        }
+        let t = ModTable::from_repoe(Game::Poe1, &bases.to_string(), &fixture("poe1_mods.json"), &[&fixture("poe1_stat_translations.json")]).unwrap();
+        let defences = crate::item::Defences { armour: Some(120.0), evasion: Some(110.0), ..Default::default() };
+        let tag = defence_tag(&defences);
+        assert_eq!(tag.as_deref(), Some("str_dex_armour"));
+        assert_eq!(t.base_tagged("two-toned boots", tag.as_deref()).unwrap().tags[0], "str_dex_armour");
+        assert_eq!(t.base_tagged("Two-Toned Boots", None).unwrap().tags[0], "dex_int_armour");
+        assert_eq!(t.for_base_tagged("Two-Toned Boots", Some("str_int_armour"), Some(80), &[]).unwrap().tags[0], "str_int_armour");
+        assert_eq!(defence_tag(&crate::item::Defences::default()), None);
+    }
+
     #[test]
     fn marks_existing_mods() {
         let t = table(Game::Poe1);
@@ -1533,6 +1622,19 @@ mod tests {
         assert_eq!(mods.prefixes.iter().chain(&mods.suffixes).filter(|f| f.present).count(), 3);
         // The single-line energy shield family is not confused with the hybrid one.
         assert!(!family(&mods.prefixes, "LocalEnergyShieldPercent").present);
+
+        // A plain copy puts a hybrid modifier's lines apart; they are taken together again.
+        let mut split = t.for_base("Vaal Regalia", Some(86), &[]).unwrap();
+        let hits = split.mark_existing(&[line("35% increased Energy Shield", None, None), line("14% increased Stun and Block Recovery", None, None), line("+46% to Fire Resistance", None, None)]);
+        assert_eq!(hits[0], hits[1]);
+        assert_eq!(split.prefixes[hits[0].unwrap().family].mod_type, "LocalEnergyShieldAndStunRecoveryPercent");
+        assert!(split.suffixes.iter().filter(|f| f.present).all(|f| f.template == "#% to fire resistance"), "no stun recovery suffix");
+
+        // A bench craft takes the family's place at none of its tiers.
+        let mut crafted = t.for_base("Vaal Regalia", Some(86), &[]).unwrap();
+        let hit = crafted.mark_existing(&[ItemModLine { crafted: true, ..line("+60 to maximum Life", Some("Upgraded"), Some(Affix::Prefix)) }])[0].unwrap();
+        let fam = &crafted.prefixes[hit.family];
+        assert_eq!((fam.mod_type.as_str(), fam.present, fam.present_tier, hit.tier), ("IncreasedLife", true, None, None));
     }
 
     #[test]
@@ -1544,7 +1646,7 @@ mod tests {
             let raw = fixture(&format!("{}_mods.json", game.short())).len();
             assert!(json.len() < raw, "{game:?}: compact {} >= raw {raw}", json.len());
         }
-        let other = table(Game::Poe1).to_compact_json().replacen("\"version\":1", "\"version\":0", 1);
+        let other = table(Game::Poe1).to_compact_json().replacen(&format!("\"version\":{COMPACT_VERSION}"), "\"version\":0", 1);
         assert!(ModTable::from_compact_json(&other).is_err());
         assert!(ModTable::from_compact_json("{").is_err());
     }
@@ -1629,6 +1731,21 @@ mod tests {
         let hits = mods.mark_existing(&lines);
         let named: Vec<&str> = lines.iter().zip(&hits).filter(|(_, h)| h.is_some_and(|h| h.by_name)).filter_map(|(l, _)| l.name.as_deref()).collect();
         assert_eq!(named, ["Jagged", "of the Maelstrom", "of the Furnace", "of Eviction"]);
+
+        // PoE1 map, simple copy: the three lines of "Unstoppable" are one modifier, and the
+        // reward lines the copy does not show are no reason to miss one.
+        let map = item(Game::Poe1, "trade", "poe1/map_cruel_stone.txt");
+        let mut mods = table(Game::Poe1).for_base("Strand Map", map.item_level, &["top_tier_map"]).unwrap();
+        let lines = item_mod_lines(&map);
+        let hits = mods.mark_existing(&lines);
+        let at = |text: &str| hits[lines.iter().position(|l| l.text.starts_with(text)).unwrap()];
+        let taunt = at("Monsters cannot be Taunted").expect("the three lines of one modifier");
+        assert_eq!(Some(taunt), at("Monsters' Action Speed"));
+        assert_eq!(mods.families(taunt.affix)[taunt.family].template.lines().filter(|l| l.contains("monsters")).count(), 3);
+        assert!(mods.reward_lines().contains("#% increased pack size"));
+        // Before, no line of it was found.
+        let found = hits.iter().flatten().count();
+        assert!(found >= 5, "{found} of {} lines found: {hits:?}", lines.len());
     }
 
     /// Runs against the full RePoE documents when `SEXTANT_REPOE_DIR` points at a directory

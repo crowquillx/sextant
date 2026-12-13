@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use sextant_core::item::Affix;
 use sextant_core::mapregex::{MapMod, RegexResult, at_least_term, build_regex_full, dangerous_mods_at_least, map_background, map_mods, map_numbers, mod_ratings, search_limit};
-use sextant_core::modref::{BaseMods, ModTable, influence_tags, text_template};
+use sextant_core::modref::{BaseMods, ModTable, defence_tag, influence_tags, text_template};
 use sextant_core::{Game, ParsedItem, Rarity, Severity};
 use sextant_net::repoe::RepoeClient;
 
@@ -121,14 +121,34 @@ fn maps_and_background(table: &ModTable) -> (Vec<MapMod>, Vec<String>) {
     (maps, background)
 }
 
+/// The tag a PoE1 map of this tier carries, which decides which modifiers it can roll.
+fn map_tier_tag(tier: u32) -> &'static str {
+    match tier {
+        0..=5 => "low_tier_map",
+        6..=10 => "mid_tier_map",
+        11..=16 => "top_tier_map",
+        _ => "uber_tier_map",
+    }
+}
+
 /// The Inspect tab's "what can roll here" for one item.
 pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
+    // A PoE1 map's modifiers depend on its tier: today's maps are bases of their own
+    // (`Map (Tier 16)`); older named maps carry the tier as a tag.
+    let map_tier = item.map.as_ref().and_then(|m| m.tier).filter(|_| table.game() == Game::Poe1);
+    let tiered = map_tier.map(|t| format!("{} (Tier {t})", item.base_type)).filter(|name| table.base(name).is_some());
+    let base = tiered.as_deref().unwrap_or(&item.base_type);
+    // Bases that share a name (Two-Toned Boots) differ in their defences.
+    let defence = defence_tag(&item.defences);
     // The influence tags are named after the base's item class (`Body Armour`), not the plural
     // class line of the copied text (`Body Armours`).
-    let class = table.base(&item.base_type).map(|b| b.item_class.as_str()).or(item.item_class.as_deref()).unwrap_or_default();
-    let tags = influence_tags(class, &item.influences);
+    let class = table.base(base).map(|b| b.item_class.as_str()).or(item.item_class.as_deref()).unwrap_or_default();
+    let mut tags = influence_tags(class, &item.influences);
+    if let Some(tier) = map_tier.filter(|_| tiered.is_none()) {
+        tags.push(map_tier_tag(tier).to_owned());
+    }
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-    let mut mods: BaseMods = table.for_base(&item.base_type, item.item_level, &tags)?;
+    let mut mods: BaseMods = table.for_base_tagged(base, defence.as_deref(), item.item_level, &tags)?;
     mods.mark_item(item);
     // Path of Exile 2's export gives every modifier the same weight, so odds would be invented.
     let weighted = table.game() == Game::Poe1;
@@ -144,6 +164,9 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
     }
     if weighted {
         note.push_str(" Percentages are each modifier's share of the prefix or suffix pool on this base.");
+    }
+    if table.game() == Game::Poe1 && item.base_type.ends_with("Cluster Jewel") {
+        note.push_str(" A cluster jewel's notables depend on its enchantment and are not listed, so the counts and percentages leave them out.");
     }
     Some(ModRefView { prefixes, suffixes, note })
 }
@@ -436,6 +459,26 @@ mod tests {
         };
         assert!(ring("--------\nShaper Item\n"), "the shaper's critical strike suffix is in the pool");
         assert!(!ring(""), "and not without the influence");
+    }
+
+    /// Today's PoE1 maps are bases of their own per tier; named maps carry the tier as a tag.
+    #[test]
+    fn a_map_rolls_the_modifiers_of_its_tier() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade_data_{what}.json"))).unwrap();
+        let data = sextant_core::GameData::from_json(Game::Poe1, &api("stats"), &api("items"), &api("static")).unwrap();
+        let mut bases: serde_json::Value = serde_json::from_str(&fixture("poe1_base_items.json")).unwrap();
+        let mut tiered = bases["Metadata/Items/Maps/MapAtlasStrand"].clone();
+        tiered["name"] = "Map (Tier 16)".into();
+        tiered["tags"] = serde_json::json!(["high_level_map", "not_for_sale", "top_tier_map", "map", "default"]);
+        bases["Metadata/Items/Maps/MapKeyTier16"] = tiered;
+        let table = ModTable::from_repoe(Game::Poe1, &bases.to_string(), &fixture("poe1_mods.json"), &[&fixture("poe1_stat_translations.json")]).unwrap();
+        let map = sextant_core::parse_item(&std::fs::read_to_string(root.join("items/poe1/map_pernicious_solitude.txt")).unwrap(), Game::Poe1, &data).unwrap();
+        assert_eq!((map.base_type.as_str(), map.map.as_ref().and_then(|m| m.tier)), ("Map", Some(16)));
+        let v = modref_view(&table, &map).expect("the tier's own base");
+        assert!(v.prefixes.iter().chain(&v.suffixes).any(|f| f.have), "the map's own modifiers are found");
+        assert_eq!(map_tier_tag(16), "top_tier_map");
+        assert_eq!(map_tier_tag(3), "low_tier_map");
     }
 
     #[test]

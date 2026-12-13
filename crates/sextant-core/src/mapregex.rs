@@ -64,7 +64,7 @@ pub const POE2_MAP_TAGS: &[&[&str]] = &[
 /// Area") when modifiers of at least this many different mod groups carry it. In the
 /// December 2026 data the lines of real effects are shared by at most 3 groups (the
 /// tier 17 versions of ordinary modifiers) and reward lines by 5 or more.
-const REWARD_LINE_MIN_GROUPS: usize = 4;
+pub(crate) const REWARD_LINE_MIN_GROUPS: usize = 4;
 
 /// Shortest and longest term tried. Four letters keep chance hits on text the builder
 /// cannot know (the random names of rare maps) rare; poe.re goes down to two.

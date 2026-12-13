@@ -1492,7 +1492,8 @@ pub fn sales_tab(s: &PanelState) -> El {
 
 fn family(f: &ModFamily, key: String, open: bool) -> El {
     let p = pal();
-    let best = f.tiers.first();
+    // The text is the best tier this item level can roll; its item level goes with it.
+    let best = f.tiers.iter().find(|t| t.3).or(f.tiers.first());
     let reachable = f.tiers.iter().any(|t| t.3);
     let mut head = row().w_full().min_h(24.0).px(8.0).py(3.0).gap(8.0).center_y()
         .child(el().size(6.0, 6.0).radius(3.0).fill(if f.have { p.good } else { rune::Color::TRANSPARENT }).border(1.0, if f.have { p.good } else { p.border_strong }))
