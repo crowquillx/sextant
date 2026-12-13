@@ -1086,6 +1086,8 @@ pub struct StashView {
     pub compare: Vec<StashCompare>,
     /// `Reads itself every 30 min · next in 12 min`, or why it is paused.
     pub auto: String,
+    /// Where the last export went, or why it did not.
+    pub export_note: String,
     /// How old the prices were.
     pub prices_note: String,
     /// The item filter in effect, how many entries match and how many of them are not shown.

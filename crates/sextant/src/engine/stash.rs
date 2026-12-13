@@ -20,7 +20,7 @@ use sextant_net::secrets::{POESESSID_KEY, Secret, SecretBackend, SecretStore};
 use sextant_net::stash::{
     CHARACTER_TAB, StashClient, StashFetch, StashProgress, StashSnapshot, StashTab, TabLayout, ValuedItem, cap_history_per_series, comparable_snapshots, normalize_account_name, value_items,
 };
-use sextant_net::{ClientConfig, NetError, PriceIndex};
+use sextant_net::{ClientConfig, NetError, PriceIndex, csv_field};
 
 use super::extra::{category_label, icon_url};
 use super::listing::fmt_age;
@@ -196,6 +196,45 @@ impl Snapshot {
     /// The reading's item entries: all of them, or the most valuable ones once trimmed.
     fn entries(&self) -> &[ValuedItem] {
         if self.snap.items.is_empty() { &self.snap.top } else { &self.snap.items }
+    }
+
+    /// Where an entry is: its tab's name, or the character wearing or carrying it.
+    fn place(&self, i: &ValuedItem) -> String {
+        match &i.character {
+            Some(c) => format!("on {c}"),
+            None => self.tabs.iter().find(|t| t.index == i.tab_index).map(|t| t.name.clone()).unwrap_or_else(|| {
+                if i.tab_index == CHARACTER_TAB { "on a character".to_owned() } else { format!("Tab {}", u64::from(i.tab_index) + 1) }
+            }),
+        }
+    }
+
+    /// The reading's priced items as CSV, most valuable first, for a spreadsheet to sort, sum
+    /// or make a list of things to sell from.
+    pub fn to_csv(&self) -> String {
+        fn num(v: f64) -> String {
+            let s = format!("{v:.2}");
+            s.trim_end_matches('0').trim_end_matches('.').to_owned()
+        }
+        let chaos_per_divine = self.snap.total_divine.filter(|d| *d > 0.0).map(|d| self.snap.total_chaos / d).filter(|r| r.is_finite() && *r > 0.0);
+        let mut out = String::from("Name,Base type,Kind,Variant,Links,Count,Each (chaos),Total (chaos),Total (divine),Where,Price is a guess\n");
+        for i in self.entries() {
+            let fields = [
+                csv_field(&i.name),
+                csv_field(&i.base_type),
+                csv_field(&category_label(&i.category)),
+                csv_field(i.variant.as_deref().unwrap_or("")),
+                i.links.map(|l| l.to_string()).unwrap_or_default(),
+                i.count.to_string(),
+                num(i.unit_chaos),
+                num(i.total_chaos),
+                chaos_per_divine.map(|r| num(i.total_chaos / r)).unwrap_or_default(),
+                csv_field(&self.place(i)),
+                if i.confidence == Confidence::Low { "yes" } else { "" }.to_owned(),
+            ];
+            out.push_str(&fields.join(","));
+            out.push('\n');
+        }
+        out
     }
 
     /// The only thing missing is tabs the site never returns (map and unique collection tabs).
@@ -558,7 +597,6 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
     }
 
     // Tabs in stash order, then characters.
-    let tab_name = |index: u32| last.tabs.iter().find(|t| t.index == index).map(|t| t.name.clone());
     let mut at = 0;
     for (name, chaos) in &s.tabs {
         if name == "Characters" && !last.characters.is_empty() {
@@ -591,10 +629,7 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
     // Items, narrowed by the filter.
     let needle = query.filter.text.trim().to_lowercase();
     let floor = minimum_chaos(query.filter.minimum, rate);
-    let place = |i: &ValuedItem| match &i.character {
-        Some(c) => format!("on {c}"),
-        None => tab_name(i.tab_index).unwrap_or_else(|| if i.tab_index == CHARACTER_TAB { "on a character".to_owned() } else { format!("Tab {}", u64::from(i.tab_index) + 1) }),
-    };
+    let place = |i: &ValuedItem| last.place(i);
     let entries = last.entries();
     let mut kinds: Vec<(&str, f64)> = Vec::new();
     for i in entries.iter().filter(|i| !i.category.is_empty()) {
@@ -1250,6 +1285,7 @@ impl Engine {
             v.expired = self.stash.expired;
             v.progress = self.stash_progress.clone();
             v.auto = self.auto_line();
+            v.export_note = self.stash_export_note.clone();
             if !self.stash_error.is_empty() {
                 v.error = self.stash_error.clone();
             }
@@ -1263,6 +1299,26 @@ impl Engine {
         let wanted = std::mem::take(&mut self.icon_wanted);
         self.want_icons(wanted);
         self.ui.update_panel(move |s| s.stash = view);
+    }
+
+    /// Writes the newest reading's priced items as CSV into the exports folder, and says where.
+    pub(super) fn stash_export(&mut self) {
+        let Some(last) = self.stash_series().last().copied().filter(|s| !s.entries().is_empty()) else {
+            self.stash_export_note = "There is no reading with priced items to export yet.".to_owned();
+            self.toast(self.stash_export_note.clone(), Tone::Warn, 4);
+            return self.refresh_stash_view();
+        };
+        let date = super::sales::stamp(last.snap.taken_at, self.sales_offset().at(last.snap.taken_at));
+        let name = format!("stash-{}-{}", super::sales::slug(&last.snap.league), date.get(..10).unwrap_or("reading"));
+        let path = Config::state_dir().join("exports").join(super::sales::export_name("", &name));
+        let (count, csv) = (last.entries().len(), last.to_csv());
+        let (text, tone) = match crate::store::save_bytes(&path, csv.as_bytes(), true) {
+            Ok(()) => (format!("Exported {count} priced entries to {}", path.display()), Tone::Good),
+            Err(e) => (format!("Could not write {}: {e}", path.display()), Tone::Warn),
+        };
+        self.stash_export_note = text.clone();
+        self.toast(text, tone, 6);
+        self.refresh_stash_view();
     }
 
     pub(super) fn stash_open(&mut self) {
@@ -1848,6 +1904,24 @@ mod tests {
         assert!(!book.contains(SESSION) && !book.contains("poesessid"));
         // Every request carried the session in the Cookie header only, never in the URL.
         assert!(site.seen.lock().unwrap().iter().all(|url| !url.contains(SESSION)));
+    }
+
+    #[test]
+    fn a_reading_exports_its_priced_items_as_csv() {
+        let site = Arc::new(Site::plain());
+        let (_, snap) = snap_of(&site, &[], true);
+        let csv = snap.to_csv();
+        let lines: Vec<&str> = csv.lines().collect();
+        assert!(lines[0].starts_with("Name,Base type,Kind,"), "{}", lines[0]);
+        assert_eq!(lines.len(), snap.entries().len() + 1, "{csv}");
+        // Every row has the header's eleven columns, and says where the item is.
+        let first = &snap.entries()[0];
+        assert!(lines[1].starts_with(&csv_field(&first.name)), "{}", lines[1]);
+        assert!(lines[1].contains(&snap.place(first)), "{}", lines[1]);
+        // A name that looks like a formula is made plain.
+        let mut odd = snap.clone();
+        odd.snap.items[0].name = "=HYPERLINK(\"x\")".into();
+        assert!(odd.to_csv().lines().nth(1).unwrap().starts_with("\"'=HYPERLINK"), "{}", odd.to_csv());
     }
 
     #[test]

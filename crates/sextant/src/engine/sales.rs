@@ -74,7 +74,7 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn slug(text: &str) -> String {
+pub(super) fn slug(text: &str) -> String {
     text.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect()
 }
 
@@ -384,7 +384,7 @@ impl Engine {
         if c.is_empty() { "divine".to_owned() } else { c }
     }
 
-    fn sales_offset(&self) -> UtcOffset {
+    pub(super) fn sales_offset(&self) -> UtcOffset {
         self.cfg.sales.utc_offset_minutes.map_or(UtcOffset::Local, |m| UtcOffset::Fixed(i64::from(m) * 60))
     }
 

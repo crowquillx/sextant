@@ -44,7 +44,7 @@ pub use icons::{ICON_CDN, ICON_HOSTS, IconCache, MAX_ICON_BYTES, static_icon_url
 pub use live::{LiveEnd, LiveEvent, LiveTarget};
 pub use merchant::{
     ConvertedIncome, DEFAULT_SALE_CAP, DayIncome, MERCHANT_ASSUMED_POLICY, MERCHANT_ENDPOINT, MERCHANT_MIN_POLL, MERCHANT_ORIGIN, MerchantClient, Sale,
-    SaleLog, merchant_limiter, parse_history, seed_merchant_defaults,
+    SaleLog, csv_field, merchant_limiter, parse_history, seed_merchant_defaults,
 };
 pub use ninja::{
     Confidence, Conversion, DEFAULT_PRICE_MAX_AGE, LookupHints, NinjaClient, NinjaLeague, NinjaTypes, POE1_EXCHANGE_TYPES, POE1_HEAVY_ITEM_TYPES,

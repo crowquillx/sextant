@@ -221,7 +221,9 @@ fn civil(secs: u64) -> (String, String) {
     (format!("{year:04}-{month:02}-{day:02}"), format!("{:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60))
 }
 
-fn csv_field(s: &str) -> String {
+/// One CSV field: quoted when it holds a comma, a quote or a line break, and with text a
+/// spreadsheet would run as a formula made plain.
+pub fn csv_field(s: &str) -> String {
     // Leading =, +, -, @, a tab or a carriage return would be run as a formula by spreadsheet programs.
     let risky = s.starts_with(['=', '+', '-', '@', '\t', '\r']) && s.parse::<f64>().is_err();
     let s = if risky { format!("'{s}") } else { s.to_string() };

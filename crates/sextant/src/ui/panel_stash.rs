@@ -134,12 +134,20 @@ pub fn stash_tab(s: &PanelState) -> El {
     if v.history.len() > 1 {
         head = head.child(theme::sparkline(&v.history, p.accent));
     }
+    if v.total.is_some() {
+        head = head.child(
+            theme::button("Export", Btn::Ghost).key("stash-export").help("Write the priced items of this reading to a CSV file, for a spreadsheet").on_press(|s: &mut PanelState| s.bus.send(Cmd::StashExport)),
+        );
+    }
     head = head.child(theme::button(if busy { "Reading…" } else { "Refresh" }, Btn::Primary).key("stash-refresh").on_press(|s: &mut PanelState| {
         if s.stash.progress.is_empty() {
             s.bus.send(Cmd::StashRefresh);
         }
     }));
     body = body.child(theme::card().w_full().padding(12.0).child(head));
+    if !v.export_note.is_empty() {
+        body = body.child(text(v.export_note.clone()).key("stash-export-note").font(theme::SMALL).color(p.muted).wrap());
+    }
     if busy {
         body = body.child(text(v.progress.clone()).key("stash-progress").font(theme::SMALL).color(p.muted));
     }

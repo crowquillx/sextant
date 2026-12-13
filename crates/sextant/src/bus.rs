@@ -96,6 +96,8 @@ pub enum Cmd {
     StashShow(u32),
     /// Stash tab: compare the newest reading with the one taken at this time (0 = the previous one).
     StashCompare(u64),
+    /// Stash tab: write the newest reading's priced items to a CSV file.
+    StashExport,
     /// Tools: search every reference sheet.
     SheetSearch(String),
     /// Tools: open a sheet found by the search (`poe2`, sheet id) at a row.

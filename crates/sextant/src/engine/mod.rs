@@ -208,6 +208,8 @@ pub struct Engine {
     /// Non-empty while the stash is being read.
     stash_progress: String,
     stash_error: String,
+    /// Where the last stash export went, or why it did not.
+    stash_export_note: String,
     icon_wanted: Vec<(String, String)>,
     /// The other game's searches, kept while it is not the active one.
     parked: Parked,
@@ -379,6 +381,7 @@ impl Engine {
             stash_history: stash::load_history(),
             stash_progress: String::new(),
             stash_error: String::new(),
+            stash_export_note: String::new(),
             icon_wanted: Vec::new(),
             parked: Parked::default(),
             stopwatch: tools::Stopwatch::default(),
@@ -680,6 +683,7 @@ impl Engine {
             Cmd::StashFilter(filter) => self.stash_filter(filter),
             Cmd::StashShow(tab) => self.stash_show(tab),
             Cmd::StashCompare(at) => self.stash_compare(at),
+            Cmd::StashExport => self.stash_export(),
             Cmd::SheetSearch(query) => self.sheet_search(query),
             Cmd::SheetJump { poe2, sheet, row } => self.sheet_jump(poe2, sheet, row),
             Cmd::ProfileRule { id, state } => self.profile_rule(id, state),
