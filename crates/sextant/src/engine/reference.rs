@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use sextant_core::item::Affix;
-use sextant_core::mapregex::{MapMod, at_least_term, build_regex_full, dangerous_mods_at_least, map_background, map_mods, map_numbers, search_limit, wanted_mods};
+use sextant_core::mapregex::{MapMod, RegexResult, at_least_term, build_regex_full, dangerous_mods_at_least, map_background, map_mods, map_numbers, mod_ratings, search_limit};
 use sextant_core::modref::{BaseMods, ModTable, influence_tags, text_template};
 use sextant_core::{Game, ParsedItem, Rarity, Severity};
 use sextant_net::repoe::RepoeClient;
@@ -37,6 +37,24 @@ pub struct ReferenceState {
     /// Bumped when the minimums are cleared, for the fields showing them.
     minimums_rev: u64,
     loaded_choices: bool,
+    /// The last expression built and what it was built from: the Tools tab is drawn again far
+    /// more often than the choices change, and building one can take tens of milliseconds.
+    built: Option<(BuiltFrom, RegexResult)>,
+}
+
+/// What a map search expression is built from.
+struct BuiltFrom {
+    table: Arc<Reference>,
+    avoid: Vec<usize>,
+    want: Vec<usize>,
+    required: Vec<String>,
+    limit: usize,
+}
+
+impl BuiltFrom {
+    fn same(&self, other: &BuiltFrom) -> bool {
+        Arc::ptr_eq(&self.table, &other.table) && self.avoid == other.avoid && self.want == other.want && self.required == other.required && self.limit == other.limit
+    }
 }
 
 fn choices_path() -> PathBuf {
@@ -241,10 +259,11 @@ impl Engine {
         };
         let chosen = &self.reference.chosen[game as usize];
         let rules = self.danger_rules(game);
+        let ratings = mod_ratings(&r.maps, &rules);
         // "Info" is worth knowing, not worth skipping a map for.
-        let dangerous = dangerous_mods_at_least(&r.maps, &rules, Severity::Warning);
+        let dangerous: Vec<usize> = (0..r.maps.len()).filter(|i| ratings[*i].is_some_and(|s| s >= Severity::Warning)).collect();
         // What the settings or the build's map profile rate as good.
-        let wanted = wanted_mods(&r.maps, &rules);
+        let wanted: Vec<usize> = (0..r.maps.len()).filter(|i| ratings[*i] == Some(Severity::Good)).collect();
         let state = |m: &MapMod| chosen.get(&m.id).copied().unwrap_or(0);
         let avoid: Vec<usize> = (0..r.maps.len()).filter(|i| state(&r.maps[*i]) == 1).collect();
         let want: Vec<usize> = (0..r.maps.len()).filter(|i| state(&r.maps[*i]) == 2).collect();
@@ -254,7 +273,15 @@ impl Engine {
             .map(|n| RegexNumber { id: n.id.to_owned(), label: number_label(n.id, n.label), line: n.label.to_owned(), min: minimums.get(n.id).copied().unwrap_or(0) })
             .collect();
         let required: Vec<String> = map_numbers(game).iter().zip(&numbers).filter_map(|(n, v)| at_least_term(n, v.min)).collect();
-        let built = build_regex_full(&r.maps, &avoid, &want, limit, &r.background, &required);
+        let from = BuiltFrom { table: r.clone(), avoid: avoid.clone(), want: want.clone(), required, limit };
+        let built = match &self.reference.built {
+            Some((was, built)) if was.same(&from) => built.clone(),
+            _ => {
+                let built = build_regex_full(&r.maps, &from.avoid, &from.want, limit, &r.background, &from.required);
+                self.reference.built = Some((from, built.clone()));
+                built
+            }
+        };
         let mut notes = Vec::new();
         // Modifier terms make way for the "at least" terms, which are never cut.
         if !built.fits {
@@ -469,3 +496,4 @@ mod tests {
         assert_eq!(covered[0], covered[1]);
     }
 }
+

@@ -16,10 +16,10 @@
 //! * **Profiles** ([`MapProfile`]): what one build cannot run, does not care about, or
 //!   wants. [`suggest_profile`] proposes one from a [`Build`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::str::FromStr;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -216,36 +216,61 @@ impl CompileError {
     }
 }
 
+/// Compiles a rule's pattern, or takes it from those compiled before. Rule lists are compiled
+/// again whenever a map is checked or the map regex is drawn, and compiling every pattern of
+/// the catalogue takes tens of milliseconds; a pattern compiled once is kept (a compiled
+/// pattern is shared, not copied, when it is cloned).
+fn compiled(pattern: &str) -> Result<Regex, String> {
+    /// Patterns typed one character at a time each pass through here; the cache is emptied
+    /// rather than allowed to grow without end.
+    const MAX_KEPT: usize = 4096;
+    static KEPT: OnceLock<Mutex<HashMap<String, Result<Regex, String>>>> = OnceLock::new();
+    let kept = KEPT.get_or_init(Default::default);
+    if let Some(found) = kept.lock().ok().and_then(|k| k.get(pattern).cloned()) {
+        return found;
+    }
+    let made = RegexBuilder::new(pattern).case_insensitive(true).size_limit(REGEX_SIZE_LIMIT).build().map_err(|e| e.to_string());
+    if let Ok(mut k) = kept.lock() {
+        if k.len() >= MAX_KEPT {
+            k.clear();
+        }
+        k.insert(pattern.to_owned(), made.clone());
+    }
+    made
+}
+
 impl Matcher {
     fn compile(rule: &DangerRule) -> Result<Matcher, CompileError> {
         if rule.pattern.trim().is_empty() {
             return Err(CompileError::Empty);
         }
         if rule.regex {
-            RegexBuilder::new(&rule.pattern)
-                .case_insensitive(true)
-                .size_limit(REGEX_SIZE_LIMIT)
-                .build()
-                .map(Matcher::Pattern)
-                .map_err(|e| CompileError::Regex(rule.pattern.clone(), e.to_string()))
+            compiled(&rule.pattern).map(Matcher::Pattern).map_err(|e| CompileError::Regex(rule.pattern.clone(), e))
         } else {
             Ok(Matcher::Substring(rule.pattern.to_lowercase()))
         }
     }
 
-    fn matches_line(&self, line: &str) -> bool {
+    /// `lower` is `line` in lower case: made once for every rule, not once per rule.
+    fn matches_line(&self, line: &str, lower: &str) -> bool {
         match self {
-            Matcher::Substring(needle) => line.to_lowercase().contains(needle),
+            Matcher::Substring(needle) => lower.contains(needle),
             Matcher::Pattern(re) => re.is_match(line),
         }
     }
 
     /// Any line, or (for modifiers of several lines) the lines joined with spaces.
     fn matches(&self, text: &str) -> bool {
+        self.matches_lowered(text, &text.to_lowercase())
+    }
+
+    /// [`Matcher::matches`] with the text's lower case at hand.
+    fn matches_lowered(&self, text: &str, lower: &str) -> bool {
         if !text.contains('\n') {
-            return self.matches_line(text.trim());
+            return self.matches_line(text.trim(), lower.trim());
         }
-        text.lines().any(|l| self.matches_line(l.trim())) || self.matches_line(&text.lines().map(str::trim).collect::<Vec<_>>().join(" "))
+        let joined = |t: &str| t.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+        text.lines().zip(lower.lines()).any(|(l, low)| self.matches_line(l.trim(), low.trim())) || self.matches_line(&joined(text), &joined(lower))
     }
 }
 
@@ -330,23 +355,24 @@ impl RuleSet {
         &self.rules
     }
 
-    fn hit(&self, i: usize, text: &str) -> bool {
-        self.matchers[i].as_ref().is_some_and(|m| m.matches(text))
+    fn hit(&self, i: usize, text: &str, lower: &str) -> bool {
+        self.matchers[i].as_ref().is_some_and(|m| m.matches_lowered(text, lower))
     }
 
     /// The rule that rates `text` (one modifier, possibly of several lines), with its
     /// index. See the type's description for the precedence.
     pub fn classify(&self, text: &str) -> Option<(usize, &DangerRule)> {
+        let lower = text.to_lowercase();
         let mut best: Option<usize> = None;
         for (i, rule) in self.rules.iter().enumerate() {
-            if rule.id.is_empty() && rule.enabled && best.is_none_or(|b| rule.severity > self.rules[b].severity) && self.hit(i, text) {
+            if rule.id.is_empty() && rule.enabled && best.is_none_or(|b| rule.severity > self.rules[b].severity) && self.hit(i, text, &lower) {
                 best = Some(i);
             }
         }
         if best.is_none() {
             // Each line has one owner; a modifier of several lines gets its worst line.
-            for line in text.lines() {
-                let owner = (0..self.rules.len()).find(|&i| !self.rules[i].id.is_empty() && self.hit(i, line)).filter(|&i| self.rules[i].enabled);
+            for (line, low) in text.lines().zip(lower.lines()) {
+                let owner = (0..self.rules.len()).find(|&i| !self.rules[i].id.is_empty() && self.hit(i, line, low)).filter(|&i| self.rules[i].enabled);
                 if let Some(i) = owner
                     && best.is_none_or(|b| self.rules[i].severity > self.rules[b].severity)
                 {

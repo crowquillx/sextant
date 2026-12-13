@@ -319,6 +319,13 @@ pub fn dangerous_mods_at_least(mods: &[MapMod], rules: &[DangerRule], min: Sever
     mods.iter().enumerate().filter(|(_, m)| m.rated_by(&rules).is_some_and(|r| r.severity >= min)).map(|(i, _)| i).collect()
 }
 
+/// The rating each modifier gets from `rules`, in order; `None` for those no rule rates.
+/// One pass for what [`dangerous_mods_at_least`] and [`wanted_mods`] each work out.
+pub fn mod_ratings(mods: &[MapMod], rules: &[DangerRule]) -> Vec<Option<Severity>> {
+    let rules = RuleSet::lenient(rules.to_vec()).0;
+    mods.iter().map(|m| m.rated_by(&rules).map(|r| r.severity)).collect()
+}
+
 /// Indices of the modifiers that the player's rules rate [`Severity::Good`], to preselect
 /// them as "want" in the UI.
 pub fn wanted_mods(mods: &[MapMod], rules: &[DangerRule]) -> Vec<usize> {
@@ -880,6 +887,9 @@ mod tests {
         // Harmless lines and wanted ones are not dangers.
         assert!(!picked.contains(&find(&all, "inhabited by Skeletons")));
         let wanted = wanted_mods(&all, &rules);
+        let ratings = mod_ratings(&all, &rules);
+        assert_eq!(wanted, (0..all.len()).filter(|i| ratings[*i] == Some(Severity::Good)).collect::<Vec<_>>());
+        assert_eq!(picked, (0..all.len()).filter(|i| ratings[*i].is_some_and(|s| s >= Severity::Info)).collect::<Vec<_>>());
         assert!(wanted.contains(&find(&all, "Beyond")) && wanted.iter().all(|i| !picked.contains(i) && all[*i].danger.is_none()));
         assert!(picked.iter().all(|&i| all[i].danger.is_some()));
         assert_eq!(picked.len(), all.iter().filter(|m| m.danger.is_some()).count());
