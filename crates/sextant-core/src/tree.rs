@@ -2771,21 +2771,90 @@ impl PassiveTree {
                 free: node.is_some_and(|n| n.free),
             })
         };
+        let adds: Vec<u32> = if alloc.ordered { now.ids.iter().copied().filter(|id| !have.contains(id)).collect() } else { self.route(&now, &target, &have, alloc) };
+        let (Some(p), Some(e)) = (previous, &earlier) else {
+            return adds.into_iter().filter_map(|id| step(&now, id, false)).collect();
+        };
         // Refunds go leaves first: the reverse of a route out from what stays to what goes, so
         // each one leaves the rest connected.
-        let mut out: Vec<LevellingStep> = match (previous, &earlier) {
-            (Some(p), Some(e)) if e.ids.iter().any(|id| !have.contains(id)) => {
-                let all: HashSet<u32> = e.ids.iter().copied().collect();
-                self.route(e, &all, &have, p).into_iter().rev().filter_map(|id| step(e, id, true)).collect()
+        let all: HashSet<u32> = e.ids.iter().copied().collect();
+        let mut refunds: Vec<u32> = if all.iter().any(|id| !have.contains(id)) { self.route(e, &all, &have, p).into_iter().rev().collect() } else { Vec::new() };
+        // A refund the game would refuse, because a kept passive hangs on it, waits for the new
+        // passives that connect that one another way: refunds come first as long as one of them
+        // leaves nothing cut off, then the next new passive is taken.
+        let mastery = |id: u32| now.entry(self, id).or_else(|| e.entry(self, id)).is_none_or(|n| n.kind == NodeKind::Mastery);
+        let neighbours = |id: u32| -> Vec<u32> { e.neighbours(self, id).chain(now.neighbours(self, id)).collect() };
+        let mut held: HashSet<u32> = all.iter().copied().filter(|id| !mastery(*id)).collect();
+        let anchors = self.anchors(&held.iter().copied().chain(adds.iter().copied()).collect(), p.class.as_deref().or(alloc.class.as_deref()));
+        let mut adds = adds.into_iter();
+        let mut out: Vec<LevellingStep> = Vec::new();
+        while !refunds.is_empty() {
+            let pieces = self.pieces(&held, &anchors, &neighbours);
+            let allowed = refunds.iter().position(|r| {
+                let mut without = held.clone();
+                without.remove(r);
+                self.pieces(&without, &anchors, &neighbours) <= pieces
+            });
+            if let Some(i) = allowed {
+                let id = refunds.remove(i);
+                held.remove(&id);
+                out.extend(step(e, id, true));
+                continue;
             }
-            _ => Vec::new(),
-        };
-        if alloc.ordered {
-            out.extend(now.ids.iter().filter(|id| !have.contains(id)).filter_map(|id| step(&now, *id, false)));
-            return out;
+            match adds.next() {
+                Some(id) => {
+                    if !mastery(id) {
+                        held.insert(id);
+                    }
+                    out.extend(step(&now, id, false));
+                }
+                // Nothing taken would let them go: they are listed as they are.
+                None => out.extend(refunds.drain(..).filter_map(|id| step(e, id, true))),
+            }
         }
-        out.extend(self.route(&now, &target, &have, alloc).into_iter().filter_map(|id| step(&now, id, false)));
+        out.extend(adds.filter_map(|id| step(&now, id, false)));
         out
+    }
+
+    /// The start passives that hold `ids` to the tree: the class's start (or, with no class
+    /// known, any next to them) and the ascendancy starts next to them.
+    fn anchors(&self, ids: &HashSet<u32>, class: Option<&str>) -> HashSet<u32> {
+        let class = class.map(str::trim).filter(|c| !c.is_empty());
+        let next_to = |n: &TreeNode| ids.contains(&n.id) || n.out.iter().map(|l| l.id).chain(n.incoming.iter().copied()).any(|l| ids.contains(&l));
+        self.nodes
+            .iter()
+            .filter(|n| match n.kind {
+                NodeKind::ClassStart => match class {
+                    Some(c) => n.class_starts.iter().any(|s| s.eq_ignore_ascii_case(c)) || ids.contains(&n.id),
+                    None => next_to(n),
+                },
+                NodeKind::AscendancyStart => next_to(n),
+                _ => false,
+            })
+            .map(|n| n.id)
+            .collect()
+    }
+
+    /// How many separate pieces `held` and the `anchors` form. A refund the game allows never
+    /// makes more: taking a passive out of the middle of a path cuts off what hangs on it.
+    fn pieces(&self, held: &HashSet<u32>, anchors: &HashSet<u32>, neighbours: &dyn Fn(u32) -> Vec<u32>) -> usize {
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut count = 0;
+        for &first in held.iter().chain(anchors) {
+            if !seen.insert(first) {
+                continue;
+            }
+            count += 1;
+            let mut stack = vec![first];
+            while let Some(id) = stack.pop() {
+                for next in neighbours(id) {
+                    if (held.contains(&next) || anchors.contains(&next)) && seen.insert(next) {
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        count
     }
 
     /// The route of [`PassiveTree::levelling_order`] through `target` (the passives of `held`),
@@ -4461,6 +4530,23 @@ mod tests {
         let at = |id: u32| back.iter().position(|s| s.id == id).unwrap();
         assert!(at(13164) < at(41251) && at(41251) < at(55993), "{back:?}");
         assert!(at(14665) < at(7092), "{back:?}");
+    }
+
+    /// A refund that a kept passive hangs on waits until the new path to that passive is taken.
+    #[test]
+    fn a_refund_waits_for_the_new_path_of_what_hangs_on_it() {
+        let tree = poe1();
+        let ids = |list: &[&str]| Allocation::new(list.iter().copied()).class("Marauder");
+        // Elemental Damage → Elemental Damage → Ailment Effect → Divine Judgement, and the next
+        // stage reaches Divine Judgement through Chance to Ignite, Freeze and Shock instead.
+        let before = ids(&["29061", "55993", "41251", "13164"]);
+        let after = ids(&["29061", "55993", "8198", "13164"]);
+        let steps = tree.levelling_order(Some(&before), &after);
+        let order: Vec<(u32, bool)> = steps.iter().map(|s| (s.id, s.refund)).collect();
+        assert_eq!(order, [(8198, false), (41251, true)]);
+        // A refund nothing hangs on still comes first.
+        let steps = tree.levelling_order(Some(&ids(&["29061", "55993", "41251"])), &ids(&["29061", "55993", "8198"]));
+        assert_eq!(steps.iter().map(|s| (s.id, s.refund)).collect::<Vec<_>>(), [(41251, true), (8198, false)]);
     }
 
     /// An Ascendant's "Path of the …" passive lets the main tree be taken from another start.
