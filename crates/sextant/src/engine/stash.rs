@@ -784,6 +784,10 @@ struct BookTab {
     /// Missing from files written before it was kept.
     #[serde(default)]
     worth: Vec<f32>,
+    /// When this tab's items were read (Unix seconds): a tab the last reading did not download
+    /// keeps an earlier one's. Zero in files written before it was kept.
+    #[serde(default)]
+    read_at: u64,
 }
 
 /// What the last reading learned about the tabs themselves: their types, the slot layouts of
@@ -791,6 +795,9 @@ struct BookTab {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct TabBook {
     league: String,
+    /// Whose stash it is (normalised account name); empty in files written before it was kept.
+    #[serde(default)]
+    account: String,
     tabs: Vec<BookTab>,
     /// What a Divine Orb was worth then, and when (Unix seconds) the items were read.
     #[serde(default)]
@@ -804,6 +811,8 @@ pub struct TabBook {
 pub struct TabMarks {
     pub tab: String,
     pub cells: u32,
+    /// When the tab's items were read (Unix seconds).
+    pub read_at: u64,
     /// Where each is (as in [`TabCell`]) and its worth in chaos, most valuable first.
     pub marks: Vec<(TabCell, f64)>,
     /// How many were worth enough, and all of them together, marked or not.
@@ -825,13 +834,14 @@ pub struct TabCell {
 }
 
 impl TabBook {
-    pub fn from_fetch(league: &str, fetch: &StashFetch, prices: &PriceIndex, taken_at: u64) -> TabBook {
+    pub fn from_fetch(league: &str, account: &str, fetch: &StashFetch, prices: &PriceIndex, taken_at: u64) -> TabBook {
         let price = |i: &sextant_net::StashItem| {
             let unit = prices.price_item(&i.priced()).ok().and_then(|m| m.entry.value.chaos).filter(|c| c.is_finite() && *c > 0.0).unwrap_or(0.0);
             (unit * f64::from(i.stack_size.unwrap_or(1).max(1))) as f32
         };
         TabBook {
             league: league.to_owned(),
+            account: normalize_account_name(account),
             chaos_per_divine: prices.rates.chaos_per_divine(),
             taken_at,
             tabs: fetch
@@ -844,6 +854,7 @@ impl TabBook {
                         layout: fetch.layout(t.index).cloned(),
                         cells: items.iter().map(|i| [i.x, i.y, i.w.max(1), i.h.max(1)]).collect(),
                         worth: items.iter().map(|i| price(i)).collect(),
+                        read_at: taken_at,
                     }
                 })
                 .collect(),
@@ -869,12 +880,19 @@ impl TabBook {
         // A slot whose place is not known cannot be pointed at.
         marks.retain(|(place, _)| place.cell.is_some() || place.slot.is_some());
         marks.truncate(MARKS);
-        Some(TabMarks { tab: t.tab.name.clone(), cells: t.tab.grid_size().unwrap_or(12), marks, count, total })
+        let read_at = if t.read_at > 0 { t.read_at } else { self.taken_at };
+        Some(TabMarks { tab: t.tab.name.clone(), cells: t.tab.grid_size().unwrap_or(12), read_at, marks, count, total })
+    }
+
+    /// Whether the book describes this account's stash. One written before accounts were kept
+    /// is taken to.
+    pub fn belongs_to(&self, account: &str) -> bool {
+        self.account.is_empty() || account.is_empty() || self.account.eq_ignore_ascii_case(&normalize_account_name(account))
     }
 
     /// Keeps what an earlier reading knew about tabs this one did not download.
     fn merge_older(&mut self, older: &TabBook, fetched: &[u32]) {
-        if older.league != self.league {
+        if older.league != self.league || !older.belongs_to(&self.account) {
             return;
         }
         for t in &mut self.tabs {
@@ -884,6 +902,7 @@ impl TabBook {
                 t.layout = old.layout.clone();
                 t.cells = old.cells.clone();
                 t.worth = old.worth.clone();
+                t.read_at = if old.read_at > 0 { old.read_at } else { older.taken_at };
             }
         }
     }
@@ -1264,7 +1283,7 @@ impl Engine {
             self.stash.shown = Some(tab);
             let league = self.league(Game::Poe1);
             let floor = self.marks_floor();
-            match self.stash.book().marks(&league, tab, floor) {
+            match self.tab_book().and_then(|b| b.marks(&league, tab, floor)) {
                 Some(m) if !m.marks.is_empty() => self.toast(format!("Open the tab “{}” in game. The marks go when you leave the area, or press the close hotkey.", m.tab), Tone::Neutral, 5),
                 Some(m) if m.count > 0 => {
                     self.stash.shown = None;
@@ -1294,9 +1313,10 @@ impl Engine {
     pub(super) fn stash_marks_view(&mut self) -> Option<GridView> {
         let tab = self.stash.shown.filter(|_| self.active == Game::Poe1)?;
         let (league, floor) = (self.league(Game::Poe1), self.marks_floor());
-        let book = self.stash.book();
-        let (rate, read) = (book.chaos_per_divine, book.taken_at);
+        let book = self.tab_book()?;
+        let rate = book.chaos_per_divine;
         let found = book.marks(&league, tab, floor)?;
+        let read = found.read_at;
         let best = found.marks.first().map_or(0.0, |m| m.1);
         let rect = self.game_rect().unwrap_or([0.0; 4]);
         Some(GridView {
@@ -1393,7 +1413,7 @@ impl Engine {
                     }
                     push_snapshot(&mut self.stash_history, snap);
                     crate::store::save_reporting(&history_path(), "Stash history", &self.stash_history, true);
-                    let mut book = TabBook::from_fetch(&league, &reading.fetch, &prices, now());
+                    let mut book = TabBook::from_fetch(&league, &reading.account, &reading.fetch, &prices, now());
                     book.merge_older(self.stash.book(), &reading.fetch.fetched);
                     crate::store::save_reporting(&book_path(), "Stash tab layouts", &book, true);
                     self.stash.book = Some(book);
@@ -1453,7 +1473,13 @@ impl Engine {
             return None;
         }
         let league = self.league(Game::Poe1);
-        self.stash.book().locate(&league, tab, position)
+        self.tab_book()?.locate(&league, tab, position)
+    }
+
+    /// The tab layouts of the last reading, when it was of the signed-in account's stash.
+    fn tab_book(&mut self) -> Option<&TabBook> {
+        let account = self.stash_account();
+        Some(self.stash.book()).filter(|b| b.belongs_to(&account))
     }
 }
 
@@ -1814,7 +1840,7 @@ mod tests {
         for word in [SESSION, "poesessid", "cookie", "session"] {
             assert!(!json.contains(word), "{word}");
         }
-        let book = serde_json::to_string(&TabBook::from_fetch("Standard", &reading.fetch, &prices(), 1_000)).unwrap().to_lowercase();
+        let book = serde_json::to_string(&TabBook::from_fetch("Standard", "", &reading.fetch, &prices(), 1_000)).unwrap().to_lowercase();
         assert!(!book.contains(SESSION) && !book.contains("poesessid"));
         // Every request carried the session in the Cookie header only, never in the URL.
         assert!(site.seen.lock().unwrap().iter().all(|url| !url.contains(SESSION)));
@@ -1832,7 +1858,7 @@ mod tests {
     fn highlight_geometry_comes_from_the_tab_type_and_layout() {
         let site = Arc::new(Site::special());
         let reading = read(&site, &page_account(), &[], false).unwrap_or_else(|e| panic!("{}", e.text));
-        let book = TabBook::from_fetch("Standard", &reading.fetch, &prices(), 1_000);
+        let book = TabBook::from_fetch("Standard", "", &reading.fetch, &prices(), 1_000);
         // A quad tab is 24 cells a side, and the frame is as large as the item.
         let quad = reading.fetch.tabs.iter().find(|t| t.is_quad()).expect("the fixture has a quad tab");
         let item = reading.fetch.items.iter().find(|i| i.tab_index == quad.index).expect("an item in the quad tab");
@@ -1874,5 +1900,24 @@ mod tests {
         // Unknown tabs and other leagues are left to the caller.
         assert!(book.locate("Standard", "No Such Tab", Some((1, 1))).is_none());
         assert!(book.locate("Hardcore", &quad.name, Some((1, 1))).is_none());
+    }
+
+    #[test]
+    fn tab_layouts_belong_to_one_account_and_keep_their_own_age() {
+        let site = Arc::new(Site::special());
+        let reading = read(&site, &page_account(), &[], false).unwrap_or_else(|e| panic!("{}", e.text));
+        let first = TabBook::from_fetch("Standard", "First#0001", &reading.fetch, &prices(), 1_000);
+        assert!(first.belongs_to("first#0001") && first.belongs_to("") && !first.belongs_to("Second#0002"));
+        // A later reading of only some tabs keeps the others, with the time they were read.
+        let tab = first.tabs[0].tab.index;
+        let mut later = TabBook::from_fetch("Standard", "First#0001", &reading.fetch, &prices(), 5_000);
+        let fetched: Vec<u32> = later.tabs.iter().map(|t| t.tab.index).filter(|i| *i != tab).collect();
+        later.merge_older(&first, &fetched);
+        assert_eq!(later.marks("Standard", tab, 0.0).unwrap().read_at, 1_000);
+        assert!(later.tabs.iter().filter(|t| t.tab.index != tab).all(|t| t.read_at == 5_000));
+        // Another account's tabs are not carried over.
+        let mut other = TabBook::from_fetch("Standard", "Second#0002", &reading.fetch, &prices(), 5_000);
+        other.merge_older(&first, &fetched);
+        assert_eq!(other.marks("Standard", tab, 0.0).unwrap().read_at, 5_000);
     }
 }
