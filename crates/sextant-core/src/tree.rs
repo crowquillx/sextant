@@ -2271,6 +2271,16 @@ fn cluster_spec(jewel: &SocketedJewel) -> Option<ClusterSpec> {
     Some(spec)
 }
 
+/// The kind of small passive a cluster jewel adds, from its base type and text lines
+/// (`Added Small Passive Skills grant: …`): the affliction tag that decides which notables
+/// can roll on it (`affliction_evasion`) and the kind's name (`Evasion`). `None` for other
+/// items and for jewels whose enchantment is not known.
+pub fn cluster_jewel_kind<'a>(base: &str, lines: impl IntoIterator<Item = &'a str>) -> Option<(&'static str, &'static str)> {
+    let jewel = SocketedJewel { socket: 0, name: String::new(), base: base.to_string(), lines: lines.into_iter().map(str::to_string).collect() };
+    let skill = cluster_spec(&jewel)?.skill?;
+    Some((skill.tag, skill.name))
+}
+
 /// `itemLib.getClusterJewelNotableIndices`.
 fn cluster_notable_indices(spec: &ClusterSpec, notable_count: usize) -> Vec<u8> {
     let size = spec.size;

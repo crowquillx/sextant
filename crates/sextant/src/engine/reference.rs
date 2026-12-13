@@ -153,6 +153,11 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
     if let Some(tier) = map_tier.filter(|_| tiered.is_none()) {
         tags.push(map_tier_tag(tier).to_owned());
     }
+    // A cluster jewel's notables roll by the kind of small passive its enchantment adds.
+    let cluster = item.base_type.ends_with("Cluster Jewel").then(|| sextant_core::tree::cluster_jewel_kind(&item.base_type, item.raw.lines())).flatten().filter(|_| table.game() == Game::Poe1);
+    if let Some((tag, _)) = cluster {
+        tags.push(tag.to_owned());
+    }
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
     let mut mods: BaseMods = table.for_base_tagged(base, defence.as_deref(), item.item_level, &tags)?;
     mods.mark_item(item);
@@ -172,7 +177,10 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
         note.push_str(" Percentages are each modifier's share of the prefix or suffix pool on this base.");
     }
     if table.game() == Game::Poe1 && item.base_type.ends_with("Cluster Jewel") {
-        note.push_str(" A cluster jewel's notables depend on its enchantment and are not listed, so the counts and percentages leave them out.");
+        match cluster {
+            Some((_, kind)) => note.push_str(&format!(" The notables are those a jewel whose small passives grant {kind} can roll.")),
+            None => note.push_str(" This cluster jewel's enchantment was not recognised, so the notables it can roll are not listed, and the counts and percentages leave them out."),
+        }
     }
     Some(ModRefView { prefixes, suffixes, note })
 }
@@ -490,6 +498,47 @@ mod tests {
         assert!(v.prefixes.iter().chain(&v.suffixes).any(|f| f.have), "the map's own modifiers are found");
         assert_eq!(map_tier_tag(16), "top_tier_map");
         assert_eq!(map_tier_tag(3), "low_tier_map");
+    }
+
+    /// A cluster jewel rolls the notables of the kind its enchantment adds.
+    #[test]
+    fn a_cluster_jewel_lists_the_notables_of_its_kind() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade_data_{what}.json"))).unwrap();
+        let data = sextant_core::GameData::from_json(Game::Poe1, &api("stats"), &api("items"), &api("static")).unwrap();
+        let mut bases: serde_json::Value = serde_json::from_str(&fixture("poe1_base_items.json")).unwrap();
+        bases["Metadata/Items/Jewels/JewelPassiveTreeExpansionSmall"] = serde_json::json!({
+            "domain": "affliction_jewel", "item_class": "Jewel", "name": "Small Cluster Jewel", "release_state": "released",
+            "tags": ["jewel", "expansion_jewel_small", "default"], "implicits": [], "properties": {}
+        });
+        let mut mods: serde_json::Value = serde_json::from_str(&fixture("poe1_mods.json")).unwrap();
+        let notable = |id: &str, name: &str, tag: &str| serde_json::json!({
+            "domain": "affliction_jewel", "generation_type": "prefix", "generation_weights": [], "groups": [id], "is_essence_only": false,
+            "name": "Notable", "required_level": 1, "spawn_weights": [{"tag": tag, "weight": 1000}, {"tag": "default", "weight": 0}],
+            "stats": [{"id": format!("local_affliction_notable_{}", name.to_lowercase().replace(' ', "_")), "max": 1, "min": 1}],
+            "text": format!("1 Added Passive Skill is {name}"), "type": id
+        });
+        mods["AfflictionNotableReadiness"] = notable("AfflictionNotableReadiness", "Readiness", "affliction_evasion");
+        mods["AfflictionNotableFeedTheFury"] = notable("AfflictionNotableFeedTheFury", "Feed the Fury", "affliction_maximum_life");
+        mods["AfflictionStrength"] = serde_json::json!({
+            "domain": "affliction_jewel", "generation_type": "suffix", "generation_weights": [], "groups": ["AfflictionStrength"], "is_essence_only": false,
+            "name": "of the Brute", "required_level": 1, "spawn_weights": [{"tag": "expansion_jewel_small", "weight": 100}, {"tag": "default", "weight": 0}],
+            "stats": [{"id": "local_affliction_jewel_small_nodes_grant_strength", "max": 14, "min": 12}],
+            "text": "Added Small Passive Skills also grant: +(12-14) to Strength", "type": "AfflictionStrength"
+        });
+        let table = ModTable::from_repoe(Game::Poe1, &bases.to_string(), &mods.to_string(), &[&fixture("poe1_stat_translations.json")]).unwrap();
+        let jewel = sextant_core::parse_item(&std::fs::read_to_string(root.join("items/poe1/jewel_oblivion_ruin.txt")).unwrap(), Game::Poe1, &data).unwrap();
+        let v = modref_view(&table, &jewel).expect("a pool for the jewel");
+        let readiness = v.prefixes.iter().find(|f| f.text.contains("Readiness")).expect("the evasion notable is listed");
+        assert!(readiness.have, "the jewel's own notable is marked");
+        assert!(!v.prefixes.iter().chain(&v.suffixes).any(|f| f.text.contains("Feed the Fury")), "a life notable is not");
+        assert!(v.note.contains("grant Evasion can roll"), "{}", v.note);
+        // An enchantment that is not known says so.
+        let mut odd = jewel.clone();
+        odd.raw = odd.raw.replace("15% increased Evasion Rating", "a blessing nobody knows");
+        let v = modref_view(&table, &odd).expect("a pool for the jewel");
+        assert!(!v.prefixes.iter().any(|f| f.text.contains("Readiness")));
+        assert!(v.note.contains("was not recognised"), "{}", v.note);
     }
 
     #[test]
