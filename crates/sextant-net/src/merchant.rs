@@ -288,7 +288,9 @@ fn parse_iso8601(s: &str) -> Option<u64> {
 }
 
 /// Reads a timestamp given as Unix seconds, Unix milliseconds or an ISO 8601 string.
+/// Nothing past the year 9999 is a time a sale was made.
 fn parse_time(v: &Value) -> Option<u64> {
+    const LAST: u64 = 253_402_300_799;
     let secs = match v {
         Value::Number(n) => {
             let f = n.as_f64().filter(|f| f.is_finite() && *f > 0.0)?;
@@ -301,7 +303,7 @@ fn parse_time(v: &Value) -> Option<u64> {
         },
         _ => return None,
     };
-    (secs > 0).then_some(secs)
+    (secs > 0 && secs <= LAST).then_some(secs)
 }
 
 fn rarity_of(item: &Value) -> String {
@@ -900,6 +902,9 @@ mod tests {
         assert_eq!(parse_time(&serde_json::json!("1733574896")), Some(1_733_574_896));
         assert_eq!(parse_time(&serde_json::json!(0)), None);
         assert_eq!(parse_time(&serde_json::json!(null)), None);
+        // A time no sale was made at is no time, not one that stays "today" forever.
+        assert_eq!(parse_time(&serde_json::json!(1e30)), None);
+        assert_eq!(parse_time(&serde_json::json!("1e30")), None);
     }
 
     #[test]

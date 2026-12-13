@@ -336,7 +336,7 @@ fn sales_error(e: &NetError) -> SalesError {
         NetError::RateLimited { retry_after, local: true, .. } => {
             (false, Some(*retry_after), format!("The trade site allows only a few readings of your sales per hour; the next one is possible in {}.", super::listing::fmt_age(retry_after.as_secs().max(1) as i64)))
         }
-        NetError::RateLimited { retry_after, .. } => (false, Some(*retry_after), format!("The trade site asks us to slow down; Sextant waits {} before asking again.", super::listing::fmt_age(retry_after.as_secs().max(1) as i64))),
+        NetError::RateLimited { retry_after, .. } => (false, Some(*retry_after), format!("The trade site asks us to slow down; Sextant asks again no sooner than in {}.", super::listing::fmt_age(retry_after.as_secs().max(1) as i64))),
         e => (false, None, net_text(e)),
     };
     SalesError { text, expired: matches!(e, NetError::SessionExpired), ended, wait }
@@ -429,8 +429,10 @@ impl Engine {
             let prices = self.g(game).prices.clone().filter(|p| p.league == league);
             let book = self.book(game);
             let mut v = sales_view(&book.log, &SalesQuery { game, league: &league, window, filter: &filter, now: now_secs(), rates: prices.as_ref().map(|p| &p.rates), currency: &currency, utc_offset: offset });
-            if !book.note.is_empty() {
-                v.converted_note = if v.converted_note.is_empty() { book.note.clone() } else { format!("{} {}", v.converted_note, book.note) };
+            let full = (book.log.len() >= book.log.cap() && WINDOWS.get(window).is_some_and(|w| w.1.is_none()))
+                .then(|| format!("Only the newest {} sales are kept, so older ones are no longer counted here.", book.log.cap()));
+            for note in [Some(book.note.clone()).filter(|n| !n.is_empty()), full].into_iter().flatten() {
+                v.converted_note = if v.converted_note.is_empty() { note } else { format!("{} {note}", v.converted_note) };
             }
             v
         } else {

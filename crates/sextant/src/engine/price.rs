@@ -182,7 +182,7 @@ pub struct PriceState {
     pub(super) session_refused: Option<Secret>,
     league_pick: [bool; 2],
     /// Why prices could not be loaded, per game.
-    price_error: [Option<String>; 2],
+    pub(super) price_error: [Option<String>; 2],
     footer_tick: u32,
     /// Items checked lately.
     recent: RecentList,

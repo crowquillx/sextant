@@ -357,7 +357,8 @@ fn largest_link_group(item: &Value) -> Option<u8> {
     let mut groups: HashMap<u64, u8> = HashMap::new();
     for s in sockets {
         if let Some(g) = s.get("group").and_then(Value::as_u64) {
-            *groups.entry(g).or_default() += 1;
+            let n = groups.entry(g).or_default();
+            *n = n.saturating_add(1);
         }
     }
     groups.into_values().max()
@@ -396,6 +397,22 @@ fn parse_item(v: &Value, tab_index: u32) -> Option<StashItem> {
         h: number(v, "h").unwrap_or(1),
         tab_index,
     })
+}
+
+/// An item and what is socketed in it (gems, abyss jewels), each an item of its own at the
+/// holder's place: they are as much in the stash, or on the character, as the holder is.
+fn parse_with_socketed(v: &Value, tab_index: u32) -> Vec<StashItem> {
+    let Some(holder) = parse_item(v, tab_index) else { return Vec::new() };
+    let socketed = v.get("socketedItems").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let mut out = Vec::with_capacity(1 + socketed.len());
+    for s in socketed {
+        if let Some(mut item) = parse_item(s, tab_index) {
+            (item.x, item.y, item.inventory_id) = (holder.x, holder.y, holder.inventory_id.clone());
+            out.push(item);
+        }
+    }
+    out.insert(0, holder);
+    out
 }
 
 fn parse_tab(v: &Value, position: usize) -> Option<StashTab> {
@@ -494,7 +511,7 @@ pub fn parse_stash_page(json: &str, tab_index: u32) -> Result<StashPage, NetErro
     }
     let list = |key: &str| v.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let tabs: Vec<StashTab> = list("tabs").iter().enumerate().filter_map(|(i, t)| parse_tab(t, i)).collect();
-    let items = list("items").iter().filter_map(|i| parse_item(i, tab_index)).collect();
+    let items = list("items").iter().flat_map(|i| parse_with_socketed(i, tab_index)).collect();
     Ok(StashPage {
         num_tabs: number(&v, "numTabs").unwrap_or(tabs.len() as u32),
         tabs,
@@ -592,7 +609,7 @@ pub fn parse_character_items(json: &str, name: &str) -> Result<CharacterInventor
     let owner = character.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| name.to_string());
     let mut items = Vec::new();
     for raw in v.get("items").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
-        if let Some(mut item) = parse_item(raw, CHARACTER_TAB) {
+        for mut item in parse_with_socketed(raw, CHARACTER_TAB) {
             item.character = Some(owner.clone());
             items.push(item);
         }
@@ -889,7 +906,7 @@ impl StashClient {
         league: &str,
         progress: &mut dyn FnMut(&StashProgress) -> bool,
     ) -> Result<StashFetch, NetError> {
-        self.fetch_selected(account, league, None, progress)
+        self.fetch_selected(account, league, None, None, progress)
     }
 
     /// Like [`StashClient::fetch_all`] for chosen tabs only (their `index` values, in
@@ -905,7 +922,24 @@ impl StashClient {
         if tab_indices.is_empty() {
             return Err(NetError::InvalidInput("no stash tabs were selected".into()));
         }
-        self.fetch_selected(account, league, Some(tab_indices), progress)
+        self.fetch_selected(account, league, Some(tab_indices), None, progress)
+    }
+
+    /// [`fetch_tabs`](Self::fetch_tabs) when the tab list was read already: `listing` is
+    /// the first tab's page as [`tab_page`](Self::tab_page) gives it with the tab list.
+    /// Its items count when that tab is wanted, and no request is spent on the list again.
+    pub fn fetch_tabs_listed(
+        &self,
+        account: &str,
+        league: &str,
+        listing: StashPage,
+        tab_indices: &[u32],
+        progress: &mut dyn FnMut(&StashProgress) -> bool,
+    ) -> Result<StashFetch, NetError> {
+        if tab_indices.is_empty() {
+            return Err(NetError::InvalidInput("no stash tabs were selected".into()));
+        }
+        self.fetch_selected(account, league, Some(tab_indices), Some(listing), progress)
     }
 
     fn fetch_selected(
@@ -913,10 +947,16 @@ impl StashClient {
         account: &str,
         league: &str,
         selection: Option<&[u32]>,
+        listing: Option<StashPage>,
         progress: &mut dyn FnMut(&StashProgress) -> bool,
     ) -> Result<StashFetch, NetError> {
-        let first_index = selection.and_then(|s| s.first().copied()).unwrap_or(0);
-        let first = self.tab_page(account, league, first_index, true)?;
+        let (first_index, first) = match listing {
+            Some(page) => (0, page),
+            None => {
+                let index = selection.and_then(|s| s.first().copied()).unwrap_or(0);
+                (index, self.tab_page(account, league, index, true)?)
+            }
+        };
         let mut out = StashFetch { tabs: first.tabs, ..Default::default() };
         let mut remaining: Vec<u32> = match selection {
             None => out.tabs.iter().map(|t| t.index).collect(),
@@ -1052,6 +1092,9 @@ pub struct UnvaluedItem {
     pub count: u32,
     /// Why there is no price.
     pub reason: Unpriced,
+    /// The character carrying it, for items read from characters.
+    #[serde(default)]
+    pub character: Option<String>,
 }
 
 /// Result of [`value_items`].
@@ -1123,7 +1166,8 @@ pub fn value_items(items: &[StashItem], prices: &PriceIndex) -> Valuation {
     for item in items {
         let count = item.stack_size.unwrap_or(1).max(1);
         let priced = prices.price_item(&item.priced()).and_then(|m| {
-            let chaos = m.entry.value.chaos.filter(|c| c.is_finite() && *c >= 0.0).ok_or(Unpriced::NotListed)?;
+            // poe.ninja writes 0 where it has no price: that is not a price of nothing.
+            let chaos = m.entry.value.chaos.filter(|c| c.is_finite() && *c > 0.0).ok_or(Unpriced::NotListed)?;
             Ok((m, chaos))
         });
         let (m, unit_chaos) = match priced {
@@ -1135,6 +1179,7 @@ pub fn value_items(items: &[StashItem], prices: &PriceIndex) -> Valuation {
                     tab_index: item.tab_index,
                     count,
                     reason,
+                    character: item.character.clone(),
                 });
                 continue;
             }
@@ -1754,6 +1799,29 @@ mod tests {
     }
 
     #[test]
+    fn gems_socketed_in_an_item_are_valued_where_the_item_is() {
+        let gem = r#"{"w":1,"h":1,"typeLine":"Empower Support","baseType":"Empower Support","identified":true,"frameType":4,"x":0,"y":0,"socket":2,
+            "properties":[{"name":"Level","values":[["3",0]]}],"corrupted":true}"#;
+        let page = format!(r#"{{"items":[{{"w":2,"h":3,"name":"Gloom Shell","typeLine":"Vaal Regalia","baseType":"Vaal Regalia","identified":true,
+            "frameType":2,"x":4,"y":5,"inventoryId":"Stash3","sockets":[{{"group":0}},{{"group":0}},{{"group":0}}],"socketedItems":[{gem},"junk"]}}]}}"#);
+        let items = parse_stash_page(&page, 2).unwrap().items;
+        assert_eq!(items.len(), 2);
+        assert_eq!((items[0].type_line.as_str(), items[0].links), ("Vaal Regalia", Some(3)));
+        let emp = &items[1];
+        assert_eq!((emp.type_line.as_str(), emp.gem_level, emp.tab_index, emp.x, emp.y), ("Empower Support", Some(3), 2, 4, 5));
+        assert_eq!(emp.inventory_id.as_deref(), Some("Stash3"));
+        let v = value_items(&items, &prices());
+        assert_eq!((v.items.len(), v.unvalued, v.total_chaos), (1, 1, 30.0));
+
+        // So are gems in what a character wears.
+        let character = format!(r#"{{"character":{{"name":"Hero","league":"Standard"}},"items":[{{"w":2,"h":3,"typeLine":"Vaal Regalia",
+            "baseType":"Vaal Regalia","identified":true,"frameType":2,"inventoryId":"BodyArmour","socketedItems":[{gem}]}}]}}"#);
+        let carried = parse_character_items(&character, "Hero").unwrap().items;
+        assert_eq!(carried.iter().map(|i| (i.type_line.as_str(), i.character.as_deref())).collect::<Vec<_>>(),
+            vec![("Vaal Regalia", Some("Hero")), ("Empower Support", Some("Hero"))]);
+    }
+
+    #[test]
     fn six_links_and_gem_variants_change_the_price() {
         let prices = prices();
         let mut shav = all_items().into_iter().find(|i| i.name == "Shavronne's Wrappings").unwrap();
@@ -1997,6 +2065,17 @@ mod tests {
         let snap = StashSnapshot::from_fetch("Wanderer#4821", "Covens", &fetch, &covens_prices());
         assert!(!snap.partial);
         assert_eq!(snap.covered_tabs, vec!["$", "Sell"]);
+
+        // With the tab list read already, the first tab is not asked for again.
+        let listing = parse_stash_page(SPECIAL0, 0).unwrap();
+        let before = mock.sent().len();
+        mock.push(200, &[], SPECIAL_QUAD);
+        let fetch = c.fetch_tabs_listed("Wanderer#4821", "Covens", listing, &[3, 0], &mut |_| true).unwrap();
+        assert_eq!((fetch.fetched.clone(), fetch.tabs.len()), (vec![0, 3], 5));
+        assert!(fetch.is_complete());
+        let urls: Vec<String> = mock.sent()[before..].iter().map(|r| r.url.rsplit_once("&tabs=").unwrap().1.to_string()).collect();
+        assert_eq!(urls, vec!["0&tabIndex=3"]);
+        assert_eq!(fetch.items.iter().filter(|i| i.tab_index == 0).count(), 3);
 
         assert!(matches!(c.fetch_tabs("a#0001", "Covens", &[], &mut |_| true), Err(NetError::InvalidInput(_))));
         mock.push(200, &[], SPECIAL0);

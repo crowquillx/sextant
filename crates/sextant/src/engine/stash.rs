@@ -44,8 +44,9 @@ const CHANGE_ROWS: usize = 80;
 const KEPT_PER_SERIES: usize = 400;
 /// Of those, how many of the newest keep their full item lists (the rest keep totals).
 const DETAILED_PER_SERIES: usize = 30;
-/// The longest a refresh waits for the site's rate limit before giving up.
-const MAX_WAIT: Duration = Duration::from_secs(15 * 60);
+/// The longest a refresh waits for the site's rate limit before giving up. The site allows
+/// about 90 tabs per half hour, so this reads some 400 tabs in one refresh.
+const MAX_WAIT: Duration = Duration::from_secs(2 * 3600);
 /// A game counts as running while its log was written to this recently.
 const LOG_ALIVE: Duration = Duration::from_secs(10 * 60);
 /// Side of a special tab's coordinate space, in the units its layout uses. The website draws a
@@ -211,12 +212,15 @@ impl Snapshot {
     /// The reading's priced items as CSV, most valuable first, for a spreadsheet to sort, sum
     /// or make a list of things to sell from.
     pub fn to_csv(&self) -> String {
+        // Two decimals, or three significant digits below 1, so a cheap stackable's price
+        // does not export as 0 next to a total that is not.
         fn num(v: f64) -> String {
-            let s = format!("{v:.2}");
-            s.trim_end_matches('0').trim_end_matches('.').to_owned()
+            let decimals = if v == 0.0 || v.abs() >= 1.0 { 2 } else { (2 - v.abs().log10().floor() as i64).clamp(2, 9) as usize };
+            let s = format!("{v:.decimals$}");
+            if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s }
         }
         let chaos_per_divine = self.snap.total_divine.filter(|d| *d > 0.0).map(|d| self.snap.total_chaos / d).filter(|r| r.is_finite() && *r > 0.0);
-        let mut out = String::from("Name,Base type,Kind,Variant,Links,Count,Each (chaos),Total (chaos),Total (divine),Where,Price is a guess\n");
+        let mut out = String::from("Name,Base type,Kind,Variant,Links,Count,Each (chaos),Total (chaos),Total (divine),Where,Price is a guess,Few listings\n");
         for i in self.entries() {
             let fields = [
                 csv_field(&i.name),
@@ -229,7 +233,9 @@ impl Snapshot {
                 num(i.total_chaos),
                 chaos_per_divine.map(|r| num(i.total_chaos / r)).unwrap_or_default(),
                 csv_field(&self.place(i)),
-                if i.confidence == Confidence::Low { "yes" } else { "" }.to_owned(),
+                // A guess between variants, apart from a price that is only thinly traded.
+                if i.ambiguous { "yes" } else { "" }.to_owned(),
+                if !i.ambiguous && i.confidence == Confidence::Low { "yes" } else { "" }.to_owned(),
             ];
             out.push_str(&fields.join(","));
             out.push('\n');
@@ -403,10 +409,7 @@ pub fn snapshot(league: &str, reading: &Reading, prices: &PriceIndex) -> Snapsho
     let unvalued = valuation
         .unvalued_items
         .iter()
-        .map(|u| {
-            let character = fetch.items.iter().find(|i| i.tab_index == u.tab_index && i.display_name() == u.name && i.character.is_some()).and_then(|i| i.character.as_deref());
-            Unvalued { name: u.name.clone(), place: place(u.tab_index, character), count: u.count, reason: u.reason }
-        })
+        .map(|u| Unvalued { name: u.name.clone(), place: place(u.tab_index, u.character.as_deref()), count: u.count, reason: u.reason })
         .collect();
     Snapshot {
         snap,
@@ -597,11 +600,13 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
     }
 
     // Tabs in stash order, then characters.
+    // The characters' subtotal comes last, named "Characters"; a tab the player named so stays.
+    let named = |tabs: &mut dyn Iterator<Item = &str>| tabs.filter(|n| *n == "Characters").count();
+    let characters_row = !last.characters.is_empty()
+        && s.tabs.last().is_some_and(|t| t.0 == "Characters")
+        && named(&mut s.tabs.iter().map(|t| t.0.as_str())) > named(&mut last.tabs.iter().map(|t| t.name.as_str()));
     let mut at = 0;
-    for (name, chaos) in &s.tabs {
-        if name == "Characters" && !last.characters.is_empty() {
-            continue;
-        }
+    for (name, chaos) in &s.tabs[..s.tabs.len() - usize::from(characters_row)] {
         // Same order as the reading's tab list; names can repeat, so walk rather than search.
         let (kind, index) = match last.tabs[at..].iter().position(|t| t.name == *name) {
             Some(p) => {
@@ -749,7 +754,7 @@ pub fn read_stash(client: &StashClient, account: &str, league: &str, only_tabs: 
             return Err(StashError { expired: false, text: format!("None of the tabs named under Settings → Widgets → Stash ({}) exists in {league}. The league's tabs are: {}.", only_tabs.join(", "), have.join(", ")) });
         }
         chosen.set(Some(wanted.len()));
-        client.fetch_tabs(account, league, &wanted, &mut progress).map_err(|e| fail(&e))?
+        client.fetch_tabs_listed(account, league, listing, &wanted, &mut progress).map_err(|e| fail(&e))?
     };
     let mut waited = Duration::ZERO;
     while let Some(stop) = &fetch.stopped {
@@ -767,7 +772,7 @@ pub fn read_stash(client: &StashClient, account: &str, league: &str, only_tabs: 
     }
     let mut gaps: Vec<(String, String)> = Vec::new();
     let why_stopped = match fetch.stopped.as_ref().map(|s| &s.error) {
-        Some(Some(NetError::RateLimited { .. })) => "the site's rate limit ran out; it is read on the next refresh".to_owned(),
+        Some(Some(NetError::RateLimited { .. })) => "the site's rate limit allows no more in one refresh; choose the tabs worth reading under Settings → Widgets → Stash".to_owned(),
         Some(Some(e)) => net_text(e),
         _ => "the reading was stopped".to_owned(),
     };
@@ -1422,12 +1427,24 @@ impl Engine {
         };
         if self.g(Game::Poe1).prices.is_none() {
             self.refresh_prices(Game::Poe1);
+            let league = self.league(Game::Poe1);
+            // poe.ninja has nothing for a private league: no amount of waiting brings prices.
+            let never = !self.cfg.price_check.ninja || sextant_net::trade::is_private_league(&league);
             if auto {
-                // The timer looks again in a minute rather than every second.
+                // The timer looks again in a minute rather than every second, and at its own
+                // pace when there is nothing to wait for.
                 let interval = u64::from(self.cfg.stash.auto_refresh_minutes) * 60;
-                self.stash.last_attempt = (now() + 60).saturating_sub(interval);
+                self.stash.last_attempt = if never { now() } else { (now() + 60).saturating_sub(interval) };
             } else {
-                self.stash_error = if self.cfg.price_check.ninja { "Prices from poe.ninja are still loading; try again in a moment." } else { "The stash is valued with poe.ninja prices, which are turned off (Settings → Price check)." }.into();
+                self.stash_error = if !self.cfg.price_check.ninja {
+                    "The stash is valued with poe.ninja prices, which are turned off (Settings → Price check).".to_owned()
+                } else if never {
+                    format!("The stash is valued with poe.ninja prices, and poe.ninja has none for private leagues ({league}).")
+                } else if let Some(e) = self.px.price_error[Game::Poe1 as usize].clone().filter(|_| !self.g(Game::Poe1).prices_loading) {
+                    format!("The stash is valued with poe.ninja prices. {e}")
+                } else {
+                    "Prices from poe.ninja are still loading; try again in a moment.".to_owned()
+                };
                 self.refresh_stash_view();
             }
             return false;
@@ -1914,7 +1931,7 @@ mod tests {
         let lines: Vec<&str> = csv.lines().collect();
         assert!(lines[0].starts_with("Name,Base type,Kind,"), "{}", lines[0]);
         assert_eq!(lines.len(), snap.entries().len() + 1, "{csv}");
-        // Every row has the header's eleven columns, and says where the item is.
+        // Every row says where the item is.
         let first = &snap.entries()[0];
         assert!(lines[1].starts_with(&csv_field(&first.name)), "{}", lines[1]);
         assert!(lines[1].contains(&snap.place(first)), "{}", lines[1]);
@@ -1922,6 +1939,17 @@ mod tests {
         let mut odd = snap.clone();
         odd.snap.items[0].name = "=HYPERLINK(\"x\")".into();
         assert!(odd.to_csv().lines().nth(1).unwrap().starts_with("\"'=HYPERLINK"), "{}", odd.to_csv());
+        // A cheap stackable keeps its price, and a guess is told from a thin market.
+        let mut cheap = snap.clone();
+        let item = &mut cheap.snap.items[0];
+        (item.unit_chaos, item.count, item.total_chaos, item.ambiguous, item.confidence) = (0.00412, 3000, 12.36, false, Confidence::Low);
+        let row = cheap.to_csv().lines().nth(1).unwrap().to_owned();
+        let cells: Vec<&str> = row.split(',').collect();
+        assert_eq!(cells.len(), 12, "{row}");
+        assert_eq!((cells[5], cells[6], cells[7]), ("3000", "0.00412", "12.36"), "{row}");
+        assert_eq!((cells[10], cells[11]), ("", "yes"), "{row}");
+        cheap.snap.items[0].ambiguous = true;
+        assert!(cheap.to_csv().lines().nth(1).unwrap().ends_with(",yes,"), "{}", cheap.to_csv());
     }
 
     #[test]
