@@ -36,9 +36,21 @@ pub(crate) fn request(dir: &std::path::Path, command: &str) -> Result<Value> {
     let mut stream = UnixStream::connect(dir.join(".socket.sock"))?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.write_all(command.as_bytes())?;
-    let mut reply = String::new();
-    stream.read_to_string(&mut reply)?;
-    Ok(serde_json::from_str(&reply)?)
+    // A window title is passed on as the application set it, which need not be UTF-8.
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply)?;
+    Ok(serde_json::from_str(&String::from_utf8_lossy(&reply))?)
+}
+
+/// The next line of the event socket, or `None` at its end. A line that is not UTF-8 (a
+/// window title in another encoding) is read with replacement characters rather than ending
+/// the stream, as `BufRead::lines` would.
+fn next_event(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> std::io::Result<Option<String>> {
+    buf.clear();
+    if reader.read_until(b'\n', buf)? == 0 {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8_lossy(buf).trim_end_matches(['\n', '\r']).to_string()))
 }
 
 /// How often a failed `activewindow` query is repeated before the backend gives up.
@@ -174,8 +186,14 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
     let initial = query()?;
     let thread = spawn_thread("hyprland", move || {
         emitter.focus(initial);
-        for line in BufReader::new(events).lines() {
-            let Ok(line) = line else { break };
+        let mut events = BufReader::new(events);
+        let mut buf = Vec::new();
+        loop {
+            let line = match next_event(&mut events, &mut buf) {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(err) => return emitter.lost(format!("reading Hyprland's events failed: {err}")),
+            };
             if !is_relevant(&line) {
                 continue;
             }
@@ -208,6 +226,16 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_title_that_is_not_utf8_does_not_end_the_events() {
+        let mut stream = std::io::Cursor::new(b"windowtitlev2>>55d0,caf\xe9\nactivewindowv2>>55d0\r\nlast".to_vec());
+        let mut buf = Vec::new();
+        assert_eq!(next_event(&mut stream, &mut buf).unwrap().as_deref(), Some("windowtitlev2>>55d0,caf\u{fffd}"));
+        assert_eq!(next_event(&mut stream, &mut buf).unwrap().as_deref(), Some("activewindowv2>>55d0"));
+        assert_eq!(next_event(&mut stream, &mut buf).unwrap().as_deref(), Some("last"));
+        assert_eq!(next_event(&mut stream, &mut buf).unwrap(), None);
+    }
 
     #[test]
     fn parses_active_window() {

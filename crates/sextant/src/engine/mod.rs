@@ -587,10 +587,11 @@ impl Engine {
                     crate::status::log(&format!("the GlobalShortcuts portal delivered “{id}” again {} ms after the last time", now.saturating_duration_since(*at).as_millis()));
                 }
                 self.last_portal = Some((id.clone(), now));
-                if let Some(w) = self.watchdog.as_mut() {
-                    w.fired(&id, now);
+                if self.watchdog.as_mut().is_none_or(|w| w.fired(&id, now)) {
+                    self.on_action(action);
+                } else {
+                    crate::status::log(&format!("the GlobalShortcuts portal delivered “{id}” after Sextant had acted on the key press itself"));
                 }
-                self.on_action(action);
             }
             Cmd::Search { generation, edits } => self.search(generation, edits),
             Cmd::Profile { generation, profile, edits } => self.set_profile(generation, profile, edits),
@@ -1367,22 +1368,37 @@ impl Engine {
         let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_ref()) else {
             return Err("Sextant cannot read the clipboard on this desktop. Settings → System says what is missing.".into());
         };
-        let mut copy = |cb: &Clipboard| -> Result<String, String> {
+        // The text, and whether a copy key went unanswered (its copy may still arrive).
+        let mut copy = |cb: &Clipboard| -> (Result<String, String>, bool) {
             let attempts: &[&str] = if advanced { &["ctrl+alt+c", "ctrl+c"] } else { &["ctrl+c"] };
-            for chord in attempts {
+            for (i, chord) in attempts.iter().enumerate() {
                 let chord = Chord::parse(chord).expect("chord");
                 let mark = cb.mark();
-                keys.tap_clean(&chord, held).map_err(|e| match e {
-                    sextant_platform::Error::Timeout(_) => "Let go of the hotkey's Ctrl/Alt/Shift a little sooner: Sextant waits for them before it presses Ctrl+C, and gave up.".to_owned(),
-                    e => format!("Could not send the copy key: {e}"),
-                })?;
+                if let Err(e) = keys.tap_clean(&chord, held) {
+                    let message = match e {
+                        sextant_platform::Error::Timeout(_) => "Let go of the hotkey's Ctrl/Alt/Shift a little sooner: Sextant waits for them before it presses Ctrl+C, and gave up.".to_owned(),
+                        e => format!("Could not send the copy key: {e}"),
+                    };
+                    return (Err(message), i > 0);
+                }
                 if let Some(text) = cb.wait_for_change_since(mark, timeout, |t| !t.trim().is_empty()) {
-                    return Ok(text);
+                    return (Ok(text), i > 0);
                 }
             }
-            Err("Nothing was copied. Hover an item in the game and press the hotkey again.".into())
+            (Err("Nothing was copied. Hover an item in the game and press the hotkey again.".into()), true)
         };
-        if restore { cb.with_restored(|cb| copy(cb)) } else { copy(cb) }
+        if !restore {
+            return copy(cb).0;
+        }
+        cb.with_restored(|cb| {
+            let (text, unanswered) = copy(cb);
+            if unanswered {
+                // A game that hitched answers late: restoring before that copy lands would
+                // leave the item's text in the player's clipboard.
+                cb.wait_until_quiet(timeout, Duration::from_millis(150));
+            }
+            text
+        })
     }
 
     /// The keys of a portal shortcut were physically pressed.
@@ -1393,6 +1409,7 @@ impl Engine {
         let fall_back = w.should_fall_back(id);
         w.physical(id, now);
         if fall_back && let Some(action) = Action::parse(id) {
+            w.fell_back(id, now);
             self.on_action(action);
         }
     }

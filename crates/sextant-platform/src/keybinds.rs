@@ -337,6 +337,8 @@ pub struct ShortcutWatchdog {
     pending: HashMap<String, Instant>,
     /// Activations that arrived before their physical press was reported.
     early: HashMap<String, Instant>,
+    /// Presses the application acted on from the shadow listener ([`fell_back`](Self::fell_back)).
+    served: HashMap<String, Instant>,
     misses: HashMap<String, u32>,
     confirmed: HashSet<String>,
 }
@@ -353,6 +355,7 @@ impl ShortcutWatchdog {
             grace,
             pending: HashMap::new(),
             early: HashMap::new(),
+            served: HashMap::new(),
             misses: HashMap::new(),
             confirmed: HashSet::new(),
         }
@@ -369,13 +372,22 @@ impl ShortcutWatchdog {
         self.pending.entry(id.to_string()).or_insert(now);
     }
 
-    /// The portal activated shortcut `id` at `now`.
-    pub fn fired(&mut self, id: &str, now: Instant) {
+    /// The portal activated shortcut `id` at `now`. Returns whether the application should act
+    /// on it: not when it already acted on the same press from the shadow listener
+    /// ([`fell_back`](Self::fell_back)), which happens when the portal starts delivering again.
+    pub fn fired(&mut self, id: &str, now: Instant) -> bool {
         self.confirmed.insert(id.to_string());
         self.misses.remove(id);
         if self.pending.remove(id).is_none() {
             self.early.insert(id.to_string(), now);
         }
+        !self.served.remove(id).is_some_and(|at| now.saturating_duration_since(at) <= self.grace)
+    }
+
+    /// The application acted on shortcut `id`'s physical press at `now` itself, as
+    /// [`should_fall_back`](Self::should_fall_back) said to.
+    pub fn fell_back(&mut self, id: &str, now: Instant) {
+        self.served.insert(id.to_string(), now);
     }
 
     /// Accounts for presses whose grace period ran out and returns the
@@ -395,6 +407,8 @@ impl ShortcutWatchdog {
         }
         self.early
             .retain(|_, fired| now.saturating_duration_since(*fired) <= grace);
+        self.served
+            .retain(|_, at| now.saturating_duration_since(*at) <= grace);
         self.health()
     }
 
@@ -524,6 +538,30 @@ mod watchdog_tests {
         w.physical("a", t + ms(100));
         w.poll(t + ms(1000));
         assert_eq!(w.health(), PortalHealth::Unconfirmed);
+    }
+    #[test]
+    fn a_press_served_from_the_shadow_listener_is_not_run_again_by_the_portal() {
+        let mut w = ShortcutWatchdog::new(ms(400));
+        let t = Instant::now();
+        for n in 0..2 {
+            w.physical("unbound", t + ms(1000 * n));
+            w.poll(t + ms(1000 * n + 500));
+        }
+        // Nothing ever fired: a working shortcut falls back too, and its portal activation
+        // follows the press that was already acted on.
+        let at = t + ms(3000);
+        assert!(w.should_fall_back("works"));
+        w.physical("works", at);
+        w.fell_back("works", at);
+        assert!(!w.fired("works", at + ms(30)));
+        // The portal now delivers it: the next press is the portal's alone.
+        assert!(!w.should_fall_back("works"));
+        w.physical("works", at + ms(2000));
+        assert!(w.fired("works", at + ms(2030)));
+        // An activation long after the served press is a new press.
+        w.fell_back("unbound", at + ms(5000));
+        w.poll(at + ms(5600));
+        assert!(w.fired("unbound", at + ms(5600)));
     }
 }
 

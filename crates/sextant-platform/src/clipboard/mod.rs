@@ -651,6 +651,25 @@ impl Clipboard {
         self.wait_for_change_since(self.mark(), timeout, predicate)
     }
 
+    /// Waits for a copy that may still be on its way (a game that hitched past a copy key's
+    /// timeout answers late): up to `late` for a first change, then until the clipboard has
+    /// kept still for `quiet`, and no longer than `late` plus four `quiet`s in all. Used inside
+    /// [`with_restored`](Self::with_restored), it keeps a late copy from landing after the
+    /// restore and staying in the player's clipboard.
+    pub fn wait_until_quiet(&self, late: Duration, quiet: Duration) {
+        let end = Instant::now() + late + quiet * 4;
+        let mut wait = late;
+        loop {
+            let mark = self.mark();
+            let deadline = (Instant::now() + wait).min(end);
+            let changed = self.wait(deadline, |snapshot| (snapshot.generation > mark.0).then_some(()));
+            if !matches!(changed, Ok(Some(()))) || Instant::now() >= end {
+                return;
+            }
+            wait = quiet;
+        }
+    }
+
     /// Runs `operation`, then puts the clipboard back the way it was.
     ///
     /// Text and emptiness are restored. Non-text content (an image) cannot be
@@ -816,6 +835,32 @@ mod tests {
         world.up.store(true, Ordering::SeqCst);
         wait_for("the connection", || clipboard.state().is_working());
         assert_eq!(clipboard.protocol(), Some(ClipboardProtocol::Ext));
+    }
+
+    #[test]
+    fn a_copy_that_arrives_late_is_waited_for_and_then_put_back() {
+        let (_world, clipboard) = clipboard(true);
+        wait_for("the connection", || clipboard.state().is_working());
+        clipboard.set_text("the player's text").unwrap();
+        let shared = Arc::clone(&clipboard.shared);
+        let started = Instant::now();
+        clipboard.with_restored(|cb| {
+            // The game answers the first copy key only after the operation gave up on it.
+            let late = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(80));
+                shared.publish(ClipboardContent::Text("Rarity: Rare".into()));
+            });
+            cb.wait_until_quiet(Duration::from_millis(400), Duration::from_millis(60));
+            late.join().unwrap();
+        });
+        assert_eq!(clipboard.get_text().unwrap().as_deref(), Some("the player's text"));
+        // Quiet once the late copy is in: not the whole `late` wait again.
+        assert!(started.elapsed() < Duration::from_millis(400), "{:?}", started.elapsed());
+        // Nothing on its way: the wait ends after `late`.
+        let started = Instant::now();
+        clipboard.wait_until_quiet(Duration::from_millis(50), Duration::from_millis(50));
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        assert!(started.elapsed() < Duration::from_millis(300));
     }
 
     #[test]

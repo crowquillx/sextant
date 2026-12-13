@@ -84,6 +84,8 @@ enum Stage {
 
 struct Reading {
     stage: Stage,
+    /// What was asked for: an answer for anything else belongs to an earlier request.
+    target: Atom,
     property: Atom,
     started: Instant,
 }
@@ -120,6 +122,7 @@ impl X11Session {
         )?;
         self.reading = Some(Reading {
             stage,
+            target,
             property,
             started: Instant::now(),
         });
@@ -164,10 +167,19 @@ impl X11Session {
     }
 
     /// The owner answered (or refused) a conversion.
-    fn selection_notify(&mut self, property: Atom) -> Result<()> {
+    fn selection_notify(&mut self, target: Atom, property: Atom) -> Result<()> {
         let Some(reading) = self.reading.take() else {
             return Ok(());
         };
+        if target != reading.target || matches!(reading.stage, Stage::Incr(..)) {
+            // A late answer (or refusal) from an owner asked before, possibly a different one:
+            // taking it for the current request would drop that request's text.
+            if property != x11rb::NONE && property != reading.property {
+                self.x.conn.delete_property(self.window, property)?;
+            }
+            self.reading = Some(reading);
+            return Ok(());
+        }
         if property == x11rb::NONE {
             return match reading.stage {
                 // Some owners do not implement TARGETS; ask for text outright.
@@ -203,6 +215,7 @@ impl X11Session {
                 // owner to start sending chunks.
                 self.reading = Some(Reading {
                     stage: Stage::Incr(encoding, Vec::new()),
+                    target: reading.target,
                     property,
                     started: Instant::now(),
                 });
@@ -252,6 +265,7 @@ impl X11Session {
             data.extend_from_slice(&chunk);
             self.reading = Some(Reading {
                 stage: Stage::Incr(encoding, data),
+                target: reading.target,
                 property: atom,
                 started: Instant::now(),
             });
@@ -403,7 +417,7 @@ impl X11Session {
                 self.refresh()
             }
             Event::SelectionNotify(event) if event.requestor == self.window => {
-                self.selection_notify(event.property)
+                self.selection_notify(event.target, event.property)
             }
             Event::PropertyNotify(event) if event.window == self.window => {
                 self.property_notify(event.atom, event.state, event.time)
