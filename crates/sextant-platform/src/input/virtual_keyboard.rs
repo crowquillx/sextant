@@ -249,12 +249,33 @@ impl KeySender for VirtualKeyboard {
             self.type_with(&layout, text)?;
             return self.sync();
         }
-        let mut chars: Vec<char> = text.chars().collect();
-        chars.sort_unstable();
-        chars.dedup();
-        let temporary = Layout::for_text(&chars)?;
-        self.upload_keymap(temporary.keymap_text())?;
-        let typed = self.type_with(&temporary, text);
+        // A throw-away keymap gives each character a key code from 9 up; X11 clients (the game
+        // under Proton) cannot take codes past 255, so text with more different characters
+        // than that is typed in parts, each with a keymap of its own.
+        const CHARS_PER_KEYMAP: usize = 240;
+        let mut parts: Vec<(Vec<char>, String)> = Vec::new();
+        for c in text.chars() {
+            let fits = parts.last().is_some_and(|(chars, _)| chars.contains(&c) || chars.len() < CHARS_PER_KEYMAP);
+            if !fits {
+                parts.push((Vec::new(), String::new()));
+            }
+            let (chars, part) = parts.last_mut().expect("a part was pushed");
+            if !chars.contains(&c) {
+                chars.push(c);
+            }
+            part.push(c);
+        }
+        let mut typed = Ok(());
+        for (mut chars, part) in parts {
+            chars.sort_unstable();
+            typed = Layout::for_text(&chars).and_then(|temporary| {
+                self.upload_keymap(temporary.keymap_text())?;
+                self.type_with(&temporary, &part)
+            });
+            if typed.is_err() {
+                break;
+            }
+        }
         let base_text = self.base.keymap_text().to_string();
         self.upload_keymap(&base_text)?;
         self.modifiers(&self.base, 0, 0);
