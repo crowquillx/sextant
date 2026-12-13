@@ -1368,7 +1368,7 @@ impl Engine {
         let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_ref()) else {
             return Err("Sextant cannot read the clipboard on this desktop. Settings → System says what is missing.".into());
         };
-        // The text, and whether a copy key went unanswered (its copy may still arrive).
+        // The text, and whether a copy may still be on its way.
         let mut copy = |cb: &Clipboard| -> (Result<String, String>, bool) {
             let attempts: &[&str] = if advanced { &["ctrl+alt+c", "ctrl+c"] } else { &["ctrl+c"] };
             for (i, chord) in attempts.iter().enumerate() {
@@ -1382,7 +1382,12 @@ impl Engine {
                     return (Err(message), i > 0);
                 }
                 if let Some(text) = cb.wait_for_change_since(mark, timeout, |t| !t.trim().is_empty()) {
-                    return (Ok(text), i > 0);
+                    // The game handles the keys in order: an advanced copy answering the plain
+                    // key is the first key's late answer, and the plain key's copy follows. A
+                    // plain answer means the first key never reached the game (a desktop
+                    // shortcut took it), and nothing else is coming.
+                    let late = i > 0 && text.lines().any(|l| l.starts_with("{ "));
+                    return (Ok(text), late);
                 }
             }
             (Err("Nothing was copied. Hover an item in the game and press the hotkey again.".into()), true)
@@ -1391,8 +1396,8 @@ impl Engine {
             return copy(cb).0;
         }
         cb.with_restored(|cb| {
-            let (text, unanswered) = copy(cb);
-            if unanswered {
+            let (text, late) = copy(cb);
+            if late {
                 // A game that hitched answers late: restoring before that copy lands would
                 // leave the item's text in the player's clipboard.
                 cb.wait_until_quiet(timeout, Duration::from_millis(150));
