@@ -63,6 +63,12 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// What keys do as modifiers beyond the fixed table: nothing on Windows, whose hooks
+    /// report AltGr as Ctrl+Alt and remapped keys by what they became.
+    pub(crate) fn modifier_roles(&self) -> &[(u16, Option<crate::hotkeys_common::ModRole>)] {
+        &[]
+    }
+
     /// The built-in US QWERTY tables, without asking Windows.
     pub fn us() -> Result<Layout> {
         Ok(Layout { hkl: 0 })

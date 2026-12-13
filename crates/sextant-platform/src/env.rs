@@ -24,13 +24,15 @@ use crate::windows::FocusBackend;
 use crate::wl;
 
 /// Classifies the compositor from environment lookups. `umbriel_socket`
-/// says whether Umbriel's IPC socket exists.
+/// says whether Umbriel answers on its IPC socket; a compositor that names
+/// itself in its own variable comes first, since a socket can be left over
+/// from an earlier session on the same display.
 pub fn classify_compositor(
     env: impl Fn(&str) -> Option<String>,
     umbriel_socket: bool,
 ) -> Compositor {
     let set = |key: &str| env(key).is_some_and(|v| !v.is_empty());
-    if set("UMBRIEL_SOCKET") || umbriel_socket {
+    if set("UMBRIEL_SOCKET") {
         return Compositor::Umbriel;
     }
     if set("HYPRLAND_INSTANCE_SIGNATURE") {
@@ -44,6 +46,9 @@ pub fn classify_compositor(
     }
     if set("LABWC_PID") {
         return Compositor::Labwc;
+    }
+    if umbriel_socket {
+        return Compositor::Umbriel;
     }
     let desktop = env("XDG_CURRENT_DESKTOP").unwrap_or_default();
     let session = env("XDG_SESSION_DESKTOP").unwrap_or_default();
@@ -79,7 +84,8 @@ pub fn classify_compositor(
 
 /// Detects the running compositor.
 pub fn detect_compositor() -> Compositor {
-    let socket = crate::umbriel::socket_path().is_some_and(|path| path.exists());
+    // A socket file nobody listens on is left from a crashed Umbriel.
+    let socket = crate::umbriel::socket_path().is_some_and(|path| std::os::unix::net::UnixStream::connect(path).is_ok());
     classify_compositor(|key| std::env::var(key).ok(), socket)
 }
 
@@ -592,6 +598,11 @@ mod tests {
         assert_eq!(
             classify(&[("XDG_CURRENT_DESKTOP", "GNOME")], true),
             Compositor::Umbriel
+        );
+        // Hyprland says so itself; an Umbriel socket beside it is stale.
+        assert_eq!(
+            classify(&[("HYPRLAND_INSTANCE_SIGNATURE", "abc")], true),
+            Compositor::Hyprland
         );
         assert_eq!(
             classify(&[("HYPRLAND_INSTANCE_SIGNATURE", "abc")], false),

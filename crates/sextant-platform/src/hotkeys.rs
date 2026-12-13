@@ -106,8 +106,20 @@ struct OpenDevice {
 /// Opens a device if it is a keyboard or a mouse. `Ok(None)` means "not interesting".
 fn open_device(path: &Path) -> std::io::Result<Option<RawDevice>> {
     let device = RawDevice::open(path)?;
-    if device.name() == Some(OWN_DEVICE) {
+    if !is_keyboard_or_mouse(&device) {
         return Ok(None);
+    }
+    rustix::fs::fcntl_setfl(
+        device.as_fd(),
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
+    )?;
+    Ok(Some(device))
+}
+
+/// A keyboard or a mouse other than our own virtual one: the devices hotkeys are read from.
+fn is_keyboard_or_mouse(device: &RawDevice) -> bool {
+    if device.name() == Some(OWN_DEVICE) {
+        return false;
     }
     let keyboard = device
         .supported_keys()
@@ -118,14 +130,7 @@ fn open_device(path: &Path) -> std::io::Result<Option<RawDevice>> {
     let buttons = device
         .supported_keys()
         .is_some_and(|keys| keys.contains(KeyCode::BTN_LEFT));
-    if !keyboard && !wheel && !buttons {
-        return Ok(None);
-    }
-    rustix::fs::fcntl_setfl(
-        device.as_fd(),
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
-    )?;
-    Ok(Some(device))
+    keyboard || wheel || buttons
 }
 
 fn event_nodes(dir: &Path) -> Vec<PathBuf> {
@@ -215,12 +220,11 @@ impl Worker {
                     (EV_KEY, _) => self.matcher.feed(id, RawInput::Key { code, value }),
                     (EV_REL, REL_WHEEL) => self.matcher.feed(id, RawInput::Wheel { delta: value }),
                     (EV_SYN, SYN_DROPPED) => {
-                        // The kernel dropped events: re-read which modifiers are down.
-                        if let Ok(keys) = entry.device.get_key_state() {
-                            self.matcher
-                                .sync_modifiers(id, keys.iter().map(|key| key.code()));
+                        // The kernel dropped events: re-read which keys are down.
+                        match entry.device.get_key_state() {
+                            Ok(keys) => self.matcher.resync_device(id, keys.iter().map(|key| key.code())),
+                            Err(_) => Vec::new(),
                         }
-                        Vec::new()
                     }
                     _ => Vec::new(),
                 };
@@ -606,7 +610,11 @@ fn input_access_in(dir: &Path, membership: impl FnOnce() -> Membership) -> Input
     let (mut readable, mut denied) = (0, 0);
     for node in &nodes {
         match std::fs::File::open(node) {
-            Ok(_) => readable += 1,
+            // A game controller anyone logged in may read says nothing about the keyboard.
+            Ok(_) => match RawDevice::open(node) {
+                Ok(device) if !is_keyboard_or_mouse(&device) => {}
+                _ => readable += 1,
+            },
             Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => denied += 1,
             Err(_) => {}
         }
@@ -821,6 +829,61 @@ mod tests {
         assert_eq!(by_layout.feed(KBD, key(30, 1)), vec![pressed("q")]);
         assert!(by_us.feed(KBD, key(30, 1)).is_empty());
         assert_eq!(by_us.feed(KBD, key(16, 1)), vec![pressed("q")]);
+    }
+
+    #[test]
+    fn a_dropped_release_does_not_keep_a_hotkey_held() {
+        let mut m = matcher();
+        m.feed(KBD, key(LALT, 1));
+        assert_eq!(m.feed(KBD, key(KEY_D, 1)), vec![pressed("price")]);
+        // The releases of D and Alt were dropped; only the overflow arrives.
+        assert_eq!(m.resync_device(KBD, []), vec![released("price")]);
+        assert_eq!(m.held_modifiers(), Modifiers::NONE);
+        m.feed(KBD, key(LALT, 1));
+        assert_eq!(m.feed(KBD, key(KEY_D, 1)), vec![pressed("price")]);
+        // A key still down stays pressed.
+        assert!(m.resync_device(KBD, [LALT, KEY_D]).is_empty());
+    }
+
+    #[test]
+    fn modifier_keys_follow_the_layout() {
+        const RALT: u16 = 100;
+        const CAPS: u16 = 58;
+        const LWIN: u16 = 125;
+        const KEY_Q: u16 = 16;
+        let bindings = || vec![("q".to_string(), Binding::Key("alt+q".parse().unwrap())), ("d".to_string(), Binding::Key("ctrl+d".parse().unwrap()))];
+        let (Ok(german), Ok(caps_ctrl), Ok(swapped), Ok(us)) =
+            (Layout::named("de", ""), Layout::with_options("us", "", "caps:ctrl_modifier"), Layout::with_options("us", "", "altwin:swap_alt_win"), Layout::us())
+        else {
+            eprintln!("skipping: no xkeyboard-config data");
+            return;
+        };
+        // German AltGr+Q types "@": it is no Alt+Q, and no chord fires while AltGr is held.
+        let mut m = ChordMatcher::new(bindings(), Some(&german)).unwrap();
+        m.feed(KBD, key(RALT, 1));
+        assert_eq!(m.held_modifiers(), Modifiers::NONE);
+        assert!(m.feed(KBD, key(KEY_Q, 1)).is_empty());
+        m.feed(KBD, key(KEY_Q, 0));
+        m.feed(KBD, key(RALT, 0));
+        m.feed(KBD, key(LALT, 1));
+        assert_eq!(m.feed(KBD, key(KEY_Q, 1)), vec![pressed("q")]);
+        // On US the right Alt is an Alt.
+        let mut m = ChordMatcher::new(bindings(), Some(&us)).unwrap();
+        m.feed(KBD, key(RALT, 1));
+        assert_eq!(m.feed(KBD, key(KEY_Q, 1)), vec![pressed("q")]);
+        // Caps Lock made a Control key is one.
+        let mut m = ChordMatcher::new(bindings(), Some(&caps_ctrl)).unwrap();
+        m.feed(KBD, key(CAPS, 1));
+        assert_eq!(m.feed(KBD, key(KEY_D, 1)), vec![pressed("d")]);
+        // Alt and Super swapped: the key the desktop calls Alt is the Windows key.
+        let mut m = ChordMatcher::new(bindings(), Some(&swapped)).unwrap();
+        m.feed(KBD, key(LALT, 1));
+        assert_eq!(m.held_modifiers(), Modifiers::SUPER);
+        assert!(m.feed(KBD, key(KEY_Q, 1)).is_empty());
+        m.feed(KBD, key(KEY_Q, 0));
+        m.feed(KBD, key(LALT, 0));
+        m.feed(KBD, key(LWIN, 1));
+        assert_eq!(m.feed(KBD, key(KEY_Q, 1)), vec![pressed("q")]);
     }
 
     #[test]

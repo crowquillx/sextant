@@ -109,7 +109,8 @@ impl Modifiers {
         }
     }
 
-    /// The modifier produced by an evdev key code, if it is a modifier key.
+    /// The modifier produced by an evdev key code on US QWERTY, if it is a modifier key.
+    #[cfg(test)]
     pub(crate) fn from_evdev(code: u16) -> Option<Modifiers> {
         Self::EACH
             .into_iter()

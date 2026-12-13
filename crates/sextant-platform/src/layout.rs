@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use xkbcommon::xkb;
 
 use crate::error::{Error, Result};
+use crate::hotkeys_common::ModRole;
 use crate::keys::{Key, Modifiers};
 
 /// Where a keysym lives in a layout.
@@ -68,6 +69,9 @@ pub struct Layout {
     keymap_text: String,
     positions: HashMap<u32, KeyPosition>,
     masks: ModMasks,
+    /// What each key does as a modifier in this layout, by evdev code: `None` for a key that
+    /// types or does something else (Caps Lock made Control, Alt and Super swapped, AltGr).
+    modifier_roles: Vec<(u16, Option<ModRole>)>,
 }
 
 fn context() -> xkb::Context {
@@ -203,6 +207,25 @@ impl Layout {
                 }
             }
         }
+        // What a key is as a modifier is what pressing it alone sets: Caps Lock made Control
+        // keeps its keysym and only sets Control, a German AltGr sets the level-three modifier.
+        let other = !(masks.shift | masks.lock | masks.ctrl | masks.alt | masks.logo | index(xkb::MOD_NAME_NUM));
+        let mut modifier_roles = Vec::new();
+        for raw in min.max(8)..=max.min(u32::from(u16::MAX) + 8) {
+            let keycode = xkb::Keycode::new(raw);
+            if keymap.num_layouts_for_key(keycode) == 0 {
+                continue;
+            }
+            let mut state = xkb::State::new(keymap);
+            state.update_key(keycode, xkb::KeyDirection::Down);
+            let set = state.serialize_mods(xkb::STATE_MODS_DEPRESSED);
+            let role = [(masks.ctrl, Modifiers::CTRL), (masks.alt, Modifiers::ALT), (masks.shift, Modifiers::SHIFT), (masks.logo, Modifiers::SUPER)]
+                .into_iter()
+                .find(|(mask, _)| *mask != 0 && set & mask != 0)
+                .map(|(_, m)| ModRole::Mod(m))
+                .or((set & other != 0).then_some(ModRole::Level3));
+            modifier_roles.push(((raw - 8) as u16, role));
+        }
         Layout {
             keymap_text,
             positions: positions
@@ -210,7 +233,23 @@ impl Layout {
                 .map(|(sym, (pos, _))| (sym, pos))
                 .collect(),
             masks,
+            modifier_roles,
         }
+    }
+
+    /// What each key does as a modifier here, by evdev code (see [`ModRole`]); `None` for a
+    /// key that is no modifier in this layout. Keys the layout does not have are not listed.
+    pub(crate) fn modifier_roles(&self) -> &[(u16, Option<ModRole>)] {
+        &self.modifier_roles
+    }
+
+    /// A layout from the system's XKB database with XKB options (`caps:ctrl_modifier`).
+    #[cfg(test)]
+    pub(crate) fn with_options(layout: &str, variant: &str, options: &str) -> Result<Layout> {
+        let keymap = xkb::Keymap::new_from_names(&context(), "evdev", "pc105", layout, variant, Some(options.to_string()), xkb::KEYMAP_COMPILE_NO_FLAGS)
+            .ok_or_else(|| Error::Parse(format!("cannot compile {layout} {variant} {options}")))?;
+        let text = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+        Ok(Self::from_keymap(&keymap, text))
     }
 
     /// The keymap in XKB text format, ready to upload to a virtual keyboard.
