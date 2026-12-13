@@ -20,7 +20,7 @@ mod live;
 pub mod logwatch;
 mod price;
 mod session;
-mod share;
+pub mod share;
 mod trade;
 pub mod translate;
 mod value;

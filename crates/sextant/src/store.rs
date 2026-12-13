@@ -37,11 +37,17 @@ pub fn load_with<T: Default>(path: &Path, what: &str, parse: impl Fn(&str) -> Re
     // the next save would put it in `.bak` and the one after would delete it. The previous good
     // version, when there is one, is better than starting empty.
     let recover = |problem: String, aside_note: &str| -> T {
-        let kept = match quarantine(path) {
+        let aside = quarantine(path);
+        let kept = match &aside {
             Some(aside) => format!("It was kept as {}{aside_note}.", aside.display()),
             None => "It could not be moved aside and will be kept as .bak on the next save.".to_owned(),
         };
         if let Some(value) = from_backup() {
+            // The restored copy takes the file's place, so that the next start reads it too even
+            // when nothing is saved in between (a missing file reads as empty).
+            if aside.is_some() {
+                let _ = std::fs::copy(&bak, path);
+            }
             status::warn(&key, what, format!("{} {problem}; the previous copy was restored.", path.display()), kept);
             return value;
         }
@@ -170,6 +176,9 @@ mod tests {
         let kept: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("b.json.bad-")).collect();
         assert_eq!(kept.len(), 1, "the damaged file is moved aside, not deleted");
         assert_eq!(std::fs::read_to_string(d.join(&kept[0])).unwrap(), "{ not json");
+        // The restored copy is in the file's place: the next start reads it without a save between.
+        let again: Vec<u32> = load(&p, "Test");
+        assert_eq!(again, vec![1]);
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -193,7 +202,7 @@ mod tests {
         save(&p, &vec![7u32, 8], false).unwrap();
         std::fs::write(&p, b"[7, \xDC 8]").unwrap();
         assert_eq!(load::<Vec<u32>>(&p, "Test"), vec![7], "the backup is used");
-        assert!(!p.exists(), "the damaged file is moved aside");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "[7]", "the damaged file is moved aside and the backup takes its place");
         // So the next save keeps the good backup's content rather than the damage.
         save(&p, &vec![9u32], false).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("e.json.bak")).unwrap(), "[7]");
@@ -209,7 +218,7 @@ mod tests {
         // What a crash in the middle of a save can leave.
         std::fs::write(&p, "").unwrap();
         assert_eq!(load::<Vec<u32>>(&p, "Test"), vec![4], "the backup is used");
-        assert!(!p.exists(), "the empty file is moved aside");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "[4]", "the empty file is moved aside and the backup takes its place");
         save(&p, &vec![6u32], false).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("f.json.bak")).unwrap(), "[4]", "the next save keeps the good backup");
         // Without a backup an empty file is simply nothing yet.
@@ -235,7 +244,7 @@ mod tests {
             return;
         }
         assert_eq!(load::<Vec<u32>>(&p, "Test"), vec![1], "the backup is used");
-        assert!(!p.exists(), "the unreadable file is moved aside");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "[1]", "the unreadable file is moved aside and the backup takes its place");
         save(&p, &vec![3u32], false).unwrap();
         save(&p, &vec![3u32, 4], false).unwrap();
         let aside: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("h.json.bad-")).collect();

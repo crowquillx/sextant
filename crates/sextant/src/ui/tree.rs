@@ -122,6 +122,12 @@ impl TreeState {
     }
 
     fn keep_list(&mut self, before: Option<String>) {
+        // The search's results stay open while there is a search: they are the list after the
+        // build's (and `before` is `None` for them).
+        if before.is_none() && !self.find.text.trim().is_empty() {
+            self.list = self.view.lists.len();
+            return;
+        }
         // The same list stays open when another stage has it too.
         self.list = before.and_then(|t| self.view.lists.iter().position(|l| l.title == t)).unwrap_or(0);
     }
@@ -200,9 +206,14 @@ impl TreeState {
             return;
         }
         let n = found.len() as i32;
-        // The first Enter goes to the first match rather than past it.
-        let fresh = self.selected.is_none_or(|id| !found.iter().any(|i| self.view.nodes[*i].id == id));
-        self.hit = if fresh { if by < 0 { (n - 1) as usize } else { 0 } } else { (self.hit as i32 + by).rem_euclid(n) as usize };
+        // From the passive selected now, however it was selected (a list row, a click, another
+        // stage re-sorting the matches); the first Enter goes to the first match, not past it.
+        let at = self.selected.and_then(|id| found.iter().position(|i| self.view.nodes[*i].id == id));
+        self.hit = match at {
+            Some(at) => (at as i32 + by).rem_euclid(n) as usize,
+            None if by < 0 => (n - 1) as usize,
+            None => 0,
+        };
         let node = &self.view.nodes[found[self.hit.min(found.len() - 1)]];
         let (pos, id) = (node.pos, node.id);
         self.centre_on(pos);
@@ -673,6 +684,7 @@ fn side_panel(s: &TreeState, height: f32, needle: &str, matches: &[usize]) -> El
         note: match matches.len() {
             0 => "No passive of this tree matches.".into(),
             n if n > SEARCH_ROWS => format!("{n} passives match; the first {SEARCH_ROWS} are listed. What the build takes comes first."),
+            1 => "1 passive matches. Enter goes to it.".into(),
             n => format!("{n} passives match. What the build takes comes first. Enter goes to the next one."),
         },
     });

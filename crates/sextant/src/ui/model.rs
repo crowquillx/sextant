@@ -1543,13 +1543,18 @@ pub struct AccountView {
 }
 
 pub fn fmt_amount(v: f64) -> String {
-    if v >= 100.0 || (v - v.round()).abs() < 0.005 {
+    let a = v.abs();
+    let trimmed = |s: String| s.trim_end_matches('0').trim_end_matches('.').to_owned();
+    if a == 0.0 || !a.is_finite() || a >= 99.95 || (a >= 1.0 && (v - v.round()).abs() < 0.005) {
         format!("{}", v.round() as i64)
-    } else if v >= 10.0 {
+    } else if a >= 10.0 {
         format!("{v:.1}")
+    } else if a >= 0.995 {
+        trimmed(format!("{v:.2}"))
     } else {
-        let s = format!("{v:.2}");
-        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+        // Below one, two significant digits: a price of 1/250 divine is 0.004, not 0.
+        let decimals = ((-a.log10()).floor() as usize + 2).clamp(2, 8);
+        trimmed(format!("{v:.decimals$}"))
     }
 }
 
@@ -1626,6 +1631,12 @@ mod tests {
         assert_eq!(fmt_amount(12.34), "12.3");
         assert_eq!(fmt_amount(1234.5), "1235");
         assert_eq!(fmt_amount(0.333333), "0.33");
+        assert_eq!(fmt_amount(0.004), "0.004");
+        assert_eq!(fmt_amount(0.0123), "0.012");
+        assert_eq!(fmt_amount(0.996), "1");
+        assert_eq!(fmt_amount(99.96), "100");
+        assert_eq!(fmt_amount(-0.004), "-0.004");
+        assert_eq!(fmt_amount(0.0), "0");
         for (v, shown) in [(150.5, "150.5"), (1234.5, "1234.5"), (12.25, "12.25"), (72.0, "72"), (-9.0, "-9"), (0.1 + 0.2, "0.3"), (-0.00001, "0"), (2.5e-3, "0.0025")] {
             assert_eq!(fmt_edit(v), shown);
         }

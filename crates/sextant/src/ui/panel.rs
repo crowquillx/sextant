@@ -4,7 +4,7 @@ use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, 
 use rune_kit::glyphs;
 
 use super::model::*;
-use super::panel_query::{FilterFields, Kept, Picker, field, query_section, results};
+use super::panel_query::{FilterFields, Kept, Picker, field_submitting, query_section, results};
 use super::theme::{self, Framed, Btn, pal};
 use crate::bus::{Bus, Cmd};
 
@@ -1119,7 +1119,7 @@ fn market_tab(s: &PanelState) -> El {
         .child(theme::button("Rates", Btn::Normal).key("exchange-search").on_press(market_exchange));
     let exchange_options = row().w_full().gap(5.0).center_y().flex_wrap()
         .child(text("Quantity").font(theme::SMALL).color(p.muted))
-        .child(field(&s.exchange_qty, "exchange-qty".into(), "1 lot", 60.0, 7, false, |s: &mut PanelState| &mut s.exchange_qty))
+        .child(field_submitting(&s.exchange_qty, "exchange-qty".into(), "1 lot", 60.0, 7, false, |s: &mut PanelState| &mut s.exchange_qty, market_exchange))
         .child(theme::chip("Sellers short of stock too", s.exchange_short.then_some(true)).key("exchange-short").help("Also list sellers who cannot fill one whole lot").on_press(|s: &mut PanelState| s.exchange_short = !s.exchange_short))
         .child(theme::chip("One offer per seller", s.exchange_collapse.then_some(true)).key("exchange-collapse").on_press(|s: &mut PanelState| s.exchange_collapse = !s.exchange_collapse));
     body = body
@@ -1136,6 +1136,7 @@ fn market_tab(s: &PanelState) -> El {
         SearchStatus::Done => {
             let summary = match s.market.total {
                 0 => format!("{} · no listings. Offline sellers are only shown with Sellers set to Any (Settings → Price check).", s.market_title),
+                1 => format!("{} · 1 listing", s.market_title),
                 n => format!("{} · {n} listings", s.market_title),
             };
             body = body.child(
@@ -1154,8 +1155,11 @@ fn market_search(s: &mut PanelState) {
     if text.is_empty() {
         return;
     }
-    s.market.status = SearchStatus::Loading;
-    s.open_rows[1] = None;
+    // A shared search code is saved, not searched: the results stay as they are.
+    if !crate::engine::share::is_code(&text) {
+        s.market.status = SearchStatus::Loading;
+        s.open_rows[1] = None;
+    }
     s.bus.send(Cmd::MarketSearch { text });
 }
 

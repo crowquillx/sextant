@@ -783,14 +783,13 @@ fn scaled(value: f64, fraction: f64) -> f64 {
     }
 }
 
+/// Modifiers on weapons that only feed the weapon's damage per second, which the DPS filters
+/// search: added damage, increased physical damage, attack speed. Critical chance and accuracy
+/// are local too, but no DPS figure of the trade site counts them, so they are searched as
+/// modifiers.
 pub(crate) fn is_weapon_damage_mod(text: &str) -> bool {
     let t = text.to_lowercase();
-    (t.starts_with("adds # to # ") && t.ends_with(" damage"))
-        || t == "#% increased physical damage"
-        || t.starts_with("#% increased attack speed")
-        || t.starts_with("+#% to critical") && t.contains("chance")
-        || t.starts_with("#% to critical") && t.contains("chance")
-        || t.starts_with("#% increased critical") && t.contains("chance")
+    (t.starts_with("adds # to # ") && t.ends_with(" damage")) || t == "#% increased physical damage" || t.starts_with("#% increased attack speed")
 }
 
 /// Modifiers on armour pieces that only feed the item's own defence numbers.
@@ -1450,7 +1449,7 @@ impl PriceQuery {
                 });
                 continue;
             };
-            let local_property = (armour && (s.local || is_local_defence_mod(&s.text))) || (weapon && (s.local || is_weapon_damage_mod(&s.text)));
+            let local_property = (armour && (s.local || is_local_defence_mod(&s.text))) || (weapon && is_weapon_damage_mod(&s.text));
             let tier = m.info.as_ref().and_then(|i| i.tier);
             let enabled = match profile {
                 Profile::ExactMatch => true,

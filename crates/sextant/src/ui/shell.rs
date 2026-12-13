@@ -67,7 +67,9 @@ pub struct Ui {
     pub tree: OverlayHandle<TreeState>,
     pub app: AppHandle<SettingsState>,
     shown: Shown,
-    output: Option<String>,
+    /// The output the overlays were moved to; set once the UI thread found it, so an output
+    /// not listed yet (just plugged in, or at start) is looked up again next time.
+    output: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl Ui {
@@ -80,7 +82,7 @@ impl Ui {
         tree: OverlayHandle<TreeState>,
         app: AppHandle<SettingsState>,
     ) -> Ui {
-        Ui { panel, trades, hud, grid, toast, tree, app, shown: Shown::default(), output: None }
+        Ui { panel, trades, hud, grid, toast, tree, app, shown: Shown::default(), output: Default::default() }
     }
 
     pub fn update_panel(&self, f: impl FnOnce(&mut PanelState) + Send + 'static) {
@@ -206,11 +208,11 @@ impl Ui {
     /// Moves every overlay to the output the game is on. `None` leaves them where they are.
     pub fn target_output(&mut self, name: Option<&str>) {
         let Some(name) = name else { return };
-        if self.output.as_deref() == Some(name) {
+        if self.output.lock().is_ok_and(|o| o.as_deref() == Some(name)) {
             return;
         }
-        self.output = Some(name.to_owned());
         let name = name.to_owned();
+        let moved = self.output.clone();
         let (panel, trades, hud, grid, toast, tree) = (self.panel.clone(), self.trades.clone(), self.hud.clone(), self.grid.clone(), self.toast.clone(), self.tree.clone());
         // Display handles only exist on the UI thread.
         self.app.update_if(move |_, _| {
@@ -221,6 +223,9 @@ impl Ui {
                 grid.set_display(DisplayTarget::Id(id.clone()));
                 tree.set_display(DisplayTarget::Id(id.clone()));
                 toast.set_display(DisplayTarget::Id(id));
+                if let Ok(mut o) = moved.lock() {
+                    *o = Some(name);
+                }
             }
             false
         });

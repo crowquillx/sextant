@@ -107,3 +107,27 @@ fn maximum_resistance_is_measured_against_its_own_rolls() {
     // Two percent is a good roll of it, not 4% of a +45% resistance.
     assert!(m.why.contains("67% of the best roll") && m.level() >= 2, "{} {}", m.score, m.why);
 }
+
+#[test]
+fn totals_and_weapon_crit_are_judged_for_what_they_are() {
+    let ring = "Item Class: Rings\nRarity: Rare\nDoom Loop\nRuby Ring\n--------\nItem Level: 84\n--------\n+25% to Fire Resistance (implicit)\n--------\n+70 to maximum Life\n+50 to Strength\n+16% to all Elemental Resistances\n";
+    let item = parse_item(ring, Game::Poe1, data(Game::Poe1)).unwrap();
+    let mut q = PriceQuery::suggest(&item, Profile::QuickPrice, &QueryDefaults::default());
+    q.stats.iter_mut().for_each(|s| s.enabled = false);
+    let total = |text: &str| {
+        let i = q.stats.iter().position(|s| s.text == text && matches!(s.source, sextant_core::query::StatSource::Pseudo(_))).unwrap_or_else(|| panic!("no total {text}"));
+        stat_importance(&item, &q, i)
+    };
+    // Strength adds to the life total, so the total says more than the life row.
+    let life = total("+# total maximum Life");
+    assert!(!life.why.contains("The same as") && life.level() >= 2, "{life:?}");
+    // 16% to all elemental resistances is a top roll of its kind, not a low resistance.
+    let all = total("+#% total to all Elemental Resistances");
+    assert!(!all.why.contains("low total"), "{all:?}");
+
+    // A weapon's critical chance is not part of its damage per second.
+    let all = items();
+    let (item, q, i) = row(&all, "weapon_phoenix_bane", "#% increased Critical Strike Chance");
+    let crit = stat_importance(item, q, i);
+    assert!(crit.level() >= 2 && !crit.why.contains("damage per second"), "{crit:?}");
+}

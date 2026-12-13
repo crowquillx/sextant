@@ -96,6 +96,17 @@ pub(super) fn field(edit: &TextEdit, key: String, placeholder: &'static str, wid
 
 #[allow(clippy::too_many_arguments)]
 fn field_with(edit: &TextEdit, key: String, placeholder: &'static str, width: f32, max_len: usize, dim: bool, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static, more: impl FnOnce(El) -> El) -> El {
+    field_full(edit, key, placeholder, width, max_len, dim, access, PanelState::search_now, more)
+}
+
+/// [`field`] whose Enter does `submit` instead of searching with the editor.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn field_submitting(edit: &TextEdit, key: String, placeholder: &'static str, width: f32, max_len: usize, dim: bool, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static, submit: fn(&mut PanelState)) -> El {
+    field_full(edit, key, placeholder, width, max_len, dim, access, submit, |input| input)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn field_full(edit: &TextEdit, key: String, placeholder: &'static str, width: f32, max_len: usize, dim: bool, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static, submit: fn(&mut PanelState), more: impl FnOnce(El) -> El) -> El {
     let p = pal();
     let mut holder = el().h(22.0).px(6.0).well().center_y().opacity(if dim { 0.45 } else { 1.0 });
     holder = if width > 0.0 { holder.w(width) } else { holder.grow(1.0).shrink() };
@@ -114,8 +125,8 @@ fn field_with(edit: &TextEdit, key: String, placeholder: &'static str, width: f3
                     s.take_keys();
                 }
             })
-            .on_submit(|s: &mut PanelState, tx| {
-                s.search_now();
+            .on_submit(move |s: &mut PanelState, tx| {
+                submit(s);
                 s.give_keys_back(tx);
             }),
     ))
@@ -311,7 +322,9 @@ pub(super) fn query_section(s: &PanelState) -> El {
     }
 
     if !q.bulk {
-        let priced = q.price_min.is_some() || q.price_max.is_some() || !q.account.is_empty();
+        // What was typed counts too: it limits the next search before the engine has it.
+        let typed = [&s.price_edits.0, &s.price_edits.1, &s.account_edit].iter().any(|e| !e.text.trim().is_empty());
+        let priced = typed || q.price_min.is_some() || q.price_max.is_some() || !q.account.is_empty();
         if s.show_more || priced {
             sec = sec.child(price_row(s));
         }
@@ -560,8 +573,9 @@ fn price_row(s: &PanelState) -> El {
         .child(field(&s.account_edit, "seller-account".into(), "account name", 0.0, 60, false, |s: &mut PanelState| &mut s.account_edit))
 }
 
-/// A search box that does not start a trade search on Enter.
-fn finder(edit: &TextEdit, key: &'static str, placeholder: &'static str, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static, changed: fn(&mut PanelState)) -> El {
+/// A search box that does not start a trade search on Enter: Enter does `submit` (takes the
+/// first of what it found).
+fn finder(edit: &TextEdit, key: &'static str, placeholder: &'static str, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static, changed: fn(&mut PanelState), submit: fn(&mut PanelState)) -> El {
     let p = pal();
     el().w_full().h(24.0).px(8.0).well().center_y().child(
         text_input(edit, theme::BODY)
@@ -578,7 +592,9 @@ fn finder(edit: &TextEdit, key: &'static str, placeholder: &'static str, access:
                     s.take_keys();
                 }
             })
-            .on_input_change(move |s: &mut PanelState, _| changed(s)),
+            .on_input_change(move |s: &mut PanelState, _| changed(s))
+            // Without its own, Enter would press the panel's Search button.
+            .on_submit(move |s: &mut PanelState, _| submit(s)),
     )
 }
 
@@ -599,6 +615,10 @@ fn add_stat(s: &PanelState) -> El {
     let p = pal();
     let mut c = col().w_full().gap(4.0).child(theme::caption("Add a stat")).child(finder(&s.stat_search, "stat-search", "Search the trade site's stats, e.g. maximum life", |s: &mut PanelState| &mut s.stat_search, |s| {
         s.bus.send(Cmd::StatSearch { generation: s.generation, text: s.stat_search.text.trim().to_owned() });
+    }, |s| {
+        if let Some((id, option)) = s.stat_hits.first().map(|h| (h.id.clone(), h.option)) {
+            s.op(QueryOp::AddStat(id, option));
+        }
     }));
     if !s.stat_hits.is_empty() {
         let mut list = col().w_full().padding(3.0).radius(theme::R).border(1.0, p.border);
@@ -636,7 +656,13 @@ fn add_filter(s: &PanelState) -> El {
     if s.filter_catalog.is_empty() {
         return c.child(text("The trade site's filter list has not loaded yet. It is fetched when a price check starts; see Settings → Status if it keeps failing.").font(theme::SMALL).color(p.faint).wrap());
     }
-    c = c.child(finder(&s.filter_search, "filter-search", "Search every filter of the trade site, e.g. sockets, heist, armour", |s: &mut PanelState| &mut s.filter_search, |_| {}));
+    c = c.child(finder(&s.filter_search, "filter-search", "Search every filter of the trade site, e.g. sockets, heist, armour", |s: &mut PanelState| &mut s.filter_search, |_| {}, |s| {
+        let first = filter_matches(&s.filter_catalog, s.filter_search.text.trim()).first().map(|h| (h.group.clone(), h.id.clone()));
+        if let Some((group, id)) = first {
+            s.filter_search = TextEdit::new("");
+            s.op(QueryOp::AddFilter { group, id });
+        }
+    }));
     let typed = s.filter_search.text.trim();
     let hits = filter_matches(&s.filter_catalog, typed);
     if !hits.is_empty() {

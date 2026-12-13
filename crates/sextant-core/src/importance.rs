@@ -152,6 +152,9 @@ fn top_total(text: &str, cat: &str) -> f64 {
         110.0
     } else if t.contains("total resistance") {
         130.0
+    } else if t.contains("all elemental resistances") {
+        // One modifier of 16 to 18%, at most two of them.
+        18.0
     } else if t.contains("resistance") {
         45.0
     } else if t.contains("maximum life") {
@@ -162,6 +165,9 @@ fn top_total(text: &str, cat: &str) -> f64 {
         120.0
     } else if t.contains("all attributes") {
         35.0
+    } else if t.contains("with attack skills") {
+        // Damage with attack skills, a percentage like any other damage.
+        45.0
     } else if t.contains("gem") || t.contains("skill") {
         2.0
     } else {
@@ -263,17 +269,20 @@ pub fn stat_importance(item: &ParsedItem, q: &PriceQuery, i: usize) -> Importanc
     if let Some(total) = counted_by.filter(|_| !s.enabled) {
         return Importance::new(score * 0.2, format!("Already counted in “{total}”"));
     }
-    // A total made of one modifier says the same thing as the modifier's own row.
+    // A total made of one modifier, and of nothing else, says the same thing as the
+    // modifier's own row (strength adding to total life is something else).
     if let StatSource::Pseudo(p) = s.source
         && !s.enabled
-        && let Some([m]) = item.pseudos.get(p).map(|p| p.sources.as_slice())
+        && let Some(pseudo) = item.pseudos.get(p)
+        && let [m] = pseudo.sources.as_slice()
+        && pseudo.contributors.iter().all(|c| c == m)
         && q.stats.iter().any(|x| x.searchable && x.source == StatSource::Modifier(*m))
     {
         return Importance::new(score * 0.2, "The same as the modifier's own row below");
     }
     if let Some(m) = modifier {
         let local = m.stat.as_ref().is_some_and(|x| x.local);
-        if item.is_weapon() && (local || is_weapon_damage_mod(&s.text)) {
+        if item.is_weapon() && is_weapon_damage_mod(&s.text) {
             return Importance::new(score * 0.4, "Already counted in the weapon's damage per second");
         }
         if item.is_armour() && (local || is_local_defence_mod(&s.text)) {
@@ -333,7 +342,13 @@ pub fn range_importance(item: &ParsedItem, id: &str, r: &RangeFilter) -> Importa
             if main { Importance::new(0.5, "The item's main defence") } else { Importance::new(0.2, "A smaller share of its defence") }
         }
         "links" => {
-            if value >= 6.0 { Importance::new(0.9, "Six links are worth a lot on their own") } else { Importance::new(0.3, "Five links add a little") }
+            if value >= 6.0 {
+                Importance::new(0.9, "Six links are worth a lot on their own")
+            } else if value >= 5.0 {
+                Importance::new(0.3, "Five links add a little")
+            } else {
+                Importance::new(0.05, "Fewer than five links add nothing to the price")
+            }
         }
         "gem_level" => Importance::new(0.8, "The level sets a gem's price"),
         "gem_sockets" | "map_tier" => Importance::new(0.7, "Sets what this item is worth"),
