@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/sextant-core", "crates/sextant-net", "crates/sextant-log", "crates/sextant-platform", "crates/sextant"]
 
 [workspace.package]
-version = "0.1.11"
+version = "0.1.12"
 edition = "2024"
 license = "MIT"
 
