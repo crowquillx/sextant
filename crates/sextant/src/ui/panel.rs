@@ -856,6 +856,15 @@ fn estimate_cards(cards: &[Estimate]) -> El {
         if !e.detail.is_empty() {
             card = card.child(text(e.detail.clone()).font(theme::SMALL).color(p.muted).truncate());
         }
+        if !e.note.is_empty() {
+            // A ghost button's lettering lines up with the text above it.
+            card = card.child(
+                row().ml(-11.0).child(
+                    super::panel_tools::copy_button(format!("copy-note-{}", e.source), e.note.clone(), "Copy price note")
+                        .help(format!("Copies “{}”: paste it as the item's note in a stash tab to list it at this price", e.note)),
+                ),
+            );
+        }
         r = r.child(card);
     }
     r

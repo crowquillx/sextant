@@ -461,6 +461,9 @@ pub struct Estimate {
     pub notes: Vec<String>,
     /// What the source says the price comes from: stat, share of it (0–1).
     pub parts: Vec<(String, f32)>,
+    /// A stash price note asking this price (`~b/o 55 chaos`), to paste on the item; empty
+    /// where none fits.
+    pub note: String,
 }
 
 /// How much one row of the search matters to the price.

@@ -302,7 +302,13 @@ fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) ->
 /// The estimate card of the trade search.
 const TRADE: &str = "Trade";
 
-fn trade_estimate(s: &Summary, total: u64, stack: Option<u32>) -> Estimate {
+/// The stash price note that asks `m`: buyout, in the trade site's currency id.
+pub(super) fn price_note(m: &Money) -> String {
+    format!("~b/o {} {}", fmt_amount(m.amount), m.currency)
+}
+
+/// `bulk`: the item is priced on the exchange, where a stack's note is not this unit price.
+fn trade_estimate(s: &Summary, total: u64, stack: Option<u32>, bulk: bool) -> Estimate {
     let cur = currency_short(&s.median.currency).to_owned();
     let mut detail = if s.sample < 3 { format!("only {} asking", if s.sample == 1 { "1 seller".to_owned() } else { format!("{} sellers", s.sample) }) } else if s.low == s.high { format!("{} of {total} listings", s.sample) } else { format!("{}–{} {cur} · {} of {total} listings", fmt_amount(s.low), fmt_amount(s.high), s.sample) };
     if let Some(n) = stack.filter(|n| *n > 1) {
@@ -310,7 +316,8 @@ fn trade_estimate(s: &Summary, total: u64, stack: Option<u32>) -> Estimate {
     }
     // One or two asking prices nobody has paid are a wish, not a market.
     let tone = if s.sample < 3 { Tone::Warn } else { Tone::Accent };
-    Estimate { source: TRADE.into(), value: format!("≈ {} {cur}", fmt_amount(s.median.amount)), detail, tone, ..Estimate::default() }
+    let note = if bulk { String::new() } else { price_note(&s.median) };
+    Estimate { source: TRADE.into(), value: format!("≈ {} {cur}", fmt_amount(s.median.amount)), detail, tone, note, ..Estimate::default() }
 }
 
 pub(super) fn upsert(list: &mut Vec<Estimate>, e: Estimate) {
@@ -441,6 +448,7 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
         trend: entry.sparkline.iter().flatten().map(|v| *v as f32).collect(),
         notes,
         parts: Vec::new(),
+        note: String::new(),
     })
 }
 
@@ -464,6 +472,7 @@ pub fn poeprices_estimate(e: &PriceEstimate) -> Option<Estimate> {
         trend: Vec::new(),
         notes,
         parts,
+        note: String::new(),
     })
 }
 
@@ -1228,7 +1237,7 @@ impl Engine {
         let prices = self.g(game).prices.clone();
         let Some(r) = self.results_mut(market, generation) else { return };
         let (mut view, summary) = results_view(r, prices.as_ref().map(|p| &p.rates), direct);
-        let estimate = summary.map(|s| trade_estimate(&s, r.total, if r.bulk { stack } else { None }));
+        let estimate = summary.map(|s| trade_estimate(&s, r.total, if r.bulk { stack } else { None }, r.bulk));
         if let Some(wait) = wait {
             self.retry[usize::from(market)] = Some(Instant::now() + wait);
             view.status = SearchStatus::RateLimited(wait.as_secs().max(1) as u32);

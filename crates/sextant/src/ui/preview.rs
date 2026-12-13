@@ -334,8 +334,8 @@ pub fn mock_panel_rare() -> PanelState {
     s.set_item(1, item, query);
     s.search = mock_search();
     s.estimates = vec![
-        Estimate { source: "Trade".into(), value: "≈ 55 chaos".into(), detail: "median of 20 · 45–80".into(), tone: Tone::Accent, trend: vec![], parts: vec![], notes: vec![] },
-        Estimate { source: "poeprices.info".into(), value: "48–62 c".into(), detail: "confidence 81%".into(), tone: Tone::Neutral, trend: vec![], parts: vec![("+# total maximum Life".into(), 0.46), ("+#% total Elemental Resistance".into(), 0.31)], notes: vec![] },
+        Estimate { source: "Trade".into(), value: "≈ 55 chaos".into(), detail: "median of 20 · 45–80".into(), tone: Tone::Accent, note: "~b/o 55 chaos".into(), ..Estimate::default() },
+        Estimate { source: "poeprices.info".into(), value: "48–62 c".into(), detail: "confidence 81%".into(), tone: Tone::Neutral, trend: vec![], parts: vec![("+# total maximum Life".into(), 0.46), ("+#% total Elemental Resistance".into(), 0.31)], notes: vec![], note: String::new() },
     ];
     let mark = |level: u8, why: &str| Mark { level, why: why.into(), measured: false };
     s.value = ValueView {
@@ -393,8 +393,8 @@ pub fn mock_panel_unique() -> PanelState {
     };
     s.set_item(2, item, query);
     s.estimates = vec![
-        Estimate { source: "poe.ninja".into(), value: "38.5 div".into(), detail: "214 listed · 7-day −6%".into(), tone: Tone::Accent, trend: vec![44.0, 43.5, 42.0, 41.0, 41.5, 40.0, 38.5], parts: vec![], notes: vec![] },
-        Estimate { source: "Trade".into(), value: "≈ 37 div".into(), detail: "median of 20 · 35–45".into(), tone: Tone::Neutral, trend: vec![], parts: vec![], notes: vec![] },
+        Estimate { source: "poe.ninja".into(), value: "38.5 div".into(), detail: "214 listed · 7-day −6%".into(), tone: Tone::Accent, trend: vec![44.0, 43.5, 42.0, 41.0, 41.5, 40.0, 38.5], parts: vec![], notes: vec![], note: String::new() },
+        Estimate { source: "Trade".into(), value: "≈ 37 div".into(), detail: "median of 20 · 35–45".into(), tone: Tone::Neutral, note: "~b/o 37 divine".into(), ..Estimate::default() },
     ];
     let mut search = mock_search();
     for (i, l) in search.listings.iter_mut().enumerate() {
@@ -1244,8 +1244,8 @@ pub fn mock_search_detailed() -> SearchView {
 /// Price data that is old, incomplete and unsure of itself.
 fn mock_price_trouble(s: &mut PanelState) {
     s.estimates = vec![
-        Estimate { source: "poe.ninja".into(), value: "≈ 55 chaos".into(), detail: "2-socket variant · 31 listed · low confidence".into(), tone: Tone::Warn, trend: vec![60.0, 58.0, 57.0, 55.0], parts: vec![], notes: vec!["poe.ninja lists several variants of this item at different prices and nothing here tells them apart: this is a guess.".into(), "These prices are 5h 10m old; refreshing them failed.".into()] },
-        Estimate { source: "poeprices.info".into(), value: "48–62 c".into(), detail: "confidence 41% · unreliable".into(), tone: Tone::Warn, trend: vec![], parts: vec![], notes: vec!["poeprices.info warns: Low confidence score, the price may be inaccurate".into(), "Driven by: 46% (pseudo) +# total maximum Life · 31% (pseudo) +#% total Elemental Resistance".into()] },
+        Estimate { source: "poe.ninja".into(), value: "≈ 55 chaos".into(), detail: "2-socket variant · 31 listed · low confidence".into(), tone: Tone::Warn, trend: vec![60.0, 58.0, 57.0, 55.0], parts: vec![], notes: vec!["poe.ninja lists several variants of this item at different prices and nothing here tells them apart: this is a guess.".into(), "These prices are 5h 10m old; refreshing them failed.".into()], note: String::new() },
+        Estimate { source: "poeprices.info".into(), value: "48–62 c".into(), detail: "confidence 41% · unreliable".into(), tone: Tone::Warn, trend: vec![], parts: vec![], notes: vec!["poeprices.info warns: Low confidence score, the price may be inaccurate".into(), "Driven by: 46% (pseudo) +# total maximum Life · 31% (pseudo) +#% total Elemental Resistance".into()], note: String::new() },
     ];
     s.price_footer = ("poe.ninja · Covens · prices 5h 10m old · out of date: refreshing failed (poe.ninja is unreachable) · failed to download: SkillGem (HTTP 500) · no data for: Memory".into(), Tone::Warn);
 }
@@ -1262,7 +1262,7 @@ pub fn mock_panel_bulk() -> PanelState {
     };
     s.set_item(4, item, query);
     s.search = mock_exchange();
-    s.estimates = vec![Estimate { source: "poe.ninja".into(), value: "≈ 152 chaos".into(), detail: "stack of 12 ≈ 1824 chaos · 4,120 listed".into(), tone: Tone::Good, trend: vec![148.0, 149.0, 151.0, 150.0, 152.0], parts: vec![], notes: vec![] }];
+    s.estimates = vec![Estimate { source: "poe.ninja".into(), value: "≈ 152 chaos".into(), detail: "stack of 12 ≈ 1824 chaos · 4,120 listed".into(), tone: Tone::Good, trend: vec![148.0, 149.0, 151.0, 150.0, 152.0], parts: vec![], notes: vec![], note: String::new() }];
     s.price_footer = ("poe.ninja · Covens · prices 12m old".into(), Tone::Neutral);
     s
 }

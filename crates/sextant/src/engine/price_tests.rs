@@ -542,9 +542,18 @@ fn poeprices_answers_keep_their_caveats() {
 #[test]
 fn a_stack_is_valued_as_a_stack() {
     let s = Summary { median: Money { amount: 150.0, currency: "chaos".into() }, low: 148.0, high: 155.0, sample: 8, ..Summary::default() };
-    let e = trade_estimate(&s, 8, Some(12));
+    let e = trade_estimate(&s, 8, Some(12), true);
     assert!(e.detail.starts_with("stack of 12 ≈ 1800"), "{}", e.detail);
-    assert!(!trade_estimate(&s, 8, None).detail.contains("stack"));
+    assert!(e.note.is_empty(), "a stack's note would price the whole stack");
+    assert!(!trade_estimate(&s, 8, None, true).detail.contains("stack"));
+}
+
+#[test]
+fn the_estimate_offers_a_note_to_price_the_item_in_the_stash() {
+    let s = Summary { median: Money { amount: 55.0, currency: "chaos".into() }, low: 45.0, high: 80.0, sample: 20, ..Summary::default() };
+    assert_eq!(trade_estimate(&s, 83, None, false).note, "~b/o 55 chaos");
+    assert_eq!(price_note(&Money { amount: 1.25, currency: "divine".into() }), "~b/o 1.25 divine");
+    assert_eq!(price_note(&Money { amount: 12.34, currency: "exalted".into() }), "~b/o 12.3 exalted");
 }
 
 // ---- why the price is what it is ----------------------------------------------------------------------
@@ -587,7 +596,7 @@ fn quick_search_leaves_out_top_rolls_nobody_pays_for() {
 #[test]
 fn a_lone_listing_is_not_a_market() {
     let one = Summary { median: Money { amount: 160.0, currency: "divine".into() }, low: 160.0, high: 160.0, sample: 1, ..Summary::default() };
-    let e = trade_estimate(&one, 1, None);
+    let e = trade_estimate(&one, 1, None, false);
     assert_eq!((e.tone, e.detail.as_str()), (Tone::Warn, "only 1 seller asking"));
 
     let mut c = check2("accessory_gloom_lash.txt");
