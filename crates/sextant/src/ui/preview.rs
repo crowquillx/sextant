@@ -1081,7 +1081,7 @@ fn mock_export() -> ExportView {
     ExportView {
         ok: true,
         headline: "Wrote Ice Shot Deadeye.build to the game's BuildPlanner folder".into(),
-        counts: vec![("Passives".into(), "112 written".into()), ("Passives left out".into(), "6".into()), ("Skills".into(), "5".into()), ("Supports left out".into(), "2".into())],
+        counts: vec![("Passives written".into(), "112".into()), ("Skills written".into(), "5".into()), ("Passives left out".into(), "6".into()), ("Supports left out".into(), "2".into())],
         assumed: vec!["Passive ids are written as the tree's own ids; the planner's file format does not say which ids it expects".into()],
         omitted: vec!["Gear: the planner file has no place for items".into(), "6 passives of cluster jewels: the planner knows no cluster jewels".into()],
     }

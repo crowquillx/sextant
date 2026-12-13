@@ -397,7 +397,7 @@ fn export_card(x: &ExportView) -> El {
     let mut c = col().key("build-export-report").w_full().padding(10.0).gap(6.0).radius(theme::R).border(1.0, if x.ok { p.good.alpha(0.5) } else { p.bad.alpha(0.6) })
         .child(text(x.headline.clone()).font(theme::SMALL_STRONG).color(if x.ok { p.text } else { p.bad }).wrap().selectable(true));
     if !x.counts.is_empty() {
-        let mut grid = row().w_full().gaps(14.0, 4.0).flex_wrap();
+        let mut grid = row().w_full().gaps(4.0, 14.0).flex_wrap();
         for (k, val) in &x.counts {
             grid = grid.child(col().gap(1.0).child(theme::caption(k)).child(text(val.clone()).font(theme::NUM).color(p.text)));
         }
@@ -546,7 +546,7 @@ pub fn build_tab(s: &PanelState) -> El {
     }
     let mut card = theme::card().w_full().padding(12.0).gap(10.0).child(head);
     if !v.summary.is_empty() {
-        let mut grid = row().w_full().gaps(14.0, 6.0).flex_wrap();
+        let mut grid = row().w_full().gaps(6.0, 14.0).flex_wrap();
         for (k, val) in &v.summary {
             grid = grid.child(col().gap(1.0).child(theme::caption(k)).child(text(val.clone()).font(theme::NUM).color(p.text)));
         }
@@ -613,7 +613,7 @@ pub fn build_tab(s: &PanelState) -> El {
             }
             for (i, sk) in v.skills.iter().enumerate() {
                 let mut c = col().key(format!("skill-{i}")).w_full().padding(10.0).gap(4.0).radius(theme::R).border(1.0, if sk.main { p.accent.alpha(0.5) } else { p.border }).opacity(if sk.disabled { 0.6 } else { 1.0 });
-                let mut title = row().w_full().gaps(6.0, 3.0).flex_wrap().center_y().child(text(sk.label.clone()).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink());
+                let mut title = row().w_full().gaps(3.0, 6.0).flex_wrap().center_y().child(text(sk.label.clone()).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink());
                 if sk.main {
                     title = title.child(theme::tag(&Tag::new("main", Tone::Accent)));
                 }
@@ -1346,7 +1346,7 @@ pub fn sales_tab(s: &PanelState) -> El {
     if v.totals.is_empty() {
         earned = earned.child(text("Nothing sold").font(theme::BODY).color(p.muted));
     } else {
-        let mut line = row().gaps(12.0, 4.0).flex_wrap().items_end();
+        let mut line = row().gaps(4.0, 12.0).flex_wrap().items_end();
         for (i, m) in v.totals.iter().enumerate() {
             line = line.child(theme::money(m, i == 0));
         }
