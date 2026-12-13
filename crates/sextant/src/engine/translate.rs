@@ -8,7 +8,7 @@ use sextant_core::{
 use sextant_core::Game;
 use sextant_core::query::{StatFilter, StatSource};
 use sextant_core::item::RollRange;
-use sextant_core::{FilterKind, FilterSchema, FilterValue, GameData, SocketFilter, StatGroupKind, TradeFilter, price_currency_options, resolve_exchange};
+use sextant_core::{FilterKind, FilterSchema, FilterValue, GameData, SocketFilter, StatGroupKind, TradeFilter, price_currency_options, resolve_exchange_paying};
 
 use crate::ui::model::*;
 
@@ -670,13 +670,18 @@ pub fn query_view(item: Option<&ParsedItem>, q: &PriceQuery, ctx: &ViewCtx) -> Q
 
 /// Applies the user's edits (in `view` index order) to the query the view was built from.
 /// Fails only when a bulk exchange currency the user typed is not one the exchange lists.
-pub fn apply_edits(q: &mut PriceQuery, view: &QueryView, edits: &QueryEdits, ctx: &ViewCtx) -> Result<(), String> {
+/// `usual`: the currencies the user pays with when "pay with" is left empty.
+pub fn apply_edits(q: &mut PriceQuery, view: &QueryView, edits: &QueryEdits, ctx: &ViewCtx, usual: &[String]) -> Result<(), String> {
     if let (Some(ex), Some(e)) = (q.exchange.as_mut(), edits.exchange.as_ref()) {
         if e.have.trim() != ex.have.join(", ") {
             let Some(data) = ctx.data else { return Err("The game's currency list is still loading; try again in a moment.".into()) };
-            ex.have = resolve_exchange(data, &e.have, &ex.want.join(",")).map_err(|e| e.to_string())?.have;
+            ex.have = resolve_exchange_paying(data, &e.have, &ex.want.join(","), usual).map_err(|e| e.to_string())?.have;
         }
-        ex.want_quantity(e.quantity);
+        // The quantity starts as the stack being priced, which scales offers without asking
+        // sellers for that much stock: only a quantity the user typed sets a minimum.
+        if e.quantity != ex.quantity {
+            ex.want_quantity(e.quantity);
+        }
         ex.include_unfulfillable = e.include_unfulfillable;
         ex.collapse_by_account = e.collapse;
     }
@@ -749,9 +754,9 @@ pub fn apply_edits(q: &mut PriceQuery, view: &QueryView, edits: &QueryEdits, ctx
 /// user added, so they stay on screen while still empty.
 pub fn apply_op(q: &mut PriceQuery, op: &QueryOp, ctx: &ViewCtx, pinned: &mut Vec<String>) -> Result<(), String> {
     match op {
-        QueryOp::AddStat(id) => {
-            let entry = ctx.data.and_then(|d| d.stat(id)).ok_or("That stat is not in the trade site's list any more.")?;
-            if q.stats.iter().any(|s| s.id == entry.id && s.source == StatSource::Custom) {
+        QueryOp::AddStat(id, option) => {
+            let entry = ctx.data.and_then(|d| d.stat_option(id, *option)).ok_or("That stat is not in the trade site's list any more.")?;
+            if q.stats.iter().any(|s| s.id == entry.id && s.option == entry.option && s.source == StatSource::Custom) {
                 return Err("That stat is already in the search.".into());
             }
             q.add_stat(entry);

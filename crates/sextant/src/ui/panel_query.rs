@@ -20,7 +20,7 @@ pub struct FilterFields {
 
 impl FilterFields {
     pub fn of(row: &FilterRow) -> FilterFields {
-        let num = |v: Option<f64>| TextEdit::new(v.map(fmt_amount).unwrap_or_default());
+        let num = |v: Option<f64>| TextEdit::new(v.map(fmt_edit).unwrap_or_default());
         FilterFields { min: num(row.min), max: num(row.max), text: TextEdit::new(row.text.clone()), sockets: row.sockets.map(|n| TextEdit::new(n.map(|n| n.to_string()).unwrap_or_default())) }
     }
 
@@ -146,7 +146,7 @@ fn num_field(edit: &TextEdit, key: String, placeholder: &'static str, dim: bool,
 /// else is left alone.
 fn stepped(text: &str, by: f64) -> Option<String> {
     let from = if text.trim().is_empty() { 0.0 } else { parse_num(text)? };
-    Some(fmt_amount(from + by))
+    Some(fmt_edit(from + by))
 }
 
 /// A small text button inside a row.
@@ -603,8 +603,8 @@ fn add_stat(s: &PanelState) -> El {
     if !s.stat_hits.is_empty() {
         let mut list = col().w_full().padding(3.0).radius(theme::R).border(1.0, p.border);
         for (n, h) in s.stat_hits.iter().enumerate() {
-            let id = h.id.clone();
-            list = list.child(hit_row(format!("stat-hit-{n}"), h.text.clone(), h.kind.clone(), Some(&h.kind)).on_press(move |s: &mut PanelState| s.op(QueryOp::AddStat(id.clone()))));
+            let (id, option) = (h.id.clone(), h.option);
+            list = list.child(hit_row(format!("stat-hit-{n}"), h.text.clone(), h.kind.clone(), Some(&h.kind)).on_press(move |s: &mut PanelState| s.op(QueryOp::AddStat(id.clone(), option))));
         }
         c = c.child(list);
     } else if !s.stat_search.text.trim().is_empty() {
@@ -925,6 +925,7 @@ mod tests {
         assert_eq!(stepped("41", -10.0).as_deref(), Some("31"));
         assert_eq!(stepped("1.5", 1.0).as_deref(), Some("2.5"));
         assert_eq!(stepped("", 1.0).as_deref(), Some("1"));
+        assert_eq!(stepped("150.5", 1.0).as_deref(), Some("151.5"), "a fraction is kept above 100 too");
         assert_eq!(stepped("abc", 1.0), None, "never throws away what is being typed");
     }
 

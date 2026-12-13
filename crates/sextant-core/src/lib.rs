@@ -70,7 +70,7 @@ pub use modref::{
 };
 pub use item::{SanctumInfo, SocketColours, TempleRoom, UltimatumInfo, parse_fraction};
 pub use pseudo::{PseudoKind, PseudoStat, compute_item_pseudos, compute_pseudos, is_supported_pseudo, supported_pseudo_ids};
-pub use query::{ExchangeError, ExchangeLots, MarketTarget, StatGroup, StatGroupKind, default_exchange_have, exchange_lots, price_currency_options, resolve_exchange};
+pub use query::{ExchangeError, ExchangeLots, MarketTarget, StatGroup, StatGroupKind, default_exchange_have, exchange_lots, price_currency_options, resolve_exchange, resolve_exchange_paying};
 pub use query::{
     CheckKind, ExchangeQuery, ListedWithin, ListingStatus, MiscFilters, PriceFilter, PriceQuery, Profile, QueryDefaults, RangeFilter, StatFilter, StatSource,
 };

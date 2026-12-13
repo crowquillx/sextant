@@ -674,7 +674,20 @@ pub fn resolve_exchange(data: &GameData, have: &str, want: &str) -> Result<Excha
             .map(|e| e.id.clone())
             .ok_or_else(|| ExchangeError::Unknown(text.to_string()))
     };
-    let split = |text: &str| -> Vec<String> { text.split(',').map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).collect() };
+    let known = |text: &str| data.static_by_id(&text.to_lowercase()).is_some() || data.static_by_name(text).is_some();
+    // Names are separated by commas, but some hold one ("Farrul, First of the Plains"): the
+    // longest run of pieces that names something is taken as one name.
+    let split = |text: &str| -> Vec<String> {
+        let pieces: Vec<&str> = text.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < pieces.len() {
+            let end = (i + 2..=pieces.len()).rev().find(|&j| known(&pieces[i..j].join(", "))).unwrap_or(i + 1);
+            out.push(pieces[i..end].join(", "));
+            i = end;
+        }
+        out
+    };
     let wants = split(want);
     if wants.is_empty() {
         return Err(ExchangeError::NothingWanted);
@@ -694,6 +707,19 @@ pub fn resolve_exchange(data: &GameData, have: &str, want: &str) -> Result<Excha
         ids
     };
     Ok(ExchangeQuery::new(have_ids, want_ids))
+}
+
+/// [`resolve_exchange`] where an empty `have` means the user's own `usual` currencies (those
+/// the game knows and that are not being bought), and the game's usual ones without any.
+pub fn resolve_exchange_paying(data: &GameData, have: &str, want: &str, usual: &[String]) -> Result<ExchangeQuery, ExchangeError> {
+    let mut ex = resolve_exchange(data, have, want)?;
+    if have.trim().is_empty() {
+        let mine: Vec<String> = usual.iter().filter(|h| !ex.want.contains(h) && data.static_by_id(h).is_some()).cloned().collect();
+        if !mine.is_empty() {
+            ex.have = mine;
+        }
+    }
+    Ok(ex)
 }
 
 /// Buyout currency choices: the options of the `price` filter first (they include the combined
@@ -1386,6 +1412,29 @@ impl PriceQuery {
 
         let weapon = item.is_weapon();
         let armour = item.is_armour();
+        // The bounds a modifier row starts with, from the item's value and its roll range.
+        let bounds = |value: Option<f64>, option: Option<i64>, roll: Option<RollRange>, text: &str| {
+            // A roll with one possible value is not made wider: every copy of the modifier has it.
+            let fraction = if roll.is_some_and(|r| r.min == r.max) { 1.0 } else { fraction };
+            let (mut min, mut max) = (None, None);
+            if let (Some(v), None) = (value, option) {
+                let exact_max = profile == Profile::ExactMatch && defaults.exact_sets_max;
+                if v >= 0.0 {
+                    min = Some(scaled(v, fraction));
+                    max = exact_max.then_some(v);
+                } else {
+                    // Negative values (penalties, inverted "reduced" stats): lower is better.
+                    max = Some(-scaled(-v, fraction));
+                    min = exact_max.then_some(v);
+                }
+                // "Adds # passive skills": fewer is better.
+                if cat == "jewel.cluster" && text.starts_with("Adds # Passive Skills") {
+                    min = exact_max.then_some(v);
+                    max = Some(v);
+                }
+            }
+            (min, max)
+        };
         for (idx, m) in item.modifiers.iter().enumerate() {
             let Some(s) = &m.stat else {
                 // Not in the stats document: keep the row so the user sees it is not being searched.
@@ -1446,25 +1495,29 @@ impl PriceQuery {
                 }
             };
             let (roll, ranges) = stat_roll(m, s);
-            // A roll with one possible value is not made wider: every copy of the modifier has it.
-            let fraction = if roll.is_some_and(|r| r.min == r.max) { 1.0 } else { fraction };
-            let (mut min, mut max) = (None, None);
-            if let (Some(v), None) = (s.value, s.option) {
-                let exact_max = profile == Profile::ExactMatch && defaults.exact_sets_max;
-                if v >= 0.0 {
-                    min = Some(scaled(v, fraction));
-                    max = exact_max.then_some(v);
-                } else {
-                    // Negative values (penalties, inverted "reduced" stats): lower is better.
-                    max = Some(-scaled(-v, fraction));
-                    min = exact_max.then_some(v);
-                }
-                // "Adds # passive skills": fewer is better.
-                if cat == "jewel.cluster" && s.text.starts_with("Adds # Passive Skills") {
-                    min = exact_max.then_some(v);
-                    max = Some(v);
-                }
+            // The advanced copy lists each modifier on its own, so one stat can come from two
+            // (a hybrid prefix and a plain one). The trade site adds them up, and so does one row.
+            if item.advanced
+                && s.option.is_none()
+                && let Some(v) = s.value
+                && let Some(row) = stats.iter_mut().find(|r| {
+                    matches!(r.source, StatSource::Modifier(_)) && r.searchable && r.kind == Some(m.kind) && r.id == s.ids[0] && r.option.is_none() && r.value.is_some() && r.values.len() == s.values.len()
+                })
+            {
+                let add = |a: RollRange, b: RollRange| RollRange { min: a.min + b.min, max: a.max + b.max };
+                row.value = row.value.map(|x| x + v);
+                row.values.iter_mut().zip(&s.values).for_each(|(a, b)| *a += b);
+                row.ranges = row.ranges.iter().zip(&ranges).map(|(a, b)| Some(add((*a)?, (*b)?))).collect();
+                row.roll = row.roll.zip(roll).map(|(a, b)| add(a, b));
+                row.tier = match (row.tier, tier) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                row.enabled |= enabled;
+                (row.min, row.max) = bounds(row.value, None, row.roll, &row.text);
+                continue;
             }
+            let (min, max) = bounds(s.value, s.option, roll, &s.text);
             stats.push(StatFilter {
                 id: s.ids[0].clone(),
                 alt_ids: s.ids[1..].to_vec(),

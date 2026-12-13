@@ -301,6 +301,15 @@ impl GameData {
         self.by_id.get(id).map(|&i| &self.stats[i as usize])
     }
 
+    /// The entry of `id` with `option` (a stat such as "Allocates #" has one per notable);
+    /// with no option, the stat's first entry like [`GameData::stat`].
+    pub fn stat_option(&self, id: &str, option: Option<i64>) -> Option<&StatEntry> {
+        match option {
+            None => self.stat(id),
+            Some(o) => self.stats.iter().find(|s| s.id == id && s.option == Some(o)),
+        }
+    }
+
     /// True when the stats document contains this id.
     pub fn has_stat(&self, id: &str) -> bool {
         self.by_id.contains_key(id)

@@ -214,6 +214,8 @@ pub struct FilterChoice {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StatHit {
     pub id: String,
+    /// Which option of an option stat ("Allocates #" has one per notable).
+    pub option: Option<i64>,
     pub text: String,
     /// `explicit`, `implicit`, `pseudo`...
     pub kind: String,
@@ -235,8 +237,8 @@ pub struct ExchangeOptions {
 /// A structural change to the search being edited; the engine applies the pending edits first.
 #[derive(Clone, Debug, PartialEq)]
 pub enum QueryOp {
-    /// Add the stat with this trade id.
-    AddStat(String),
+    /// Add the stat with this trade id, and option for an option stat.
+    AddStat(String, Option<i64>),
     /// Remove a stat the user added, by row index.
     RemoveStat(usize),
     /// Add a stat group of this kind (index into [`QueryView::group_kinds`]).
@@ -1525,6 +1527,14 @@ pub fn fmt_amount(v: f64) -> String {
     }
 }
 
+/// A number to put in an edit box: what was there comes back when it is read, unlike
+/// [`fmt_amount`], which rounds for show (a minimum of 150.5 must not become 151).
+pub fn fmt_edit(v: f64) -> String {
+    let s = format!("{v:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.to_owned() }
+}
+
 /// Short label for a trade currency id.
 pub fn currency_short(id: &str) -> &str {
     match id {
@@ -1590,6 +1600,9 @@ mod tests {
         assert_eq!(fmt_amount(12.34), "12.3");
         assert_eq!(fmt_amount(1234.5), "1235");
         assert_eq!(fmt_amount(0.333333), "0.33");
+        for (v, shown) in [(150.5, "150.5"), (1234.5, "1234.5"), (12.25, "12.25"), (72.0, "72"), (-9.0, "-9"), (0.1 + 0.2, "0.3"), (-0.00001, "0"), (2.5e-3, "0.0025")] {
+            assert_eq!(fmt_edit(v), shown);
+        }
     }
 }
 

@@ -86,12 +86,21 @@ fn ui_edits_end_up_in_the_trade_query() {
 
     // Add a stat by search, a count group, and move the new stat into it.
     let hit = data.search_stats("increased movement speed", 10).into_iter().next().expect("the stat list knows movement speed").id.clone();
-    translate::apply_op(&mut q, &QueryOp::AddStat(hit.clone()), &ctx, &mut pinned).unwrap();
+    translate::apply_op(&mut q, &QueryOp::AddStat(hit.clone(), None), &ctx, &mut pinned).unwrap();
     let count = StatGroupKind::ALL.iter().position(|k| *k == StatGroupKind::Count).unwrap();
     translate::apply_op(&mut q, &QueryOp::AddGroup(count), &ctx, &mut pinned).unwrap();
     let added = q.stats.len() - 1;
     translate::apply_op(&mut q, &QueryOp::StatGroup { stat: added, group: 1 }, &ctx, &mut pinned).unwrap();
-    assert!(translate::apply_op(&mut q, &QueryOp::AddStat(hit.clone()), &ctx, &mut pinned).is_err(), "the same stat is not added twice");
+    assert!(translate::apply_op(&mut q, &QueryOp::AddStat(hit.clone(), None), &ctx, &mut pinned).is_err(), "the same stat is not added twice");
+    // A stat with options adds the option picked, not the stat's first one; another option of
+    // the same stat is another row.
+    let options: Vec<_> = data.search_stats("searing exarch implicit modifier", 40).into_iter().filter(|e| e.option.is_some()).take(2).map(|e| (e.id.clone(), e.option, e.text.clone())).collect();
+    assert_eq!(options.len(), 2, "the stat list has option stats");
+    for (id, option, text) in &options {
+        translate::apply_op(&mut q, &QueryOp::AddStat(id.clone(), *option), &ctx, &mut pinned).unwrap();
+        let added = q.stats.last().unwrap();
+        assert_eq!((&added.text, added.option), (text, *option));
+    }
 
     // Add a filter the typed query has no field for, from the site's own list.
     let extra = schema.filters().find(|f| translate::typed_filter(Game::Poe1, &f.group, &f.id).is_none() && f.kind == sextant_core::FilterKind::Range).expect("the site lists range filters the app has no field for");
@@ -125,7 +134,7 @@ fn ui_edits_end_up_in_the_trade_query() {
     edits.choices[currency] = chaos;
     let status = view.choices.iter().position(|c| c.id == "status").unwrap();
     edits.choices[status] = ListingStatus::ALL.iter().position(|s| *s == ListingStatus::Securable).unwrap();
-    translate::apply_edits(&mut q, &view, &edits, &ctx).unwrap();
+    translate::apply_edits(&mut q, &view, &edits, &ctx, &[]).unwrap();
 
     let body = q.to_trade_json();
     assert_eq!(body["query"]["status"]["option"], "securable");
@@ -405,6 +414,30 @@ fn exchange_requests_carry_quantity_and_options() {
     let e = exchange_body(&data, "", &ExchangeOptions::default(), &defaults).err().expect("nothing wanted is an error");
     assert!(!e.is_empty() && !e.contains("“”"), "{e}");
     assert!(exchange_body(&data, "no such currency", &options, &defaults).is_err());
+}
+
+#[test]
+fn searching_a_stack_again_asks_no_minimum_until_a_quantity_is_typed() {
+    let (data, schema) = (data(Game::Poe1), schema(Game::Poe1));
+    let item = item(&data, "currency_clear_oil.txt");
+    let mut q = PriceQuery::suggest(&item, Profile::QuickPrice, &QueryDefaults::default());
+    let ctx = ViewCtx { schema: Some(&schema), data: Some(&data), pinned: &[] };
+    let view = translate::query_view(Some(&item), &q, &ctx);
+    let options = view.exchange.clone().expect("a stack of oils is priced on the exchange");
+    assert_eq!(options.quantity, Some(5), "the stack held scales the offers");
+    let edits = |options: ExchangeOptions| QueryEdits { exchange: Some(options), ..QueryEdits::default() };
+    // Search again without touching anything: sellers with fewer than five still count.
+    translate::apply_edits(&mut q, &view, &edits(options.clone()), &ctx, &[]).unwrap();
+    let ex = q.exchange.as_ref().unwrap();
+    assert_eq!((ex.quantity, ex.minimum), (Some(5), None));
+    // A typed quantity asks for that much stock.
+    translate::apply_edits(&mut q, &view, &edits(ExchangeOptions { quantity: Some(30), ..options }), &ctx, &[]).unwrap();
+    let ex = q.exchange.as_ref().unwrap();
+    assert_eq!((ex.quantity, ex.minimum), (Some(30), Some(30)));
+    // Clearing "pay with" goes back to the currencies the user set as usual.
+    let cleared = ExchangeOptions { have: String::new(), ..view.exchange.clone().unwrap() };
+    translate::apply_edits(&mut q, &view, &edits(cleared), &ctx, &["divine".to_owned()]).unwrap();
+    assert_eq!(q.exchange.as_ref().unwrap().have, vec!["divine"]);
 }
 
 // ---- the session never shows -------------------------------------------------------------------------

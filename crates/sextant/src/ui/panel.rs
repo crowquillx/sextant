@@ -358,13 +358,23 @@ impl PanelState {
             self.group_edits = group_edits;
         }
         if old.filters.len() == self.query.filters.len() && old.filters.iter().zip(&self.query.filters).all(|(a, b)| a.group == b.group && a.id == b.id) {
-            for (new, was) in self.query.filters.iter_mut().zip(&old.filters) {
+            for (i, ((new, was), typed)) in self.query.filters.iter_mut().zip(&old.filters).zip(filter_edits).enumerate() {
                 new.enabled = was.enabled;
+                if new.editor != was.editor {
+                    // The site's list told what kind of value this is: an item name to type
+                    // rather than an option to pick. The other kind's boxes hold nothing to
+                    // keep, but the value picked is the name.
+                    if new.editor == FilterEditor::KnownItem && !was.option.is_empty() {
+                        new.text = was.option.clone();
+                        self.filter_edits[i] = FilterFields::of(new);
+                    }
+                    continue;
+                }
                 if new.options.is_empty() || new.options.iter().any(|(id, _)| *id == was.option) || was.option.is_empty() {
                     new.option = was.option.clone();
                 }
+                self.filter_edits[i] = typed;
             }
-            self.filter_edits = filter_edits;
         }
         self.price_edits = price_edits;
         self.account_edit = account_edit;
@@ -435,7 +445,7 @@ impl PanelState {
 }
 
 fn num_edit(v: Option<f64>) -> TextEdit {
-    TextEdit::new(v.map(fmt_amount).unwrap_or_default())
+    TextEdit::new(v.map(fmt_edit).unwrap_or_default())
 }
 
 /// Parses a user-typed bound. Accepts `12`, `12.5`, `12,5`, `-3`; anything else is "no bound".
@@ -1194,6 +1204,24 @@ mod tests {
         assert_eq!((after.price_max, after.account.as_str()), (Some(150.0), "SomeSeller#1234"));
         assert_eq!(s.query.choices[0].options[after.choices[0]], "Divine Orb", "the choice follows its text, not its old position");
         assert_eq!(s.query.choices[0].options.len(), 5, "the new option list is taken over");
+
+        // Before the list arrived, an item-name filter could only show the name as an option;
+        // with the list it is a name to type, and the name is what the box holds.
+        let named = |editor: FilterEditor| {
+            let mut v = view(&["Any"]);
+            v.filters.push(FilterRow { group: "type_filters".into(), id: "name".into(), editor, enabled: true, option: "Mageblood".into(), options: vec![("Mageblood".into(), "Mageblood".into())], ..Default::default() });
+            if editor == FilterEditor::KnownItem {
+                v.filters[1].text = "Mageblood".into();
+                (v.filters[1].option, v.filters[1].options) = (String::new(), Vec::new());
+            }
+            v
+        };
+        s.set_item(8, ItemView::default(), named(FilterEditor::Option));
+        s.filter_edits[0].min = TextEdit::new("19");
+        s.refresh_query(named(FilterEditor::KnownItem));
+        let after = s.edits();
+        assert_eq!(after.filters[1].text, "Mageblood", "the name is not emptied");
+        assert_eq!(after.filters[0].min, Some(19.0), "the other rows keep what was typed");
 
         // A view of another shape is not the same search: the engine's values stand.
         let mut other = view(&["Any"]);

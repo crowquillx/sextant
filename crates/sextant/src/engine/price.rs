@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, TradeLinkError, parse_item, parse_trade_link};
 use sextant_core::query::ExchangeQuery;
-use sextant_core::{FilterSchema, resolve_exchange};
+use sextant_core::{FilterSchema, resolve_exchange_paying};
 use sextant_net::ninja::Unpriced;
 use sextant_net::secrets::Secret;
 use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, Listing, LookupHints, NetError, OnlineStatus, PriceEntry, PriceEstimate, PriceIndex, PricedItem, Rates, SearchResult, TradeClient, TravelOutcome, is_private_league};
@@ -1263,9 +1263,10 @@ impl Engine {
     pub(super) fn apply_check_edits(&mut self, generation: u64, edits: &QueryEdits) -> Result<(), String> {
         let Some(game) = self.check.as_ref().filter(|c| c.generation == generation).map(|c| c.game) else { return Err(String::new()) };
         let (schema, data) = (self.px.schema[game as usize].clone(), self.g(game).data.clone());
+        let usual = self.query_defaults(game).exchange_have;
         let c = self.check.as_mut().expect("checked above");
         let ctx = ViewCtx { schema: schema.as_deref(), data: data.as_deref(), pinned: &c.pinned };
-        translate::apply_edits(&mut c.query, &c.view, edits, &ctx)
+        translate::apply_edits(&mut c.query, &c.view, edits, &ctx, &usual)
     }
 
     pub(super) fn search(&mut self, generation: u64, edits: QueryEdits) {
@@ -1299,7 +1300,7 @@ impl Engine {
             self.toast(e, Tone::Warn, 4);
         }
         self.rebuild_check_view(game, false);
-        if matches!(op, QueryOp::AddStat(_)) {
+        if matches!(op, QueryOp::AddStat(..)) {
             self.ui.update_panel(move |s| {
                 if s.generation == generation {
                     s.clear_stat_search();
@@ -1313,7 +1314,7 @@ impl Engine {
         let Some(c) = self.check.as_ref().filter(|c| c.generation == generation) else { return };
         let hits: Vec<StatHit> = match (&self.g(c.game).data, text.trim()) {
             (_, "") | (None, _) => Vec::new(),
-            (Some(data), text) => data.search_stats(text, 40).into_iter().map(|e| StatHit { id: e.id.clone(), text: e.text.replace('\n', " · "), kind: e.id.split('.').next().unwrap_or("").to_owned() }).collect(),
+            (Some(data), text) => data.search_stats(text, 40).into_iter().map(|e| StatHit { id: e.id.clone(), option: e.option, text: e.text.replace('\n', " · "), kind: e.id.split('.').next().unwrap_or("").to_owned() }).collect(),
         };
         self.ui.update_panel(move |s| {
             if s.generation == generation {
@@ -1846,14 +1847,8 @@ pub fn market_body(data: &GameData, text: &str, defaults: &QueryDefaults) -> (St
 
 /// The title and request for a bulk exchange search typed into the Market tab.
 pub fn exchange_body(data: &GameData, want: &str, options: &ExchangeOptions, defaults: &QueryDefaults) -> Result<(String, Body), String> {
-    let mut ex: ExchangeQuery = resolve_exchange(data, &options.have, want).map_err(|e| e.to_string())?;
-    if options.have.trim().is_empty() && !defaults.exchange_have.is_empty() {
-        // The user's usual currencies, minus anything that is being bought.
-        let have: Vec<String> = defaults.exchange_have.iter().filter(|h| !ex.want.contains(h) && data.static_by_id(h).is_some()).cloned().collect();
-        if !have.is_empty() {
-            ex.have = have;
-        }
-    }
+    // An empty "pay with" is the user's usual currencies, minus anything that is being bought.
+    let mut ex: ExchangeQuery = resolve_exchange_paying(data, &options.have, want, &defaults.exchange_have).map_err(|e| e.to_string())?;
     if ex.have.is_empty() {
         return Err("Enter what you pay with: the usual currencies are what you are buying.".into());
     }

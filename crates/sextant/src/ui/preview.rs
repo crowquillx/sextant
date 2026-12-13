@@ -1208,9 +1208,9 @@ pub fn mock_panel_editor() -> PanelState {
     s.show_more = true;
     s.show_all_stats = true;
     s.stat_hits = vec![
-        StatHit { id: "explicit.stat_3299347043".into(), text: "+# to maximum Life".into(), kind: "explicit".into() },
-        StatHit { id: "pseudo.pseudo_total_life".into(), text: "+# total maximum Life".into(), kind: "pseudo".into() },
-        StatHit { id: "crafted.stat_3299347043".into(), text: "+# to maximum Life".into(), kind: "crafted".into() },
+        StatHit { id: "explicit.stat_3299347043".into(), option: None, text: "+# to maximum Life".into(), kind: "explicit".into() },
+        StatHit { id: "pseudo.pseudo_total_life".into(), option: None, text: "+# total maximum Life".into(), kind: "pseudo".into() },
+        StatHit { id: "crafted.stat_3299347043".into(), option: None, text: "+# to maximum Life".into(), kind: "crafted".into() },
     ];
     s.filter_catalog = vec![
         FilterChoice { group: "heist_filters".into(), id: "heist_wings".into(), label: "Wings Revealed".into(), section: "Heist Filters".into() },

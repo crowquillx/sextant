@@ -165,6 +165,21 @@ fn quick_price_advanced_format_uses_tiers() {
 }
 
 #[test]
+fn an_advanced_copy_adds_up_modifiers_of_one_stat_like_the_site() {
+    // Two prefixes give increased Energy Shield, a prefix and a suffix Stun and Block Recovery.
+    let q = suggest(Game::Poe1, "offhand_gloom_spell", Profile::ExactMatch);
+    let rows = |text: &str| q.stats.iter().filter(|s| s.text == text && s.id.starts_with("explicit.")).collect::<Vec<_>>();
+    let [es] = rows("#% increased Energy Shield")[..] else { panic!("one Energy Shield row: {:?}", rows("#% increased Energy Shield")) };
+    assert_eq!((es.value, es.values.clone(), es.tier), (Some(151.0), vec![151.0], Some(1)));
+    assert_eq!(es.roll.map(|r| (r.min, r.max)), Some((140.0, 152.0)));
+    let [recovery] = rows("#% increased Stun and Block Recovery")[..] else { panic!("one recovery row") };
+    assert_eq!((recovery.value, recovery.min, recovery.tier), (Some(39.0), Some(39.0), Some(1)));
+    let body = q.to_trade_json();
+    let sent: Vec<&Value> = and_filters(&body).iter().filter(|f| f["id"] == recovery.id.as_str()).collect();
+    assert_eq!(sent.len(), 1, "one filter, at the total the site compares");
+}
+
+#[test]
 fn unique_searches_by_name_and_type_with_optional_rolls() {
     let q = suggest(Game::Poe1, "accessory_ventor_gamble", Profile::QuickPrice);
     assert_eq!((q.name.as_deref(), q.base_type.as_deref()), (Some("Ventor's Gamble"), Some("Gold Ring")));

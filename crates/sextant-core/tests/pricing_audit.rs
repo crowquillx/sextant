@@ -718,6 +718,15 @@ fn bulk_exchange_quantity_stock_and_offers() {
     let unknown = resolve_exchange(d, "", "Orb of Nonsense").unwrap_err();
     assert_eq!(unknown.to_string(), "“Orb of Nonsense” is not something the bulk exchange knows. Use the name shown in game.");
     assert_eq!(resolve_exchange(d, "divine", "Divine Orb").unwrap_err(), ExchangeError::SameItem("Divine Orb".into()));
+    // A name with a comma in it is one name, also in a list.
+    assert_eq!(resolve_exchange(d, "", "Farrul, First of the Plains").unwrap().want, vec!["farrul-first-of-the-plains"]);
+    assert_eq!(resolve_exchange(d, "", "Brush, Paint and Palette,Saqawal, First of the Sky, divine").unwrap().want, vec!["brush-paint-and-palette", "saqawal-first-of-the-sky", "divine"]);
+    assert_eq!(resolve_exchange(d, "", "Farrul, Nonsense").unwrap_err(), ExchangeError::Unknown("Farrul".into()));
+    // An empty "pay with" is the user's own usual list, without what is being bought.
+    let usual = ["divine".to_owned(), "no-such-currency".to_owned(), "exalted".to_owned()];
+    assert_eq!(resolve_exchange_paying(d, " ", "Exalted Orb", &usual).unwrap().have, vec!["divine"]);
+    assert_eq!(resolve_exchange_paying(d, "", "Divine Orb", &usual[..1]).unwrap().have, vec!["chaos"], "nothing of it left: the game's usual");
+    assert_eq!(resolve_exchange_paying(d, "chaos", "Divine Orb", &usual).unwrap().have, vec!["chaos"], "what was typed wins");
     // Have-currency choices come from the static document.
     assert!(d.statics_in_group("Currency").any(|s| s.id == "mirror"));
     assert_eq!(d.static_groups()[0], "Currency");
