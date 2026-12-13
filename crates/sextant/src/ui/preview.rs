@@ -764,7 +764,7 @@ pub fn mock_tools_search() -> ToolsView {
 /// A build's map profile with ratings changed, an own rule that is broken, and suggestions
 /// waiting to be accepted.
 pub fn mock_profile() -> MapProfileView {
-    let rule = |id: &str, label: &str, group: &str, default: &str, state: u8, example: &str, note: &str| ProfileRuleView { id: id.into(), label: label.into(), group: group.into(), default: default.into(), state, note: note.into(), example: example.into() };
+    let rule = |id: &str, label: &str, group: &str, default: &str, state: u8, example: &str, note: &str| ProfileRuleView { id: id.into(), label: label.into(), group: group.into(), default: default.into(), state, note: note.into(), example: example.into(), hidden: false };
     MapProfileView {
         build: "Ice Shot Deadeye".into(),
         exists: true,

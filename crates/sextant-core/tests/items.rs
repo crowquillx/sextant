@@ -264,7 +264,17 @@ fn poe1_maps() {
     assert_eq!((info.tier, info.area.as_deref()), (Some(13), Some("Necropolis")));
     assert_eq!(blighted.base_type, "Map");
     assert_eq!(blighted.exchange_id, None);
-    assert!(item(Game::Poe1, "map_blight_ravaged_map_tier16").map.as_ref().unwrap().blight_ravaged);
+    let ravaged = item(Game::Poe1, "map_blight_ravaged_map_tier16");
+    assert!(ravaged.map.as_ref().unwrap().blight_ravaged);
+    // Its implicit block starts with `Monster Level: 85 (implicit)`: a modifier, not a property.
+    let implicits: Vec<&str> = ravaged.mods_of(ModKind::Implicit).map(|m| m.text.as_str()).collect();
+    assert!(implicits.contains(&"200% more Monster Life") && implicits.contains(&"20% increased Monster Movement Speed"), "{implicits:?}");
+    assert!(ravaged.properties.iter().any(|p| p.name == "Monster Level" && p.value == "85"));
+    let advanced = fixture(Game::Poe1, "map_blight_ravaged_map_tier16")
+        .replace("Monster Level: 85 (implicit)\n", "{ Implicit Modifier }\nMonster Level: 85\n")
+        .replace(" (implicit)", "");
+    let parsed = parse_item(&advanced, Game::Poe1, data(Game::Poe1)).unwrap();
+    assert!(parsed.mods_of(ModKind::Implicit).any(|m| m.text == "200% more Monster Life"), "{:?}", parsed.modifiers);
 
     let magic = item(Game::Poe1, "map_armoured_map");
     assert_eq!((magic.base_type.as_str(), magic.map.as_ref().unwrap().tier), ("Map", Some(2)));

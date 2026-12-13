@@ -107,14 +107,25 @@ pub enum RuleError {
     UnknownRule { id: String },
 }
 
+impl RuleError {
+    /// The problem without the rule's number, for a caller that names the rule itself (a
+    /// single rule checked on its own is always "rule 1").
+    pub fn problem(&self) -> String {
+        match self {
+            RuleError::EmptyPattern { .. } => "the pattern is empty".to_owned(),
+            RuleError::InvalidRegex { pattern, message, .. } => format!("`{pattern}` is not a valid regular expression: {message}"),
+            RuleError::UnknownSeverity { value } => format!("unknown severity `{value}` (use good, info, warning or deadly)"),
+            RuleError::UnknownKind { value } => format!("unknown rule kind `{value}` (use substring or regex)"),
+            RuleError::UnknownRule { id } => format!("no built-in rule is called `{id}`"),
+        }
+    }
+}
+
 impl fmt::Display for RuleError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RuleError::EmptyPattern { rule } => write!(f, "rule {}: the pattern is empty", rule + 1),
-            RuleError::InvalidRegex { rule, pattern, message } => write!(f, "rule {}: `{pattern}` is not a valid regular expression: {message}", rule + 1),
-            RuleError::UnknownSeverity { value } => write!(f, "unknown severity `{value}` (use good, info, warning or deadly)"),
-            RuleError::UnknownKind { value } => write!(f, "unknown rule kind `{value}` (use substring or regex)"),
-            RuleError::UnknownRule { id } => write!(f, "no built-in rule is called `{id}`"),
+            RuleError::EmptyPattern { rule } | RuleError::InvalidRegex { rule, .. } => write!(f, "rule {}: {}", rule + 1, self.problem()),
+            _ => f.write_str(&self.problem()),
         }
     }
 }
@@ -628,8 +639,8 @@ fn number(build: &Build, label: &str) -> Option<f64> {
 ///   irrelevant to the character, and decide whether the totem, trap, mine and minion
 ///   modifiers of tier 17 maps matter;
 /// * Ancestral Bond, Avatar of Fire, Chaos Inoculation, Blood Magic, Point Blank,
-///   Elemental Overload, Resolute Technique, Eldritch Battery and Mind Over Matter each
-///   switch specific modifiers off or raise them;
+///   Elemental Equilibrium, Elemental Overload, Resolute Technique and Mind Over Matter
+///   each switch specific modifiers off or raise them;
 /// * a Righteous Fire build needs its regeneration;
 /// * Path of Building's saved numbers, when present, tell whether the build leeches,
 ///   blocks or crits at all, and whether it leans on block or spell suppression;
@@ -672,12 +683,15 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
     let active_set = build.item_sets.iter().find(|s| s.active).or(build.item_sets.first());
     let item_mods: Vec<String> = active_set.iter().flat_map(|s| s.slots.iter()).flat_map(|(_, item)| item.mods.iter()).map(|m| m.trim().to_string()).collect();
     let keystone = |name: &str| keystones.iter().any(|k| k.eq_ignore_ascii_case(name)) || item_mods.iter().any(|m| m.eq_ignore_ascii_case(name));
+    // Totem skills whose names do not say so.
+    const TOTEM_SKILLS: [&str; 4] = ["Ancestral Warchief", "Vaal Ancestral Warchief", "Ancestral Protector", "Searing Bond"];
+    let is_totem = |name: &str| word(name, "totem") || word(name, "ballista") || TOTEM_SKILLS.iter().any(|t| name.eq_ignore_ascii_case(t));
 
     // Who deals the main skill's damage.
     let main = gems(true);
     let proxy = if keystone("Ancestral Bond") {
         Some("Ancestral Bond: only your totems deal damage".to_string())
-    } else if let Some(g) = main.iter().find(|g| word(&g.name, "totem") || word(&g.name, "ballista")) {
+    } else if let Some(g) = main.iter().find(|g| is_totem(&g.name)) {
         Some(format!("the main skill is used by totems ({})", g.name))
     } else if let Some(g) = main.iter().find(|g| word(&g.name, "trap")) {
         Some(format!("the main skill is a trap ({})", g.name))
@@ -697,7 +711,7 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
     // Modifiers that only matter to a kind of skill the build uses.
     let all = gems(false);
     let uses = |w: &str| all.iter().find(|g| word(&g.name, w)).map(|g| g.name.clone());
-    let totem = uses("totem").or_else(|| uses("ballista"));
+    let totem = all.iter().find(|g| is_totem(&g.name)).map(|g| g.name.clone());
     let minion = all.iter().find(|g| !g.support && g.minion.is_some()).map(|g| g.name.clone());
     for (ids, user, kind) in [
         (&["fewer-totems", "totem-damage-to-summoner"][..], totem, "totems"),
@@ -785,9 +799,9 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
     }
 
     // Curses.
-    const HEXES: [&str; 12] = [
+    const HEXES: [&str; 15] = [
         "Despair", "Elemental Weakness", "Enfeeble", "Flammability", "Frostbite", "Conductivity", "Vulnerability", "Temporal Chains", "Punishment", "Assassin's Mark",
-        "Sniper's Mark", "Warlord's Mark",
+        "Poacher's Mark", "Sniper's Mark", "Warlord's Mark", "Bane", "Hypothermia",
     ];
     let curse_gem = all.iter().find(|g| HEXES.iter().any(|h| g.name.eq_ignore_ascii_case(h) || g.name.eq_ignore_ascii_case(&format!("Vaal {h}"))));
     let curse_item = item_mods.iter().find(|m| lower(m).starts_with("curse enemies with"));
@@ -1099,6 +1113,12 @@ mod tests {
             b.extras = Default::default();
             b
         };
+        // A totem skill that does not say so in its name.
+        let warchief = suggest_profile(&build(vec![gem("Ancestral Warchief", false), gem("Melee Physical Damage Support", true)]), &[]);
+        assert_eq!(warchief.profile.severities.get("fewer-totems"), Some(&Severity::Warning));
+        assert!(warchief.profile.ignore.contains("reflect-physical"), "{:?}", warchief.reasons);
+        let poacher = suggest_profile(&build(vec![gem("Lightning Arrow", false), gem("Poacher's Mark", false)]), &[]);
+        assert_eq!(poacher.profile.severities.get("less-curse-effect"), Some(&Severity::Warning), "{:?}", poacher.reasons);
         let totems = suggest_profile(&build(vec![gem("Freezing Pulse", false), gem("Spell Totem Support", true)]), &[]);
         assert!(totems.profile.ignore.contains("reflect-physical") && totems.profile.ignore.contains("reflect-elemental"));
         assert_eq!(totems.profile.severities.get("fewer-totems"), Some(&Severity::Warning));

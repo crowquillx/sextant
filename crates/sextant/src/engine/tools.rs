@@ -54,7 +54,7 @@ pub fn typed_rule(pattern: &str, severity: &str, label: &str) -> Result<DangerRu
         other => other.to_owned(),
     };
     let label = if label.trim().is_empty() { text } else { label.trim() };
-    DangerRule::from_config(text, kind, &severity, label).map_err(|e| e.to_string())
+    DangerRule::from_config(text, kind, &severity, label).map_err(|e| e.problem())
 }
 
 /// The rule list for `game`: the settings' own rules, then the profile's, then the catalogue.
@@ -128,9 +128,12 @@ fn count(n: usize, one: &str, many: &str) -> String {
 }
 
 /// Whether the map check has anything to say about this item: maps, waystones, tablets,
-/// contracts and logbooks.
+/// contracts and logbooks. Fragments and scarabs ("Map Fragments") only when they show
+/// modifiers: their fixed text is not a map's roll.
 pub fn is_checked(item: &ParsedItem) -> bool {
-    item.map.is_some() || item.item_class.as_deref().is_some_and(|c| ["Map", "Waystone", "Tablet", "Contract", "Blueprint", "Logbook"].iter().any(|k| c.contains(k)))
+    item.map.is_some()
+        || item.item_class.as_deref().is_some_and(|c| ["Map", "Waystone", "Tablet", "Contract", "Blueprint", "Logbook"].iter().any(|k| c.contains(k)))
+            && (!item.modifiers.is_empty() || item.flags.unidentified)
 }
 
 /// The whole check of one item, for the Inspect tab: every modifier ends up in exactly one of
@@ -145,6 +148,7 @@ pub fn map_check_view(item: &ParsedItem, check: &MapCheck) -> MapCheckView {
         Some(Severity::Warning) => (count(warnings, "modifier to watch out for", "modifiers to watch out for"), Tone::Warn),
         Some(_) => (count(check.dangers.len(), "modifier worth knowing about", "modifiers worth knowing about"), Tone::Info),
         None if !check.unknown.is_empty() => ("No known danger".to_owned(), Tone::Neutral),
+        None if item.modifiers.is_empty() && item.flags.unidentified => ("Unidentified: its modifiers show once it is identified".to_owned(), Tone::Neutral),
         None if item.modifiers.is_empty() => ("No modifiers".to_owned(), Tone::Neutral),
         None => ("Nothing dangerous".to_owned(), Tone::Good),
     };
@@ -189,6 +193,8 @@ pub struct ToolsState {
     focus: Option<(Game, String, Option<usize>)>,
     /// Entries of the settings' ignore list that name no rule.
     unmatched_ignores: Vec<String>,
+    /// The active build (id and name) the Inspect tab's map check was last rated for.
+    rated_for: Option<(Option<u64>, String)>,
 }
 
 impl ToolsState {
@@ -255,7 +261,8 @@ fn state_word(state: u8) -> &'static str {
 }
 
 /// The Tools tab's picture of a build's map profile.
-pub fn profile_view(game: Game, build: &str, profile: Option<&MapProfile>, suggestion: Option<&sextant_core::ProfileSuggestion>) -> MapProfileView {
+/// `hidden` is the settings' list of built-in warnings not to show, which wins over any profile.
+pub fn profile_view(game: Game, build: &str, profile: Option<&MapProfile>, suggestion: Option<&sextant_core::ProfileSuggestion>, hidden: &[String]) -> MapProfileView {
     let default = MapProfile::default();
     let p = profile.unwrap_or(&default);
     let rules: Vec<ProfileRuleView> = map_mod_rules(game)
@@ -268,11 +275,16 @@ pub fn profile_view(game: Game, build: &str, profile: Option<&MapProfile>, sugge
             state: rule_state(p, &r.id),
             note: r.note.clone(),
             example: r.examples.first().cloned().unwrap_or_default(),
+            hidden: hidden.iter().any(|h| h.trim().eq_ignore_ascii_case(&r.id)),
         })
         .collect();
-    let own = p.rules.iter().map(|r| (pattern_text(r), r.severity.as_str().to_owned(), r.label.clone(), r.validate().err().map(|e| e.to_string()).unwrap_or_default())).collect();
-    let tally = |state: u8| rules.iter().filter(|r| r.state == state).count();
+    let own = p.rules.iter().map(|r| (pattern_text(r), r.severity.as_str().to_owned(), r.label.clone(), r.validate().err().map(|e| e.problem()).unwrap_or_default())).collect();
+    let tally = |state: u8| rules.iter().filter(|r| r.state == state && !r.hidden).count();
     let mut summary: Vec<String> = [(5, "cannot run"), (4, "warning"), (3, "info"), (2, "wanted"), (1, "ignored")].iter().filter(|(s, _)| tally(*s) > 0).map(|(s, word)| format!("{} {word}", tally(*s))).collect();
+    let overruled = rules.iter().filter(|r| r.hidden && r.state != 0).count();
+    if overruled > 0 {
+        summary.push(format!("{overruled} hidden in Settings"));
+    }
     if !p.rules.is_empty() {
         summary.push(count(p.rules.len(), "own rule", "own rules"));
     }
@@ -477,7 +489,8 @@ impl Engine {
     }
 
     /// Says on a finished check whose ratings it used and which rules were left out.
-    pub(super) fn label_map_check(&self, game: Game, view: &mut MapCheckView) {
+    pub(super) fn label_map_check(&mut self, game: Game, view: &mut MapCheckView) {
+        self.tools.rated_for = Some(self.rating_build(game));
         let build = self.builds.library.active(game).map(|s| s.name());
         view.profile = match (&build, self.map_profile(game)) {
             (Some(name), Some(_)) => format!("Rated with the map profile of {name}"),
@@ -490,9 +503,24 @@ impl Engine {
         }
     }
 
+    /// The active build of `game`, as far as the map check's rating depends on it.
+    fn rating_build(&self, game: Game) -> (Option<u64>, String) {
+        self.builds.library.active(game).map(|s| (Some(s.id), s.name())).unwrap_or_default()
+    }
+
+    /// Checks the inspected item again when the build it was rated for is no longer the
+    /// active one (another chosen, it removed or renamed, a removal undone).
+    pub(super) fn follow_active_build(&mut self) {
+        let Some(game) = self.check.as_ref().map(|c| c.item.game) else { return };
+        if self.tools.rated_for.as_ref() != Some(&self.rating_build(game)) {
+            self.refresh_map_check();
+        }
+    }
+
     /// Checks again the item on the Inspect tab, after the rules changed.
     fn refresh_map_check(&mut self) {
         let Some(item) = self.check.as_ref().map(|c| c.item.clone()).filter(is_checked) else { return };
+        self.tools.rated_for = Some(self.rating_build(item.game));
         let mut map = check_item(&item, &self.danger_rules(item.game));
         if let Some(m) = &mut map {
             self.label_map_check(item.game, m);
@@ -546,11 +574,11 @@ impl Engine {
     fn profile_section(&self) -> MapProfileView {
         let game = self.active;
         let mut view = match self.builds.library.active(game) {
-            None => MapProfileView { rules: profile_view(game, "", None, None).rules, ..MapProfileView::default() },
+            None => MapProfileView { rules: profile_view(game, "", None, None, &self.cfg.map_check.ignore).rules, ..MapProfileView::default() },
             Some(stored) => {
                 let keystones = self.build_keystones(game);
                 let suggestion = suggest_profile(&stored.build, keystones.as_deref().unwrap_or_default());
-                let mut v = profile_view(game, &stored.name(), self.tools.profiles.get(&stored.id), Some(&suggestion));
+                let mut v = profile_view(game, &stored.name(), self.tools.profiles.get(&stored.id), Some(&suggestion), &self.cfg.map_check.ignore);
                 if keystones.is_none() {
                     let note = "The build's passive tree is not loaded, so its keystones were not considered; open the Build tab once and come back.";
                     v.suggestion_note = if v.suggestion_note.is_empty() { note.to_owned() } else { format!("{} {note}", v.suggestion_note) };
@@ -793,6 +821,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unidentified_map_is_not_called_plain_and_a_scarab_is_not_checked() {
+        let data = data(Game::Poe1);
+        let rules = build_rules(&settings(&[], &[]), None, Game::Poe1).rules;
+        let map = "Item Class: Maps\nRarity: Rare\nStrand Map\n--------\nMap Tier: 16\n--------\nItem Level: 83\n--------\nUnidentified\n--------\nTravel to this Map by using it in a personal Map Device. Maps can only be used once.\n";
+        let item = sextant_core::parse_item(map, Game::Poe1, &data).unwrap();
+        assert!(item.flags.unidentified && item.modifiers.is_empty());
+        let view = check_item(&item, &rules).unwrap();
+        assert!(view.headline.starts_with("Unidentified"), "{}", view.headline);
+        let scarab = "Item Class: Map Fragments\nRarity: Normal\nRusted Reliquary Scarab\n--------\nStack Size: 1/20\n--------\n50% more Unique Items found in Area\n--------\nCan be used in a personal Map Device to add modifiers to a Map.\n";
+        let item = sextant_core::parse_item(scarab, Game::Poe1, &data).unwrap();
+        assert!(item.modifiers.is_empty() && check_item(&item, &rules).is_none(), "{:?}", item.modifiers);
+    }
+
+    #[test]
     fn settings_rules_are_text_or_regex_and_good_stays_good() {
         let (name, item) = maps(Game::Poe1).into_iter().find(|(_, i)| i.modifiers.len() >= 2).expect("a rolled map");
         let first = item.modifiers[0].text.lines().next().unwrap().to_owned();
@@ -820,6 +862,9 @@ mod tests {
         let built = build_rules(&mc, None, Game::Poe1);
         assert_eq!(built.errors.len(), 3, "{:?}", built.errors);
         assert!(built.errors[0].starts_with("Rule 1 (/(unclosed/)") && built.errors[1].starts_with("Rule 2 (no text)") && built.errors[2].starts_with("Rule 3 (reflect)"), "{:?}", built.errors);
+        // Each names its rule once: the number is the settings' own, not the check's.
+        assert_eq!(built.errors[1], "Rule 2 (no text): the pattern is empty");
+        assert!(built.errors.iter().all(|e| !e.contains("rule 1:")), "{:?}", built.errors);
         let own: Vec<&DangerRule> = built.rules.iter().filter(|r| r.id.is_empty()).collect();
         assert_eq!(own.len(), 2);
         assert_eq!((own[0].severity, own[1].severity), (Severity::Deadly, Severity::Warning));
@@ -884,7 +929,7 @@ mod tests {
         let game = Game::Poe1;
         let id = map_mod_rules(game).iter().find(|r| r.severity == Some(Severity::Warning)).unwrap().id.clone();
         let suggestion = sextant_core::ProfileSuggestion { profile: MapProfile::default(), reasons: vec![sextant_core::ProfileReason { rule_id: id.clone(), severity: Some(Severity::Deadly), reason: "the build cannot leech".into() }] };
-        let v = profile_view(game, "Test build", None, Some(&suggestion));
+        let v = profile_view(game, "Test build", None, Some(&suggestion), &[]);
         assert_eq!(v.rules.len(), map_mod_rules(game).len());
         assert!(!v.exists && v.summary.is_empty());
         assert_eq!(v.suggestion.len(), 1);
@@ -894,13 +939,17 @@ mod tests {
         set_rule_state(&mut p, &id, state_of(Some(Severity::Deadly)));
         p.rules.push(DangerRule { pattern: "(".into(), regex: true, severity: Severity::Deadly, label: "broken".into(), enabled: true, id: String::new(), note: String::new() });
         p.ignore.insert("no-such-rule".into());
-        let v = profile_view(game, "Test build", Some(&p), Some(&suggestion));
+        let v = profile_view(game, "Test build", Some(&p), Some(&suggestion), &[]);
         assert!(v.exists && v.suggestion.is_empty() && v.suggestion_note.contains("already"));
         assert_eq!(v.rules.iter().find(|r| r.id == id).unwrap().state, 5);
         assert!(v.summary.contains("1 cannot run") && v.summary.contains("1 own rule"), "{}", v.summary);
         assert_eq!(v.own[0].0, "/(/");
         assert!(!v.own[0].3.is_empty(), "the broken rule says what is wrong with it");
         assert_eq!(v.errors.len(), 2, "{:?}", v.errors);
+        // Hidden in Settings, it is not reported whatever the profile says, and the view says so.
+        let v = profile_view(game, "Test build", Some(&p), Some(&suggestion), &[format!(" {} ", id.to_uppercase())]);
+        assert!(v.rules.iter().find(|r| r.id == id).unwrap().hidden);
+        assert!(!v.summary.contains("cannot run") && v.summary.contains("1 hidden in Settings"), "{}", v.summary);
     }
 
     #[test]

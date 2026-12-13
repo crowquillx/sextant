@@ -1253,7 +1253,10 @@ impl Builder<'_> {
         let ilvl_idx = sections.iter().position(|s| s.iter().any(|l| l.starts_with("Item Level: ")));
         let anchors = ["Item Level: ", "Requirements:", "Requires", "Sockets: ", "Monster Level: ", "Stack Size: ", "Area Level: ", "Experience: "];
         for (idx, section) in sections.iter().enumerate().skip(1) {
-            let anchored = section.iter().any(|l| anchors.iter().any(|a| l.starts_with(a)));
+            // An anchor marked as a modifier (`Monster Level: 85 (implicit)` on blight-ravaged
+            // maps), or in a `{ … }` modifier block, is a modifier, not a property.
+            let anchored = !section.first().is_some_and(|l| l.starts_with("{ "))
+                && section.iter().any(|l| anchors.iter().any(|a| l.starts_with(a)) && split_suffix(l).1.is_none());
             let before_ilvl = ilvl_idx.is_some_and(|i| idx <= i);
             let first_props = idx == 1 && section.iter().any(|l| l.contains(": ") && !l.starts_with("{ ")) && !section.iter().any(|l| split_suffix(l).1.is_some());
             if !(anchored || before_ilvl || first_props) {

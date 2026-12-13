@@ -141,7 +141,7 @@ const BACKGROUND_TEXT: &[&str] = &[
 ];
 
 /// Modifier lines seen on real PoE2 waystones (`testdata/items/poe2/waystone_*.txt`) that
-/// the RePoE export has no text for; [`map_background`] adds them for PoE2.
+/// the RePoE export had no text for; [`map_background`] adds those the table still lacks.
 const POE2_UNLISTED_LINES: &[&str] = &["33% increased number of Magic Monsters", "Monsters are Armoured"];
 
 /// Danger of a map modifier according to a [`DangerRule`] list.
@@ -409,7 +409,13 @@ pub fn map_background(table: &ModTable) -> Vec<String> {
         Game::Poe1 => &[],
         Game::Poe2 => POE2_UNLISTED_LINES,
     };
-    names.into_iter().chain(unlisted.iter().map(|line| line.to_string())).collect()
+    // A line the export has since learned is a modifier to search for, not background.
+    let known: HashSet<String> = if unlisted.is_empty() {
+        HashSet::new()
+    } else {
+        map_mods(table).iter().flat_map(|m| m.text.lines().map(|l| searchable(&resolve_ranges(l))).collect::<Vec<_>>()).collect()
+    };
+    names.into_iter().chain(unlisted.iter().filter(|line| !known.contains(&searchable(line))).map(|line| line.to_string())).collect()
 }
 
 /// [`build_regex`] with extra `background` lines no term may match (see
@@ -1055,6 +1061,13 @@ mod tests {
         let avoid = [find(&all, "Burning Ground"), find(&all, "Hexproof")];
         let r = build_regex_with(&all, &avoid, &[find(&all, "Maven interferes")], CONSERVATIVE_SEARCH_LIMIT, &background);
         assert!(r.fits && r.uncovered.is_empty() && search_matches(&r.text, &cruel), "{r:?}");
+        // A line the export lists is searchable, not background.
+        let table2 = self::table(Game::Poe2);
+        let (all2, background2) = (map_mods(&table2), map_background(&table2));
+        let armoured = find(&all2, "Monsters are Armoured");
+        assert!(!background2.iter().any(|l| l == "Monsters are Armoured"), "{background2:?}");
+        let r = build_regex_with(&all2, &[armoured], &[], usize::MAX, &background2);
+        assert!(r.uncovered.is_empty() && !r.text.is_empty(), "{r:?}");
         // Map names are protected only when given as background.
         let names = simple(&["Guardians"]);
         let name = ["Shaper Guardian Map".to_string()];

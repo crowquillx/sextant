@@ -256,7 +256,7 @@ fn write_list(cfg: &mut Config, l: L, rows: &[ListRow]) -> Result<(), String> {
                     _ => (pattern.as_str(), "substring"),
                 };
                 if let Err(e) = sextant_core::DangerRule::from_config(text, kind, &severity, &note) {
-                    return Err(format!("Map rule “{pattern}”: {e}"));
+                    return Err(format!("Map rule “{pattern}”: {}", e.problem()));
                 }
                 out.push(crate::config::MapRule { pattern, severity, note });
             }

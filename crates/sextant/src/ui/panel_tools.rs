@@ -805,7 +805,7 @@ fn regex_section(s: &PanelState) -> El {
         foot = foot.child(
             theme::button("Start from my map check", Btn::Normal)
                 .key("regex-danger")
-                .help("Avoids every modifier the map check rates dangerous and asks for the ones it rates good, by your settings and the active build's map profile")
+                .help("Avoids every modifier the map check rates a warning or deadly, by your settings and the active build's map profile. Click a modifier rated good twice to require it")
                 .on_press(|s: &mut PanelState| s.bus.send(Cmd::RegexReset(true))),
         );
     }
@@ -851,7 +851,7 @@ fn regex_section(s: &PanelState) -> El {
             .child(text(m.text.clone()).font(theme::SMALL).color(if m.state == 0 { p.text.alpha(0.85) } else { p.text }).wrap().grow(1.0).shrink());
         // The map check's opinion, where the builder does not already follow it.
         if m.dangerous && m.state != 1 {
-            line = line.child(el().size(6.0, 6.0).radius(3.0).fill(p.warn).help("Rated dangerous by your map check"));
+            line = line.child(el().size(6.0, 6.0).radius(3.0).fill(p.warn).help("Rated a warning or deadly by your map check"));
         }
         if m.wanted && m.state != 2 {
             line = line.child(el().size(6.0, 6.0).radius(3.0).fill(p.good).help("Rated good by your map check or the build's map profile"));
@@ -1187,6 +1187,9 @@ fn map_check_section(s: &PanelState) -> El {
         }
         if !r.note.is_empty() {
             what = what.child(text(r.note.clone()).font(theme::SMALL).color(p.faint).wrap());
+        }
+        if r.hidden {
+            what = what.child(text("Hidden under Settings → Widgets → Map check, so it is not reported whatever the profile says.").font(theme::SMALL).color(p.warn).wrap());
         }
         let mut line = col().key(format!("profile-rule-{}", r.id)).w_full().px(8.0).py(5.0).gap(4.0).fill(stripe(shown)).child(what);
         let mut picks = row().w_full().flex_wrap().gaps(4.0, 4.0).center_y();

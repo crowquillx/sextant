@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use sextant_core::item::Affix;
-use sextant_core::mapregex::{MapMod, build_regex_with, dangerous_mods, map_background, map_mods, search_limit, wanted_mods};
+use sextant_core::mapregex::{MapMod, build_regex_with, dangerous_mods_at_least, map_background, map_mods, search_limit, wanted_mods};
 use sextant_core::modref::{BaseMods, ModTable, influence_tags, text_template};
-use sextant_core::{Game, ParsedItem, Rarity};
+use sextant_core::{Game, ParsedItem, Rarity, Severity};
 use sextant_net::repoe::RepoeClient;
 
 use super::price::{Done, spawn};
@@ -188,7 +188,8 @@ impl Engine {
         };
         let chosen = &self.reference.chosen[game as usize];
         let rules = self.danger_rules(game);
-        let dangerous = dangerous_mods(&r.maps, &rules);
+        // "Info" is worth knowing, not worth skipping a map for.
+        let dangerous = dangerous_mods_at_least(&r.maps, &rules, Severity::Warning);
         // What the settings or the build's map profile rate as good.
         let wanted = wanted_mods(&r.maps, &rules);
         let state = |m: &MapMod| chosen.get(&m.id).copied().unwrap_or(0);
@@ -235,19 +236,16 @@ impl Engine {
         self.refresh_tools_view();
     }
 
-    /// Clears the builder, or starts it from the map check: what it calls dangerous is avoided
-    /// and what it (or the build's map profile) rates as good is asked for.
+    /// Clears the builder, or starts it from the map check: what it rates a warning or
+    /// deadly is avoided. What it rates good stays marked but is not required, since asking
+    /// for any one of them would hide every map that rolled none.
     pub(super) fn regex_reset(&mut self, dangerous: bool) {
         self.load_choices();
         let game = self.active;
         let mut chosen = BTreeMap::new();
         if dangerous && let Some(r) = self.reference.tables[game as usize].clone() {
             let rules = self.danger_rules(game);
-            for i in wanted_mods(&r.maps, &rules) {
-                chosen.insert(r.maps[i].id.clone(), 2);
-            }
-            // A modifier both lists claim is avoided: the safe reading wins.
-            for i in dangerous_mods(&r.maps, &rules) {
+            for i in dangerous_mods_at_least(&r.maps, &rules, Severity::Warning) {
                 chosen.insert(r.maps[i].id.clone(), 1);
             }
         }

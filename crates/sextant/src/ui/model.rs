@@ -1391,6 +1391,8 @@ pub struct ProfileRuleView {
     pub state: u8,
     pub note: String,
     pub example: String,
+    /// Hidden under Settings → Widgets → Map check, which wins over the profile.
+    pub hidden: bool,
 }
 
 /// The map profile of the active build.

@@ -921,6 +921,7 @@ impl Engine {
     pub(super) fn refresh_build_view(&mut self) {
         // The tree lists shown in the tab come from the same layout the viewer draws.
         self.refresh_tree();
+        self.follow_active_build();
         let game = self.active;
         let i = game as usize;
         let shown = self.build_shown(game);

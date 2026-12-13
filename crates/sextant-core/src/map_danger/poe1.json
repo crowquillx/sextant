@@ -1611,11 +1611,12 @@
    "id": "influence",
    "label": "Influence",
    "group": "item",
-   "pattern": "area is influenced by|map contains \\w+'s citadel",
+   "pattern": "area is influenced by|map contains \\w+'s citadel|map is occupied by",
    "examples": [
     "Area is influenced by The Shaper",
     "Area is Influenced by the Originator's Memories",
-    "Map contains Drox's Citadel"
+    "Map contains Drox's Citadel",
+    "Map is occupied by The Enslaver"
    ]
   },
   {
@@ -1647,6 +1648,16 @@
    "pattern": "^monster level: #$",
    "examples": [
     "Monster Level: 85"
+   ]
+  },
+  {
+   "id": "delirium-reward",
+   "label": "Delirium reward",
+   "group": "item",
+   "pattern": "^delirium reward type: ",
+   "examples": [
+    "Delirium Reward Type: Currency Items",
+    "Delirium Reward Type: Scarabs"
    ]
   },
   {
