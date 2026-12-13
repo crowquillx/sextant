@@ -46,6 +46,8 @@ pub struct ResilientSender {
     failure: Option<BackendState>,
     timing: Option<Timing>,
     release_timeout: Option<Duration>,
+    /// A probe set while there was no connection, for the next one.
+    pending_probe: Option<Option<Box<dyn ModifierProbe>>>,
     reconnects: u32,
 }
 
@@ -85,6 +87,7 @@ impl ResilientSender {
             failure: None,
             timing: None,
             release_timeout: None,
+            pending_probe: None,
             reconnects: 0,
         }
     }
@@ -159,6 +162,9 @@ impl ResilientSender {
                     }
                     if let Some(timeout) = self.release_timeout {
                         selection.sender.set_release_timeout(timeout);
+                    }
+                    if let Some(probe) = self.pending_probe.take() {
+                        selection.sender.set_modifier_probe(probe);
                     }
                     if self.last_backend.is_some() {
                         self.reconnects += 1;
@@ -257,9 +263,12 @@ impl KeySender for ResilientSender {
         self.status().state
     }
 
+    /// Goes to the current connection, or to the next one when there is none. A probe cannot
+    /// be copied, so a connection made after losing one uses its backend's own probe.
     fn set_modifier_probe(&mut self, probe: Option<Box<dyn ModifierProbe>>) {
-        if let Some(selection) = &mut self.current {
-            selection.sender.set_modifier_probe(probe);
+        match &mut self.current {
+            Some(selection) => selection.sender.set_modifier_probe(probe),
+            None => self.pending_probe = Some(probe),
         }
     }
 
@@ -282,6 +291,7 @@ mod tests {
     struct Fake {
         alive: Arc<AtomicBool>,
         taps: Arc<AtomicUsize>,
+        probes: Arc<AtomicUsize>,
         timing: Timing,
     }
 
@@ -317,6 +327,9 @@ mod tests {
         fn can_release_foreign_modifiers(&self) -> bool {
             true
         }
+        fn set_modifier_probe(&mut self, _: Option<Box<dyn ModifierProbe>>) {
+            self.probes.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     struct World {
@@ -326,6 +339,7 @@ mod tests {
         alive: Arc<std::sync::Mutex<Arc<AtomicBool>>>,
         connects: Arc<AtomicUsize>,
         taps: Arc<AtomicUsize>,
+        probes: Arc<AtomicUsize>,
     }
 
     fn world() -> (World, ResilientSender) {
@@ -334,12 +348,14 @@ mod tests {
             alive: Arc::default(),
             connects: Arc::default(),
             taps: Arc::default(),
+            probes: Arc::default(),
         };
-        let (up, alive, connects, taps) = (
+        let (up, alive, connects, taps, probes) = (
             Arc::clone(&world.up),
             Arc::clone(&world.alive),
             Arc::clone(&world.connects),
             Arc::clone(&world.taps),
+            Arc::clone(&world.probes),
         );
         let sender = ResilientSender::with_connector(move || {
             connects.fetch_add(1, Ordering::SeqCst);
@@ -352,6 +368,7 @@ mod tests {
                 sender: Box::new(Fake {
                     alive: flag,
                     taps: Arc::clone(&taps),
+                    probes: Arc::clone(&probes),
                     timing: Timing::default(),
                 }),
                 backend: InputBackend::Uinput,
@@ -372,12 +389,15 @@ mod tests {
         assert_eq!(sender.status().backend, "none");
         assert!(!sender.status().state.is_usable());
         assert_eq!(world.connects.load(Ordering::SeqCst), 0);
+        // A probe set before the first connection reaches it.
+        sender.set_modifier_probe(None);
 
         sender.tap(&chord("ctrl+c")).unwrap();
         assert_eq!(world.connects.load(Ordering::SeqCst), 1);
         assert_eq!(sender.status().to_string(), "uinput: working");
         // The timing set before connecting was applied to the new sender.
         assert_eq!(sender.timing(), Timing::INSTANT);
+        assert_eq!(world.probes.load(Ordering::SeqCst), 1);
 
         // The connection dies; the next tap reconnects and still goes out.
         world.alive.lock().unwrap().store(false, Ordering::SeqCst);

@@ -28,8 +28,8 @@ use crate::windows::{Game, is_game_window};
 ///
 /// Patterns are compared case-insensitively after trimming. `*` matches any
 /// run of characters (including none); a pattern without `*` must match the
-/// whole string. An absent pattern matches anything, but a rule needs at
-/// least one pattern.
+/// whole string. An absent or blank pattern matches anything, but a rule
+/// needs at least one pattern.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowRule {
     /// The game such a window belongs to.
@@ -73,9 +73,13 @@ impl WindowRule {
 
     /// Whether a window with this class and title matches.
     pub fn matches(&self, app_id: &str, title: &str) -> bool {
+        // A blank pattern is no pattern: it passed `validate` as one that matches anything.
+        fn pattern(p: &Option<String>) -> Option<&str> {
+            p.as_deref().filter(|p| !p.trim().is_empty())
+        }
         self.validate().is_ok()
-            && self.class.as_deref().is_none_or(|p| glob(p, app_id))
-            && self.title.as_deref().is_none_or(|p| glob(p, title))
+            && pattern(&self.class).is_none_or(|p| glob(p, app_id))
+            && pattern(&self.title).is_none_or(|p| glob(p, title))
     }
 }
 
@@ -185,6 +189,10 @@ mod tests {
         assert!(WindowRule::new(Game::Poe1, None, None).is_err());
         assert!(WindowRule::new(Game::Poe1, Some("*"), Some(" ** ")).is_err());
         assert!(WindowRule::new(Game::Poe1, Some(""), None).is_err());
+        // A blank class next to a title is no class, not "a window without a class".
+        let rule = WindowRule::new(Game::Poe1, Some("  "), Some("Path of Exile (Lutris)")).unwrap();
+        assert!(rule.matches("lutris-wine", "Path of Exile (Lutris)") && rule.matches("", "path of exile (lutris)"));
+        assert!(!rule.matches("lutris-wine", "Path of Exile 2"));
         // Deserialised rules bypass the constructor; they must still be inert.
         let matcher: GameMatcher =
             serde_json::from_str(r#"[{"game":"poe1","class":"*"},{"game":"poe2","title":"My PoE2"}]"#)

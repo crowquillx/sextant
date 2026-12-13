@@ -87,6 +87,13 @@ enum Source {
 }
 
 impl Source {
+    fn id(&self) -> ObjectId {
+        match self {
+            Source::Ext(source) => source.id(),
+            Source::Wlr(source) => source.id(),
+        }
+    }
+
     fn destroy(&self) {
         match self {
             Source::Ext(source) => source.destroy(),
@@ -111,6 +118,8 @@ struct Worker {
     reading: Option<PendingRead>,
     /// Text we are currently serving as the selection owner.
     own: Option<(Source, Arc<str>)>,
+    /// Sources of ours that a newer one replaced, until the compositor cancels them.
+    replaced: Vec<Source>,
     finished: bool,
 }
 
@@ -226,9 +235,11 @@ impl Worker {
             (Device::Wlr(device), Source::Wlr(source)) => device.set_selection(Some(source)),
             _ => {}
         }
-        // The previous source of ours is cancelled by the compositor, which
-        // destroys it in `source_cancelled`.
-        self.own = Some((source, text.into()));
+        // The previous source of ours is cancelled by the compositor, and
+        // destroyed in `source_cancelled`.
+        if let Some((old, _)) = self.own.replace((source, text.into())) {
+            self.replaced.push(old);
+        }
     }
 
     fn clear(&mut self) {
@@ -243,11 +254,7 @@ impl Worker {
         let Some((source, text)) = &self.own else {
             return;
         };
-        let ours = match source {
-            Source::Ext(source) => source.id() == id,
-            Source::Wlr(source) => source.id() == id,
-        };
-        if !ours {
+        if source.id() != id {
             return;
         }
         let text = Arc::clone(text);
@@ -260,15 +267,13 @@ impl Worker {
     }
 
     fn source_cancelled(&mut self, id: ObjectId) {
-        if let Some((source, _)) = &self.own {
-            let ours = match source {
-                Source::Ext(source) => source.id() == id,
-                Source::Wlr(source) => source.id() == id,
-            };
-            if ours {
-                source.destroy();
-                self.own = None;
-            }
+        if let Some((source, _)) = &self.own
+            && source.id() == id
+        {
+            source.destroy();
+            self.own = None;
+        } else if let Some(at) = self.replaced.iter().position(|s| s.id() == id) {
+            self.replaced.swap_remove(at).destroy();
         }
     }
 }
@@ -440,6 +445,7 @@ pub(super) fn connect_wayland(
         offers: HashMap::new(),
         reading: None,
         own: None,
+        replaced: Vec::new(),
         finished: false,
     };
     shared.pending();

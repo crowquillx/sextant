@@ -146,7 +146,10 @@ impl UinputSender {
         if self.held.contains(modifier) == down {
             return Ok(());
         }
-        self.emit(u32::from(modifier.evdev_codes()[0]), i32::from(down))?;
+        // The key the layout gives the modifier: with Ctrl and Caps Lock swapped, Ctrl is
+        // where Caps Lock is printed, and the US position would toggle Caps Lock.
+        let code = self.layout.modifier_evdev(modifier);
+        self.emit(code, i32::from(down))?;
         self.held = if down {
             self.held | modifier
         } else {
@@ -202,7 +205,8 @@ impl KeySender for UinputSender {
     fn type_text(&mut self, text: &str) -> Result<()> {
         // Validate first so that nothing is typed when part of the text is impossible.
         let mut plan = Vec::new();
-        for c in text.chars() {
+        // A Windows line end is one Enter, as SendInput types it.
+        for c in text.chars().filter(|c| *c != '\r') {
             plan.push(self.checked(self.layout.find_char(c), &format!("{c:?}"))?);
         }
         for (pos, shift) in plan {

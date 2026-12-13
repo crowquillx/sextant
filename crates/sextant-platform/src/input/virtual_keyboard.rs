@@ -244,6 +244,8 @@ impl KeySender for VirtualKeyboard {
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {
+        // A Windows line end is one Enter, as SendInput types it.
+        let text = &text.replace('\r', "");
         if text.chars().all(|c| self.base.find_char(c).is_some()) {
             let layout = self.base.clone();
             self.type_with(&layout, text)?;

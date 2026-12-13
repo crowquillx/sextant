@@ -298,7 +298,12 @@ impl HotkeyListener {
     /// are physically held ([`held_modifiers`](Self::held_modifiers),
     /// [`wait_released`](Self::wait_released)).
     pub fn spawn_observer() -> Result<HotkeyListener> {
-        Self::spawn_us(Vec::new())
+        // The same layout as the hotkey listener: with Alt and Super swapped, the key held is
+        // Alt to both, and the wait for it to come up waits for the right key.
+        match crate::input::best_layout() {
+            Ok(chosen) => Self::spawn_in(Path::new("/dev/input"), ChordMatcher::new(Vec::new(), Some(&chosen.layout))?, chosen.source),
+            Err(_) => Self::spawn_us(Vec::new()),
+        }
     }
 
     fn spawn_in(dir: &Path, matcher: ChordMatcher, keymap: KeymapSource) -> Result<HotkeyListener> {

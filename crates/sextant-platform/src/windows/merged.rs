@@ -87,7 +87,9 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
         let wayland = wayland;
         let mut x11_side = x11_first.ok();
         let mut backoff = Backoff::default();
-        let mut retry_at: Option<Instant> = None;
+        // XWayland may not be up yet (labwc and river start it on demand): a failed first
+        // start is retried like a lost one, or a windowed game never gets its box.
+        let mut retry_at: Option<Instant> = x11_side.is_none().then(|| Instant::now() + backoff.fail());
         let (mut from_wayland, mut from_x11): (Option<WindowInfo>, Option<WindowInfo>) =
             (None, None);
         let mut primed = false;

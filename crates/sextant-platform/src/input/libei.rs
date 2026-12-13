@@ -560,7 +560,10 @@ impl LibeiSender {
         if self.held.contains(modifier) == down {
             return Ok(());
         }
-        self.emit(u32::from(modifier.evdev_codes()[0]), down)?;
+        // The key the layout gives the modifier: with Ctrl and Caps Lock swapped, Ctrl is
+        // where Caps Lock is printed, and the US position would toggle Caps Lock.
+        let code = self.layout.modifier_evdev(modifier);
+        self.emit(code, down)?;
         self.held = if down {
             self.held | modifier
         } else {
@@ -631,7 +634,8 @@ impl KeySender for LibeiSender {
     fn type_text(&mut self, text: &str) -> Result<()> {
         // Validate first so that nothing is typed when part of the text is impossible.
         let mut plan = Vec::new();
-        for c in text.chars() {
+        // A Windows line end is one Enter, as SendInput types it.
+        for c in text.chars().filter(|c| *c != '\r') {
             plan.push(self.checked(self.layout.find_char(c), &format!("{c:?}"))?);
         }
         for (pos, shift) in plan {
@@ -967,6 +971,9 @@ mod tests {
         // Characters the layout lacks are refused before anything is typed.
         assert!(matches!(sender.type_text("a✓"), Err(Error::Unmappable(_))));
         assert_eq!(server.keys().len(), 11);
+        // A Windows line end is one Enter (KEY_ENTER = 28), as on Windows.
+        sender.type_text("\r\n").unwrap();
+        assert_eq!(server.wait_for(13)[11..], [key(28, true), key(28, false)]);
     }
 
     #[test]

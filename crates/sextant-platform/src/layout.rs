@@ -78,6 +78,16 @@ fn context() -> xkb::Context {
     xkb::Context::new(xkb::CONTEXT_NO_FLAGS)
 }
 
+/// The other case of a letter, when it is one character that turns back into `c`: `ß`
+/// (upper case "SS") or a dotless `ı` (upper case `I`, which lowers to `i`) have none, so
+/// a hotkey on them is not quietly put on another key.
+fn other_case<I: Iterator<Item = char>>(c: char, change: impl Fn(char) -> I) -> Option<char> {
+    let mut it = change(c);
+    let (one, more) = (it.next()?, it.next());
+    let back: String = if one.is_lowercase() { one.to_uppercase().collect() } else { one.to_lowercase().collect() };
+    (more.is_none() && one != c && back == c.to_string()).then_some(one)
+}
+
 impl Layout {
     /// Compiles an XKB keymap in text format (as sent by `wl_keyboard.keymap`).
     pub fn from_keymap_string(text: &str) -> Result<Layout> {
@@ -301,8 +311,8 @@ impl Layout {
             Key::Named(named) => self.find_keysym_name(&named.keysym_name()),
             Key::Char(c) => self
                 .find_char(c)
-                .or_else(|| c.to_lowercase().next().and_then(|l| self.find_char(l)))
-                .or_else(|| c.to_uppercase().next().and_then(|u| self.find_char(u))),
+                .or_else(|| other_case(c, char::to_lowercase).and_then(|l| self.find_char(l)))
+                .or_else(|| other_case(c, char::to_uppercase).and_then(|u| self.find_char(u))),
         }
     }
 
@@ -333,6 +343,12 @@ impl Layout {
             .all(|name| self.find_keysym_name(name).is_some())
     }
 
+    /// The evdev code of the key to press for a single modifier: the first key the layout
+    /// gives it (with Ctrl and Caps Lock swapped, where Caps Lock is printed), else the US one.
+    pub fn modifier_evdev(&self, modifier: Modifiers) -> u32 {
+        self.modifier_keycodes(modifier).first().and_then(|k| k.checked_sub(8)).unwrap_or_else(|| u32::from(modifier.evdev_codes()[0]))
+    }
+
     /// Keycodes of the left and right keys for a single modifier, where present.
     pub fn modifier_keycodes(&self, modifier: Modifiers) -> Vec<u32> {
         modifier
@@ -348,6 +364,36 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::keys::NamedKey;
+
+    #[test]
+    fn a_letter_without_a_true_other_case_is_not_put_on_another_key() {
+        let Ok(us) = Layout::us() else {
+            eprintln!("skipping: no xkeyboard-config data");
+            return;
+        };
+        assert_eq!(us.find_key(Key::Char('A')).map(|p| p.keycode), us.find_key(Key::Char('a')).map(|p| p.keycode));
+        for c in ['ß', 'ı', 'ﬁ', 'ſ', 'ǰ'] {
+            assert_eq!(us.find_key(Key::Char(c)), None, "{c}");
+        }
+        assert_eq!((other_case('É', char::to_lowercase), other_case('é', char::to_uppercase)), (Some('é'), Some('É')));
+    }
+
+    #[test]
+    fn a_moved_modifier_is_pressed_where_the_layout_puts_it() {
+        let Ok(us) = Layout::us() else {
+            eprintln!("skipping: no xkeyboard-config data");
+            return;
+        };
+        assert_eq!([Modifiers::CTRL, Modifiers::ALT, Modifiers::SHIFT, Modifiers::SUPER].map(|m| us.modifier_evdev(m)), [29, 56, 42, 125]);
+        let compile = |options: &str| {
+            let keymap = xkb::Keymap::new_from_names(&context(), "evdev", "pc105", "us", "", Some(options.to_owned()), xkb::KEYMAP_COMPILE_NO_FLAGS).expect("keymap");
+            let text = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+            Layout::from_keymap(&keymap, text)
+        };
+        // Ctrl where Caps Lock is printed: pressing evdev 29 would toggle Caps Lock.
+        assert_eq!(compile("ctrl:swapcaps").modifier_evdev(Modifiers::CTRL), 58);
+        assert_eq!(compile("altwin:swap_alt_win").modifier_evdev(Modifiers::ALT), 125);
+    }
 
     #[test]
     fn us_layout_matches_evdev_table() {
