@@ -795,12 +795,15 @@ fn regex_section(s: &PanelState) -> El {
         text(v.result.clone()).font(theme::NUM).color(p.text).wrap().selectable(true)
     });
     let (rated_bad, rated_good) = (v.mods.iter().filter(|m| m.dangerous).count(), v.mods.iter().filter(|m| m.wanted).count());
-    let mut foot = row().w_full().gap(6.0).center_y().child(text(format!("{} / {} characters", v.len, v.limit)).font(theme::SMALL).color(if over { p.bad } else { p.faint })).child(spacer());
+    // The buttons go under the count when the panel is too narrow for both.
+    let mut foot = row().w_full().flex_wrap().gaps(6.0, 6.0).center_y().child(text(format!("{} / {} characters", v.len, v.limit)).font(theme::SMALL).color(if over { p.bad } else { p.faint })).child(spacer());
     if !v.result.is_empty() {
-        foot = foot
+        let buttons = row().grow(1.0).justify_end().gap(6.0).center_y()
             .child(theme::button("Clear", Btn::Ghost).key("regex-clear").on_press(|s: &mut PanelState| s.bus.send(Cmd::RegexReset(false))))
+            .child(theme::button("Save", Btn::Normal).key("regex-save").help("Keeps it under Search strings, to use again without marking the modifiers").on_press(|s: &mut PanelState| s.bus.send(Cmd::RegexSave)))
             .child(copy_button("regex-copy".into(), v.result.clone(), "Copy"))
             .child(theme::button("Search in game", Btn::Primary).key("regex-paste").help("Types it into the stash or map device search box under the cursor").on_press(|s: &mut PanelState| s.bus.send(Cmd::PasteSearch(s.tools.regex.result.clone()))));
+        foot = foot.child(buttons);
     } else {
         foot = foot.child(
             theme::button("Start from my map check", Btn::Normal)

@@ -677,6 +677,7 @@ impl Engine {
             Cmd::RegexToggle(id) => self.regex_toggle(id),
             Cmd::RegexReset(dangerous) => self.regex_reset(dangerous),
             Cmd::RegexMinimum { id, min } => self.regex_minimum(&id, min),
+            Cmd::RegexSave => self.regex_save(),
             Cmd::Sheet(index) => self.sheet(index),
             Cmd::Copied => self.toast("Copied", Tone::Good, 2),
             Cmd::PasteSearch(text) => self.paste_search(text),

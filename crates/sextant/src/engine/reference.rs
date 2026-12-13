@@ -324,6 +324,40 @@ impl Engine {
         self.store_choices();
         self.refresh_tools_view();
     }
+
+    /// Keeps the expression on screen as a search string (Tools → Search strings), named after
+    /// what it asks, to use again without marking the modifiers.
+    pub(super) fn regex_save(&mut self) {
+        let game = self.active;
+        let view = self.regex_view();
+        if view.result.is_empty() {
+            return self.toast("Nothing to save yet: mark modifiers to avoid or require first", Tone::Warn, 3);
+        }
+        if let Some(n) = self.cfg.notes.iter().find(|n| n.body == view.result) {
+            return self.toast(format!("Already saved as “{}”", n.title), Tone::Neutral, 3);
+        }
+        let base = regex_title(game, &view);
+        let title = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base} ({n})") }).find(|t| !self.cfg.notes.iter().any(|n| &n.title == t)).unwrap_or(base);
+        self.cfg.notes.push(crate::config::Note { title: title.clone(), body: view.result });
+        self.save_config();
+        self.refresh_tools_view();
+        self.toast(format!("Saved as “{title}” under Search strings. Rename it in Settings → Widgets."), Tone::Good, 4);
+    }
+}
+
+/// A search string's name that says what it asks: `Maps: avoid 5, want 1, Quantity 80+`.
+fn regex_title(game: Game, view: &RegexView) -> String {
+    let (avoid, want) = (view.mods.iter().filter(|m| m.state == 1).count(), view.mods.iter().filter(|m| m.state == 2).count());
+    let mut parts = Vec::new();
+    if avoid > 0 {
+        parts.push(format!("avoid {avoid}"));
+    }
+    if want > 0 {
+        parts.push(format!("want {want}"));
+    }
+    parts.extend(view.numbers.iter().filter(|n| n.min > 0).map(|n| format!("{} {}+", n.label, n.min)));
+    let kind = if game == Game::Poe2 { "Waystones" } else { "Maps" };
+    if parts.is_empty() { kind.to_owned() } else { format!("{kind}: {}", parts.join(", ")) }
 }
 
 #[cfg(test)]
@@ -384,6 +418,16 @@ mod tests {
         for i in all.iter().filter(|i| i.rarity == Rarity::Unique || i.gem.is_some() || i.stack_size.is_some()) {
             assert!(!has_affixes(i), "{}", i.base_type);
         }
+    }
+
+    #[test]
+    fn a_saved_regex_is_named_after_what_it_asks() {
+        let m = |state: u8| RegexMod { state, ..RegexMod::default() };
+        let n = |label: &str, min: u32| RegexNumber { label: label.into(), min, ..RegexNumber::default() };
+        let view = RegexView { mods: vec![m(1), m(1), m(0), m(2)], numbers: vec![n("Quantity", 80), n("Rarity", 0), n("Pack size", 20)], ..RegexView::default() };
+        assert_eq!(regex_title(Game::Poe1, &view), "Maps: avoid 2, want 1, Quantity 80+, Pack size 20+");
+        assert_eq!(regex_title(Game::Poe2, &RegexView { mods: vec![m(1)], ..RegexView::default() }), "Waystones: avoid 1");
+        assert_eq!(regex_title(Game::Poe1, &RegexView::default()), "Maps");
     }
 
     #[test]
