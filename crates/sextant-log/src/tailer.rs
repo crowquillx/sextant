@@ -95,6 +95,13 @@ impl TailReader {
     }
 
     fn open(&mut self, start: StartAt, found: Probe) -> io::Result<()> {
+        fn byte_at(path: &Path, at: u64) -> Option<u8> {
+            let mut f = File::open(path).ok()?;
+            f.seek(SeekFrom::Start(at)).ok()?;
+            let mut b = [0u8; 1];
+            f.read_exact(&mut b).ok()?;
+            Some(b[0])
+        }
         // Unix: keep a handle; the identity comes from the path's metadata, as before.
         #[cfg(not(windows))]
         let file = Some(File::open(&self.path)?);
@@ -108,8 +115,9 @@ impl TailReader {
             StartAt::Beginning => 0,
             StartAt::LastBytes(n) => {
                 let pos = found.len.saturating_sub(n);
-                // Mid-file the first bytes are the rest of a line: drop up to the newline.
-                self.overflow = pos > 0;
+                // Mid-file the first bytes are the rest of a line: drop up to the newline. Not
+                // when the cut falls just after one: then they are a whole line.
+                self.overflow = pos > 0 && byte_at(&self.path, pos - 1) != Some(b'\n');
                 pos
             }
         };
@@ -649,6 +657,9 @@ mod tests {
         assert_eq!(r.read_new().unwrap(), vec!["third line"]);
         append(&path, b"fourth\n");
         assert_eq!(r.read_new().unwrap(), vec!["fourth"]);
+        // Exactly at the start of a line: that line is whole and kept.
+        let mut r = TailReader::new(&path, StartAt::LastBytes(19));
+        assert_eq!(r.read_new().unwrap(), vec!["third line", "fourth"]);
         // More than the file holds: everything.
         let mut r = TailReader::new(&path, StartAt::LastBytes(1 << 20));
         assert_eq!(r.read_new().unwrap().len(), 4);

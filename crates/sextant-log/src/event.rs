@@ -622,6 +622,16 @@ fn undot(s: &str) -> &str {
     s.trim_end().trim_end_matches('.')
 }
 
+/// A count as the game writes it, with or without thousands separators (`1,263`, `1.263`,
+/// `1 263`).
+fn count<T: std::str::FromStr>(n: &str) -> Option<T> {
+    let n = n.trim();
+    if !n.starts_with(|c: char| c.is_ascii_digit()) || !n.chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | ' ' | '\u{a0}' | '\u{202f}')) {
+        return None;
+    }
+    n.chars().filter(char::is_ascii_digit).collect::<String>().parse().ok()
+}
+
 /// The text between a frame's prefix and suffix.
 fn framed<'a>(msg: &'a str, frame: (&str, &str)) -> Option<&'a str> {
     let inner = undot(msg).strip_prefix(frame.0)?;
@@ -705,7 +715,7 @@ fn parse_english_only(msg: &str) -> Option<EventKind> {
         });
     }
     if let Some(n) = framed(msg, ("You have killed ", " monsters")).or_else(|| framed(msg, ("You have killed ", " monster"))) {
-        return n.trim().replace(',', "").parse().ok().map(|kills| EventKind::KillCount { kills });
+        return count(n).map(|kills| EventKind::KillCount { kills });
     }
     if let Some(rest) = msg.strip_prefix("You have received ")
         && let Some(pos) = rest.find("Passive Skill Point")
@@ -754,7 +764,7 @@ fn parse_system(msg: &str, l: &LogLocale) -> Option<EventKind> {
         return Some(ev);
     }
     if let Some(n) = framed(msg, l.deaths)
-        && let Ok(deaths) = n.trim().parse()
+        && let Some(deaths) = count(n)
     {
         return Some(EventKind::DeathCount { deaths });
     }

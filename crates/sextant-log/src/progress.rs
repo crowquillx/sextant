@@ -814,10 +814,9 @@ pub struct Splits {
     finished_played: Option<i64>,
 }
 
-/// Whether `next` can come after `current` in a campaign: the acts are walked in order, and
-/// PoE2's later ones are not in the route yet, so any of them may follow Act 4.
-fn act_follows(game: Game, current: u8, next: u8) -> bool {
-    next <= current || next == current + 1 || (game == Game::Poe2 && current >= 4)
+/// Whether `next` can come after `current` in a campaign: the acts are walked in order.
+fn act_follows(current: u8, next: u8) -> bool {
+    next <= current || next == current + 1
 }
 
 /// Area id (lower case) to act number, plus the area that ends the campaign.
@@ -888,12 +887,12 @@ impl Splits {
         match self.last {
             Some(last) => {
                 let gap = at.secs_since(last);
-                if gap > 0 {
-                    if gap <= crate::session::DEFAULT_IDLE_GAP_SECS {
-                        self.played += gap;
-                    }
-                    self.last = Some(at);
+                if gap > 0 && gap <= crate::session::DEFAULT_IDLE_GAP_SECS {
+                    self.played += gap;
                 }
+                // Also when the clock went back (the end of summer time): what follows counts
+                // from here, rather than not at all until the clock passes `last` again.
+                self.last = Some(at);
             }
             None => self.last = Some(at),
         }
@@ -1008,7 +1007,10 @@ impl Splits {
         let lower = id.to_ascii_lowercase();
         let areas = AreaActs::get(self.game);
         if areas.end_area.as_deref() == Some(lower.as_str()) {
-            return self.finish(ev.time);
+            // Only the end of this run's campaign: another character (one that finished long
+            // ago, entering its endgame town) does not end a run still in an earlier act.
+            let last_act = self.act_of_area(id);
+            return last_act.is_none_or(|last| self.current_act().is_some_and(|act| act >= last)) && self.finish(ev.time);
         }
         // The first area again, after the run got past act 1: another character's campaign.
         if areas.first_area.as_deref() == Some(lower.as_str()) && (self.finished.is_some() || self.current_act().is_some_and(|act| act > 1)) {
@@ -1025,14 +1027,14 @@ impl Splits {
     /// (a character that finished the campaign long ago, waypointing to an old town): it says
     /// nothing about how long this run's acts took.
     fn follows_on(&self, act: u8) -> bool {
-        self.current_act().is_none_or(|current| act_follows(self.game, current, act))
+        self.current_act().is_none_or(|current| act_follows(current, act))
     }
 
     /// Whether the run should be rebuilt from the log rather than continued: it was timed by the
     /// wall clock (Sextant 0.1.0), or it holds an act that could not have followed the one
     /// before it (Sextant 0.1.1 recorded a waypoint from Act 3 to an interlude as Act 5).
     pub fn needs_rebuild(&self) -> bool {
-        self.is_legacy() || self.splits.windows(2).any(|w| !act_follows(self.game, w[0].act, w[1].act))
+        self.is_legacy() || self.splits.windows(2).any(|w| !act_follows(w[0].act, w[1].act))
     }
 
     /// Rebuilds the run from past events (the log tail read at start-up). An explicit
@@ -1489,6 +1491,33 @@ mod tests {
         assert!(!saved.needs_rebuild());
         saved.reach_act(5, t("10:07:00"));
         assert!(saved.needs_rebuild());
+    }
+
+    #[test]
+    fn another_characters_endgame_town_does_not_end_the_run() {
+        let mut s = Splits::new(Game::Poe2);
+        assert!(enter(&mut s, "10:00:00", "G1_1", "The Riverbank"));
+        assert!(enter(&mut s, "11:00:00", "G2_1", "Vastiri Outskirts"));
+        // The endgame character logs in for a moment.
+        assert!(!enter(&mut s, "11:11:00", "G_Endgame_Town", "The Ziggurat Refuge"));
+        assert_eq!(s.finished(), None);
+        assert!(enter(&mut s, "12:00:00", "G3_1", "Sandswept Marsh"));
+        assert_eq!(s.current_act(), Some(3));
+    }
+
+    #[test]
+    fn the_clock_going_back_an_hour_loses_no_play() {
+        let mut s = Splits::new(Game::Poe1);
+        assert!(enter(&mut s, "01:00:00", "1_1_1", "The Twilight Strand"));
+        for m in [10, 20, 30, 40, 50, 59] {
+            enter(&mut s, &format!("01:{m:02}:00"), "1_1_2", "The Coast");
+        }
+        // Summer time ends: 02:00 becomes 01:00 again, and the run goes on for another hour.
+        for m in [0, 10, 20, 30, 40, 50] {
+            enter(&mut s, &format!("01:{m:02}:30"), "1_1_2", "The Coast");
+        }
+        assert!(enter(&mut s, "01:59:30", "1_2_1", "The Southern Forest"));
+        assert_eq!(s.act_secs(1, None), Some(59 * 60 + 59 * 60), "only the jump back itself is lost");
     }
 
     #[test]

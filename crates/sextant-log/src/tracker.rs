@@ -481,7 +481,9 @@ impl TradeTracker {
                 (Some((id, _)), Some(from)) => !from.eq_ignore_ascii_case(id),
                 _ => true,
             })
-            .max_by_key(|r| (r.last_seen, r.id));
+            // The seller who answered last is the one who invited us; with no answer from any,
+            // the one whispered last.
+            .max_by_key(|r| (r.chat.iter().rev().find(|m| !m.from_me).map(|m| m.time), r.last_seen, r.id));
         if let Some(r) = candidate {
             r.partner_in_area = true;
             r.partner_left = false;
@@ -713,6 +715,21 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_seller_who_answered_is_the_one_visited() {
+        let mut t = TradeTracker::new();
+        let Some(TradeChange::NewRequest(a)) = t.feed(&ev("13:00:00", "@To SellerA: Hi, I would like to buy your Goldrim Leather Cap listed for 5 chaos in Standard (stash tab \"Q1\"; position: left 1, top 1)")) else { panic!() };
+        let Some(TradeChange::NewRequest(_)) = t.feed(&ev("13:00:05", "@To SellerB: Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in Standard (stash tab \"Q1\"; position: left 2, top 1)")) else { panic!() };
+        t.feed(&ev("13:00:10", "@From SellerA: sure, inv sent"));
+        t.feed(&ev("13:00:20", ": You have entered Celestial Hideout."));
+        match t.feed(&ev("13:00:40", ": Trade accepted.")) {
+            Some(TradeChange::Completed(done)) => assert_eq!((done.player.as_str(), done.item.as_str()), ("SellerA", "Goldrim Leather Cap")),
+            other => panic!("{other:?}"),
+        }
+        assert!(t.get(a).is_none());
+        assert_eq!(t.outgoing().map(|r| r.player.as_str()).collect::<Vec<_>>(), ["SellerB"]);
     }
 
     #[test]

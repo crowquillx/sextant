@@ -220,9 +220,17 @@ impl Finder {
             return;
         }
         for program_files in ["Program Files (x86)", "Program Files"] {
+            let ggg = drive_c.join(program_files).join("Grinding Gear Games");
             for game in Game::ALL {
-                let path = log_path(&drive_c.join(program_files).join("Grinding Gear Games").join(game_dir_name(game)), CLIENT_LOG);
+                let path = log_path(&ggg.join(game_dir_name(game)), CLIENT_LOG);
                 self.add(game, path, LocationSource::WinePrefix, true);
+            }
+            // Other folder names, as on Windows: the PoE2 installer's default is
+            // `Path of Exile 2 - poe2_production`.
+            for dir in subdirs(&ggg) {
+                if let Some(game) = dir.file_name().and_then(|n| n.to_str()).and_then(game_from_name) {
+                    self.add(game, log_path(&dir, CLIENT_LOG), LocationSource::WinePrefix, true);
+                }
             }
         }
     }
@@ -686,6 +694,18 @@ mod tests {
             "{found:#?}"
         );
         assert!(found.iter().all(|l| l.exists));
+    }
+
+    #[test]
+    fn finds_the_poe2_installers_own_folder_name_in_a_wine_prefix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let log = home.join("Games/path-of-exile/drive_c/Program Files (x86)/Grinding Gear Games/Path of Exile 2 - poe2_production/logs/Client.txt");
+        touch(&log);
+        let found = locate_logs_in(home, &[]);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!((found[0].game, found[0].source, found[0].exists), (Game::Poe2, LocationSource::WinePrefix, true));
+        assert_eq!(found[0].path, log);
     }
 
     #[test]

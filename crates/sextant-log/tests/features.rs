@@ -29,6 +29,8 @@ fn line_kinds_known_from_other_tools_parsers() {
     let kind = |game, payload: &str| ev(game, "10:00:00", payload).kind;
     assert_eq!(kind(Game::Poe1, ": Bob has committed suicide."), EventKind::Suicide { character: "Bob".into() });
     assert_eq!(kind(Game::Poe1, ": You have killed 1,234 monsters."), EventKind::KillCount { kills: 1234 });
+    // Separators are read the same way in the /deaths reply.
+    assert_eq!(kind(Game::Poe1, ": You have died 1,263 times."), EventKind::DeathCount { deaths: 1263 });
     assert_eq!(kind(Game::Poe1, "Spawning discoverable Hideout HideoutBaths_Claim"), EventKind::HideoutDiscoverable);
     assert_eq!(kind(Game::Poe2, "[SCENE] Set Source [클리어펠]"), EventKind::SceneSource { name: "클리어펠".into() });
     assert_eq!(
