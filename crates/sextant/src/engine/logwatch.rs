@@ -347,6 +347,8 @@ impl Book {
                 c.class = Some(class.clone());
                 c.level = Some(*level);
                 c.played = true;
+                // A party member who joined before it was listed is still not the player.
+                c.other |= session.is_other(character);
                 if own(character) {
                     self.push(ev.time, format!("{character} is now level {level} ({class})"), 1);
                 } else {
@@ -354,7 +356,9 @@ impl Book {
                 }
             }
             EventKind::Death { character } | EventKind::Suicide { character } => {
-                self.seen(character, ev.time).played = true;
+                let c = self.seen(character, ev.time);
+                c.played = true;
+                c.other |= session.is_other(character);
                 let how = if matches!(ev.kind, EventKind::Suicide { .. }) { " (by their own hand)" } else { "" };
                 if own(character) {
                     self.push(ev.time, format!("{character} died{how}"), 3);
@@ -549,6 +553,21 @@ pub fn start_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale
     (how, changes)
 }
 
+/// Where the events after a saved marker start: just past the `count`th event of the run of
+/// events at `mark`. Found by position, not by comparing times, because the log's clock goes
+/// back an hour when summer time ends: what follows the marker can be earlier than it, and what
+/// came before it later. Of several runs at that second, the last. `None` when the events do not
+/// hold the marker whole (the tail starts inside its run, or the log is another one).
+fn resume_index(events: &[LogEvent], mark: LogTime, count: u32) -> Option<usize> {
+    let last = events.iter().rposition(|e| e.time == mark)?;
+    let first = events[..last].iter().rposition(|e| e.time != mark).map_or(0, |i| i + 1);
+    if first == 0 {
+        return None;
+    }
+    let from = first + count as usize;
+    (from <= last + 1).then_some(from)
+}
+
 fn catch_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bool) -> (StartUp, Vec<TradeChange>) {
     // Act times saved by 0.1.0 ran on the wall clock, and 0.1.1 could record an act it never
     // reached in order: rebuild those from the log.
@@ -557,23 +576,13 @@ fn catch_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bo
     }
     if restored
         && let Some((mark, count)) = t.book.marker
-        && events.first().is_none_or(|e| e.time < mark)
+        && let Some(from) = resume_index(events, mark, count)
     {
-        let mut skip = count;
-        let mut fed = 0;
         let mut changes = Vec::new();
-        for ev in events {
-            if ev.time < mark {
-                continue;
-            }
-            if ev.time == mark && skip > 0 {
-                skip -= 1;
-                continue;
-            }
+        for ev in &events[from..] {
             changes.extend(t.feed(ev).changes);
-            fed += 1;
         }
-        return (StartUp::Continued(fed), changes);
+        return (StartUp::Continued(events.len() - from), changes);
     }
     // An old log's last login was another day: its trade requests are long gone.
     let since_login = if stale { events.len() } else { ReplayScope::SinceLastLogin.start_index(events).min(events.len()) };
@@ -1519,6 +1528,56 @@ mod tests {
     }
 
     #[test]
+    fn continuing_across_the_end_of_summer_time_feeds_each_event_once() {
+        // The clock goes back an hour at 03:00: the second 02:xx hour follows the first. Lines
+        // a minute apart, the second hour's half a minute off the first's.
+        let lang = languages()[0];
+        let events: Vec<LogEvent> = locale_events(lang)
+            .into_iter()
+            .enumerate()
+            .map(|(i, ev)| {
+                let n = locale_events(lang).len();
+                let (hour_start, k) = if i < n / 2 { (LogTime::new(2026, 10, 25, 2, 0, 0), i) } else { (LogTime::new(2026, 10, 25, 2, 0, 30), i - n / 2) };
+                LogEvent { time: log_time_plus(hour_start, 60 * k as i64), ..ev }
+            })
+            .collect();
+        let mut live = Set::new(Game::Poe1);
+        for ev in &events {
+            live.trackers().feed(ev);
+        }
+        for cut in 1..=events.len() {
+            let mut first = Set::new(Game::Poe1);
+            for ev in &events[..cut] {
+                first.trackers().feed(ev);
+            }
+            let mut second = Set::new(Game::Poe1);
+            second.session = first.session.clone();
+            second.level = first.level.clone();
+            second.splits = first.splits.clone();
+            second.trades = first.trades.clone();
+            second.book = first.book.clone();
+            second.campaign = CampaignProgress::from_state(&first.campaign.state());
+            let mut tail = vec![LogEvent { time: LogTime::new(2000, 1, 1, 0, 0, 0), game: Game::Poe1, kind: EventKind::Chat { channel: sextant_log::ChatChannel::Global, player: "x".into(), guild: None, text: String::new() } }];
+            tail.extend(events.iter().cloned());
+            let (how, _) = start_up(&mut second.trackers(), &tail, true, false);
+            assert_eq!(how, StartUp::Continued(events.len() - cut), "cut at {cut}");
+            assert_eq!(second.json(), live.json(), "restart after {cut} of {} events", events.len());
+        }
+    }
+
+    #[test]
+    fn the_resume_point_is_found_by_position() {
+        let at = |s: u8| LogEvent { time: LogTime::new(2026, 10, 25, 2, 0, s), game: Game::Poe1, kind: EventKind::ClientExit };
+        let events = [at(1), at(5), at(5), at(9), at(2), at(5), at(7)];
+        // The last run at :05 is the second hour's; two events in, nothing of it is left.
+        assert_eq!(resume_index(&events, events[5].time, 1), Some(6));
+        assert_eq!(resume_index(&events, events[1].time, 3), None, "a run shorter than the marker says is not it");
+        assert_eq!(resume_index(&events, events[0].time, 1), None, "the tail may start inside the run");
+        assert_eq!(resume_index(&events, events[4].time, 1), Some(5));
+        assert_eq!(resume_index(&events, LogTime::new(2026, 10, 25, 2, 0, 3), 1), None);
+    }
+
+    #[test]
     fn chat_whispers_and_instance_lines_are_kept_beside_the_session_log() {
         // Real whisper lines of every client language, plus an instance connection and public
         // chat as the client writes them.
@@ -1735,6 +1794,13 @@ mod tests {
         assert_eq!(names, vec!["Me"], "a party member and a /whois target are not candidates");
         assert_eq!(set.book.extras.last_whois.as_ref().map(|w| w.0.as_str()), Some("Stranger"));
         assert_eq!(set.book.chars.iter().find(|c| c.name == "Stranger").unwrap().detail(), "level 90 Deadeye · Standard");
+        // A party member who joins before ever levelling or dying is not offered either.
+        let mut set = Set::new(Game::Poe1);
+        for payload in [": Me (Witch) is now level 12", ": Pal has joined the area.", ": Pal (Ranger) is now level 31", ": Pal has been slain."] {
+            set.trackers().feed(&line(payload));
+        }
+        let names: Vec<&str> = set.book.candidates().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["Me"]);
     }
 
     #[test]

@@ -350,6 +350,12 @@ impl SessionTracker {
         self.identity.character()
     }
 
+    /// Whether `name` has been seen joining or leaving the area since the last login: a party
+    /// member or a visitor, not the player.
+    pub fn is_other(&self, name: &str) -> bool {
+        self.identity.others().any(|o| o == name)
+    }
+
     /// Silent gaps between two events longer than this are not play time
     /// (default [`DEFAULT_IDLE_GAP_SECS`]; `i64::MAX` counts everything).
     pub fn set_idle_gap_secs(&mut self, secs: i64) {

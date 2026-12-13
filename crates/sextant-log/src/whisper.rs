@@ -135,9 +135,12 @@ fn item_offer(game: Game, body: &str, stash_open: &str) -> Option<TradeOffer> {
         };
         (item, Some(OfferPrice { amount, currency: currency.trim().to_string() }), league, None)
     } else {
-        // Unpriced: `X in Standard`; the item name may contain " in ", so split at the last one.
-        match head.rsplit_once(" in ") {
-            Some((item, league)) => (item, None, Some(league), None::<String>),
+        // Unpriced: `X in Standard`; the item name may contain " in ", so split at the last one,
+        // but within the first sentence: without a stash clause the buyer's own words may follow
+        // ("… in Standard. Is it still in stock?").
+        let end = if stash.is_none() { head.find(['.', '!', '?']).unwrap_or(head.len()) } else { head.len() };
+        match head[..end].rsplit_once(" in ") {
+            Some((item, _)) => (item, None, Some(&head[item.len() + " in ".len()..]), None::<String>),
             None => (head, None, None, None),
         }
     };
@@ -367,15 +370,22 @@ fn match_pattern<'a>(pattern: &str, text: &'a str, caps: &mut Captures<'a>) -> b
         caps.rest = "";
         return set(caps, text);
     }
+    let mut places = Vec::new();
     let mut from = 0;
     while let Some(pos) = text[from..].find(next_lit) {
         let at = from + pos;
-        if set(caps, &text[..at]) && match_pattern(after, &text[at..], caps) {
-            return true;
-        }
+        places.push(at);
         from = at + next_lit.chars().next().map_or(1, char::len_utf8);
     }
-    false
+    // An item followed only by its league ("… tu {item} en {league}"): the league takes the rest,
+    // so the first separator would always do, and "Grabado en Sangre en Kalandra" would be sold
+    // in "Sangre en Kalandra". League names do not hold the word, item names may: split at the
+    // last one, as the English text is read, but not past the end of the sentence.
+    if hole == "item" && after.strip_prefix(next_lit) == Some("{league}") {
+        places.reverse();
+        places.retain(|at| !text[..*at].contains(['.', '!', '?']));
+    }
+    places.into_iter().any(|at| set(caps, &text[..at]) && match_pattern(after, &text[at..], caps))
 }
 
 fn localized_offer(text: &str, game: Game) -> Option<TradeOffer> {
@@ -504,6 +514,28 @@ mod tests {
         assert_eq!(o.price, None);
         assert_eq!(o.league.as_deref(), Some("Standard"));
         assert_eq!(o.position, Some((1, 12)));
+    }
+
+    #[test]
+    fn an_unpriced_whisper_with_words_after_it_keeps_its_league() {
+        let o = parse_trade_whisper("Hi, I would like to buy your Faith in Steel Rustic Sash in Standard. Is it still in stock?", Game::Poe1).unwrap();
+        assert_eq!((o.item.as_str(), o.league.as_deref()), ("Faith in Steel Rustic Sash", Some("Standard")));
+        assert_eq!(o.trailing.as_deref(), Some("Is it still in stock?"));
+    }
+
+    #[test]
+    fn a_localized_item_name_holding_the_league_word_stays_whole() {
+        for (text, item, league) in [
+            ("Hola, quisiera comprar tu Grabado en Sangre en Kalandra (pestaña de alijo \"Frags\"; posición: izquierda 7, arriba 2)", "Grabado en Sangre", "Kalandra"),
+            ("Olá, eu gostaria de comprar o seu item Espinho na Carne na Kalandra (aba do baú: \"x\"; posição: esquerda 1, topo 2)", "Espinho na Carne", "Kalandra"),
+            ("Hola, quisiera comprar tu Grabado en Sangre en Standard", "Grabado en Sangre", "Standard"),
+        ] {
+            let o = parse_trade_whisper(text, Game::Poe1).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!((o.item.as_str(), o.league.as_deref()), (item, Some(league)), "{text}");
+        }
+        // Without a stash clause the league ends with its sentence; what follows is the buyer's.
+        let o = parse_trade_whisper("Hola, quisiera comprar tu Grabado en Kalandra. Estoy en mi escondite", Game::Poe1).unwrap();
+        assert_eq!((o.item.as_str(), o.league.as_deref()), ("Grabado", Some("Kalandra")));
     }
 
     #[test]

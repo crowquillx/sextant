@@ -62,13 +62,15 @@ impl TailReader {
     pub fn new(path: impl Into<PathBuf>, start: StartAt) -> Self {
         let mut r = Self { path: path.into(), file: None, open: false, id: FileId::default(), pos: 0, partial: Vec::new(), overflow: false, start, rotated: false };
         // Position now, so lines appended after construction are never missed.
-        let positioned = match probe(&r.path) {
-            Ok(Some(found)) => r.open(start, found).is_ok(),
-            _ => false,
-        };
-        if !positioned {
+        match probe(&r.path) {
+            Ok(Some(found)) => {
+                // There but not readable yet (permissions, a Windows sharing lock): it is
+                // opened where asked once it can be, not read whole as if it were new.
+                let _ = r.open(start, found);
+            }
             // Not there yet: whatever gets created later is new in its entirety.
-            r.start = StartAt::Beginning;
+            Ok(None) => r.start = StartAt::Beginning,
+            Err(_) => {}
         }
         r
     }
@@ -132,14 +134,18 @@ impl TailReader {
     /// (path now points to another inode: reopen from 0) and a file that does not
     /// exist yet. Invalid UTF-8 is replaced lossily. Line endings are stripped.
     pub fn read_new(&mut self) -> io::Result<Vec<String>> {
+        let mut lines = Vec::new();
         let Some(mut on_disk) = probe(&self.path)? else {
-            // Deleted (or not created yet): whatever appears next is read from its start.
-            self.file = None;
+            // Deleted (or not created yet): whatever appears next is read from its start. What
+            // was written to the old file before it went is still read through the kept handle.
+            if let Some(mut old) = self.file.take() {
+                let _ = self.read_from(&mut old, &mut lines);
+            }
             if std::mem::take(&mut self.open) {
                 self.rotated = true;
             }
             self.start = StartAt::Beginning;
-            return Ok(Vec::new());
+            return Ok(lines);
         };
         let len = on_disk.len;
         let id = on_disk.id;
@@ -147,6 +153,10 @@ impl TailReader {
             self.open(self.start, on_disk.take())?;
             self.start = StartAt::Beginning;
         } else if id != self.id {
+            // Replaced: first the rest of the old file, which the kept handle still reads.
+            if let Some(mut old) = self.file.take() {
+                let _ = self.read_from(&mut old, &mut lines);
+            }
             self.open(StartAt::Beginning, on_disk.take())?;
             self.rotated = true;
         } else if len < self.pos {
@@ -156,13 +166,25 @@ impl TailReader {
             self.overflow = false;
         }
         // Windows: read through the handle of this poll (closed when `on_disk` drops).
-        let file = match (self.file.as_mut(), on_disk.file.as_mut()) {
-            (Some(kept), _) => kept,
-            (None, Some(polled)) => polled,
+        let mut file = match (self.file.take(), on_disk.file.take()) {
+            (Some(kept), _) => (kept, true),
+            (None, Some(polled)) => (polled, false),
             (None, None) => return Err(io::Error::other("the log file is not open")),
         };
+        let read = self.read_from(&mut file.0, &mut lines);
+        if file.1 {
+            self.file = Some(file.0);
+        }
+        // Lines read before a failing read are not lost: the position is past them already.
+        match read {
+            Err(e) if lines.is_empty() => Err(e),
+            _ => Ok(lines),
+        }
+    }
+
+    /// Reads `file` from the current position to its end, adding each complete line.
+    fn read_from(&mut self, file: &mut File, lines: &mut Vec<String>) -> io::Result<()> {
         file.seek(SeekFrom::Start(self.pos))?;
-        let mut lines = Vec::new();
         let mut buf = vec![0u8; CHUNK];
         loop {
             let n = file.read(&mut buf)?;
@@ -190,7 +212,7 @@ impl TailReader {
                 }
             }
         }
-        Ok(lines)
+        Ok(())
     }
 }
 
@@ -573,6 +595,46 @@ mod tests {
         assert!(r.read_new().unwrap().is_empty());
         append(&path, b"reborn\n");
         assert_eq!(r.read_new().unwrap(), vec!["reborn"]);
+    }
+
+    /// On Unix the old file stays readable through the kept handle: what the game wrote to it
+    /// between the last poll and its replacement or removal is not lost.
+    #[cfg(unix)]
+    #[test]
+    fn the_last_lines_of_a_replaced_or_deleted_file_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        append(&path, b"one\n");
+        let mut r = TailReader::new(&path, StartAt::End);
+        append(&path, b"whisper before the swap\n");
+        std::fs::rename(&path, dir.path().join("Client.old.txt")).unwrap();
+        append(&path, b"new file\n");
+        assert_eq!(r.read_new().unwrap(), vec!["whisper before the swap", "new file"]);
+        append(&path, b"last words\n");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(r.read_new().unwrap(), vec!["last words"]);
+        append(&path, b"reborn\n");
+        assert_eq!(r.read_new().unwrap(), vec!["reborn"]);
+    }
+
+    /// A log that is there but cannot be read yet is opened where asked once it can be.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_log_is_not_read_whole_later() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        append(&path, b"old 1\nold 2\n");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&path).is_ok() {
+            return; // root reads anything
+        }
+        let mut r = TailReader::new(&path, StartAt::End);
+        assert!(r.read_new().is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(r.read_new().unwrap().is_empty(), "the old lines are not news");
+        append(&path, b"new\n");
+        assert_eq!(r.read_new().unwrap(), vec!["new"]);
     }
 
     #[test]
