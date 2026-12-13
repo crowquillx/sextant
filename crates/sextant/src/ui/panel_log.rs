@@ -572,7 +572,12 @@ fn session_overview(s: &PanelState) -> El {
         .child(theme::button("New session", Btn::Ghost).key("session-reset").help("Totals, map history and the session log start over. Levels and the guide stay.").on_press(|s: &mut PanelState| s.bus.send(Cmd::SessionReset)));
     body = body.child(clock);
     if !v.totals.is_empty() {
-        body = body.child(section("This session").child(facts(&v.totals)));
+        let mut totals = section("This session").child(facts(&v.totals));
+        if !v.summary.is_empty() {
+            let copy = super::panel_tools::copy_button("session-copy".into(), v.summary.clone(), "Copy summary").help("Copy the session as one line, to paste into a chat");
+            totals = totals.child(row().w_full().child(spacer()).child(copy));
+        }
+        body = body.child(totals);
     }
     if !v.by_kind.is_empty() {
         let mut bars = col().w_full().gap(5.0);

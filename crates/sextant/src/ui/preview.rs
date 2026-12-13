@@ -568,10 +568,11 @@ pub fn mock_session_panel() -> SessionPanelView {
         pinned: true,
         paused: false,
         area: "Mesa (level 83) · Map · 03:12".into(),
+        summary: "Session 2h 31m · 23 maps (9.1 an hour, 4m 2s each) · 1 death · +1 level · Mira_the_Witch, level 94 Occultist".into(),
         totals: vec![
             pair("Started", "Dec 7 10:02"), pair("Active time", "2h 31m"), pair("AFK time", "12m 4s"), pair("Active + AFK", "2h 43m"), pair("Areas entered", "41"), pair("Areas / hour", "16.3"), pair("Maps", "23"), pair("Maps / hour", "9.1"),
             pair("Average map", "4m 2s"), pair("In side areas", "9m 40s"), pair("Deaths", "1"), pair("Party deaths", "2"), pair("Levels gained", "1"), pair("Here", "More than 50 monsters remain"), pair("/played", "18 days 22 hours"), pair("/deaths", "263"),
-            pair("/kills", "1204311"), pair("Passives", "3 allocated, 1 refunded"), pair("Last /whois", "Zana_Mapper: level 97 Deadeye, Covens league, in Celestial Hideout"),
+            pair("/kills", "1,204,311"), pair("Passives", "3 allocated, 1 refunded"), pair("Last /whois", "Zana_Mapper: level 97 Deadeye, Covens league, in Celestial Hideout"),
         ],
         by_kind: vec![("Map".into(), "1h 33m".into(), 0.62), ("Hideout".into(), "41m 10s".into(), 0.27), ("Side area".into(), "9m 40s".into(), 0.06), ("Town".into(), "7m 2s".into(), 0.05)],
         level: vec![pair("Level", "94 Occultist"), pair("League", "Covens"), pair("At this level", "1h 12m"), pair("Last levels, each", "3h 40m"), pair("Levels since tracking", "6"), pair("Deaths since tracking", "9"), pair("Experience here", "100% at area level 83"), pair("Full experience", "area levels 78–100")],

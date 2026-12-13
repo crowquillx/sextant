@@ -784,6 +784,8 @@ pub struct SessionPanelView {
     pub pinned: bool,
     pub paused: bool,
     pub area: String,
+    /// The session on one line, for the copy button; empty before there is anything to say.
+    pub summary: String,
     /// Label → value.
     pub totals: Vec<(String, String)>,
     /// Time per kind of area: label, time, share of the session.

@@ -241,7 +241,7 @@ impl Engine {
         let live = sum.live_secs;
         let pinned = self.configured_character(game);
         let followed = ctx.session.character().map(|c| c.name.clone());
-        let mut view = SessionPanelView { pinned: pinned.is_some(), paused: sum.paused, ..SessionPanelView::default() };
+        let mut view = SessionPanelView { pinned: pinned.is_some(), paused: sum.paused, summary: summary_line(&sum), ..SessionPanelView::default() };
         view.character = match &sum.character {
             Some(c) => {
                 let mut text = c.name.clone();
@@ -313,10 +313,10 @@ impl Engine {
             put("/age", long_span(v));
         }
         if let Some(v) = sum.total_deaths {
-            put("/deaths", v.to_string());
+            put("/deaths", grouped(u64::from(v)));
         }
         if let Some(v) = sum.total_kills {
-            put("/kills", v.to_string());
+            put("/kills", grouped(v));
         }
         let x = &book.extras;
         if x.passives_allocated + x.passives_refunded > 0 {
@@ -564,6 +564,51 @@ impl Engine {
     }
 }
 
+/// `n` with a comma between each three digits: 1,204,311.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The session on one line, to paste into a chat: time played, maps and their pace, deaths,
+/// levels and who played. Empty before the session has any time.
+pub fn summary_line(sum: &sextant_log::SessionSummary) -> String {
+    if sum.duration_secs <= 0 {
+        return String::new();
+    }
+    let plural = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = vec![format!("Session {}", fmt_span(sum.duration_secs))];
+    if sum.maps_entered > 0 {
+        let mut maps = plural(sum.maps_entered, "map", "maps");
+        let pace: Vec<String> = [sum.maps_per_hour.map(|v| format!("{v:.1} an hour")), sum.avg_map_secs.map(|v| format!("{} each", fmt_span(v as i64)))].into_iter().flatten().collect();
+        if !pace.is_empty() {
+            maps.push_str(&format!(" ({})", pace.join(", ")));
+        }
+        parts.push(maps);
+    } else if sum.areas_entered > 0 {
+        parts.push(plural(sum.areas_entered, "area", "areas"));
+    }
+    parts.push(plural(sum.deaths, "death", "deaths"));
+    if sum.levels_gained > 0 {
+        parts.push(format!("+{}", plural(sum.levels_gained, "level", "levels")));
+    }
+    if let Some(c) = &sum.character {
+        parts.push(match (c.level, &c.class) {
+            (Some(l), Some(class)) => format!("{}, level {l} {class}", c.name),
+            (Some(l), None) => format!("{}, level {l}", c.name),
+            _ => c.name.clone(),
+        });
+    }
+    parts.join(" · ")
+}
+
 /// Starts a paused session clock at `now`, counting nothing of the pause.
 pub fn resume(session: &mut SessionTracker, now: LogTime) {
     session.resume(now);
@@ -640,6 +685,15 @@ mod tests {
         let data: Vec<&str> = lines.next().unwrap().split(',').collect();
         assert_eq!(data.len(), 14);
         assert_eq!((data[1], data[2], data[3], data[4], data[5], data[9]), ("Mesa", "MapWorldsMesa", "16", "83", "120", "1"));
+    }
+
+    #[test]
+    fn the_session_reads_as_one_line_to_share() {
+        let s = mapping();
+        let sum = s.summary(Some(LogTime::new(2026, 12, 7, 10, 4, 0)));
+        assert_eq!(summary_line(&sum), "Session 4m 0s · 1 map (15.0 an hour, 3m 0s each) · 1 death · Me");
+        assert_eq!(summary_line(&SessionTracker::new(Game::Poe1).summary(None)), "", "nothing played, nothing to share");
+        assert_eq!((grouped(0), grouped(999), grouped(1000), grouped(1_204_311)), ("0".into(), "999".into(), "1,000".into(), "1,204,311".into()));
     }
 
     #[test]
