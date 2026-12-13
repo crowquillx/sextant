@@ -63,6 +63,13 @@ Found by the recording run and relied on by the code:
 `poe2_exchange.json`, `headers_*.txt`. They were not re-recorded here; their shapes
 agree with the recordings above.
 
+## Player names replaced
+
+The trade answers above (`poe*_fetch*.json`, `poe*_exchange.json`) named real sellers. On
+13 December 2026 every account name, `lastCharacterName` and the name in each `whisper` was
+replaced with an invented one of the same shape: same script (Latin, Cyrillic, Hangul, Han),
+spaces, underscores, digits, capitals and a four-digit discriminator. Nothing else was changed.
+
 ## Hand-written (no recording was possible)
 
 - `poeprices_sample.json`, `poeprices_warning_exalt.json`, `poeprices_error.json`:
