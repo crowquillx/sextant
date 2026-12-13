@@ -136,7 +136,8 @@ pub fn trade_category(game: Game, item_class: &str, base_type: &str) -> Option<&
         if item_class == "Misc Map Items" && base_type.ends_with("Invitation") {
             return Some("map.invitation");
         }
-        if item_class == "Map Fragments" && base_type.ends_with("Scarab") {
+        // `Abyss Scarab`, `Abyss Scarab of Multitudes`.
+        if item_class == "Map Fragments" && base_type.split_whitespace().any(|w| w == "Scarab") {
             return Some("map.scarab");
         }
         if item_class == "Map Fragments" && base_type.ends_with("Breachstone") {

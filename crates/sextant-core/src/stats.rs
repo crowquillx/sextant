@@ -113,7 +113,7 @@ fn build_key(segs: &[Seg], mask: u32) -> (String, Vec<f64>) {
         match seg {
             Seg::Text(t) => out.push_str(t),
             Seg::Num { raw, value } => {
-                if mask & (1 << n) != 0 {
+                if n < 32 && mask & (1 << n) != 0 {
                     out.push('#');
                     values.push(*value);
                 } else {
@@ -131,7 +131,7 @@ fn masks(count: usize) -> Vec<u32> {
         return vec![0];
     }
     if count > 6 {
-        return vec![(1u32 << count.min(31)) - 1, 0];
+        return vec![u32::MAX, 0];
     }
     let mut all: Vec<u32> = (0..(1u32 << count)).collect();
     all.sort_by_key(|m| std::cmp::Reverse(m.count_ones()));

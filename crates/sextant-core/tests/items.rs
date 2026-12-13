@@ -19,6 +19,21 @@ fn rejects_non_items() {
 }
 
 #[test]
+fn scarabs_with_a_suffix_are_scarabs() {
+    let text = "Item Class: Map Fragments\nRarity: Normal\nAbyss Scarab of Multitudes\n--------\nStack Size: 1/20\n--------\nArea contains 4 additional Abyss Cracks\n";
+    let item = parse_item(text, Game::Poe1, data(Game::Poe1)).unwrap();
+    assert_eq!(item.category.as_deref(), Some("map.scarab"));
+}
+
+#[test]
+fn a_line_with_very_many_numbers_does_not_upset_the_parser() {
+    let numbers: Vec<String> = (1..=40).map(|n| n.to_string()).collect();
+    let text = format!("Item Class: Rings\nRarity: Rare\nDoom Loop\nGold Ring\n--------\nItem Level: 80\n--------\nAdds {} Fire Damage\n", numbers.join(" to "));
+    let item = parse_item(&text, Game::Poe1, data(Game::Poe1)).unwrap();
+    assert_eq!(item.modifiers.len(), 1);
+}
+
+#[test]
 fn tolerates_crlf_and_unknown_sections() {
     let text = fixture(Game::Poe1, "glove_death_nails").replace('\n', "\r\n") + "--------\r\nSome Future Section: 12\r\nWho knows\r\n";
     let item = parse_item(&text, Game::Poe1, data(Game::Poe1)).unwrap();

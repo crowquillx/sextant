@@ -143,7 +143,10 @@ fn demand(text: &str, cat: &str) -> (f64, &'static str) {
 fn top_total(text: &str, cat: &str) -> f64 {
     let t = text.to_lowercase();
     let body = cat == "armour.chest";
-    if t.contains("movement speed") || t.contains("chaos resistance") {
+    // `+#% to maximum Fire Resistance` rolls a few percent, not like a resistance.
+    if t.contains("maximum") && t.contains("resistance") {
+        3.0
+    } else if t.contains("movement speed") || t.contains("chaos resistance") {
         35.0
     } else if t.contains("total elemental resistance") {
         110.0

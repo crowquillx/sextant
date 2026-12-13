@@ -96,3 +96,14 @@ fn every_row_has_a_sane_mark() {
         }
     }
 }
+
+#[test]
+fn maximum_resistance_is_measured_against_its_own_rolls() {
+    let text = "Item Class: Shields\nRarity: Rare\nDoom Ward\nEzomyte Tower Shield\n--------\nChance to Block: 25%\nArmour: 400\n--------\nItem Level: 84\n--------\n+2% to maximum Fire Resistance\n+40% to Fire Resistance\n";
+    let item = parse_item(text, Game::Poe1, data(Game::Poe1)).unwrap();
+    let q = PriceQuery::suggest(&item, Profile::QuickPrice, &QueryDefaults::default());
+    let i = q.stats.iter().position(|s| s.text == "+#% to maximum Fire Resistance").unwrap();
+    let m = stat_importance(&item, &q, i);
+    // Two percent is a good roll of it, not 4% of a +45% resistance.
+    assert!(m.why.contains("67% of the best roll") && m.level() >= 2, "{} {}", m.score, m.why);
+}
