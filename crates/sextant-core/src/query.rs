@@ -1366,6 +1366,9 @@ impl PriceQuery {
                 _ if p.option.is_some() => (None, None),
                 PseudoKind::Flag => (None, None),
                 PseudoKind::Count => (Some(p.value), exact_max.then_some(p.value)),
+                // A negative total (a chaos resistance penalty) is not loosened: scaling it toward zero
+                // would ask for more than the item has.
+                PseudoKind::Total | PseudoKind::Property if p.value < 0.0 => (Some(p.value), None),
                 PseudoKind::Total | PseudoKind::Property => (Some(scaled(p.value, fraction)), None),
             };
             stats.push(StatFilter {

@@ -530,6 +530,12 @@ fn broad_handles_penalties_duplicate_ids_and_fixed_rolls() {
     assert_eq!(row(&q, "# to maximum Life", "explicit.").min, Some(80.0));
     let ranged = hoof(|t| t.replace("+83 to maximum Life", "{ Suffix Modifier \"of the Test\" (Tier: 1) }\n+80(70-89) to maximum Life"));
     assert_eq!(row(&PriceQuery::suggest(&ranged, Profile::Broad, &defaults), "# to maximum Life", "explicit.").min, Some(72.0));
+
+    // A negative total is searched at the item's own value, not loosened toward zero.
+    let cursed = hoof(|t| t.replace("+83 to maximum Life", "-17% to Chaos Resistance"));
+    let q = PriceQuery::suggest(&cursed, Profile::Broad, &defaults);
+    let chaos = q.stats.iter().find(|s| s.id == "pseudo.pseudo_total_chaos_resistance").expect("chaos total");
+    assert_eq!((chaos.value, chaos.min, chaos.max), (Some(-17.0), Some(-17.0), None));
 }
 
 #[test]
