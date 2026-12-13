@@ -65,7 +65,7 @@ pub use progress::{
     effective_monster_level, format_duration, high_level_multiplier, level_difference_multiplier, level_excess, safe_level_range, safe_zone, xp_multiplier,
     xp_note,
 };
-pub use area::{AreaInfo, AreaKind, AreaTracker, AreaUpdate, AreaVisit, all_areas, area_info, area_name, classify_area, normalize_area_id};
+pub use area::{AreaInfo, AreaKind, AreaTracker, AreaUpdate, AreaVisit, all_areas, area_info, area_name, classify_area, is_campaign_area, normalize_area_id};
 pub use character::{CharacterIdentity, KnownCharacter};
 pub use session::{CurrentArea, DEFAULT_IDLE_GAP_SECS, DEFAULT_STALE_SECS, MapRun, ReplayScope, SessionLevel, SessionSummary, SessionTracker};
 pub use sextant_core::game::Game;

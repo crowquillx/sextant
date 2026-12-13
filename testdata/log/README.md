@@ -22,7 +22,8 @@ All are MIT-licensed; the notices are in `crates/sextant-log/NOTICE.md`.
 | Project | Commit | Used |
 | --- | --- | --- |
 | [poe-log-events](https://github.com/moepmoep12/poe-log-events) © 2022 Andreas Schmidt | `581aabc3e8551dfdbe5ed2fef56415fb1f01d534` | `tests/resources/Messages.json`: every `rawLine` → `poe1_locales.tsv` (language, the project's event name, the line). `src/resources/worldAreas/WorldAreas_en.json` → `crates/sextant-log/src/area/poe1_areas.tsv`. |
-| [exile-toolbelt-2](https://github.com/Physii/exile-toolbelt-2) © 2026 Physii | `4e99b578335af2f014536065aa44ce85d644c616` | Four PoE2 lines quoted in its sources → `real_misc.tsv`. `source/static/areas.json` (its header says repoe-fork/repoe, PoE 2 0.5.5.10) → `crates/sextant-log/src/area/poe2_areas.tsv`. |
+| [exile-toolbelt-2](https://github.com/Physii/exile-toolbelt-2) © 2026 Physii | `4e99b578335af2f014536065aa44ce85d644c616` | Four PoE2 lines quoted in its sources → `real_misc.tsv`. |
+| [RePoE](https://github.com/repoe-fork/repoe) © 2016 brather1ng | export of game version 1.0.0.2.8 | `https://repoe-fork.github.io/poe2/world_areas.min.json` → `crates/sextant-log/src/area/poe2_areas.tsv`. |
 | [poe2campaigntracker](https://github.com/matthewloverton/poe2campaigntracker) © 2026 Matthew Overton | `9896a21d404c1cdd3b183e23f28e71c7909929a9` | Two PoE2 lines (a `/whois` reply and a level-up) → `real_misc.tsv`. |
 | [TraXile](https://github.com/dermow/TraXile) © 2022 dermow | `c5e87d2a63c6a33d9d8f05d177942db81c0b7d81` | One PoE1 line (`Closing game gracefully`) → `real_misc.tsv`. Its matcher strings (no raw lines) are the source for the suicide and abnormal-disconnect texts. |
 | [poe2-saegida](https://github.com/ktu0216/poe2-saegida) © 2026 ktu0216 | `6bbdebc63353d2f02b964d1016fb33767ddc589b` | No line copied. Its parser documents the PoE2 formats listed under "format known, no raw sample". |

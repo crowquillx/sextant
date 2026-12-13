@@ -270,6 +270,23 @@ pub fn area_info(game: Game, area_id: &str) -> Option<&'static AreaInfo> {
     })
 }
 
+/// Whether an area id is a zone or town of the campaign: Acts 1–10 in Path of Exile, 1–6 in
+/// Path of Exile 2. The endgame towns (Karui Shores, The Ziggurat Refuge), league hubs and the
+/// Epilogue are not. A campaign zone missing from the table (one from an older or newer game
+/// version) still counts; a town missing from it does not.
+pub fn is_campaign_area(game: Game, area_id: &str) -> bool {
+    let last_act = match game {
+        Game::Poe1 => 10,
+        Game::Poe2 => 6,
+    };
+    let act = area_info(game, area_id).map(|i| i.act);
+    match classify_area(area_id, game) {
+        AreaKind::Campaign => act.is_none_or(|a| (1..=last_act).contains(&a)),
+        AreaKind::Town => act.is_some_and(|a| (1..=last_act).contains(&a)),
+        _ => false,
+    }
+}
+
 /// Every row of a game's world-area table, in no particular order.
 pub fn all_areas(game: Game) -> impl Iterator<Item = &'static AreaInfo> {
     table(game).values()
@@ -591,5 +608,32 @@ mod tests {
         assert_eq!(t.feed(&ev(Game::Poe1, "10:06:00", "Connected to fra01.login.pathofexile.com in 16ms.")), AreaUpdate::Left);
         assert!(t.current().is_none());
         assert_eq!(t.feed(&ev(Game::Poe2, "10:07:00", "Generating level 4 area \"G1_4\" with seed 2913")), AreaUpdate::None);
+    }
+    #[test]
+    fn campaign_areas_are_the_acts_zones_and_towns() {
+        for (id, game, campaign) in [
+            ("1_1_2", Game::Poe1, true),
+            ("1_1_town", Game::Poe1, true),
+            ("2_10_town", Game::Poe1, true),
+            ("2_11_town", Game::Poe1, false),
+            ("2_11_endgame_town", Game::Poe1, false),
+            ("Labyrinth_Airlock", Game::Poe1, false),
+            ("HideoutCelestial", Game::Poe1, false),
+            ("MapWorldsBeach", Game::Poe1, false),
+            ("KalguuranSettlersLeague", Game::Poe1, false),
+            ("G1_1", Game::Poe2, true),
+            ("c_g2_9_2_", Game::Poe2, true),
+            ("G4_town", Game::Poe2, true),
+            ("G5_1", Game::Poe2, true),
+            ("G6_town", Game::Poe2, true),
+            ("G_Endgame_Town", Game::Poe2, false),
+            ("MapKingdomsEdge", Game::Poe2, false),
+            ("HideoutEstate", Game::Poe2, false),
+            ("Conquerors_EstateSiege", Game::Poe2, false),
+            // An interlude zone of 0.x, gone from the 1.0 table.
+            ("P1_3", Game::Poe2, true),
+        ] {
+            assert_eq!(is_campaign_area(game, id), campaign, "{id}");
+        }
     }
 }

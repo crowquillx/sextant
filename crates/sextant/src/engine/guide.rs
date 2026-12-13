@@ -570,6 +570,19 @@ impl Engine {
         ctx.level.character().map(|c| c.class.clone()).filter(|c| !c.is_empty()).or_else(|| ctx.session.character().and_then(|c| c.class.clone())).unwrap_or_default()
     }
 
+    /// Whether the guide card belongs on screen: in a zone or town of the campaign, and in the
+    /// area of the step being played even when that is not one (Aspirants' Plaza, the endgame
+    /// town the route ends in). Not once the route is finished, and not before an area is known.
+    pub(super) fn guide_in_area(&self, game: Game) -> bool {
+        let ctx = self.g(game);
+        let Some(area) = ctx.session.current_area().filter(|_| !ctx.campaign.finished()) else { return false };
+        let at_step = ctx.campaign.current().is_some_and(|cur| match &area.area_id {
+            Some(id) => sextant_log::normalize_area_id(id).eq_ignore_ascii_case(cur.step.area_id),
+            None => area.name == cur.step.zone,
+        });
+        at_step || area.area_id.as_deref().is_some_and(|id| sextant_log::is_campaign_area(game, id))
+    }
+
     /// The guide card of the HUD.
     pub(super) fn hud_guide(&self, view: &mut HudView) {
         let game = self.active;

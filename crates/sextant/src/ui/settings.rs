@@ -1399,7 +1399,7 @@ fn widgets(s: &SettingsState) -> El {
     let pos = CORNERS.iter().find(|(v, _)| *v == d.hud.position).map(|(v, _)| *v).unwrap_or("top-left");
     col().w_full().gap(4.0)
         .child(section_title("Guide and session", ""))
-        .child(toggle("Campaign guide", "The next steps of the campaign route, advanced as you enter zones.", d, |c| &mut c.hud.guide))
+        .child(toggle("Campaign guide", "The next steps of the campaign route, advanced as you enter zones. Shown only in the campaign's zones and towns, and hidden once the route is finished.", d, |c| &mut c.hud.guide))
         .child(toggle("Show optional steps", "", d, |c| &mut c.hud.optional_steps))
         .child(toggle("Session statistics", "Time in the current area, maps per hour, deaths.", d, |c| &mut c.hud.session))
         .child(choice_row("Position", "", segmented("hud-pos", CORNERS, pos, |c, v| c.hud.position = v.into())))
