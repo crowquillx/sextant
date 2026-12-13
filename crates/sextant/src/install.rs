@@ -40,6 +40,10 @@ pub fn autostart_path() -> PathBuf {
 }
 
 /// Quotes one argument for a desktop entry's `Exec` key.
+///
+/// The key is a string, so its backslash escapes are undone before the quoting is read: a
+/// character the quoting reserves takes two backslashes in the file (`\\$`), and a backslash
+/// four (as the Desktop Entry Specification spells out).
 #[cfg(not(windows))]
 fn exec_quote(arg: &str) -> String {
     if !arg.is_empty() && arg.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c)) {
@@ -47,14 +51,16 @@ fn exec_quote(arg: &str) -> String {
     }
     let mut out = String::from("\"");
     for c in arg.chars() {
-        if matches!(c, '"' | '`' | '$' | '\\') {
-            out.push('\\');
+        match c {
+            '\\' => out.push_str(r"\\\\"),
+            '"' | '`' | '$' => {
+                out.push_str(r"\\");
+                out.push(c);
+            }
+            // A literal percent sign is a field code in Exec.
+            '%' => out.push_str("%%"),
+            _ => out.push(c),
         }
-        // A literal percent sign is a field code in Exec.
-        if c == '%' {
-            out.push('%');
-        }
-        out.push(c);
     }
     out.push('"');
     out
@@ -442,7 +448,9 @@ mod tests {
     #[test]
     fn exec_quoting_escapes_what_the_spec_reserves() {
         assert_eq!(exec_quote("/opt/sextant/sextant"), "/opt/sextant/sextant");
-        assert_eq!(exec_quote("/opt/my $apps/100%/sextant"), "\"/opt/my \\$apps/100%%/sextant\"");
+        assert_eq!(exec_quote("/opt/my $apps/100%/sextant"), r#""/opt/my \\$apps/100%%/sextant""#);
+        assert_eq!(exec_quote(r#"/opt/a "b" `c`/sextant"#), r#""/opt/a \\"b\\" \\`c\\`/sextant""#);
+        assert_eq!(exec_quote(r"/opt/back\slash/sextant"), r#""/opt/back\\\\slash/sextant""#);
     }
 
     #[test]

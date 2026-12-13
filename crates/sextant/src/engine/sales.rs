@@ -233,6 +233,7 @@ fn row(s: &Sale, now: u64, offset: i64) -> SaleRow {
     // Whatever else the site sent about the sale, under the names it used.
     facts.extend(s.extra.iter().map(|(k, v)| (k.clone(), plain(v))));
     SaleRow {
+        id: s.id.clone(),
         item: if s.item_name.is_empty() && s.base_type.is_empty() { "An item the site has not described yet".to_owned() } else { s.display_name().to_owned() },
         detail: detail.join(" · "),
         price: (s.price_amount > 0.0).then(|| Money { amount: s.price_amount, currency: s.price_currency.clone() }),

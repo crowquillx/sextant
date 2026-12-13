@@ -1295,10 +1295,14 @@ pub fn tools_tab(s: &PanelState) -> El {
 
 const SALE_WINDOWS: [&str; 4] = ["Today", "7 days", "30 days", "All"];
 
+/// The range the Sales tab shows, as an index into its choices: 7 days at first.
+pub(super) fn sale_window(s: &PanelState) -> usize {
+    SALE_WINDOWS.iter().position(|w| *w == s.sales.window).unwrap_or(1)
+}
+
 fn sales_query(s: &mut PanelState) {
-    let window = SALE_WINDOWS.iter().position(|w| *w == s.sales.window).unwrap_or(1);
     s.local.sale_open = None;
-    s.bus.send(Cmd::Sales { window, filter: s.sales_filter.text.trim().to_owned() });
+    s.bus.send(Cmd::Sales { window: sale_window(s), filter: s.sales_filter.text.trim().to_owned() });
 }
 
 fn export_sales(s: &mut PanelState) {
@@ -1382,7 +1386,8 @@ pub fn sales_tab(s: &PanelState) -> El {
     } else {
         let mut list = list_box();
         for (i, r) in v.rows.iter().enumerate() {
-            let open = s.local.sale_open == Some(i);
+            let open = s.local.sale_open.as_deref() == Some(r.id.as_str());
+            let id = r.id.clone();
             let mut line = row().key(format!("sale-{i}"))
                 .w_full()
                 .min_h(32.0)
@@ -1395,7 +1400,7 @@ pub fn sales_tab(s: &PanelState) -> El {
                 .cursor(rune::Cursor::Pointer)
                 .role("button")
                 .label(format!("{}: details", r.item))
-                .on_press(move |s: &mut PanelState| s.local.sale_open = if s.local.sale_open == Some(i) { None } else { Some(i) })
+                .on_press(move |s: &mut PanelState| s.local.sale_open = if open { None } else { Some(id.clone()) })
                 .child(icons::icon(&r.icon, 22.0).unwrap_or_else(|| el().size(22.0, 22.0)))
                 .child(col().grow(1.0).shrink().min_w(0.0).child(text(r.item.clone()).font(theme::BODY).color(theme::rarity_color(r.rarity)).truncate()).child(text(if r.detail.is_empty() { r.when.clone() } else { format!("{} · {}", r.when, r.detail) }).font(theme::SMALL).color(p.faint).truncate()));
             if let Some(m) = &r.price {

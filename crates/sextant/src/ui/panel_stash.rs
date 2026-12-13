@@ -17,10 +17,11 @@ pub struct LocalUi {
     pub stash_tabs_open: bool,
     /// The list of earlier readings is unfolded.
     pub stash_compare_open: bool,
-    /// The group of unpriced items that is unfolded.
-    pub unvalued_open: Option<usize>,
-    /// The sale whose details are unfolded.
-    pub sale_open: Option<usize>,
+    /// The group of unpriced items that is unfolded, by its reason: a new reading may list the
+    /// groups in another order.
+    pub unvalued_open: Option<String>,
+    /// The sale whose details are unfolded, by its id: new sales push the list down.
+    pub sale_open: Option<String>,
     pub export_name: TextEdit,
     pub sheet_search: TextEdit,
     pub profile_filter: TextEdit,
@@ -299,13 +300,14 @@ pub fn stash_tab(s: &PanelState) -> El {
         if !v.unvalued_groups.is_empty() {
             let mut list = list_box();
             for (g, group) in v.unvalued_groups.iter().enumerate() {
-                let open = s.local.unvalued_open == Some(g);
+                let open = s.local.unvalued_open.as_deref() == Some(group.reason.as_str());
                 let can_open = !group.items.is_empty();
                 let mut head = row().key(format!("stash-unvalued-{g}")).w_full().min_h(28.0).px(8.0).gap(8.0).center_y().fill(p.surface)
                     .child(text(group.reason.clone()).font(theme::SMALL_STRONG).color(p.text).wrap().grow(1.0).shrink().min_w(0.0))
                     .child(text(group.count.to_string()).font(theme::NUM).color(p.muted));
                 if can_open {
-                    head = head.child(theme::button(if open { "Hide" } else { "List" }, Btn::Ghost).key(format!("stash-unvalued-{g}-fold")).on_press(move |s: &mut PanelState| s.local.unvalued_open = if s.local.unvalued_open == Some(g) { None } else { Some(g) }));
+                    let reason = group.reason.clone();
+                    head = head.child(theme::button(if open { "Hide" } else { "List" }, Btn::Ghost).key(format!("stash-unvalued-{g}-fold")).on_press(move |s: &mut PanelState| s.local.unvalued_open = if open { None } else { Some(reason.clone()) }));
                 }
                 list = list.child(head);
                 if open {

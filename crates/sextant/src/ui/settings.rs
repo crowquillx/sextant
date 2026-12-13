@@ -513,6 +513,44 @@ fn tone(freqs: &[(f32, f32)], secs: f32) -> Vec<f32> {
         .collect()
 }
 
+/// Whether two edited lists hold the same rows.
+fn same_rows(a: &[ListRow], b: &[ListRow]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.id == y.id && x.flag == y.flag && x.cells.len() == y.cells.len() && x.cells.iter().zip(&y.cells).all(|(c, d)| c.text == d.text))
+}
+
+/// `theirs`, with every value `mine` changed from `old` taken from `mine`: the settings the
+/// engine wrote, under the edits not saved yet.
+fn merge_unsaved(old: &Config, mine: &Config, theirs: &Config) -> Config {
+    use serde_json::Value;
+    fn merge(old: &Value, mine: &Value, theirs: &mut Value) {
+        if mine == old {
+            return;
+        }
+        let (Value::Object(o), Value::Object(m), Value::Object(t)) = (old, mine, &mut *theirs) else {
+            *theirs = mine.clone();
+            return;
+        };
+        for (k, mv) in m {
+            if let (Some(ov), Some(tv)) = (o.get(k), t.get_mut(k)) {
+                merge(ov, mv, tv);
+                continue;
+            }
+            t.insert(k.clone(), mv.clone());
+        }
+        for (k, ov) in o {
+            if !m.contains_key(k) && t.get(k) == Some(ov) {
+                t.remove(k);
+            }
+        }
+    }
+    if mine == old {
+        return theirs.clone();
+    }
+    let (Ok(o), Ok(m), Ok(mut t)) = (serde_json::to_value(old), serde_json::to_value(mine), serde_json::to_value(theirs)) else { return theirs.clone() };
+    merge(&o, &m, &mut t);
+    serde_json::from_value(t).unwrap_or_else(|_| theirs.clone())
+}
+
 /// The proxy as the network clients read it: blank means none.
 fn proxy_of(cfg: &Config) -> Option<String> {
     cfg.general.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned)
@@ -594,11 +632,33 @@ impl SettingsState {
             .collect();
     }
 
-    /// The engine applied (or changed) the configuration.
+    /// The engine applied (or changed) the configuration: after a Save, or on its own (signing
+    /// in, ignoring a player, the guide's options). What was changed here and not saved yet
+    /// stays as it is; everything else takes the engine's values.
     pub fn set_config(&mut self, cfg: Config) {
-        self.draft = cfg.clone();
-        self.cfg = cfg;
+        let old = std::mem::replace(&mut self.cfg, cfg);
+        self.draft = merge_unsaved(&old, &self.draft, &self.cfg);
+        let (fields, lists, hotkeys) = (std::mem::take(&mut self.fields), std::mem::take(&mut self.lists), std::mem::take(&mut self.hotkeys));
         self.rebuild();
+        for (f, edit) in fields {
+            if edit.text != read(&old, f) {
+                *self.field_mut(f) = edit;
+            }
+        }
+        for (l, rows) in lists {
+            if !same_rows(&rows, &read_list(&old, l))
+                && let Some(slot) = self.lists.iter_mut().find(|(k, _)| *k == l)
+            {
+                slot.1 = rows;
+            }
+        }
+        for (id, _, edit) in hotkeys {
+            if edit.text != old.hotkeys.bindings.get(&id).cloned().unwrap_or_default()
+                && let Some(slot) = self.hotkeys.iter_mut().find(|(k, _, _)| *k == id)
+            {
+                slot.2 = edit;
+            }
+        }
     }
 
     fn field_mut(&mut self, f: F) -> &mut TextEdit {
@@ -1932,6 +1992,33 @@ mod tests {
         s.save();
         assert!(!matches!(&s.status, Some((_, false))), "{:?}", s.status);
         assert!(s.cfg.leagues.is_auto(1) && s.cfg.leagues.poe2 == "Runes of Aldur");
+    }
+
+    #[test]
+    fn the_engine_changing_the_config_keeps_what_is_being_edited() {
+        let mut s = SettingsState::new(Bus::dead(), Config::default());
+        // Not saved yet: a typed number, a toggle and a hotkey.
+        s.field_mut(F::Opacity).replace_text("50".to_string());
+        s.draft.price_check.restore_clipboard = !s.cfg.price_check.restore_clipboard;
+        let chord = "ctrl+shift+f9".to_string();
+        s.hotkeys[0].2.replace_text(chord.clone());
+        // Meanwhile the engine ignores a player and signs in under a new name.
+        let mut engine = s.cfg.clone();
+        engine.trade.ignored.push("Spammer".into());
+        engine.general.proxy = Some("http://proxy:8080".into());
+        let toggled = s.draft.price_check.restore_clipboard;
+        s.set_config(engine);
+        assert_eq!(s.field(F::Opacity).text, "50");
+        assert_eq!(s.draft.price_check.restore_clipboard, toggled);
+        assert_eq!(s.hotkeys[0].2.text, chord);
+        // What the engine changed shows, in the draft and in the fields that were not touched.
+        assert_eq!(s.draft.trade.ignored, ["Spammer"]);
+        assert_eq!(s.field(F::Proxy).text, "http://proxy:8080");
+        // A Save after it keeps both.
+        s.save();
+        assert!(!matches!(&s.status, Some((_, false))), "{:?}", s.status);
+        assert_eq!((s.cfg.trade.ignored.len(), s.cfg.general.proxy.as_deref(), s.cfg.price_check.restore_clipboard), (1, Some("http://proxy:8080"), toggled));
+        assert!((s.cfg.general.opacity - 0.5).abs() < 1e-6);
     }
 
     #[test]

@@ -65,7 +65,7 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("trade-log-empty", |s| { s.tab = Tab::Tools; s.tools_section = 5; s.logs.trades = TradesPanelView { hideout: "Not known yet. Until you have entered your hideout twice, or set it in settings, a buyer joining any hideout you stand in counts as arrived.".into(), ..Default::default() }; }),
                     ("sales", |s| { s.switch_game(true); s.leagues = ["Covens".into(), "Runes of Aldur".into()]; s.tab = Tab::Sales; s.sales = mock_sales(); }),
                     ("sales-poe1", |s| { s.tab = Tab::Sales; s.sales = mock_sales(); }),
-                    ("sales-open", |s| { s.switch_game(true); s.tab = Tab::Sales; s.sales = mock_sales(); s.local.sale_open = Some(0); }),
+                    ("sales-open", |s| { s.switch_game(true); s.tab = Tab::Sales; s.sales = mock_sales(); s.local.sale_open = Some(s.sales.rows[0].id.clone()); }),
                     ("sales-exported", |s| { s.switch_game(true); s.tab = Tab::Sales; s.sales = SalesView { export_note: "Exported 212 sales to /state/sextant/exports/march.csv".into(), ..mock_sales() }; s.local.export_name = rune::TextEdit::new("march"); }),
                     ("sales-expired", |s| { s.switch_game(true); s.tab = Tab::Sales; s.sales = SalesView { expired: true, error: "pathofexile.com no longer accepts the stored session (POESESSID). Sign in again.".into(), poll: "Checks itself every 15 min · paused: the session has expired".into(), ..mock_sales() }; }),
                     ("sales-no-rates", |s| { s.switch_game(true); s.tab = Tab::Sales; s.sales = SalesView { converted: None, converted_note: "Prices from poe.ninja are not loaded, so the income cannot be added up in one currency.".into(), days: Vec::new(), ..mock_sales() }; }),
@@ -76,7 +76,7 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("history-no-stars", |s| { s.tab = Tab::Trends; s.trends = TrendsView { starred: true, stars: 0, rows: Vec::new(), ..mock_trends() }; }),
                     ("stash", |s| { s.tab = Tab::Stash; s.stash = mock_stash(); }),
                     ("scaled", |_| super::theme::set_scale(130)),
-                    ("stash-open", |s| { s.tab = Tab::Stash; s.stash = mock_stash(); s.local.stash_tabs_open = true; s.local.stash_compare_open = true; s.local.unvalued_open = Some(0); }),
+                    ("stash-open", |s| { s.tab = Tab::Stash; s.stash = mock_stash(); s.local.stash_tabs_open = true; s.local.stash_compare_open = true; s.local.unvalued_open = s.stash.unvalued_groups.first().map(|g| g.reason.clone()); }),
                     ("stash-partial", |s| { s.tab = Tab::Stash; s.stash = mock_stash_partial(); }),
                     ("stash-expired", |s| { s.tab = Tab::Stash; s.stash = StashView { expired: true, error: "The stored session has expired. Sign in again under Settings → General.".into(), auto: "Timer every 30 min · paused: the session has expired".into(), ..mock_stash() }; }),
                     ("stash-filter", |s| { s.tab = Tab::Stash; s.stash = StashView { filter: StashFilter { text: "orb".into(), kind: "Currency".into(), minimum: 1 }, items_value: "18.4 div".into(), items_total: 2, items: mock_stash().items.into_iter().filter(|r| r.name.contains("Orb")).collect(), ..mock_stash() }; s.local.stash_filter = rune::TextEdit::new("orb"); }),
@@ -774,6 +774,7 @@ pub fn mock_profile() -> MapProfileView {
 
 pub fn mock_sales() -> SalesView {
     let r = |item: &str, detail: &str, amount: f64, cur: &str, when: &str, rarity: Rarity| SaleRow {
+        id: format!("{item}@{when}"),
         item: item.into(),
         detail: detail.into(),
         price: Some(Money { amount, currency: cur.into() }),

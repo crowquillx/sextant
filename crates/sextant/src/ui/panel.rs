@@ -579,7 +579,8 @@ fn tabs(s: &PanelState) -> El {
                     Tab::Stash => s.bus.send(Cmd::StashOpen),
                     Tab::Build => s.bus.send(Cmd::BuildOpen),
                     Tab::Tools => s.bus.send(Cmd::ToolsOpen),
-                    Tab::Sales => s.bus.send(Cmd::Sales { window: 1, filter: s.sales_filter.text.trim().to_owned() }),
+                    // The range chosen before stays.
+                    Tab::Sales => s.bus.send(Cmd::Sales { window: super::panel_tools::sale_window(s), filter: s.sales_filter.text.trim().to_owned() }),
                     _ => {}
                 }
             })

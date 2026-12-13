@@ -1435,6 +1435,8 @@ pub struct ModRefView {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SaleRow {
+    /// The sale's stable id, to keep its details open while the list changes.
+    pub id: String,
     pub item: String,
     pub detail: String,
     pub price: Option<Money>,

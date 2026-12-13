@@ -775,12 +775,13 @@ impl Config {
         }
         // A hand-edited file with a typo holds work (commands, replies, rules) that the defaults
         // about to be written do not: keep it.
-        if let Ok(old) = std::fs::read_to_string(path)
-            && toml::from_str::<Config>(&old).is_err()
+        // That includes a file that is not UTF-8 text (saved in Latin-1 by an editor).
+        if let Ok(old) = std::fs::read(path)
+            && std::str::from_utf8(&old).ok().is_none_or(|text| toml::from_str::<Config>(text).is_err())
         {
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             let aside = path.with_extension(format!("toml.bad-{secs}"));
-            write_private(&aside, old.as_bytes()).map_err(|e| format!("{}: {e} (the unreadable config was not replaced)", aside.display()))?;
+            write_private(&aside, &old).map_err(|e| format!("{}: {e} (the unreadable config was not replaced)", aside.display()))?;
         }
         let tmp = path.with_extension("toml.tmp");
         // Private: the file can hold a Telegram bot token or a Discord webhook on systems without a keyring.
@@ -790,7 +791,8 @@ impl Config {
 
     /// Clamp values a hand-edited file may have pushed out of range.
     pub fn sanitize(&mut self) {
-        self.general.opacity = self.general.opacity.clamp(0.3, 1.0);
+        // `clamp` lets NaN through.
+        self.general.opacity = if self.general.opacity.is_nan() { 0.96 } else { self.general.opacity.clamp(0.3, 1.0) };
         self.general.ui_scale = self.general.ui_scale.clamp(60, 200);
         self.price_check.min_roll_percent = self.price_check.min_roll_percent.clamp(1, 100);
         self.price_check.broad_roll_percent = self.price_check.broad_roll_percent.clamp(1, 100);
@@ -972,6 +974,18 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), hand_written);
         assert!(Config::load_from(&path).1.is_none());
+
+        // Not UTF-8 at all: kept too, byte for byte.
+        for e in &kept {
+            std::fs::remove_file(e.path()).unwrap();
+        }
+        let latin1 = b"[[commands]]\nlabel = \"caf\xe9\"\n".to_vec();
+        std::fs::write(&path, &latin1).unwrap();
+        assert!(Config::load_from(&path).1.is_some());
+        Config::default().save_to(&path).unwrap();
+        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("config.toml.bad-")).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read(kept[0].path()).unwrap(), latin1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

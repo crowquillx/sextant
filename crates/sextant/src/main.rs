@@ -279,11 +279,11 @@ fn run() -> i32 {
     }
     let (tx, rx) = channel();
     let bus = Bus(tx);
-    match ipc::serve(bus.clone()) {
+    match serve_ipc(&bus) {
         Ok(()) => {}
-        // Started at the same moment as another instance, which won: once it answers, leave it
-        // to that one rather than run two overlays.
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && (0..20).any(|_| ipc::send("ping").is_ok() || { std::thread::sleep(std::time::Duration::from_millis(100)); false }) => {
+        // Started at the same moment as another instance, which won: it answers, so leave it to
+        // that one rather than run two overlays.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && ipc::send("ping").is_ok() => {
             status::log("another instance started at the same time; leaving it to that one");
             return 0;
         }
@@ -297,6 +297,10 @@ fn run() -> i32 {
     };
     rune::tooling::set_app_id(APP_ID);
     let engine_bus = bus.clone();
+    // A normal quit ends the process as soon as the windows are gone, without returning here:
+    // the engine's last save happens in `last_save`.
+    let _ = ENGINE_BUS.set(bus.clone());
+    rune::fast_exit(last_save);
     let result = rune::tooling::try_run_windows_with(RunOptions { accessory: true }, move |_| {
         let spec = AppSpec { min_size: Some((640.0, 420.0)), ..AppSpec::new("Sextant", (800.0, 640.0), || unreachable!("state comes from App::init"), settings::view) };
         let state = SettingsState::new(bus.clone(), cfg.clone());
@@ -515,6 +519,35 @@ fn watch_umbriel_shortcuts() {
 
 /// The engine thread, joined on the way out so it can save.
 static ENGINE: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// The engine's inbox, for [`last_save`].
+static ENGINE_BUS: std::sync::OnceLock<Bus> = std::sync::OnceLock::new();
+
+/// The last thing a quitting Sextant does: the engine saves the session, trade history and
+/// caches. The control socket goes first, so that a Sextant started by "Restart" waits for this
+/// one's lock instead of leaving the overlay to an instance that is going away.
+fn last_save() {
+    ipc::cleanup();
+    if let Some(bus) = ENGINE_BUS.get() {
+        bus.send(Cmd::Shutdown);
+    }
+    stop_engine(std::time::Duration::from_secs(5));
+}
+
+/// Serves the control socket. While another instance holds it and does not answer, it may be
+/// quitting (a restart): its lock is tried again for a few seconds.
+fn serve_ipc(bus: &Bus) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match ipc::serve(bus.clone()) {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && tries < 60 && ipc::send("ping").is_err() => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            other => return other,
+        }
+    }
+}
 
 /// Waits up to `limit` for the engine to finish (after `Cmd::Shutdown`).
 fn stop_engine(limit: std::time::Duration) {
