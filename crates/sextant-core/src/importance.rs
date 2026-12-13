@@ -359,3 +359,18 @@ pub fn range_importance(item: &ParsedItem, id: &str, r: &RangeFilter) -> Importa
         _ => Importance::default(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::top_total;
+
+    /// Each total is measured against a top roll of its own kind.
+    #[test]
+    fn totals_have_top_rolls_of_their_kind() {
+        assert_eq!(top_total("+#% total to all Elemental Resistances", "ring"), 18.0);
+        assert_eq!(top_total("+#% total to Fire Resistance", "ring"), 45.0);
+        assert_eq!(top_total("#% total increased Elemental Damage with Attack Skills", "ring"), 45.0);
+        assert_eq!(top_total("+# total to Level of Socketed Gems", "helmet"), 2.0);
+        assert_eq!(top_total("+# total maximum Life", "armour.chest"), 130.0);
+    }
+}

@@ -792,6 +792,12 @@ pub(crate) fn is_weapon_damage_mod(text: &str) -> bool {
     (t.starts_with("adds # to # ") && t.ends_with(" damage")) || t == "#% increased physical damage" || t.starts_with("#% increased attack speed")
 }
 
+/// A weapon's critical chance and accuracy: local, but in no damage figure.
+pub(crate) fn is_weapon_hit_mod(text: &str) -> bool {
+    let t = text.to_lowercase();
+    t.contains("critical strike chance") || t.contains("critical hit chance") || t.contains("accuracy rating")
+}
+
 /// Modifiers on armour pieces that only feed the item's own defence numbers.
 pub(crate) fn is_local_defence_mod(text: &str) -> bool {
     let t = text.to_lowercase();
@@ -1449,7 +1455,10 @@ impl PriceQuery {
                 });
                 continue;
             };
-            let local_property = (armour && (s.local || is_local_defence_mod(&s.text))) || (weapon && is_weapon_damage_mod(&s.text));
+            // A weapon's own damage is in its damage per second, and its other local stats
+            // (leech, poison chance, stun) seldom set the price; its critical chance and
+            // accuracy are searched like any other modifier.
+            let local_property = (armour && (s.local || is_local_defence_mod(&s.text))) || (weapon && (is_weapon_damage_mod(&s.text) || (s.local && !is_weapon_hit_mod(&s.text))));
             let tier = m.info.as_ref().and_then(|i| i.tier);
             let enabled = match profile {
                 Profile::ExactMatch => true,

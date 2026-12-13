@@ -67,9 +67,17 @@ pub struct Ui {
     pub tree: OverlayHandle<TreeState>,
     pub app: AppHandle<SettingsState>,
     shown: Shown,
+    output: std::sync::Arc<std::sync::Mutex<Outputs>>,
+}
+
+/// Where the overlays should be and where they are.
+#[derive(Default)]
+struct Outputs {
+    /// The output the game was last seen on.
+    requested: Option<String>,
     /// The output the overlays were moved to; set once the UI thread found it, so an output
     /// not listed yet (just plugged in, or at start) is looked up again next time.
-    output: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    applied: Option<String>,
 }
 
 impl Ui {
@@ -208,14 +216,19 @@ impl Ui {
     /// Moves every overlay to the output the game is on. `None` leaves them where they are.
     pub fn target_output(&mut self, name: Option<&str>) {
         let Some(name) = name else { return };
-        if self.output.lock().is_ok_and(|o| o.as_deref() == Some(name)) {
-            return;
+        {
+            let Ok(mut o) = self.output.lock() else { return };
+            if o.requested.as_deref() == Some(name) && o.applied.as_deref() == Some(name) {
+                return;
+            }
+            o.requested = Some(name.to_owned());
         }
-        let name = name.to_owned();
         let moved = self.output.clone();
         let (panel, trades, hud, grid, toast, tree) = (self.panel.clone(), self.trades.clone(), self.hud.clone(), self.grid.clone(), self.toast.clone(), self.tree.clone());
-        // Display handles only exist on the UI thread.
+        // Display handles only exist on the UI thread. The move goes to the output asked for
+        // last, so a quick A, B, A does not end on B.
         self.app.update_if(move |_, _| {
+            let Some(name) = moved.lock().ok().and_then(|o| o.requested.clone()) else { return false };
             if let Some(id) = rune::displays().into_iter().find(|d| d.name.as_deref() == Some(name.as_str())).and_then(|d| d.id) {
                 panel.set_display(DisplayTarget::Id(id.clone()));
                 trades.set_display(DisplayTarget::Id(id.clone()));
@@ -224,7 +237,7 @@ impl Ui {
                 tree.set_display(DisplayTarget::Id(id.clone()));
                 toast.set_display(DisplayTarget::Id(id));
                 if let Ok(mut o) = moved.lock() {
-                    *o = Some(name);
+                    o.applied = Some(name);
                 }
             }
             false

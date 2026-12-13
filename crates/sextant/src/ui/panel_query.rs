@@ -614,12 +614,9 @@ fn hit_row(key: String, label: String, note: String, kind: Option<&str>) -> El {
 fn add_stat(s: &PanelState) -> El {
     let p = pal();
     let mut c = col().w_full().gap(4.0).child(theme::caption("Add a stat")).child(finder(&s.stat_search, "stat-search", "Search the trade site's stats, e.g. maximum life", |s: &mut PanelState| &mut s.stat_search, |s| {
+        s.stat_enter = false;
         s.bus.send(Cmd::StatSearch { generation: s.generation, text: s.stat_search.text.trim().to_owned() });
-    }, |s| {
-        if let Some((id, option)) = s.stat_hits.first().map(|h| (h.id.clone(), h.option)) {
-            s.op(QueryOp::AddStat(id, option));
-        }
-    }));
+    }, PanelState::add_first_stat));
     if !s.stat_hits.is_empty() {
         let mut list = col().w_full().padding(3.0).radius(theme::R).border(1.0, p.border);
         for (n, h) in s.stat_hits.iter().enumerate() {
@@ -903,6 +900,31 @@ mod tests {
         assert_eq!(e.filters[1].option, "false");
         assert_eq!((e.price_min, e.price_max, e.account.as_str()), (Some(12.5), Some(80.0), "Seller#1"));
         assert!(e.exchange.is_none(), "not a bulk item");
+    }
+
+    /// Enter in "Add a stat" adds the first stat found for what is typed, even when the stats
+    /// for it are still on their way, and never one found for earlier text.
+    #[test]
+    fn enter_adds_the_first_stat_found_for_the_typed_text() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut s = PanelState::new(Bus(tx));
+        let added = |rx: &std::sync::mpsc::Receiver<crate::bus::Msg>| -> Vec<String> {
+            rx.try_iter().filter_map(|m| match m {
+                crate::bus::Msg::Cmd(Cmd::QueryOp { op: QueryOp::AddStat(id, _), .. }) => Some(id),
+                _ => None,
+            }).collect()
+        };
+        let hit = |id: &str| StatHit { id: id.into(), option: None, text: id.into(), kind: "explicit".into() };
+        s.set_stat_hits("life".into(), vec![hit("life")]);
+        s.stat_search = TextEdit::new("mana");
+        s.add_first_stat();
+        assert!(added(&rx).is_empty(), "the stats shown are for “life”");
+        s.set_stat_hits("mana".into(), vec![hit("mana"), hit("mana regen")]);
+        assert_eq!(added(&rx), ["mana"]);
+        s.add_first_stat();
+        assert_eq!(added(&rx), ["mana"]);
+        s.set_stat_hits("mana".into(), vec![hit("mana")]);
+        assert!(added(&rx).is_empty(), "one Enter adds one stat");
     }
 
     #[test]

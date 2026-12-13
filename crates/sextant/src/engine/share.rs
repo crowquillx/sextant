@@ -51,17 +51,18 @@ pub fn encode(game: Game, searches: &[&Saved]) -> String {
 }
 
 /// A code of as many of `searches`, from the first, as one code may hold (the number
-/// [`decode`] reads and its size), and how many that is.
-pub fn encode_fitting(game: Game, searches: &[&Saved]) -> (String, usize) {
+/// [`decode`] reads and its size), and how many that is. `None` when not even the first fits.
+pub fn encode_fitting(game: Game, searches: &[&Saved]) -> Option<(String, usize)> {
     let mut n = searches.len().min(MAX_SEARCHES);
-    loop {
+    while n > 0 {
         let code = encode(game, &searches[..n]);
-        if code.len() <= MAX_CODE || n <= 1 {
-            return (code, n);
+        if code.len() <= MAX_CODE {
+            return Some((code, n));
         }
         // Base64 of JSON grows about as the searches do: start near the size that fits.
-        n = (n * MAX_CODE / code.len()).clamp(1, n - 1);
+        n = (n * MAX_CODE / code.len()).min(n - 1);
     }
+    None
 }
 
 /// Reads a code, and says how many of its searches were left out (unreadable, or past the
@@ -69,16 +70,21 @@ pub fn encode_fitting(game: Game, searches: &[&Saved]) -> (String, usize) {
 /// checked; the queries themselves are only ever sent to the trade site, which checks them again.
 pub fn decode(text: &str) -> Result<(Game, Vec<Import>, usize), String> {
     let text = text.trim();
-    if text.len() > MAX_CODE {
-        return Err("That code is too long to be saved searches".into());
+    // A code that went through chat or e-mail comes back with line breaks in it, which do not
+    // count; a text much longer than a code is not read at all.
+    let too_long = || Err("That code is too long to be saved searches".to_owned());
+    if text.len() > 2 * MAX_CODE {
+        return too_long();
     }
     let rest = text.get(PREFIX.len()..).filter(|_| is_code(text)).ok_or("That is not a saved search code; it would start with “sextant-search:”")?;
     let (version, packed) = rest.split_once(':').ok_or("That search code is cut short")?;
     if version != VERSION {
         return Err("That search code was made by a newer Sextant".into());
     }
-    // A code that went through chat or e-mail comes back with line breaks in it.
     let packed: String = packed.chars().filter(|c| !c.is_whitespace()).collect();
+    if PREFIX.len() + version.len() + 1 + packed.len() > MAX_CODE {
+        return too_long();
+    }
     let bytes = URL_SAFE_NO_PAD.decode(packed.trim_end_matches('=')).map_err(|_| "That search code is damaged or cut short")?;
     let shared: Shared = serde_json::from_slice(&bytes).map_err(|_| "That search code is damaged or cut short")?;
     let game = Game::ALL.into_iter().find(|g| g.short() == shared.game).ok_or("That search code is for a game Sextant does not know")?;
@@ -154,15 +160,21 @@ mod tests {
     fn a_code_never_holds_more_than_can_be_read_back() {
         let many: Vec<Saved> = (0..150).map(|i| saved(&format!("search {i}"))).collect();
         let refs: Vec<&Saved> = many.iter().collect();
-        let (code, n) = encode_fitting(Game::Poe2, &refs);
+        let (code, n) = encode_fitting(Game::Poe2, &refs).unwrap();
         assert_eq!(n, MAX_SEARCHES);
         let (_, back, left_out) = decode(&code).unwrap();
         assert_eq!((back.len(), left_out, back[0].name.as_str()), (MAX_SEARCHES, 0, "search 0"));
         // Big queries: as many as fit in a code's size.
         let big: Vec<Saved> = (0..100).map(|i| Saved { body: json!({"query": {"name": "x".repeat(4000)}}), ..saved(&format!("big {i}")) }).collect();
         let refs: Vec<&Saved> = big.iter().collect();
-        let (code, n) = encode_fitting(Game::Poe2, &refs);
+        let (code, n) = encode_fitting(Game::Poe2, &refs).unwrap();
         assert!(n > 1 && n < 100 && code.len() <= MAX_CODE, "{n} {}", code.len());
         assert_eq!(decode(&code).unwrap().1.len(), n);
+        // Line breaks added on the way do not make a full code too long.
+        let wrapped: String = code.as_bytes().chunks(76).map(|c| std::str::from_utf8(c).unwrap()).collect::<Vec<_>>().join("\r\n");
+        assert_eq!(decode(&wrapped).unwrap().1.len(), n);
+        // One search too large for any code is not made into one.
+        let huge = Saved { body: json!({"query": {"name": "x".repeat(MAX_CODE)}}), ..saved("huge") };
+        assert!(encode_fitting(Game::Poe2, &[&huge]).is_none());
     }
 }

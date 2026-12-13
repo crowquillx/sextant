@@ -561,18 +561,25 @@ fn price_bars(prices: &[f64], unit: &str) -> Vec<PriceBar> {
     // The dearest few must not stretch the rest into one bar: they share the last one.
     let p85 = prices[((prices.len() - 1) as f64 * 0.85) as usize];
     let cap = if p85 > low { p85 } else { high };
-    // The smallest difference two labels can show (see `fmt_amount`).
-    let finest = if cap >= 100.0 {
-        0
-    } else if cap >= 10.0 {
-        -1
-    } else {
-        -2
+    // The smallest difference two labels around `v` can show (see `fmt_amount`): below one
+    // they show two significant digits.
+    let finest = |v: f64| {
+        if v >= 99.95 {
+            1.0
+        } else if v >= 10.0 {
+            0.1
+        } else if v >= 0.1 || v <= 0.0 {
+            0.01
+        } else {
+            10f64.powi(v.log10().floor() as i32 - 1)
+        }
     };
     let nth = |v: f64, step: f64| (v / step + 1e-6).floor();
     // A price past any real one (a typo of a seller's) saturates rather than overflows.
     let bars = |step: f64| ((nth(cap, step) - nth(low, step)) as usize).saturating_add(1);
-    let Some(step) = (finest..=15).flat_map(|e| [1.0, 2.0, 5.0].map(|n| n * 10f64.powi(e))).find(|step| bars(*step) <= MAX_BARS) else { return Vec::new() };
+    // The dearest label decides how fine the steps may be.
+    let top = |step: f64| nth(high, step).min(nth(low, step) + (MAX_BARS - 1) as f64) * step;
+    let Some(step) = (-10..=15).flat_map(|e| [1.0, 2.0, 5.0].map(|n| n * 10f64.powi(e))).find(|step| bars(*step) <= MAX_BARS && *step >= finest(top(*step)) * 0.999) else { return Vec::new() };
     let first = nth(low, step);
     let count = ((nth(high, step) - first) as usize).saturating_add(1).min(MAX_BARS);
     let place = |v: f64| ((nth(v, step) - first) as usize).min(count - 1);
@@ -736,6 +743,9 @@ mod tests {
         // A spread too fine to label is not cut finer than the labels.
         assert_eq!(bars(&[0.4, 0.401, 0.41, 0.41]), [("0.4".to_owned(), 2), ("0.41".to_owned(), 2)]);
         assert_eq!(bars(&[120.0, 120.4, 121.0, 121.0]), [("120".to_owned(), 2), ("121".to_owned(), 2)]);
+        // Prices of a few thousandths of a divine are told apart like their labels.
+        let labels: Vec<(String, u32)> = bars(&[0.002, 0.004, 0.004, 0.006]);
+        assert_eq!(labels.iter().map(|(l, n)| format!("{l}:{n}")).collect::<Vec<_>>().join(" "), "0.002:1 0.0025:0 0.003:0 0.0035:0 0.004:2 0.0045:0 0.005:0 0.0055:0 0.006:1");
     }
 
     #[test]
@@ -748,7 +758,7 @@ mod tests {
 
     #[test]
     fn price_bars_never_lose_a_listing() {
-        for scale in [0.01, 0.07, 0.3, 1.0, 13.0, 977.0] {
+        for scale in [0.0004, 0.003, 0.01, 0.07, 0.3, 0.9, 1.0, 13.0, 95.0, 977.0] {
             for spread in [1.01, 1.5, 3.0, 40.0, 900.0] {
                 let mut prices: Vec<f64> = (0..40).map(|i| scale * (1.0 + (spread - 1.0) * f64::from(i * i) / 1521.0)).collect();
                 prices.sort_by(f64::total_cmp);

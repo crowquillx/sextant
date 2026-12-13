@@ -126,6 +126,19 @@ fn quick_price_weapon_uses_dps_instead_of_damage_mods() {
     assert_eq!(fractured["value"], json!({ "min": 25 }));
 }
 
+/// A top roll of a weapon's critical chance is searched; its minor local stats are not.
+#[test]
+fn quick_price_weapon_searches_crit_but_not_leech() {
+    let text = std::fs::read_to_string(format!("{}/../../testdata/items/poe1/weapon_frosted_vaal_axeof_recuperation.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let text = text.replace("Rarity: Magic\nFrosted Vaal Axe of Recuperation", "Rarity: Rare\nDoom Edge\nVaal Axe") + "{ Suffix Modifier \"of Incision\" (Tier: 1) — Attack, Critical }\n37(35-38)% increased Critical Strike Chance\n{ Prefix Modifier \"Remora's\" (Tier: 1) — Physical, Life, Attack }\n0.4(0.3-0.5)% of Physical Attack Damage Leeched as Life\n";
+    let item = parse_item(&text, Game::Poe1, data(Game::Poe1)).unwrap();
+    let q = PriceQuery::suggest(&item, Profile::QuickPrice, &QueryDefaults::default());
+    let on: Vec<&str> = enabled(&q).iter().map(|s| s.text.as_str()).collect();
+    assert!(on.iter().any(|t| t.contains("Critical Strike Chance")), "{on:?}");
+    assert!(!on.iter().any(|t| t.contains("Leeched")), "{on:?}");
+    assert!(q.stats.iter().any(|t| t.text.contains("Leeched")), "the leech row is there to tick");
+}
+
 #[test]
 fn bounds_are_at_the_quality_the_site_compares_at() {
     // The site values items as they would be at 20% quality; at 14% this bow is sold as one

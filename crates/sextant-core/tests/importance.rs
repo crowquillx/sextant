@@ -123,7 +123,7 @@ fn totals_and_weapon_crit_are_judged_for_what_they_are() {
     assert!(!life.why.contains("The same as") && life.level() >= 2, "{life:?}");
     // 16% to all elemental resistances is a top roll of its kind, not a low resistance.
     let all = total("+#% total to all Elemental Resistances");
-    assert!(!all.why.contains("low total"), "{all:?}");
+    assert!(!all.why.contains("low total") && all.level() >= 1, "{all:?}");
 
     // A weapon's critical chance is not part of its damage per second.
     let all = items();

@@ -52,6 +52,10 @@ pub struct PanelState {
     pub(super) stat_search: TextEdit,
     /// Stats found for what was typed into the "add a stat" box.
     pub stat_hits: Vec<StatHit>,
+    /// The text `stat_hits` were found for: they come back a moment after it is typed.
+    pub stat_hits_for: String,
+    /// Enter was pressed before the stats for the text came back: the first is added then.
+    pub(super) stat_enter: bool,
     /// Every filter of the trade site that can be added to a search.
     pub filter_catalog: Vec<FilterChoice>,
     pub(super) filter_search: TextEdit,
@@ -158,6 +162,8 @@ impl PanelState {
             show_more: false,
             stat_search: TextEdit::new(""),
             stat_hits: Vec::new(),
+            stat_hits_for: String::new(),
+            stat_enter: false,
             filter_catalog: Vec::new(),
             filter_search: TextEdit::new(""),
             search: SearchView::default(),
@@ -300,6 +306,26 @@ impl PanelState {
     pub fn clear_stat_search(&mut self) {
         self.stat_search = TextEdit::new("");
         self.stat_hits.clear();
+        self.stat_hits_for.clear();
+        self.stat_enter = false;
+    }
+
+    /// Stats found for `text`. Enter pressed while they were on their way adds the first.
+    pub fn set_stat_hits(&mut self, text: String, hits: Vec<StatHit>) {
+        self.stat_hits = hits;
+        self.stat_hits_for = text;
+        if std::mem::take(&mut self.stat_enter) {
+            self.add_first_stat();
+        }
+    }
+
+    /// Enter in the "add a stat" box: the first stat found for what is typed, once it is known.
+    pub(super) fn add_first_stat(&mut self) {
+        if self.stat_search.text.trim() != self.stat_hits_for {
+            self.stat_enter = true;
+        } else if let Some((id, option)) = self.stat_hits.first().map(|h| (h.id.clone(), h.option)) {
+            self.op(QueryOp::AddStat(id, option));
+        }
     }
 
     /// New results: the row that was open is another listing now.

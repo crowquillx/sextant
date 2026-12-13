@@ -1316,9 +1316,10 @@ impl Engine {
             (_, "") | (None, _) => Vec::new(),
             (Some(data), text) => data.search_stats(text, 40).into_iter().map(|e| StatHit { id: e.id.clone(), option: e.option, text: e.text.replace('\n', " · "), kind: e.id.split('.').next().unwrap_or("").to_owned() }).collect(),
         };
+        let text = text.trim().to_owned();
         self.ui.update_panel(move |s| {
             if s.generation == generation {
-                s.stat_hits = hits;
+                s.set_stat_hits(text, hits);
             }
         });
     }

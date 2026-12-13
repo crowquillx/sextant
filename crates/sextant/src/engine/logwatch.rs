@@ -618,11 +618,13 @@ fn catch_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bo
     }
     // An old log's last login was another day: its trade requests are long gone.
     let since_login = if stale { events.len() } else { ReplayScope::SinceLastLogin.start_index(events).min(events.len()) };
-    // The saved session is replaced by the one rebuilt from the log; one that began before it
-    // is over, and goes among the earlier sessions.
+    // The saved session is replaced by the one rebuilt from the log; one that began before it,
+    // or when the log holds nothing (it was deleted), is over and goes among the earlier sessions.
     let saved_session = t.session.clone();
     t.session.replay(events, ReplayScope::SinceLastLogin);
-    if saved_session.summary(None).started < t.session.summary(None).started {
+    if let Some(saved) = saved_session.summary(None).started
+        && t.session.summary(None).started.is_none_or(|rebuilt| saved < rebuilt)
+    {
         t.book.keep_session(&saved_session, None);
     }
     t.level.replay(events);
@@ -1784,6 +1786,14 @@ mod tests {
         let kept: Vec<String> = set.book.earlier.iter().map(|p| format!("{:?}", p.started)).collect();
         assert_eq!(set.book.earlier.len(), 2, "{kept:?}");
         assert_eq!(set.book.earlier[1].started, LogTime::parse("2026/12/05 18:00:00").unwrap());
+
+        // A deleted log rebuilds nothing; the saved session is still kept.
+        let mut emptied = Set::new(Game::Poe1);
+        emptied.session.feed(&line("2026/12/05 18:00:00", "Async connecting to login.pathofexile.com:20481"));
+        emptied.session.feed(&line("2026/12/05 18:00:05", "Generating level 83 area \"MapWorldsMesa\" with seed 1"));
+        emptied.session.feed(&line("2026/12/05 18:20:00", ": You have entered Mesa."));
+        start_up(&mut emptied.trackers(), &[], false, false);
+        assert_eq!(emptied.book.earlier.iter().map(|p| p.started).collect::<Vec<_>>(), [LogTime::parse("2026/12/05 18:00:00").unwrap()]);
     }
 
     #[test]

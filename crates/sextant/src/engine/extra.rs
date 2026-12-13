@@ -500,7 +500,9 @@ impl Engine {
         if chosen.is_empty() {
             return;
         }
-        let (code, held) = super::share::encode_fitting(game, &chosen);
+        let Some((code, held)) = super::share::encode_fitting(game, &chosen) else {
+            return self.toast(format!("“{}” is too large for a code.", chosen[0].name), Tone::Warn, 4);
+        };
         let what = match (chosen.len(), held) {
             (1, _) => format!("“{}”", chosen[0].name),
             (all, held) if held < all => format!("the first {held} of {all} searches (as many as one code holds)"),

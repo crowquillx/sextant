@@ -147,7 +147,9 @@ fn add_hits(hits: &mut Vec<Listing>, found: Vec<Listing>) -> (usize, Option<List
 /// Runs on its own thread until stopped or beyond help.
 fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell: impl Fn(What)) {
     let mut id: Option<String> = None;
-    let mut failures = 0;
+    // `failures` sets how long to wait; `strikes` count the ones an outage does not explain,
+    // and end the watch.
+    let (mut failures, mut strikes) = (0, 0);
     let end = |why: String| tell(What::State(LiveState::Ended(why)));
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -183,7 +185,8 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                 }
                 // A page in place of an answer may pass; one that stays means the site changed.
                 Err(NetError::Decode(_)) => {
-                    failures += 1;
+                    failures = (failures + 1).min(MAX_FAILURES - 1);
+                    strikes += 1;
                     wait = backoff(failures);
                     why = "the trade site's answer could not be read".to_owned();
                 }
@@ -235,9 +238,12 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                 // A connection that was accepted and held for a while is a good one, however it
                 // ended: the next attempt starts the count again.
                 if since.elapsed() >= STEADY || (ready && since.elapsed() >= HELD) {
-                    failures = 0;
+                    (failures, strikes) = (0, 0);
                 }
                 failures += 1;
+                if !matches!(over, LiveEnd::Unreachable(_)) {
+                    strikes += 1;
+                }
                 match over {
                     LiveEnd::Stopped => return,
                     LiveEnd::SessionRefused => return tell(What::SessionRefused),
@@ -263,8 +269,8 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                 }
             }
         }
-        if failures >= MAX_FAILURES {
-            return end(format!("Gave up after {failures} attempts: {why}."));
+        if strikes >= MAX_FAILURES {
+            return end(format!("Gave up after {strikes} attempts: {why}."));
         }
         tell(What::State(LiveState::Waiting(format!("{why}; trying again in {} s", wait.as_secs().max(1)))));
         if !nap(stop, wait) {

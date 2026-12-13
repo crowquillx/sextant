@@ -1544,8 +1544,14 @@ pub struct AccountView {
 
 pub fn fmt_amount(v: f64) -> String {
     let a = v.abs();
-    let trimmed = |s: String| s.trim_end_matches('0').trim_end_matches('.').to_owned();
-    if a == 0.0 || !a.is_finite() || a >= 99.95 || (a >= 1.0 && (v - v.round()).abs() < 0.005) {
+    // What rounds to nothing shows as 0, never "-0".
+    let trimmed = |s: String| match s.trim_end_matches('0').trim_end_matches('.') {
+        "-0" | "-" => "0".to_owned(),
+        s => s.to_owned(),
+    };
+    if a < 5e-9 || !a.is_finite() {
+        "0".to_owned()
+    } else if a >= 99.95 || (a >= 1.0 && (v - v.round()).abs() < 0.005) {
         format!("{}", v.round() as i64)
     } else if a >= 10.0 {
         format!("{v:.1}")
@@ -1637,6 +1643,9 @@ mod tests {
         assert_eq!(fmt_amount(99.96), "100");
         assert_eq!(fmt_amount(-0.004), "-0.004");
         assert_eq!(fmt_amount(0.0), "0");
+        assert_eq!(fmt_amount(0.3 - (0.1 + 0.2)), "0");
+        assert_eq!(fmt_amount(-0.000_000_001), "0");
+        assert_eq!(fmt_amount(f64::NAN), "0");
         for (v, shown) in [(150.5, "150.5"), (1234.5, "1234.5"), (12.25, "12.25"), (72.0, "72"), (-9.0, "-9"), (0.1 + 0.2, "0.3"), (-0.00001, "0"), (2.5e-3, "0.0025")] {
             assert_eq!(fmt_edit(v), shown);
         }
