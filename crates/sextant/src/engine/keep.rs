@@ -32,7 +32,12 @@ pub struct KeptShown {
 pub struct Kept {
     pub overlays_off: bool,
     pub hud_hidden: bool,
+    /// Who whispered last in either game, as versions before 0.1.10 wrote it; read once into
+    /// [`Kept::last_whispers`].
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_whisper: Option<String>,
+    /// Who whispered last, per game.
+    pub last_whispers: [Option<String>; 2],
     /// Seconds on the stopwatch, once it has been used. It comes back paused.
     pub stopwatch: Option<u64>,
     pub shown: [KeptShown; 2],
@@ -43,13 +48,24 @@ pub struct Kept {
     pub stars: [Vec<String>; 2],
 }
 
-/// The game played last time, if the state file says.
+/// The game played last time, if the state file (or its backup) says. Only reads: a damaged
+/// file is dealt with by [`Engine::restore_kept`], which must still find it where it is.
 pub fn kept_game() -> Option<Game> {
     let path = kept_path();
-    if !path.exists() {
-        return None;
+    let read = |p: &std::path::Path| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Kept>(&t).ok());
+    read(&path).or_else(|| read(&path.with_file_name("overlay-state.json.bak"))).and_then(|k| k.game)
+}
+
+impl Kept {
+    /// The last whisperer per game. One from a file that kept a single name for both games
+    /// goes to the game played last, where it most likely came from.
+    fn whispers(&self) -> [Option<String>; 2] {
+        let mut out = self.last_whispers.clone();
+        if let (Some(name), true) = (&self.last_whisper, out.iter().all(Option::is_none)) {
+            out[self.game.unwrap_or(Game::Poe1) as usize] = Some(name.clone());
+        }
+        out
     }
-    crate::store::load::<Kept>(&path, "Overlay state").game
 }
 
 impl KeptShown {
@@ -82,7 +98,7 @@ impl Engine {
                 None => KeptShown::default(),
             }
         });
-        Kept { overlays_off: !self.enabled, hud_hidden: self.hud_hidden, last_whisper: self.last_whisper.clone(), stopwatch, shown, game: Some(self.active), stars: self.stars.clone() }
+        Kept { overlays_off: !self.enabled, hud_hidden: self.hud_hidden, last_whisper: None, last_whispers: self.last_whisper.clone(), stopwatch, shown, game: Some(self.active), stars: self.stars.clone() }
     }
 
     /// Puts back what [`Engine::save_kept`] wrote. Called once at start, after the library is loaded.
@@ -98,7 +114,7 @@ impl Engine {
     pub(super) fn apply_kept(&mut self, kept: Kept) {
         self.enabled = !kept.overlays_off;
         self.hud_hidden = kept.hud_hidden;
-        self.last_whisper = kept.last_whisper;
+        self.last_whisper = kept.whispers();
         self.stars = kept.stars;
         if let Some(secs) = kept.stopwatch {
             self.stopwatch.restore(Duration::from_secs(secs));
@@ -134,7 +150,8 @@ mod tests {
         let kept = Kept {
             overlays_off: true,
             hud_hidden: true,
-            last_whisper: Some("SomeExile".into()),
+            last_whisper: None,
+            last_whispers: [None, Some("SomeExile".into())],
             stopwatch: Some(754),
             shown: [KeptShown { build: Some(3), set: Some(1), spec: Some(2), skill_set: None, config_set: Some(0), compare: Some(1) }, KeptShown::default()],
             game: Some(Game::Poe2),
@@ -145,6 +162,10 @@ mod tests {
         // A file from a version that knew fewer fields loads with the rest at their defaults.
         let old: Kept = serde_json::from_str(r#"{"hud_hidden":true}"#).unwrap();
         assert_eq!(old, Kept { hud_hidden: true, ..Kept::default() });
+        // One whisperer for both games, as 0.1.9 kept it, belongs to the game played last.
+        let old: Kept = serde_json::from_str(r#"{"last_whisper":"Buyer","game":"poe2"}"#).unwrap();
+        assert_eq!(old.whispers(), [None, Some("Buyer".to_owned())]);
+        assert!(!serde_json::to_string(&kept).unwrap().contains("\"last_whisper\""));
     }
 
     #[test]

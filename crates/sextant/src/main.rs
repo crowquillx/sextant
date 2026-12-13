@@ -279,8 +279,15 @@ fn run() -> i32 {
     }
     let (tx, rx) = channel();
     let bus = Bus(tx);
-    if let Err(e) = ipc::serve(bus.clone()) {
-        status::warn("ipc", "Control socket", format!("Unavailable: {e}"), "`sextant trigger` and compositor keybinds that call it will not work.");
+    match ipc::serve(bus.clone()) {
+        Ok(()) => {}
+        // Started at the same moment as another instance, which won: once it answers, leave it
+        // to that one rather than run two overlays.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && (0..20).any(|_| ipc::send("ping").is_ok() || { std::thread::sleep(std::time::Duration::from_millis(100)); false }) => {
+            status::log("another instance started at the same time; leaving it to that one");
+            return 0;
+        }
+        Err(e) => status::warn("ipc", "Control socket", format!("Unavailable: {e}"), "`sextant trigger` and compositor keybinds that call it will not work."),
     }
 
     let portal = match cfg.hotkeys.backend {

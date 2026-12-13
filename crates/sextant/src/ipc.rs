@@ -31,11 +31,47 @@ pub fn path() -> PathBuf {
     }
 }
 
-/// Removes what [`serve`] left behind, at exit.
+/// The lock that makes one instance the owner of the socket, held open (and so locked) for as
+/// long as the process lives; the system releases it however the process ends.
+#[cfg(unix)]
+static OWNER: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+/// Takes the instance lock beside the socket. `Ok(false)`: another instance holds it.
+#[cfg(unix)]
+fn take_lock(path: &std::path::Path) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    // Never through a link someone else planted (the fallback lives in the shared temp dir).
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path.with_extension("lock"))?;
+    // SAFETY: the fd is open for the duration of the call.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = std::io::Error::last_os_error();
+        return if e.kind() == std::io::ErrorKind::WouldBlock { Ok(false) } else { Err(e) };
+    }
+    let _ = OWNER.set(file);
+    Ok(true)
+}
+
+/// Removes what [`serve`] left behind, at exit. Only the instance that owns the socket does: a
+/// second one that started at the same moment must not take the first one's socket away.
 pub fn cleanup() {
     #[cfg(unix)]
-    let _ = std::fs::remove_file(path());
+    if OWNER.get().is_some() {
+        let _ = std::fs::remove_file(path());
+    }
     // A pipe disappears with the last handle to it.
+}
+
+/// Whether the socket file is ours. In the shared temp directory, which is used when there is
+/// no `XDG_RUNTIME_DIR`, another user could have put one there to read our commands.
+#[cfg(unix)]
+fn owned_by_us(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    // SAFETY: `geteuid` has no preconditions.
+    if std::fs::symlink_metadata(path)?.uid() != unsafe { libc::geteuid() } {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} belongs to another user", path.display())));
+    }
+    Ok(())
 }
 
 /// Whether the peer runs as the same user as we do (`SO_PEERCRED`).
@@ -53,7 +89,9 @@ fn same_user(stream: &UnixStream) -> bool {
 /// Sends one command line to the running instance and returns its one-line answer.
 #[cfg(unix)]
 pub fn send(line: &str) -> std::io::Result<String> {
-    let mut stream = UnixStream::connect(path())?;
+    let path = path();
+    owned_by_us(&path)?;
+    let mut stream = UnixStream::connect(&path)?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     stream.write_all(line.as_bytes())?;
@@ -127,7 +165,8 @@ fn answer(line: &str, bus: &Bus) -> String {
 #[cfg(unix)]
 pub fn serve(bus: Bus) -> std::io::Result<()> {
     let path = path();
-    if UnixStream::connect(&path).is_ok() {
+    // Two instances started at once both find nobody answering; the lock lets one through.
+    if !take_lock(&path)? || UnixStream::connect(&path).is_ok() {
         return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, "another Sextant is running"));
     }
     // A socket nobody answers on is left over from a crash.
@@ -494,6 +533,21 @@ mod tests {
         assert!(matches!(interpret("trigger command:hideout"), Ok(Some(Cmd::Action(Action::Command(_))))));
         assert!(interpret("trigger nope").is_err());
         assert!(interpret("dance").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_instance_holds_the_lock() {
+        let dir = std::env::temp_dir().join(format!("sextant-ipc-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("sextant.sock");
+        assert!(take_lock(&sock).unwrap(), "the first one gets it");
+        // A second open of the lock file (another process, or a second start) is refused.
+        assert!(!take_lock(&sock).unwrap());
+        // A socket file of our own passes.
+        std::fs::write(&sock, "").unwrap();
+        assert!(owned_by_us(&sock).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     const SID: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";

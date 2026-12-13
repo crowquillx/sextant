@@ -1286,7 +1286,7 @@ impl Engine {
             self.set_active(game);
         }
         if let EventKind::WhisperFrom { player, .. } = &ev.kind {
-            self.last_whisper = Some(player.clone());
+            self.last_whisper[game as usize] = Some(player.clone());
         }
         if matches!(ev.kind, EventKind::AreaEntered { .. }) && game == Game::Poe1 && self.stash.shown.take().is_some() {
             // The stash was left behind.

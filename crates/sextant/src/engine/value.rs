@@ -58,6 +58,17 @@ pub struct Test {
     note: String,
 }
 
+impl Test {
+    /// Stops a test still running, keeping what it measured so far.
+    pub(super) fn interrupt(&mut self) {
+        if self.running {
+            self.alive = None;
+            self.running = false;
+            self.note = "Stopped when you switched games. Test again for the rest.".into();
+        }
+    }
+}
+
 // ---- which rows matter ------------------------------------------------------------------------
 
 /// The trade text of a stat with the item's own numbers in it.
@@ -435,13 +446,15 @@ impl Engine {
             Err(e) if e.is_empty() => return,
             Err(e) => return self.set_status(false, generation, SearchStatus::Error(e)),
         }
+        let league = self.check.as_ref().map(|c| self.league(c.game)).unwrap_or_default();
         let Some(c) = self.check.as_mut() else { return };
         if c.query.is_exchange() {
             return;
         }
-        // The rows are compared with what the whole search costs, so that has to be on screen.
+        // The rows are compared with what the whole search costs, so that has to be on screen,
+        // searched in the league played now.
         let current = Some(c.query.to_trade_json());
-        if c.results.as_ref().is_some_and(|r| r.body == current) {
+        if c.results.as_ref().is_some_and(|r| r.body == current && r.league == league) {
             self.start_test();
         } else {
             c.test_pending = true;

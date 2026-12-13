@@ -218,6 +218,9 @@ impl PanelState {
                 view.status = SearchStatus::Error("Interrupted by switching games. Search again.".into());
             }
         }
+        if old.value.test.progress.take().is_some() {
+            old.value.test.note = "Stopped when you switched games. Test again for the rest.".into();
+        }
         old.keys = false;
         self.parked = Some(Box::new(old));
     }
@@ -1186,6 +1189,7 @@ mod game_tests {
         s.tab = Tab::Trends;
         s.market_title = "Headhunter".into();
         s.search.status = SearchStatus::Loading;
+        s.value.test.progress = Some((1, 4));
         s.leagues = ["Covens".into(), "Runes".into()];
 
         s.switch_game(true);
@@ -1199,6 +1203,7 @@ mod game_tests {
         assert!(!s.poe2);
         assert_eq!((s.tab, s.market_title.as_str()), (Tab::Trends, "Headhunter"));
         assert!(matches!(s.search.status, SearchStatus::Error(_)), "an interrupted search does not spin forever");
+        assert!(s.value.test.progress.is_none() && s.value.test.note.contains("switched games"), "nor does an interrupted market test");
 
         s.switch_game(true);
         assert_eq!(s.market_title, "Divine Orb");

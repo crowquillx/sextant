@@ -1095,10 +1095,14 @@ impl Engine {
     }
 
     pub(super) fn run_check_search(&mut self) {
+        let league = self.check.as_ref().map(|c| self.league(c.game)).filter(|l| !l.trim().is_empty());
         let Some(c) = self.check.as_mut() else { return };
+        // The league changed since the item was checked (in Settings, or a new league followed):
+        // search the one played now.
+        let moved = league.filter(|l| *l != c.league).map(|l| c.league = l).is_some();
         // What was found out about another search does not hold for this one.
         let sent = (!c.query.is_exchange()).then(|| c.query.to_trade_json());
-        if c.searched != sent {
+        if c.searched != sent || moved {
             c.searched = sent;
             c.test = Default::default();
             c.similar = None;

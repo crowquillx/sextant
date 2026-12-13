@@ -31,8 +31,8 @@ pub fn quarantine(path: &Path) -> Option<PathBuf> {
 /// Parses `text` with `parse`; on failure the file is quarantined and the problem reported.
 pub fn load_with<T: Default>(path: &Path, what: &str, parse: impl Fn(&str) -> Result<T, String>) -> T {
     let key = format!("state.{}", file_name(path));
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
         Err(e) => {
             // Unreadable (permissions, I/O): leave it where it is, but say so. Saves still go
@@ -41,10 +41,14 @@ pub fn load_with<T: Default>(path: &Path, what: &str, parse: impl Fn(&str) -> Re
             return T::default();
         }
     };
-    if text.trim().is_empty() {
-        return T::default();
-    }
-    match parse(&text) {
+    // Bytes that are not text are damage like any other, not a permissions problem: the file
+    // is moved aside and the backup tried, before a save could replace the backup with it.
+    let parsed = match std::str::from_utf8(&bytes) {
+        Ok(text) if text.trim().is_empty() => return T::default(),
+        Ok(text) => parse(text),
+        Err(e) => Err(format!("not text: {e}")),
+    };
+    match parsed {
         Ok(value) => {
             status::clear(&key);
             value
@@ -165,6 +169,21 @@ mod tests {
         assert!(v.is_empty());
         assert!(!p.exists());
         assert!(std::fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("c.json.bad-")));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn bytes_that_are_not_text_are_damage_not_a_permissions_problem() {
+        let d = dir("binary");
+        let p = d.join("e.json");
+        save(&p, &vec![7u32], false).unwrap();
+        save(&p, &vec![7u32, 8], false).unwrap();
+        std::fs::write(&p, b"[7, \xDC 8]").unwrap();
+        assert_eq!(load::<Vec<u32>>(&p, "Test"), vec![7], "the backup is used");
+        assert!(!p.exists(), "the damaged file is moved aside");
+        // So the next save keeps the good backup's content rather than the damage.
+        save(&p, &vec![9u32], false).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("e.json.bak")).unwrap(), "[7]");
         let _ = std::fs::remove_dir_all(d);
     }
 

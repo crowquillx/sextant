@@ -291,7 +291,13 @@ impl Engine {
         std::mem::swap(&mut self.market_last, &mut self.parked.market_last);
         std::mem::swap(&mut self.trends_query, &mut self.parked.trends_query);
         std::mem::swap(&mut self.retry, &mut self.parked.retry);
-        // Answers still on their way belong to the game that was left; they are dropped.
+        // Answers still on their way belong to the game that was left; they are dropped. So a
+        // market test of the check put aside stops (and stops spending the rate limit), and a
+        // test waiting for its search will not start.
+        if let Some(c) = self.parked.check.as_mut() {
+            c.test.interrupt();
+            c.test_pending = false;
+        }
         self.generation += 1;
         self.market_generation += 1;
     }

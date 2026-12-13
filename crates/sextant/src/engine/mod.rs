@@ -179,7 +179,8 @@ pub struct Engine {
     last_typed: Option<(String, Instant)>,
     /// The last portal shortcut and when it arrived, to log one delivered twice.
     last_portal: Option<(String, Instant)>,
-    last_whisper: Option<String>,
+    /// Who whispered last, per game: `{last}` in a chat command.
+    last_whisper: [Option<String>; 2],
     toast_until: Option<Instant>,
     highlight: Option<(Game, u64)>,
     expanded: Option<(Game, u64)>,
@@ -356,7 +357,7 @@ impl Engine {
             retry: [None, None],
             last_typed: None,
             last_portal: None,
-            last_whisper: None,
+            last_whisper: [None, None],
             toast_until: None,
             highlight: None,
             expanded: None,
@@ -1249,7 +1250,7 @@ impl Engine {
     pub fn chat_held(&mut self, text: &str, send: bool, held: Modifiers) -> bool {
         let mut text = text.to_owned();
         if text.contains("{last}") {
-            match &self.last_whisper {
+            match &self.last_whisper[self.active as usize] {
                 Some(name) => text = text.replace("{last}", name),
                 None => {
                     self.toast("Nobody has whispered you yet", Tone::Warn, 3);

@@ -353,9 +353,15 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
     }
     match f {
         // Empty: the current challenge league is looked up and filled in.
-        // Typed: it stays until changed (no longer follows the current league).
-        F::League1 => cfg.leagues.set(0, t.to_owned(), false),
-        F::League2 => cfg.leagues.set(1, t.to_owned(), false),
+        // Typed: it stays until changed (no longer follows the current league). Left as it
+        // was, a league that follows the current one keeps following it.
+        F::League1 | F::League2 => {
+            let i = usize::from(f == F::League2);
+            let current = if i == 0 { &cfg.leagues.poe1 } else { &cfg.leagues.poe2 };
+            if current.as_str() != t {
+                cfg.leagues.set(i, t.to_owned(), false);
+            }
+        }
         F::Log1 => cfg.general.poe1_log = opt().map(PathBuf::from),
         F::Log2 => cfg.general.poe2_log = opt().map(PathBuf::from),
         F::Proxy => cfg.general.proxy = opt(),
@@ -1912,6 +1918,20 @@ mod tests {
         // An empty league is allowed: the engine then looks up the current challenge league.
         assert!(write(&mut cfg, F::League1, "  ").is_ok() && cfg.leagues.poe1.is_empty());
         assert!(write(&mut cfg, F::BroadRoll, "lots").is_err());
+    }
+
+    #[test]
+    fn saving_other_settings_keeps_the_league_following_the_current_one() {
+        let mut cfg = Config::default();
+        cfg.leagues.set(0, "Covens".into(), true);
+        assert!(write(&mut cfg, F::League1, "Covens").is_ok() && cfg.leagues.is_auto(0));
+        assert!(write(&mut cfg, F::League1, " Covens ").is_ok() && cfg.leagues.is_auto(0));
+        // A league typed by hand is the user's choice.
+        assert!(write(&mut cfg, F::League1, "Standard").is_ok() && !cfg.leagues.is_auto(0) && cfg.leagues.poe1 == "Standard");
+        let mut s = SettingsState::new(Bus::dead(), Config { leagues: crate::config::Leagues { poe2: "Runes of Aldur".into(), auto_poe2: true, ..Config::default().leagues }, ..Config::default() });
+        s.save();
+        assert!(!matches!(&s.status, Some((_, false))), "{:?}", s.status);
+        assert!(s.cfg.leagues.is_auto(1) && s.cfg.leagues.poe2 == "Runes of Aldur");
     }
 
     #[test]
