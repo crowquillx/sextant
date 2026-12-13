@@ -29,7 +29,8 @@ use wayland_protocols_wlr::data_control::v1::client::{
 };
 
 use super::{
-    ClipboardContent, ClipboardProtocol, Command, Exit, MAX_TEXT, READ_TIMEOUT, Session, Shared,
+    ClipboardContent, ClipboardData, ClipboardProtocol, Command, Exit, Format, MAX_FORMATS, MAX_SAVED, MAX_TEXT,
+    READ_TIMEOUT, SAVE_TIME, Saved, Session, Shared,
 };
 use crate::error::{Error, Result};
 use crate::wl::{self, WakerRead};
@@ -42,6 +43,9 @@ const TEXT_MIMES: &[&str] = &[
     "STRING",
     "TEXT",
 ];
+
+/// X11 conversion targets a bridged selection may list, which are not data to keep.
+const META_MIMES: &[&str] = &["TARGETS", "MULTIPLE", "TIMESTAMP", "SAVE_TARGETS", "DELETE"];
 
 enum Device {
     Ext(ExtDataControlDeviceV1),
@@ -114,10 +118,14 @@ struct Worker {
     device: Device,
     /// MIME types announced for offers that are not yet (or no longer) the selection.
     offers: HashMap<ObjectId, (Offer, Vec<String>)>,
+    /// The selection's offer and its MIME types, kept to read every format of it on request.
+    current: Option<(Offer, Vec<String>)>,
     /// The in-flight read of the current selection.
     reading: Option<PendingRead>,
-    /// Text we are currently serving as the selection owner.
-    own: Option<(Source, Arc<str>)>,
+    /// The current selection's text was longer than is read.
+    truncated: bool,
+    /// What we are currently serving as the selection owner.
+    own: Option<(Source, ClipboardData)>,
     /// Sources of ours that a newer one replaced, until the compositor cancels them.
     replaced: Vec<Source>,
     finished: bool,
@@ -144,6 +152,10 @@ impl Worker {
     fn selection(&mut self, conn: &Connection, id: Option<ObjectId>) {
         // Whatever was being read is stale now.
         self.reading = None;
+        self.truncated = false;
+        if let Some((old, _)) = self.current.take() {
+            old.destroy();
+        }
         let Some((offer, mimes)) = id.and_then(|id| self.offers.remove(&id)) else {
             self.shared.publish(ClipboardContent::Empty);
             return;
@@ -177,7 +189,7 @@ impl Worker {
                 Err(_) => self.shared.publish(ClipboardContent::NonText),
             },
         }
-        offer.destroy();
+        self.current = Some((offer, mimes));
     }
 
     /// Continues the in-flight read; publishes the text at end-of-file.
@@ -192,6 +204,7 @@ impl Worker {
                 Ok(n) => {
                     pending.data.extend_from_slice(&chunk[..n]);
                     if pending.data.len() > MAX_TEXT {
+                        self.truncated = true;
                         break;
                     }
                 }
@@ -214,19 +227,31 @@ impl Worker {
     }
 
     fn set_text(&mut self, qh: &QueueHandle<Worker>, text: String) {
+        let bytes: Arc<[u8]> = text.into_bytes().into();
+        let formats = TEXT_MIMES
+            .iter()
+            .map(|mime| Format { name: mime.to_string(), kind: mime.to_string(), unit: 8, data: Arc::clone(&bytes) })
+            .collect();
+        self.set_data(qh, ClipboardData::from_formats(formats));
+    }
+
+    /// Takes the selection, offering each format of `data`.
+    fn set_data(&mut self, qh: &QueueHandle<Worker>, data: ClipboardData) {
+        let mut names: Vec<&str> = Vec::new();
+        for format in data.formats_raw() {
+            if !names.contains(&format.name.as_str()) {
+                names.push(&format.name);
+            }
+        }
         let source = match &self.manager {
             Manager::Ext(manager) => {
                 let source = manager.create_data_source(qh, ());
-                TEXT_MIMES
-                    .iter()
-                    .for_each(|mime| source.offer(mime.to_string()));
+                names.iter().for_each(|mime| source.offer(mime.to_string()));
                 Source::Ext(source)
             }
             Manager::Wlr(manager) => {
                 let source = manager.create_data_source(qh, ());
-                TEXT_MIMES
-                    .iter()
-                    .for_each(|mime| source.offer(mime.to_string()));
+                names.iter().for_each(|mime| source.offer(mime.to_string()));
                 Source::Wlr(source)
             }
         };
@@ -237,7 +262,7 @@ impl Worker {
         }
         // The previous source of ours is cancelled by the compositor, and
         // destroyed in `source_cancelled`.
-        if let Some((old, _)) = self.own.replace((source, text.into())) {
+        if let Some((old, _)) = self.own.replace((source, data)) {
             self.replaced.push(old);
         }
     }
@@ -249,21 +274,105 @@ impl Worker {
         }
     }
 
-    /// A client asked for our selection: write it out without blocking the event loop.
-    fn source_send(&mut self, id: ObjectId, fd: OwnedFd) {
-        let Some((source, text)) = &self.own else {
+    /// A client asked for our selection in `mime`: write it out without blocking the event loop.
+    fn source_send(&mut self, id: ObjectId, mime: &str, fd: OwnedFd) {
+        let Some((source, data)) = &self.own else {
             return;
         };
         if source.id() != id {
             return;
         }
-        let text = Arc::clone(text);
+        let Some(bytes) = data.formats_raw().iter().find(|f| f.name == mime).map(|f| Arc::clone(&f.data)) else {
+            return;
+        };
+        self.shared.served();
         // A slow or stuck reader must not stall selection tracking.
         let _ = std::thread::Builder::new()
             .name("sextant-clipboard-send".into())
             .spawn(move || {
-                let _ = File::from(fd).write_all(text.as_bytes());
+                let _ = File::from(fd).write_all(&bytes);
             });
+    }
+
+    /// Reads every format of the current selection (see `Clipboard::save`).
+    fn save(&mut self, conn: &Connection) -> Saved {
+        if let Some((_, data)) = &self.own {
+            return Saved::Data(data.clone());
+        }
+        let Some((offer, mimes)) = &self.current else {
+            return Saved::Plain;
+        };
+        if !self.truncated && mimes.iter().all(|m| TEXT_MIMES.contains(&m.as_str())) {
+            return Saved::Plain;
+        }
+        // Every format is asked for at once, each through a pipe of its own, and read as it
+        // comes: a source may write them one after another.
+        let mut reads: Vec<(String, File, Option<Vec<u8>>, bool)> = Vec::new();
+        let mut ends = Vec::new();
+        for mime in mimes.iter().filter(|m| !META_MIMES.contains(&m.as_str())).take(MAX_FORMATS) {
+            if reads.iter().any(|r| r.0 == *mime) {
+                continue;
+            }
+            let Ok((read, write)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else {
+                return Saved::Unreadable;
+            };
+            offer.receive(mime, &write);
+            let _ = rustix::fs::fcntl_setfl(&read, rustix::fs::OFlags::NONBLOCK);
+            reads.push((mime.clone(), File::from(read), Some(Vec::new()), false));
+            ends.push(write);
+        }
+        // The write ends travel with the requests; they are closed once sent, so that each
+        // pipe reports end-of-file when its writer is done.
+        let _ = conn.flush();
+        drop(ends);
+        let deadline = Instant::now() + SAVE_TIME;
+        let mut total = 0usize;
+        let mut chunk = vec![0u8; 64 * 1024];
+        while reads.iter().any(|r| !r.3) {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
+            let waiting: Vec<std::os::fd::BorrowedFd<'_>> = reads.iter().filter(|r| !r.3).map(|r| r.1.as_fd()).collect();
+            let _ = wl::poll_readable(&waiting, Some(left.min(Duration::from_millis(50))));
+            for (_, pipe, data, done) in reads.iter_mut().filter(|r| !r.3) {
+                loop {
+                    match pipe.read(&mut chunk) {
+                        Ok(0) => {
+                            *done = true;
+                            break;
+                        }
+                        Ok(n) => {
+                            total += n;
+                            match data.as_mut() {
+                                // Too much to keep: this format is left out.
+                                Some(_) if total > MAX_SAVED => {
+                                    *data = None;
+                                    *done = true;
+                                    break;
+                                }
+                                Some(data) => data.extend_from_slice(&chunk[..n]),
+                                None => {}
+                            }
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                        Err(_) => {
+                            *data = None;
+                            *done = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // A format that did not arrive in time, or in full, is left out.
+        let formats: Vec<Format> = reads
+            .into_iter()
+            .filter(|r| r.3)
+            .filter_map(|(name, _, data, _)| Some(Format { kind: name.clone(), name, unit: 8, data: data?.into() }))
+            .collect();
+        if formats.iter().all(|f| f.data.is_empty()) {
+            return Saved::Unreadable;
+        }
+        Saved::Data(ClipboardData::from_formats(formats))
     }
 
     fn source_cancelled(&mut self, id: ObjectId) {
@@ -346,7 +455,7 @@ macro_rules! data_control_dispatch {
                 _: &QueueHandle<Self>,
             ) {
                 match event {
-                    $source_mod::Event::Send { fd, .. } => worker.source_send(source.id(), fd),
+                    $source_mod::Event::Send { mime_type, fd } => worker.source_send(source.id(), &mime_type, fd),
                     $source_mod::Event::Cancelled => worker.source_cancelled(source.id()),
                     _ => {}
                 }
@@ -443,7 +552,9 @@ pub(super) fn connect_wayland(
         manager,
         device,
         offers: HashMap::new(),
+        current: None,
         reading: None,
+        truncated: false,
         own: None,
         replaced: Vec::new(),
         finished: false,
@@ -477,6 +588,10 @@ fn run(
         loop {
             match inbox.try_recv() {
                 Ok(Command::SetText(text)) => worker.set_text(&qh, text),
+                Ok(Command::SetData(data)) => worker.set_data(&qh, data),
+                Ok(Command::Save(answer)) => {
+                    let _ = answer.send(worker.save(&conn));
+                }
                 Ok(Command::Clear) => worker.clear(),
                 Ok(Command::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     return Exit::Stop;

@@ -30,7 +30,10 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{ClipboardContent, ClipboardProtocol, Command, Exit, MAX_TEXT, READ_TIMEOUT, Session, Shared};
+use super::{
+    ClipboardContent, ClipboardData, ClipboardProtocol, Command, Exit, Format, MAX_FORMATS, MAX_SAVED, MAX_TEXT,
+    READ_TIMEOUT, SAVE_TIME, Saved, Session, Shared,
+};
 use crate::error::{Error, Result};
 use crate::wl::WakerRead;
 use crate::x11::{self, X};
@@ -44,6 +47,10 @@ struct Atoms {
     text: Atom,
     incr: Atom,
     timestamp: Atom,
+    /// Conversion targets that are not data (`MULTIPLE`, `SAVE_TARGETS`, ...).
+    meta: [Atom; 5],
+    /// Property on our window that `Clipboard::save` reads each format into.
+    save: Atom,
     /// Properties on our window that conversions are delivered to. Two, used
     /// alternately, so that the answer to a superseded request is recognisable.
     transfer: [Atom; 2],
@@ -90,9 +97,22 @@ struct Reading {
     started: Instant,
 }
 
+/// One format we serve, with its atoms looked up.
+struct Served {
+    format: Format,
+    target: Atom,
+    kind: Atom,
+}
+
+/// What we serve while we own the selection.
+enum Own {
+    Text(Arc<str>),
+    Data(Vec<Served>),
+}
+
 /// What a clock tick (timestamp) is wanted for.
 enum Pending {
-    Own(Arc<str>),
+    Own(Own),
     Clear,
 }
 
@@ -103,9 +123,15 @@ struct X11Session {
     shared: Arc<Shared>,
     reading: Option<Reading>,
     next_transfer: usize,
-    /// Text we serve while we own the selection.
-    own: Option<Arc<str>>,
+    /// What we serve while we own the selection.
+    own: Option<Own>,
     pending: Vec<Pending>,
+    /// The targets the selection's owner offers, once known.
+    offered: Vec<Atom>,
+    /// The selection's text was longer than is read.
+    truncated: bool,
+    /// Bumped on every change of owner, so that a long read notices one.
+    changes: u64,
 }
 
 impl X11Session {
@@ -132,6 +158,9 @@ impl X11Session {
     /// Starts reading the current selection (or publishes it when trivial).
     fn refresh(&mut self) -> Result<()> {
         self.reading = None;
+        self.offered.clear();
+        self.truncated = false;
+        self.changes += 1;
         let owner = self
             .x
             .conn
@@ -142,16 +171,27 @@ impl X11Session {
             self.own = None;
             self.shared.publish(ClipboardContent::Empty);
         } else if owner == self.window {
-            match &self.own {
-                Some(text) => self.shared.publish(ClipboardContent::Text(text.to_string())),
-                None => self.shared.publish(ClipboardContent::Empty),
-            }
+            let content = match &self.own {
+                Some(Own::Text(text)) => ClipboardContent::Text(text.to_string()),
+                Some(Own::Data(formats)) => self.text_of(formats),
+                None => ClipboardContent::Empty,
+            };
+            self.shared.publish(content);
         } else {
             self.own = None;
             self.shared.pending();
             self.request(self.atoms.targets, Stage::Targets)?;
         }
         Ok(())
+    }
+
+    /// What formats we serve read as: their text, when one of them is text.
+    fn text_of(&self, formats: &[Served]) -> ClipboardContent {
+        let found = self.text_target(&formats.iter().map(|f| f.target).collect::<Vec<_>>());
+        match found.and_then(|(target, encoding)| formats.iter().find(|f| f.target == target).map(|f| (f, encoding))) {
+            Some((served, encoding)) => ClipboardContent::Text(decode(&served.format.data[..served.format.data.len().min(MAX_TEXT)], encoding)),
+            None => ClipboardContent::NonText,
+        }
     }
 
     fn text_target(&self, offered: &[Atom]) -> Option<(Atom, Encoding)> {
@@ -204,6 +244,7 @@ impl X11Session {
         match reading.stage {
             Stage::Targets => {
                 let offered: Vec<Atom> = reply.value32().map(Iterator::collect).unwrap_or_default();
+                self.offered.clone_from(&offered);
                 match self.text_target(&offered) {
                     Some((target, encoding)) => self.request(target, Stage::Text(encoding))?,
                     None if offered.is_empty() => self.shared.publish(ClipboardContent::Empty),
@@ -222,6 +263,7 @@ impl X11Session {
             }
             Stage::Text(encoding) => {
                 let mut data = reply.value;
+                self.truncated = data.len() > MAX_TEXT;
                 data.truncate(MAX_TEXT);
                 self.shared
                     .publish(ClipboardContent::Text(decode(&data, encoding)));
@@ -257,6 +299,7 @@ impl X11Session {
             .reply()?
             .value;
         if chunk.is_empty() || data.len() + chunk.len() > MAX_TEXT {
+            self.truncated = !chunk.is_empty();
             let room = MAX_TEXT.saturating_sub(data.len()).min(chunk.len());
             data.extend_from_slice(&chunk[..room]);
             self.shared
@@ -292,8 +335,8 @@ impl X11Session {
             return Ok(());
         }
         match self.pending.remove(0) {
-            Pending::Own(text) => {
-                self.own = Some(text);
+            Pending::Own(own) => {
+                self.own = Some(own);
                 self.x
                     .conn
                     .set_selection_owner(self.window, self.atoms.clipboard, time)?;
@@ -321,7 +364,7 @@ impl X11Session {
         self.refresh()
     }
 
-    /// Another client wants our text.
+    /// Another client wants what we put on the clipboard.
     fn selection_request(&mut self, request: SelectionRequestEvent) -> Result<()> {
         // Obsolete clients pass no property; ICCCM says to use the target.
         let property = if request.property == x11rb::NONE {
@@ -329,35 +372,39 @@ impl X11Session {
         } else {
             request.property
         };
-        let text = self
+        let own = self
             .own
-            .clone()
+            .as_ref()
             .filter(|_| request.selection == self.atoms.clipboard && request.owner == self.window);
         let conn = &self.x.conn;
         let limit = conn.maximum_request_bytes().saturating_sub(64);
-        let served = match text {
+        let text_targets = [
+            self.atoms.utf8_string,
+            self.atoms.text_plain_utf8,
+            self.atoms.text_plain,
+            self.atoms.text,
+        ];
+        let served = match own {
             None => false,
-            Some(_) if request.target == self.atoms.targets => {
-                let targets = [
-                    self.atoms.targets,
-                    self.atoms.timestamp,
-                    self.atoms.utf8_string,
-                    self.atoms.text_plain_utf8,
-                    self.atoms.text_plain,
-                    self.atoms.text,
-                    AtomEnum::STRING.into(),
-                ];
-                conn.change_property32(
-                    PropMode::REPLACE,
-                    request.requestor,
-                    property,
-                    AtomEnum::ATOM,
-                    &targets,
-                )?;
+            Some(own) if request.target == self.atoms.targets => {
+                let mut targets = vec![self.atoms.targets, self.atoms.timestamp];
+                match own {
+                    Own::Text(_) => targets.extend(text_targets.iter().copied().chain([AtomEnum::STRING.into()])),
+                    Own::Data(formats) => targets.extend(formats.iter().map(|f| f.target)),
+                }
+                conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::ATOM, &targets)?;
                 true
             }
-            Some(text) if request.target == Atom::from(AtomEnum::STRING) => {
-                let bytes = encode_latin1(&text);
+            Some(Own::Data(formats)) => match formats.iter().find(|f| f.target == request.target) {
+                // Written in one property: up to the server's request size (16 MiB on XWayland).
+                Some(f) if f.format.data.len() <= limit => {
+                    conn.change_property(PropMode::REPLACE, request.requestor, property, f.kind, f.format.unit, (f.format.data.len() * 8 / usize::from(f.format.unit.max(8))) as u32, &f.format.data)?;
+                    true
+                }
+                _ => false,
+            },
+            Some(Own::Text(text)) if request.target == Atom::from(AtomEnum::STRING) => {
+                let bytes = encode_latin1(text);
                 if bytes.len() <= limit {
                     conn.change_property8(
                         PropMode::REPLACE,
@@ -369,15 +416,7 @@ impl X11Session {
                 }
                 bytes.len() <= limit
             }
-            Some(text)
-                if [
-                    self.atoms.utf8_string,
-                    self.atoms.text_plain_utf8,
-                    self.atoms.text_plain,
-                    self.atoms.text,
-                ]
-                .contains(&request.target) =>
-            {
+            Some(Own::Text(text)) if text_targets.contains(&request.target) => {
                 // TEXT lets the owner choose the encoding; the property's
                 // type says which one was chosen.
                 let kind = if request.target == self.atoms.text {
@@ -396,7 +435,7 @@ impl X11Session {
                 }
                 text.len() <= limit
             }
-            Some(_) => false,
+            Some(Own::Text(_)) => false,
         };
         let notify = SelectionNotifyEvent {
             response_type: SELECTION_NOTIFY_EVENT,
@@ -408,7 +447,144 @@ impl X11Session {
             property: if served { property } else { x11rb::NONE },
         };
         conn.send_event(false, request.requestor, EventMask::NO_EVENT, notify)?;
+        if served && request.target != self.atoms.targets && request.target != self.atoms.timestamp {
+            self.shared.served();
+        }
         Ok(())
+    }
+
+    fn atom_name(&self, atom: Atom) -> Result<String> {
+        Ok(String::from_utf8_lossy(&self.x.conn.get_atom_name(atom)?.reply()?.name).into_owned())
+    }
+
+    /// The formats of `data` with their atoms, to serve.
+    fn served_formats(&self, data: ClipboardData) -> Result<Vec<Served>> {
+        let mut out: Vec<Served> = Vec::new();
+        for format in data.formats_raw() {
+            let target = self.x.atom(&format.name)?;
+            if out.iter().any(|f| f.target == target) || self.atoms.meta.contains(&target) || target == self.atoms.targets {
+                continue;
+            }
+            let unit = match format.unit {
+                16 | 32 => format.unit,
+                _ => 8,
+            };
+            out.push(Served { format: Format { unit, ..format.clone() }, target, kind: self.x.atom(&format.kind)? });
+        }
+        Ok(out)
+    }
+
+    /// Reads every format the selection's owner offers (see `Clipboard::save`).
+    fn save(&mut self) -> Result<Saved> {
+        match &self.own {
+            Some(Own::Data(formats)) => return Ok(Saved::Data(ClipboardData::from_formats(formats.iter().map(|f| f.format.clone()).collect()))),
+            Some(Own::Text(_)) => return Ok(Saved::Plain),
+            None => {}
+        }
+        let text = [self.atoms.utf8_string, self.atoms.text_plain_utf8, self.atoms.text_plain, self.atoms.text, AtomEnum::STRING.into()];
+        let mut wanted: Vec<Atom> = Vec::new();
+        for target in &self.offered {
+            if *target != self.atoms.targets && *target != self.atoms.timestamp && !self.atoms.meta.contains(target) && !wanted.contains(target) {
+                wanted.push(*target);
+            }
+        }
+        if !self.truncated && wanted.iter().all(|t| text.contains(t)) {
+            return Ok(Saved::Plain);
+        }
+        let deadline = Instant::now() + SAVE_TIME;
+        let changes = self.changes;
+        let mut total = 0;
+        let mut formats = Vec::new();
+        for target in wanted.into_iter().take(MAX_FORMATS) {
+            if let Some(format) = self.convert(target, deadline, &mut total)? {
+                formats.push(format);
+            }
+            if self.changes != changes {
+                // Another program took the selection meanwhile: what was read is not all of anything.
+                return Ok(Saved::Unreadable);
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+        }
+        if formats.iter().all(|f: &Format| f.data.is_empty()) {
+            return Ok(Saved::Unreadable);
+        }
+        Ok(Saved::Data(ClipboardData::from_formats(formats)))
+    }
+
+    /// Converts the selection to `target` and reads the answer, `INCR` transfers included.
+    /// `None` when the owner refuses, does not answer by `deadline`, or sends more than fits.
+    fn convert(&mut self, target: Atom, deadline: Instant, total: &mut usize) -> Result<Option<Format>> {
+        let property = self.atoms.save;
+        let changes = self.changes;
+        self.x.conn.delete_property(self.window, property)?;
+        self.x.conn.convert_selection(self.window, self.atoms.clipboard, target, property, x11rb::CURRENT_TIME)?;
+        self.x.conn.flush()?;
+        // Type, bits per item and bytes of an INCR transfer under way.
+        let mut incr: Option<(Atom, u8, Vec<u8>)> = None;
+        loop {
+            if self.changes != changes {
+                return Ok(None);
+            }
+            let Some(event) = self.x.conn.poll_for_event()? else {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    return Ok(None);
+                };
+                self.x.wait(&[], Some(left.min(Duration::from_millis(50))))?;
+                continue;
+            };
+            match event {
+                // A late answer about an earlier target of ours: its data is not this one.
+                Event::SelectionNotify(event) if event.requestor == self.window && event.property == property && event.target != target => {}
+                Event::SelectionNotify(event) if event.requestor == self.window && event.target == target && (event.property == property || event.property == x11rb::NONE) => {
+                    if event.property == x11rb::NONE {
+                        return Ok(None);
+                    }
+                    let reply = self.x.conn.get_property(true, self.window, property, AtomEnum::ANY, 0, u32::MAX)?.reply()?;
+                    if reply.type_ == x11rb::NONE {
+                        // The property is not there after all.
+                        return Ok(None);
+                    }
+                    if reply.type_ == self.atoms.incr {
+                        // Deleting the property (done by the read above) starts the transfer.
+                        incr = Some((x11rb::NONE, 8, Vec::new()));
+                        continue;
+                    }
+                    *total += reply.value.len();
+                    if *total > MAX_SAVED {
+                        return Ok(None);
+                    }
+                    let (name, kind) = (self.atom_name(target)?, self.atom_name(reply.type_)?);
+                    return Ok(Some(Format { name, kind, unit: reply.format, data: reply.value.into() }));
+                }
+                Event::PropertyNotify(event) if event.window == self.window && event.atom == property => {
+                    let Some((kind, unit, data)) = incr.as_mut() else { continue };
+                    if event.state != Property::NEW_VALUE {
+                        continue;
+                    }
+                    let reply = self.x.conn.get_property(true, self.window, property, AtomEnum::ANY, 0, u32::MAX)?.reply()?;
+                    if reply.value.is_empty() {
+                        let (kind, unit, data) = (*kind, *unit, std::mem::take(data));
+                        if kind == x11rb::NONE {
+                            return Ok(None);
+                        }
+                        let (name, kind) = (self.atom_name(target)?, self.atom_name(kind)?);
+                        return Ok(Some(Format { name, kind, unit, data: data.into() }));
+                    }
+                    *total += reply.value.len();
+                    if *total > MAX_SAVED {
+                        return Ok(None);
+                    }
+                    (*kind, *unit) = (reply.type_, reply.format);
+                    data.extend_from_slice(&reply.value);
+                }
+                other => match self.handle(other) {
+                    Err(Error::Ipc(_)) => {}
+                    other => other?,
+                },
+            }
+        }
     }
 
     fn handle(&mut self, event: Event) -> Result<()> {
@@ -459,7 +635,17 @@ impl X11Session {
             wake.drain();
             loop {
                 match inbox.try_recv() {
-                    Ok(Command::SetText(text)) => self.with_timestamp(Pending::Own(text.into()))?,
+                    Ok(Command::SetText(text)) => self.with_timestamp(Pending::Own(Own::Text(text.into())))?,
+                    Ok(Command::SetData(data)) => {
+                        let formats = self.served_formats(data)?;
+                        self.with_timestamp(Pending::Own(Own::Data(formats)))?;
+                    }
+                    Ok(Command::Save(answer)) => {
+                        // A refused or broken read leaves the clipboard to plain restoring; a
+                        // lost connection shows on the next round of events.
+                        let saved = self.save().unwrap_or(Saved::Unreadable);
+                        let _ = answer.send(saved);
+                    }
                     Ok(Command::Clear) => self.with_timestamp(Pending::Clear)?,
                     Ok(Command::Stop) | Err(TryRecvError::Disconnected) => return Ok(Exit::Stop),
                     Err(TryRecvError::Empty) => break,
@@ -508,6 +694,8 @@ pub(super) fn connect(shared: &Arc<Shared>) -> Result<Box<dyn Session>> {
         text: x.atom("TEXT")?,
         incr: x.atom("INCR")?,
         timestamp: x.atom("TIMESTAMP")?,
+        meta: [x.atom("MULTIPLE")?, x.atom("SAVE_TARGETS")?, x.atom("DELETE")?, x.atom("INSERT_SELECTION")?, x.atom("INSERT_PROPERTY")?],
+        save: x.atom("SEXTANT_SAVE")?,
         transfer: [x.atom("SEXTANT_SELECTION_0")?, x.atom("SEXTANT_SELECTION_1")?],
         clock: x.atom("SEXTANT_CLOCK")?,
     };
@@ -545,6 +733,9 @@ pub(super) fn connect(shared: &Arc<Shared>) -> Result<Box<dyn Session>> {
         next_transfer: 0,
         own: None,
         pending: Vec::new(),
+        offered: Vec::new(),
+        truncated: false,
+        changes: 0,
     };
     // Learn the current content before the handle is handed out, so that
     // `content()` and `with_restored` start from the truth.

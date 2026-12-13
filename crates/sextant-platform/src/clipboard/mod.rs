@@ -22,6 +22,13 @@
 //! driven. When the connection drops (compositor or XWayland restart) the
 //! thread reconnects with backoff; [`Clipboard::state`] says where it stands.
 //!
+//! [`Clipboard::with_restored`] puts the clipboard back after Sextant used it.
+//! On Linux that includes content in other formats (an image, copied files,
+//! rich text), read in full before and offered again after; on Windows text
+//! only. On Linux, too, what Sextant put on the clipboard passes through it on
+//! each read, so [`Clipboard::wait_for_read_since`] tells when the game has
+//! pasted it.
+//!
 //! ```no_run
 //! use std::time::Duration;
 //! use sextant_platform::clipboard::Clipboard;
@@ -53,6 +60,12 @@ use crate::wake::{self, WakerRead, WakerWrite};
 
 /// Upper bound on how much clipboard text is read.
 const MAX_TEXT: usize = 4 * 1024 * 1024;
+/// Upper bounds on what [`Clipboard::save`] keeps: formats, bytes in all, and the time it takes.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const MAX_FORMATS: usize = 32;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const MAX_SAVED: usize = 64 * 1024 * 1024;
+const SAVE_TIME: Duration = Duration::from_secs(1);
 /// How long `set_text` waits for the compositor to confirm the new selection.
 const SET_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -125,9 +138,76 @@ pub enum ClipboardContent {
     NonText,
 }
 
+/// Everything the clipboard held, in each format it was offered in, as
+/// [`Clipboard::save`] read it, to put back with [`Clipboard::restore`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipboardData {
+    formats: Vec<Format>,
+}
+
+/// One format of [`ClipboardData`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Format {
+    /// The MIME type (Wayland) or target (X11).
+    pub(crate) name: String,
+    /// The type of the X11 property it came in; the name itself elsewhere.
+    pub(crate) kind: String,
+    /// Bits per item of an X11 property (8, 16 or 32); 8 elsewhere.
+    pub(crate) unit: u8,
+    pub(crate) data: Arc<[u8]>,
+}
+
+impl ClipboardData {
+    /// Data offered in the given formats: MIME types (or X11 targets) with their bytes.
+    pub fn new(formats: impl IntoIterator<Item = (String, Vec<u8>)>) -> ClipboardData {
+        ClipboardData {
+            formats: formats
+                .into_iter()
+                .map(|(name, data)| Format { kind: name.clone(), name, unit: 8, data: data.into() })
+                .collect(),
+        }
+    }
+
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn from_formats(formats: Vec<Format>) -> ClipboardData {
+        ClipboardData { formats }
+    }
+
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn formats_raw(&self) -> &[Format] {
+        &self.formats
+    }
+
+    /// The formats and their bytes, in the order they were offered.
+    pub fn formats(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.formats.iter().map(|f| (f.name.as_str(), &*f.data))
+    }
+
+    /// The bytes of one format.
+    pub fn get(&self, name: &str) -> Option<&[u8]> {
+        self.formats.iter().find(|f| f.name == name).map(|f| &*f.data)
+    }
+}
+
+/// What a session answers [`Command::Save`] with.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+enum Saved {
+    /// Text only, or nothing: the snapshot's content restores it.
+    Plain,
+    Data(ClipboardData),
+    /// The formats could not be read.
+    Unreadable,
+}
+
+/// A point in the count of reads of Sextant's own clipboard content, from [`Clipboard::reads`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReadMark(u64);
+
 struct Snapshot {
     /// Bumped once per selection change, after its text has been read.
     generation: u64,
+    /// Bumped each time another program reads what we put on the clipboard.
+    reads: u64,
     content: Option<ClipboardContent>,
     /// Set while there is no working connection; waiters fail with it.
     failure: Option<String>,
@@ -152,6 +232,14 @@ impl Shared {
         let mut snapshot = self.lock();
         snapshot.generation += 1;
         snapshot.content = Some(content);
+        self.changed.notify_all();
+    }
+
+    /// Another program asked for what we put on the clipboard.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn served(&self) {
+        let mut snapshot = self.lock();
+        snapshot.reads += 1;
         self.changed.notify_all();
     }
 
@@ -258,6 +346,9 @@ trait Session: Send {
 
 enum Command {
     SetText(String),
+    SetData(ClipboardData),
+    /// Read every format of the current content (see [`Clipboard::save`]).
+    Save(Sender<Saved>),
     Clear,
     Stop,
 }
@@ -383,7 +474,8 @@ fn supervise(
             wake.drain();
             match inbox.try_recv() {
                 Ok(Command::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
-                Ok(Command::SetText(_) | Command::Clear) => continue,
+                // A dropped Save answer tells its waiter at once.
+                Ok(Command::SetText(_) | Command::SetData(_) | Command::Save(_) | Command::Clear) => continue,
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
@@ -445,6 +537,7 @@ impl Clipboard {
         Arc::new(Shared {
             snapshot: Mutex::new(Snapshot {
                 generation: 0,
+                reads: 0,
                 content: None,
                 failure: None,
                 protocol: None,
@@ -670,20 +763,74 @@ impl Clipboard {
         }
     }
 
+    /// Reads everything the clipboard holds, in every format it is offered in (an image, a
+    /// file manager's copied files, a web page's rich text), to put back later with
+    /// [`restore`](Self::restore). `None` when it holds plain text only, or nothing, which
+    /// [`content`](Self::content) already tells, and when its formats could not be read.
+    ///
+    /// Reading is bounded: at most 32 formats and 64 MiB in all, in about a second.
+    pub fn save(&self) -> Option<ClipboardData> {
+        let (answer, reply) = channel();
+        self.send(Command::Save(answer)).ok()?;
+        match reply.recv_timeout(SAVE_TIME + SET_TIMEOUT) {
+            Ok(Saved::Data(data)) => Some(data),
+            Ok(Saved::Plain | Saved::Unreadable) | Err(_) => None,
+        }
+    }
+
+    /// Puts `data` on the clipboard, offered in each of its formats, and waits until the
+    /// compositor has made it the selection.
+    pub fn restore(&self, data: &ClipboardData) -> Result<()> {
+        self.require_connection()?;
+        let mark = self.mark();
+        self.send(Command::SetData(data.clone()))?;
+        let confirmed = self.wait(Instant::now() + SET_TIMEOUT, |snapshot| {
+            (snapshot.generation > mark.0 && snapshot.content.is_some()).then_some(())
+        })?;
+        confirmed.ok_or_else(|| Error::Timeout("the compositor did not confirm the restored clipboard".into()))
+    }
+
+    /// How many times another program has read what Sextant put on the clipboard, for
+    /// [`wait_for_read_since`](Self::wait_for_read_since). Only counted where
+    /// [`reports_reads`](Self::reports_reads).
+    pub fn reads(&self) -> ReadMark {
+        ReadMark(self.shared.lock().reads)
+    }
+
+    /// Whether this mechanism tells when another program reads what Sextant put on the
+    /// clipboard: the Linux ones do, as the data passes through Sextant; on Windows the
+    /// system hands it out.
+    pub fn reports_reads(&self) -> bool {
+        matches!(self.protocol(), Some(ClipboardProtocol::Ext | ClipboardProtocol::Wlr | ClipboardProtocol::X11))
+    }
+
+    /// Waits up to `timeout` for another program to read what Sextant put on the clipboard
+    /// after `mark`. False on timeout, and at once where reads are not reported.
+    pub fn wait_for_read_since(&self, mark: ReadMark, timeout: Duration) -> bool {
+        self.reports_reads()
+            && matches!(self.wait(Instant::now() + timeout, |snapshot| (snapshot.reads > mark.0).then_some(())), Ok(Some(())))
+    }
+
     /// Runs `operation`, then puts the clipboard back the way it was.
     ///
-    /// Text and emptiness are restored. Non-text content (an image) cannot be
-    /// re-created and is left as `operation` left it. Restoration is skipped
+    /// Text and emptiness are restored, and so is content in other formats (an image, copied
+    /// files, rich text) as far as [`save`](Self::save) could read it. Restoration is skipped
     /// when `operation` did not change the clipboard.
     pub fn with_restored<T>(&self, operation: impl FnOnce(&Clipboard) -> T) -> T {
         let saved = self.content().ok();
+        // Plain text is in the snapshot already; anything more is read now, before it is gone.
+        let data = match saved {
+            Some(ClipboardContent::Text(_) | ClipboardContent::NonText) => self.save(),
+            _ => None,
+        };
         let mark = self.mark();
         let result = operation(self);
         if self.mark() != mark {
-            let _ = match saved {
-                Some(ClipboardContent::Text(text)) => self.set_text(&text),
-                Some(ClipboardContent::Empty) => self.clear(),
-                Some(ClipboardContent::NonText) | None => Ok(()),
+            let _ = match (data, saved) {
+                (Some(data), _) => self.restore(&data),
+                (None, Some(ClipboardContent::Text(text))) => self.set_text(&text),
+                (None, Some(ClipboardContent::Empty)) => self.clear(),
+                (None, Some(ClipboardContent::NonText) | None) => Ok(()),
             };
         }
         result
@@ -728,6 +875,10 @@ mod tests {
                             self.shared.publish(ClipboardContent::Text(text));
                         }
                         Ok(Command::Clear) => self.shared.publish(ClipboardContent::Empty),
+                        Ok(Command::SetData(_)) => self.shared.publish(ClipboardContent::NonText),
+                        Ok(Command::Save(answer)) => {
+                            let _ = answer.send(Saved::Plain);
+                        }
                         Ok(Command::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                             return Exit::Stop;
                         }

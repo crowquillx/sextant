@@ -1365,7 +1365,7 @@ fn price(s: &SettingsState) -> El {
         .child(theme::divider())
         .child(section_title("Copying the item", ""))
         .child(toggle("Advanced copy (Ctrl+Alt+C)", "Includes mod tiers and roll ranges.", d, |c| &mut c.price_check.advanced_copy))
-        .child(toggle("Restore the clipboard afterwards", "", d, |c| &mut c.price_check.restore_clipboard))
+        .child(toggle("Restore the clipboard afterwards", if cfg!(windows) { "Puts back the text you had copied. Anything else (an image) is replaced by the item." } else { "Puts back what you had copied, images and copied files included." }, d, |c| &mut c.price_check.restore_clipboard))
         .child(field_row(s, "Clipboard wait", "Milliseconds to wait for the game to copy the item.", F::Timeout, 80.0, "350"))
         .child(choice_row(
             "Panel position",

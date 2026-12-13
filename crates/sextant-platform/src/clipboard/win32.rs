@@ -37,7 +37,7 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 
 use super::text::{from_crlf, to_crlf, truncate_utf8};
-use super::{ClipboardContent, ClipboardProtocol, Command, Exit, MAX_TEXT, READ_TIMEOUT, Session, Shared};
+use super::{ClipboardContent, ClipboardProtocol, Command, Exit, MAX_TEXT, READ_TIMEOUT, Saved, Session, Shared};
 use crate::error::{Error, Result};
 use crate::status::BackendState;
 use crate::wake::WakerRead;
@@ -258,6 +258,24 @@ impl Session for Win32Session {
                             busy_since = None;
                             self.shared.publish(ClipboardContent::Text(text));
                         }
+                    }
+                    // Other formats are not kept on Windows (`Clipboard::save` reads none): of
+                    // data to restore, the text is written.
+                    Ok(Command::SetData(data)) => {
+                        let text = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
+                            .iter()
+                            .find_map(|name| data.get(name))
+                            .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+                        if let Some(text) = text
+                            && let Ok(sequence) = write(hwnd, Some(&text))
+                        {
+                            self.seen = sequence;
+                            busy_since = None;
+                            self.shared.publish(ClipboardContent::Text(text));
+                        }
+                    }
+                    Ok(Command::Save(answer)) => {
+                        let _ = answer.send(Saved::Plain);
                     }
                     Ok(Command::Clear) => {
                         if let Ok(sequence) = write(hwnd, None) {

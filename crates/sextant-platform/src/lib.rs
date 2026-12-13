@@ -71,7 +71,7 @@ pub mod x11;
 #[cfg(windows)]
 mod win32;
 
-pub use clipboard::{Clipboard, ClipboardContent, ClipboardMark, ClipboardProtocol};
+pub use clipboard::{Clipboard, ClipboardContent, ClipboardData, ClipboardMark, ClipboardProtocol, ReadMark};
 pub use env::{Capabilities, Compositor};
 pub use error::{Error, Result};
 pub use hotkeys::{

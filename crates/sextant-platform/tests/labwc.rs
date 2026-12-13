@@ -21,7 +21,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use sextant_platform::Chord;
-use sextant_platform::clipboard::{Clipboard, ClipboardContent, ClipboardProtocol};
+use sextant_platform::clipboard::{Clipboard, ClipboardContent, ClipboardData, ClipboardProtocol};
 use sextant_platform::env::Capabilities;
 use sextant_platform::input::{KeySender, ModifierProbe, ResilientSender, VirtualKeyboard, X11Probe};
 use sextant_platform::windows::{
@@ -378,6 +378,78 @@ fn inner_clipboard_round_trip() {
     assert_eq!(clipboard.content().unwrap(), ClipboardContent::Empty);
 }
 
+fn wl_copy(args: &[&str], data: &[u8]) {
+    let mut copy = Command::new("wl-copy")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(copy.stdin.as_mut().unwrap(), data).unwrap();
+    drop(copy.stdin.take());
+    assert!(copy.wait().unwrap().success());
+}
+
+fn bytes_of(program: &str, args: &[&str]) -> Vec<u8> {
+    Command::new(program).args(args).output().unwrap().stdout
+}
+
+/// An image, copied files and text too long to read as text come back after a price check.
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_clipboard_puts_back_more_than_text() {
+    if !inside() {
+        return;
+    }
+    let clipboard = Clipboard::connect().unwrap();
+    let price_check = |cb: &Clipboard| cb.set_text("Rarity: Rare\nDoom Grip").unwrap();
+
+    // A screenshot.
+    let image: Vec<u8> = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".iter().copied().chain((0..300_000u32).map(|n| (n * 7 % 251) as u8)).collect();
+    let mark = clipboard.mark();
+    wl_copy(&["--type", "image/png"], &image);
+    wait_for("the image to be noticed", || clipboard.mark() != mark && clipboard.content().unwrap() == ClipboardContent::NonText);
+    clipboard.with_restored(price_check);
+    let back = bytes_of("wl-paste", &["--type", "image/png"]);
+    assert!(back == image, "an image of {} bytes came back as {} bytes", image.len(), back.len());
+    assert!(output_of("wl-paste", &["--list-types"]).lines().any(|t| t == "image/png"));
+
+    // Files copied in a file manager: several formats, text among them.
+    let other = Clipboard::connect().unwrap();
+    let files = ClipboardData::new([
+        ("x-special/gnome-copied-files".to_string(), b"copy\nfile:///tmp/a%20b.png".to_vec()),
+        ("text/uri-list".to_string(), b"file:///tmp/a%20b.png\r\n".to_vec()),
+        ("text/plain;charset=utf-8".to_string(), b"/tmp/a b.png".to_vec()),
+    ]);
+    other.restore(&files).unwrap();
+    wait_for("the files to be noticed", || clipboard.get_text().unwrap().as_deref() == Some("/tmp/a b.png"));
+    clipboard.with_restored(price_check);
+    drop(other);
+    let types = output_of("wl-paste", &["--list-types"]);
+    for (name, bytes) in files.formats() {
+        assert!(types.lines().any(|t| t == name), "{name} in {types}");
+        assert_eq!(bytes_of("wl-paste", &["--no-newline", "--type", name]), bytes, "{name}");
+    }
+
+    // Text longer than is read as text.
+    let long: String = (0..220_000).map(|n| format!("line {n:06} of a long log\n")).collect();
+    assert!(long.len() > 5 * 1024 * 1024);
+    let mark = clipboard.mark();
+    wl_copy(&["--type", "text/plain;charset=utf-8"], long.as_bytes());
+    wait_for("the long text to be noticed", || clipboard.mark() != mark && clipboard.content().is_ok());
+    clipboard.with_restored(price_check);
+    assert_eq!(bytes_of("wl-paste", &["--no-newline", "--type", "text/plain;charset=utf-8"]).len(), long.len());
+
+    // Reads of what Sextant put there are seen, as the game's paste would be.
+    assert!(clipboard.reports_reads());
+    clipboard.set_text("/hideout").unwrap();
+    let reads = clipboard.reads();
+    assert!(!clipboard.wait_for_read_since(reads, Duration::from_millis(100)));
+    assert_eq!(output_of("wl-paste", &["-n"]), "/hideout");
+    assert!(clipboard.wait_for_read_since(reads, Duration::from_secs(2)));
+}
+
 #[test]
 #[ignore = "runs inside labwc_suite"]
 fn inner_xwayland_client_clipboard_and_keys() {
@@ -625,6 +697,37 @@ fn inner_x11_clipboard_backend() {
         clipboard.content().unwrap() == ClipboardContent::NonText
     });
     assert_eq!(clipboard.get_text().unwrap(), None);
+
+    // The image comes back after a price check, a small one and one large enough for INCR.
+    let price_check = |cb: &Clipboard| cb.set_text("Rarity: Rare\nDoom Grip").unwrap();
+    let small = b"\x89PNG\r\n\x1a\nnot really".to_vec();
+    let large: Vec<u8> = b"\x89PNG\r\n\x1a\n"
+        .iter()
+        .copied()
+        .chain((0..3_000_000u32).map(|n| (n * 7 % 251) as u8))
+        .collect();
+    for image in [small, large] {
+        let mark = clipboard.mark();
+        xclip_copy(&["-t", "image/png"], &image);
+        wait_for("the image to be noticed", || {
+            clipboard.mark() != mark && clipboard.content().unwrap() == ClipboardContent::NonText
+        });
+        clipboard.with_restored(price_check);
+        let back = bytes_of("xclip", &["-selection", "clipboard", "-o", "-t", "image/png"]);
+        assert!(back == image, "an image of {} bytes came back as {} bytes", image.len(), back.len());
+        let targets = output_of("xclip", &["-selection", "clipboard", "-o", "-t", "TARGETS"]);
+        assert!(targets.lines().any(|t| t == "image/png"), "{targets}");
+    }
+
+    // Reads of what Sextant put there are seen, as the game's paste would be; asking only
+    // what is offered is not a read.
+    assert!(clipboard.reports_reads());
+    clipboard.set_text("/hideout").unwrap();
+    let reads = clipboard.reads();
+    output_of("xclip", &["-selection", "clipboard", "-o", "-t", "TARGETS"]);
+    assert!(!clipboard.wait_for_read_since(reads, Duration::from_millis(100)));
+    assert_eq!(output_of("xclip", &["-selection", "clipboard", "-o"]), "/hideout");
+    assert!(clipboard.wait_for_read_since(reads, Duration::from_secs(2)));
 
     clipboard.clear().unwrap();
     wait_for("an empty clipboard", || {
