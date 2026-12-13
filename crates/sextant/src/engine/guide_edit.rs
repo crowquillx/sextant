@@ -449,9 +449,19 @@ pub fn decode(text: &str, game: Game) -> Result<(String, BTreeMap<String, AreaEd
         return Err("That guide code has more areas than any route".into());
     }
     let mut areas = BTreeMap::new();
+    // Edits of areas this route does not have are kept, for a route that has them, but no
+    // more of them than the route has areas: a code cannot fill the guide with them.
+    let route_len: usize = sextant_log::route(game).iter().map(|a| a.steps.len()).sum();
+    let mut unknown = 0;
     for (key, edit) in shared.areas {
         if !is_step_key(&key) {
             return Err("That guide code names an area in a way Sextant does not know".into());
+        }
+        if find_step(game, &key).is_none() {
+            unknown += 1;
+            if unknown > route_len {
+                continue;
+            }
         }
         let rows = match edit.rows {
             Some(rows) if rows.len() > MAX_ROWS => return Err("That guide code has more objectives in an area than Sextant keeps".into()),
@@ -624,6 +634,11 @@ mod tests {
         let (name, areas) = decode(&pack(json!({"game": "poe2", "name": format!("a\u{7}{}", "n".repeat(500)), "areas": {"1/a/0": {"note": "x".repeat(5000)}}})), Game::Poe2).unwrap();
         assert_eq!(name.chars().count(), MAX_NAME);
         assert_eq!(areas["1/a/0"].note.chars().count(), MAX_NOTE);
+        // Areas the route does not have are kept only as many as the route has areas.
+        let route_len: usize = sextant_log::route(Game::Poe2).iter().map(|a| a.steps.len()).sum();
+        let unknown: serde_json::Map<String, serde_json::Value> = (0..MAX_AREAS).map(|i| (format!("1/nowhere{i}/0"), area.clone())).collect();
+        let (_, areas) = decode(&pack(json!({"game": "poe2", "name": "x", "areas": unknown})), Game::Poe2).unwrap();
+        assert_eq!(areas.len(), route_len.min(MAX_AREAS));
     }
 
     #[test]

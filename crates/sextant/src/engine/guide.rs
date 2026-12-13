@@ -292,7 +292,9 @@ impl Engine {
             }
             self.logs.guides.remove(game, "");
         } else {
-            self.store_guide(game);
+            // The loaded guide was kept at every step its character was known to take; what
+            // moved it since (zones after a login, before the log named who plays) is the
+            // next character's, and is not stored under the old name.
             let mut next = saved.unwrap_or_else(|| CampaignProgress::with_options(game, self.route_options()));
             if let Some(area) = &area
                 && next.auto_resync()
@@ -388,7 +390,10 @@ impl Engine {
     /// The route variant was picked in the panel: it becomes the setting too.
     pub(super) fn guide_options(&mut self, bandit: usize, league_start: bool) {
         let game = self.active;
-        self.cfg.hud.bandit = BANDIT_IDS[bandit.min(BANDIT_IDS.len() - 1)].to_owned();
+        // Only Path of Exile has bandits: the other game's panel has no choice to send.
+        if game == Game::Poe1 {
+            self.cfg.hud.bandit = BANDIT_IDS[bandit.min(BANDIT_IDS.len() - 1)].to_owned();
+        }
         self.cfg.hud.league_start = league_start;
         if let Err(e) = self.cfg.save() {
             self.toast(format!("Cannot save settings: {e}"), Tone::Bad, 5);
@@ -397,7 +402,15 @@ impl Engine {
         self.ui.update_settings(move |s| s.set_config(cfg));
         let options = self.route_options();
         self.logs.route = Some(options);
-        self.g_mut(game).campaign.set_options(options);
+        // Both games' loaded guides follow, as they do when Settings changes the options.
+        for g in Game::ALL {
+            if self.g(g).campaign.options() != options {
+                self.g_mut(g).campaign.set_options(options);
+                if g != game {
+                    self.store_guide(g);
+                }
+            }
+        }
         self.guide_changed(game);
     }
 
@@ -506,6 +519,16 @@ impl Engine {
         self.refresh_log_panel();
     }
 
+    /// Keeps the editor on the step being typed into; nothing changes when it is already on
+    /// a step browsed to.
+    pub(super) fn guide_pin(&mut self, key: String) {
+        let game = self.active;
+        if self.logs.browse[game as usize].is_none() {
+            self.logs.browse[game as usize] = Some(key);
+            self.refresh_log_panel();
+        }
+    }
+
     /// Changes the edit of one area in the guide of the user's own that is shown; the shipped
     /// route is never changed, so editing it first makes a guide of the user's own.
     fn guide_edit_area(&mut self, key: &str, change: impl FnOnce(&CampaignStep, Option<&guide_edit::AreaEdit>) -> Option<guide_edit::AreaEdit>) {
@@ -522,7 +545,9 @@ impl Engine {
             Some(edit) if g.areas.len() < guide_edit::MAX_AREAS || g.areas.contains_key(key) => {
                 g.areas.insert(key.to_owned(), edit);
             }
-            Some(_) => {}
+            Some(_) => {
+                return self.toast(format!("This guide already has edits for {} areas; that edit was not kept.", guide_edit::MAX_AREAS), Tone::Warn, 5);
+            }
             None => {
                 g.areas.remove(key);
             }

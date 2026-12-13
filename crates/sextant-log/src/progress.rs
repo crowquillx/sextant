@@ -997,7 +997,14 @@ impl Splits {
             // `g{act}_{zone}`
             Game::Poe2 => id.strip_prefix('g').and_then(|rest| rest.split('_').next()).and_then(|n| n.parse::<u8>().ok()).filter(|n| *n >= 1),
         };
-        from_id.or_else(|| AreaActs::get(self.game).acts.get(id).copied())
+        // An id that names no act (`Labyrinth_Airlock`): the route's first use of it, or the
+        // game's own table when that puts it earlier (the Labyrinth opens in Act 3; the route
+        // runs it in Act 4).
+        from_id.or_else(|| {
+            let routed = AreaActs::get(self.game).acts.get(id).copied()?;
+            let table = crate::area::area_info(self.game, id).map(|a| a.act).filter(|a| *a >= 1);
+            Some(table.map_or(routed, |t| t.min(routed)))
+        })
     }
 
     /// Feeds a log event (only area generation lines of the right game matter; they are

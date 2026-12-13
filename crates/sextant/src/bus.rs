@@ -181,6 +181,9 @@ pub enum Cmd {
     /// Guide: the step whose edits are shown in the editor, by position in the route (`None`:
     /// the current step). Never moves the character's progress.
     GuideBrowse(Option<usize>),
+    /// Guide: typing in the editor keeps it on the step it shows (by step key), even when
+    /// the character moves on meanwhile.
+    GuidePin(String),
     /// Guide: the note of an area (by step key).
     GuideNote { key: String, text: String },
     /// Guide: change the objectives of an area (by step key).

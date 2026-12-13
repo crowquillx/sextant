@@ -621,7 +621,8 @@ fn catch_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bo
     t.session.replay(events, ReplayScope::SinceLastLogin);
     t.level.replay(events);
     t.splits.replay(events);
-    t.campaign.replay(events);
+    // The guide is one character's: an earlier login in the tail may have been another one.
+    t.campaign.replay(&events[ReplayScope::SinceLastLogin.start_index(events).min(events.len())..]);
     // The app's own notes: characters and hideouts from the whole tail, the session log from
     // the last login on, using scratch trackers so nothing is counted twice.
     let guide = (std::mem::take(&mut t.book.guide_character), t.book.guide_fresh);
@@ -1265,7 +1266,8 @@ impl Engine {
             let name = ctx.session.character().map(|c| c.name.clone()).unwrap_or_default();
             match self.logs.guides.load(game, &name) {
                 Some(mut saved) => {
-                    for ev in &events {
+                    // Only what this character did: the zones since the last login.
+                    for ev in &events[ReplayScope::SinceLastLogin.start_index(&events).min(events.len())..] {
                         saved.feed(ev);
                     }
                     self.g_mut(game).campaign = saved;
@@ -1347,7 +1349,12 @@ impl Engine {
         let fed = trackers.feed(&ev);
         self.guide_new_character(game, &ev);
         self.sync_guide(game);
-        if fed.stepped {
+        // After a login, until the log names who is playing, the zones may be another
+        // character's: the guide follows them but is kept under its character only once
+        // that character is known to be the one playing.
+        let ctx = self.g(game);
+        let loaded = ctx.log.book.guide_character.as_str();
+        if fed.stepped && (loaded.is_empty() || ctx.session.character().is_some_and(|c| c.name == loaded)) {
             self.store_guide(game);
         }
         // The Build tab and the tree viewer follow the character's level.
@@ -1751,6 +1758,26 @@ mod tests {
         assert_eq!(t.book.earlier[0].started, LogTime::parse("2026/11/21 18:00:00").unwrap());
         let line = &t.book.earlier[0].line;
         assert!(line.starts_with("Session 28m 55s · 2 maps"), "{line}");
+    }
+
+    #[test]
+    fn the_guide_is_rebuilt_from_the_last_login_only() {
+        let line = |time: &str, payload: &str| sextant_log::parse_line(&format!("2026/12/08 {time} 1 abc [INFO Client 1] {payload}"), Game::Poe1).unwrap();
+        let login = |time: &str| line(time, "Async connecting to login.pathofexile.com:20481");
+        let zone = |time: &str, id: &str| line(time, &format!("Generating level 30 area \"{id}\" with seed 1"));
+        // An alt in Act 3, then a fresh character in Act 1.
+        let events = vec![
+            login("18:00:00"),
+            zone("18:00:05", "1_3_1"),
+            zone("18:01:00", "1_3_2"),
+            zone("18:02:00", "1_3_town"),
+            login("18:10:00"),
+            zone("18:10:05", "1_1_1"),
+            zone("18:12:00", "1_1_town"),
+        ];
+        let mut set = Set::new(Game::Poe1);
+        start_up(&mut set.trackers(), &events, false, false);
+        assert_eq!(set.campaign.current().unwrap().act, 1, "{:?}", set.campaign.current().map(|s| s.step.zone));
     }
 
     #[test]

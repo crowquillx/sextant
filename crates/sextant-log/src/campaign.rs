@@ -686,23 +686,31 @@ impl CampaignProgress {
                 skips_mandatory = true;
             }
         }
-        if let Some(j) = found {
+        // Back from a town trip to the zone of the step before it: the town step was a
+        // portal, not progress, unless the route goes on in that zone without skipping a
+        // mandatory step elsewhere (a later visit there is not this one).
+        let back = cur.town && self.pos > 0 && is(self.steps[self.pos - 1].step);
+        if let Some(j) = found
+            && !(back && skips_mandatory)
+        {
             self.pos = j;
             return true;
         }
-        if cur.town && self.pos > 0 && is(self.steps[self.pos - 1].step) {
+        if back {
             self.pos -= 1;
             return true;
         }
         // Far ahead: only by id (names repeat between the two parts of PoE1), only zones
         // that were not part of the route so far (going back to an old zone is not
-        // progress), and never towns.
+        // progress), and never towns or the Labyrinth, which players enter whenever they
+        // have its trials, often an act before the route goes there.
         if self.auto_resync
             && !seen_ahead
             && by_id.is_some()
             && !self.steps[..self.pos].iter().any(|s| is(s.step))
             && let Some(j) = self.steps.iter().enumerate().skip(end).find(|(_, s)| is(s.step)).map(|(j, _)| j)
             && !self.steps[j].step.town
+            && !self.steps[j].step.lab
         {
             self.pos = j;
             return true;
@@ -971,6 +979,49 @@ mod tests {
         assert!(p.current().unwrap().step.trial);
         assert!(p.on_area_entered("The Sarn Encampment"));
         assert_eq!(p.position(), town);
+    }
+
+    /// A portal to town and back, from any step before a town step: the guide comes back to
+    /// that step, or goes on in the same zone, but never past a mandatory step elsewhere.
+    #[test]
+    fn a_town_round_trip_never_skips_mandatory_steps() {
+        let mut tried = 0;
+        for game in [Game::Poe1, Game::Poe2] {
+            let mut p = CampaignProgress::new(game);
+            let steps: Vec<StepRef> = p.steps.clone();
+            for i in 0..steps.len().saturating_sub(1) {
+                let (here, town) = (steps[i].step, steps[i + 1].step);
+                if here.town || !town.town {
+                    continue;
+                }
+                p.set_position(i);
+                p.on_area(Some(town.area_id), town.zone);
+                if p.position() != i + 1 {
+                    continue;
+                }
+                p.on_area(Some(here.area_id), here.zone);
+                let now = p.position();
+                tried += 1;
+                let skipped: Vec<&str> = steps[(i + 2).min(now)..now.max(i + 2)]
+                    .iter()
+                    .filter(|s| !s.step.optional && !s.step.area_id.eq_ignore_ascii_case(here.area_id))
+                    .map(|s| s.step.zone)
+                    .collect();
+                assert!(now == i || (now > i + 1 && skipped.is_empty()), "{game:?} step {i} {}: back at {now}, past {skipped:?}", here.zone);
+            }
+        }
+        assert!(tried >= 20, "{tried} round trips");
+    }
+
+    #[test]
+    fn the_labyrinth_entered_early_does_not_move_the_guide_or_the_act() {
+        let mut p = CampaignProgress::new(Game::Poe1);
+        assert!(p.set_act(3));
+        let gardens = p.steps.iter().position(|s| s.step.area_id == "1_3_10_1").expect("The Imperial Gardens");
+        p.set_position(gardens);
+        assert!(!enter(&mut p, "Labyrinth_Airlock", "Aspirants' Plaza"));
+        assert_eq!(p.position(), gardens);
+        assert_eq!(crate::progress::Splits::new(Game::Poe1).act_of_area("Labyrinth_Airlock"), Some(3));
     }
 
     #[test]

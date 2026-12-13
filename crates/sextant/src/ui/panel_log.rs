@@ -257,6 +257,14 @@ fn save_note(s: &mut PanelState) {
     }
 }
 
+/// Typing in the editor: keep it on its step, so entering the next zone meanwhile neither
+/// replaces the note being written nor adds the objective to another area.
+fn pin_step(s: &mut PanelState) {
+    if let Some(e) = s.logs.guide.edit.as_ref().filter(|e| e.current) {
+        s.bus.send(Cmd::GuidePin(e.key.clone()));
+    }
+}
+
 fn add_row(s: &mut PanelState) {
     let text = s.logs.row_edit.text.trim().to_owned();
     if let (Some(key), false) = (s.logs.guide.edit.as_ref().map(|e| e.key.clone()), text.is_empty()) {
@@ -282,7 +290,7 @@ fn guide_editor(s: &PanelState, e: &GuideEditView) -> El {
     if s.logs.guide.guide.is_none() {
         card = card.child(note("The shipped route is not changed: your first edit makes a guide of your own."));
     }
-    card = card.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.note_edit, "guide-note", "A note for this area", |s| &mut s.logs.note_edit, save_note, None)).child(theme::button("Save note", Btn::Normal).key("guide-note-save").on_press(save_note)));
+    card = card.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.note_edit, "guide-note", "A note for this area", |s| &mut s.logs.note_edit, save_note, Some(pin_step))).child(theme::button("Save note", Btn::Normal).key("guide-note-save").on_press(save_note)));
     let mut list = list_box();
     let last = e.rows.len().saturating_sub(1);
     for (i, r) in e.rows.iter().enumerate() {
@@ -315,7 +323,7 @@ fn guide_editor(s: &PanelState, e: &GuideEditView) -> El {
         list = list.child(line);
     }
     card = card.child(list);
-    card = card.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.row_edit, "guide-row-add", "An objective of your own", |s| &mut s.logs.row_edit, add_row, None)).child(theme::button("Add", Btn::Normal).key("guide-row-add-btn").on_press(add_row)));
+    card = card.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.row_edit, "guide-row-add", "An objective of your own", |s| &mut s.logs.row_edit, add_row, Some(pin_step))).child(theme::button("Add", Btn::Normal).key("guide-row-add-btn").on_press(add_row)));
     if e.missing > 0 {
         let one = e.missing == 1;
         card = card.child(note(&format!("{} objective{} of this edit {} no longer in the route and {} left out.", e.missing, if one { "" } else { "s" }, if one { "is" } else { "are" }, if one { "is" } else { "are" })));
@@ -463,9 +471,13 @@ pub fn guide_section(s: &PanelState) -> El {
     }
 
     // The act's steps.
-    let current = v.steps.iter().position(|r| r.state == 1).unwrap_or(0);
+    // The act shown may hold no current step (browsing another act, or the campaign done):
+    // then the short list centres on the step browsed to, or on the last one done.
+    let current = v.steps.iter().position(|r| r.state == 1);
+    let done = v.steps.iter().all(|r| r.state == 0);
+    let centre = current.or_else(|| v.steps.iter().position(|r| r.browsed)).unwrap_or(if done { v.steps.len().saturating_sub(1) } else { 0 });
     let all = s.logs.whole_act || v.steps.len() <= NEARBY + 3;
-    let (from, to) = if all { (0, v.steps.len()) } else { (current.saturating_sub(2), (current + NEARBY - 2).min(v.steps.len())) };
+    let (from, to) = if all { (0, v.steps.len()) } else { (centre.saturating_sub(2), (centre + NEARBY - 2).min(v.steps.len())) };
     let mut list = list_box();
     for (i, r) in v.steps[from..to].iter().enumerate() {
         let pos = r.pos;
@@ -509,7 +521,12 @@ pub fn guide_section(s: &PanelState) -> El {
                 .child(text(r.level.clone()).font(theme::NUM).color(p.faint).help("Area level")),
         );
     }
-    let mut steps = section(&format!("Steps of this act · {} of {}", (current + 1).min(v.steps.len().max(1)), v.steps.len())).child(list);
+    let count = match current {
+        Some(c) => format!("{} of {}", c + 1, v.steps.len()),
+        None if done && !v.steps.is_empty() => format!("all {} done", v.steps.len()),
+        None => format!("{} steps", v.steps.len()),
+    };
+    let mut steps = section(&format!("Steps of this act · {count}")).child(list);
     if v.steps.len() > NEARBY + 3 {
         let whole = s.logs.whole_act;
         steps = steps.child(row().w_full().child(theme::button(if whole { "Show only the steps around the current one" } else { "Show the whole act" }, Btn::Ghost).key("guide-whole-act").on_press(|s: &mut PanelState| s.logs.whole_act = !s.logs.whole_act)));

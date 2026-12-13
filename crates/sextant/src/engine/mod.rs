@@ -626,6 +626,7 @@ impl Engine {
             Cmd::GuideExport => self.guide_export(),
             Cmd::GuideImport => self.guide_import(),
             Cmd::GuideBrowse(pos) => self.guide_browse(pos),
+            Cmd::GuidePin(key) => self.guide_pin(key),
             Cmd::GuideNote { key, text } => self.guide_note(key, text),
             Cmd::GuideRow { key, op } => self.guide_edit_rows(key, op),
             Cmd::GuideRestoreArea(key) => self.guide_restore_area(key),
