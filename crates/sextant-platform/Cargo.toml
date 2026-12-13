@@ -19,7 +19,7 @@ wayland-protocols-misc = { version = "0.3", features = ["client"] }
 xkbcommon = { version = "0.9", default-features = false }
 evdev = "0.13"
 rustix = { version = "1", features = ["fs", "event", "pipe", "process", "time"] }
-x11rb = { version = "0.13", features = ["randr", "xfixes"] }
+x11rb = { version = "0.13", features = ["randr", "xfixes", "xinput"] }
 reis = "0.7"
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 

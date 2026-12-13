@@ -59,6 +59,9 @@ struct Shown {
 }
 
 pub struct Ui {
+    /// When the panel was last shown or moved to new content: a click before that was not one
+    /// away from what it shows now.
+    pub panel_shown_at: Option<std::time::Instant>,
     pub panel: OverlayHandle<PanelState>,
     pub trades: OverlayHandle<TradesState>,
     pub hud: OverlayHandle<HudState>,
@@ -90,7 +93,7 @@ impl Ui {
         tree: OverlayHandle<TreeState>,
         app: AppHandle<SettingsState>,
     ) -> Ui {
-        Ui { panel, trades, hud, grid, toast, tree, app, shown: Shown::default(), output: Default::default() }
+        Ui { panel_shown_at: None, panel, trades, hud, grid, toast, tree, app, shown: Shown::default(), output: Default::default() }
     }
 
     pub fn update_panel(&self, f: impl FnOnce(&mut PanelState) + Send + 'static) {
@@ -113,6 +116,7 @@ impl Ui {
         // A panel at a screen edge takes its own width; one over the game has it in the rect.
         self.panel.resize((super::panel::PANEL_WIDTH * super::theme::scale(), 860.0));
         self.panel.set_placement(Some(placement));
+        self.panel_shown_at = Some(std::time::Instant::now());
         if !self.shown.panel {
             self.panel.show();
             self.shown.panel = true;

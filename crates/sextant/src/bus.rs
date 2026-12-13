@@ -241,6 +241,9 @@ pub enum Msg {
     Focus(sextant_platform::TrackerEvent),
     /// The evdev hotkey listener saw a bound chord or wheel step.
     Hotkey(sextant_platform::HotkeyEvent),
+    /// The left, right or middle button was pressed in the game, at this time (see
+    /// `sextant_platform::clicks`).
+    Click(std::time::Instant),
     /// A background job finished.
     Done(crate::engine::Done),
 }

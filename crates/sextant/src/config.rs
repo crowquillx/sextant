@@ -223,6 +223,8 @@ pub struct PriceCheck {
     pub exchange_have: Vec<String>,
     /// When signed in, send whispers through the trade site instead of typing them into chat.
     pub direct_whisper: bool,
+    /// A click in the game closes the panel (the click still reaches the game).
+    pub close_on_click: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -556,6 +558,7 @@ impl Default for PriceCheck {
             exact_sets_max: true,
             exchange_have: Vec::new(),
             direct_whisper: true,
+            close_on_click: true,
         }
     }
 }

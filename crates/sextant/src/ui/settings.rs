@@ -1372,6 +1372,7 @@ fn price(s: &SettingsState) -> El {
             "Automatic sits left of the inventory.",
             segmented("side", &[("auto", "Beside inventory"), ("left", "Left"), ("center", "Centre"), ("right", "Right")], side, |c, v| c.price_check.panel_side = v.into()),
         ))
+        .child(toggle("Close the panel when you click the game", "The click still reaches the game.", d, |c| &mut c.price_check.close_on_click))
 }
 
 fn trade(s: &SettingsState) -> El {

@@ -31,6 +31,11 @@
 #[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("sextant-platform supports Linux and Windows only");
 
+#[cfg(target_os = "linux")]
+pub mod clicks;
+#[cfg(windows)]
+#[path = "clicks_win32.rs"]
+pub mod clicks;
 pub mod clipboard;
 #[cfg(target_os = "linux")]
 pub mod env;

@@ -33,6 +33,7 @@ use rune::{Align, OverlayPlacement, ScreenEdge};
 use sextant_core::{Game, GameData};
 use sextant_log::{CampaignProgress, LogTime, SessionTracker, TradeTracker};
 use sextant_net::{ClientConfig, DataCache, DataKind, NinjaClient, NinjaTypes, PoePricesClient, PriceIndex, TradeClient};
+use sextant_platform::clicks::ClickWatcher;
 use sextant_platform::{BackendState, Binding, Chord, Clipboard, FocusStatus, FocusTracker, GameMatcher, HotkeyEvent, HotkeyListener, KeySender, Modifiers, ResilientSender, ShortcutWatchdog, TrackerEvent, WheelDirection, WindowInfo};
 
 use crate::action::Action;
@@ -146,6 +147,16 @@ const SHADOW: &str = "shadow:";
 
 const ASSUMED_REMEDY: &str = "Sextant cannot see which window has focus here, so it will not type into anything while “Only react while the game is focused” is on. Turn that setting off to use hotkeys anyway (they then act in whatever window is focused).";
 
+/// How soon after the panel shows a click in the game still belongs to what opened it: the
+/// press of a mouse-button hotkey can be reported a moment after the hotkey itself.
+const CLICK_GRACE: Duration = Duration::from_millis(100);
+
+/// Whether a click at `at` was made away from the panel shown at `shown`, rather than before
+/// it showed (a click queued while a price check ran, or the press of the hotkey that opened it).
+fn clicked_away(at: Instant, shown: Option<Instant>) -> bool {
+    shown.is_some_and(|shown| at > shown + CLICK_GRACE)
+}
+
 /// Whether a focus change took the game's focus away: what was opened over the game closes
 /// then. A change between two other windows closes nothing.
 fn lost_game_focus(before: bool, after: bool) -> bool {
@@ -182,6 +193,10 @@ pub struct Engine {
     /// registers hotkeys and never delivers them from one that works.
     watchdog: Option<ShortcutWatchdog>,
     clipboard: Option<Clipboard>,
+    /// Presses in the game, which close the panel (see [`Engine::on_game_click`]), and whether
+    /// it reports them now.
+    clicks: Option<ClickWatcher>,
+    clicks_armed: bool,
     /// False when no compositor backend can report focus; the game is then assumed focused.
     focus_tracked: bool,
     /// One of Sextant's own windows (settings) has the keyboard: overlays stay, nothing is typed.
@@ -354,6 +369,12 @@ impl Engine {
             }
             Err(e) => crate::status::warn("focus", "Game window tracking", format!("Unavailable: {e}"), ASSUMED_REMEDY),
         }
+        let clicks = {
+            let bus = bus.clone();
+            ClickWatcher::spawn(move |_| bus.post(Msg::Click(Instant::now())))
+                .map_err(|e| crate::status::log(&format!("clicks in the game cannot be seen, so they do not close the panel: {e}")))
+                .ok()
+        };
 
         let (active, game_settled) = match cfg.general.game {
             GameChoice::Poe1 => (Game::Poe1, true),
@@ -375,6 +396,8 @@ impl Engine {
             matcher,
             watchdog: None,
             clipboard,
+            clicks,
+            clicks_armed: false,
             focus_tracked,
             own_focused: false,
             window,
@@ -581,6 +604,7 @@ impl Engine {
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
             }
+            self.arm_clicks();
         }
         self.save_history(Game::Poe1);
         self.save_history(Game::Poe2);
@@ -608,6 +632,7 @@ impl Engine {
                 }
             }
             Msg::Hotkey(HotkeyEvent::Released { .. }) => {}
+            Msg::Click(at) => self.on_game_click(at),
             Msg::Done(done) => self.on_done(done),
         }
     }
@@ -1006,6 +1031,24 @@ impl Engine {
 
     fn close_panel(&mut self) {
         self.ui.hide_panel();
+    }
+
+    /// Clicks in the game are reported while the panel is open and they close it.
+    fn arm_clicks(&mut self) {
+        let wanted = self.cfg.price_check.close_on_click && self.ui.panel_shown();
+        if wanted != self.clicks_armed {
+            if let Some(clicks) = &self.clicks {
+                clicks.set_armed(wanted);
+            }
+            self.clicks_armed = wanted;
+        }
+    }
+
+    /// The player clicked in the game: the panel goes, as a menu does when clicked away from.
+    fn on_game_click(&mut self, at: Instant) {
+        if self.cfg.price_check.close_on_click && self.ui.panel_shown() && clicked_away(at, self.ui.panel_shown_at) {
+            self.close_panel();
+        }
     }
 
     /// Applies the focus and master-switch state to the always-on overlays.
@@ -1521,6 +1564,22 @@ impl Engine {
 
     fn save_history(&self, game: Game) {
         trade::save_history(game, self.g(game).tracker.history(), self.cfg.trade.history_days);
+    }
+}
+
+#[cfg(test)]
+mod click_tests {
+    use std::time::{Duration, Instant};
+
+    use super::clicked_away;
+
+    #[test]
+    fn only_a_click_made_after_the_panel_showed_closes_it() {
+        let shown = Instant::now();
+        assert!(clicked_away(shown + Duration::from_millis(400), Some(shown)), "a click in the game later on");
+        assert!(!clicked_away(shown - Duration::from_millis(50), Some(shown)), "made while the price check ran");
+        assert!(!clicked_away(shown + Duration::from_millis(30), Some(shown)), "the press of a mouse-button hotkey, reported late");
+        assert!(!clicked_away(shown + Duration::from_secs(5), None), "no panel was shown");
     }
 }
 

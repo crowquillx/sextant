@@ -52,6 +52,10 @@ The passive tree of a build, with the next passives for the character's level (s
 | **Stash keys** | `alt+f` searches the stash for the hovered item; Ctrl+wheel switches tabs. |
 | **Wiki / PoEDB** (unbound) | Opens the hovered item's page. |
 
+The panel closes when you click in the game (the click still reaches the game; Settings → Price
+check can turn this off), when you switch to another window, or with Escape once it has the
+keyboard.
+
 Default keys stay off the WASD keys and off Alt+letter, which Path of Exile 2 players hold for
 item labels while they move and cast: price check is `ctrl+d` (the key other overlays use too),
 market `alt+m`, stash search `alt+f`, `/hideout` and `/dnd` on F5 and F6; everything else is

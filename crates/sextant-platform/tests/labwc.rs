@@ -754,6 +754,72 @@ fn inner_x11_clipboard_backend() {
     });
 }
 
+/// Moves the pointer to `(x, y)` in layout points, with a virtual pointer.
+fn pointer_to(x: i32, y: i32) {
+    // Relative moves only: to the top-left corner first (clamped there), then out from it.
+    for (dx, dy) in [(-10_000, -10_000), (x, y)] {
+        let moved = Command::new("wlrctl").args(["pointer", "move", &dx.to_string(), &dy.to_string()]).status().unwrap();
+        assert!(moved.success());
+    }
+    std::thread::sleep(Duration::from_millis(150));
+}
+
+fn click_left() {
+    assert!(Command::new("wlrctl").args(["pointer", "click", "left"]).status().unwrap().success());
+}
+
+/// Presses in the game (an X11 window) are seen while armed, and still reach the window;
+/// presses elsewhere are not seen.
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_clicks_in_x11_windows_are_seen() {
+    if !inside() || !x11_tools() {
+        return;
+    }
+    if !installed("wlrctl") {
+        eprintln!("skipping: wlrctl is needed to click");
+        return;
+    }
+    use sextant_platform::MouseButton;
+    use sextant_platform::clicks::ClickWatcher;
+
+    let log = scratch("clicks-xev.log");
+    let _xev = Helper(
+        Command::new("xev")
+            .args(["-name", "Path of Exile", "-geometry", "400x300+100+100", "-event", "button"])
+            .stdout(std::fs::File::create(&log).unwrap())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for("the xev window", || output_of("xwininfo", &["-name", "Path of Exile"]).contains("IsViewable"));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let watcher = ClickWatcher::spawn(move |button| {
+        let _ = tx.send(button);
+    })
+    .unwrap();
+
+    // Not armed: nothing is reported, and the game gets its click.
+    pointer_to(150, 150);
+    click_left();
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    wait_for("xev to get the first click", || std::fs::read_to_string(&log).unwrap().matches("ButtonPress").count() == 1);
+
+    // Armed: the click is reported, and still reaches the game.
+    watcher.set_armed(true);
+    click_left();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(MouseButton::Left));
+    wait_for("xev to get the second click", || std::fs::read_to_string(&log).unwrap().matches("ButtonPress").count() == 2);
+
+    // Away from every X11 window: not seen.
+    pointer_to(1100, 650);
+    click_left();
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+
+    drop(watcher);
+}
+
 /// The XWayland focus backend (KDE, GNOME, COSMIC) and X11 geometry.
 #[test]
 #[ignore = "runs inside labwc_suite"]
