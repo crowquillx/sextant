@@ -106,6 +106,27 @@ const BACKGROUND_TEXT: &[&str] = &[
     "area is influenced by the originator's memories (implicit)",
     "travel to a map by using this in a personal map device. maps can only be used once.",
     "modifiable only with chaos orbs, vaal orbs, delirium orbs and chisels",
+    // Blighted and Blight-ravaged maps
+    "area is infested with fungal growths (implicit)",
+    "map's item quantity modifiers also affect blight chest count at 25% value (implicit)",
+    "can be anointed up to 3 times (implicit)",
+    "natural inhabitants of this area have been removed (implicit)",
+    "travel to a map of this tier or lower by using this in a personal map device. maps can only be used once.",
+    // Valdo maps
+    "reward: foil the dancing dervish",
+    "chance for dropped maps to convert to:",
+    "travel to this map by using it in a personal map device. maps can only be used once. defeat 90% of all monsters in this map, including all rare and unique enemies to obtain the reward. the area created is not affected by your atlas passive tree, and cannot be augmented via the map device.",
+    "unmodifiable",
+    "foil (celestial amethyst)",
+    // Delirious and influenced maps
+    "players in area are 20% delirious (enchant)",
+    "delirium reward type: currency items (enchant)",
+    "area is influenced by the shaper (implicit)",
+    "area is influenced by the elder (implicit)",
+    "map is occupied by the enslaver (implicit)",
+    "area is influenced by al-hezmin, the hunter (implicit)",
+    "area is influenced by the searing exarch (implicit)",
+    "area is influenced by the eater of worlds (implicit)",
     // PoE2 waystones
     "item class: waystones",
     "waystone (tier 13)",

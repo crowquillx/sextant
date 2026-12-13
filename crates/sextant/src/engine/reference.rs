@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use sextant_core::item::Affix;
 use sextant_core::mapregex::{MapMod, build_regex_with, dangerous_mods, map_background, map_mods, search_limit, wanted_mods};
-use sextant_core::modref::{BaseMods, ModTable, influence_tags};
+use sextant_core::modref::{BaseMods, ModTable, influence_tags, text_template};
 use sextant_core::{Game, ParsedItem, Rarity};
 use sextant_net::repoe::RepoeClient;
 
@@ -67,9 +67,23 @@ fn families(list: &[sextant_core::modref::ModFamily], total: u64, weighted: bool
     out
 }
 
+/// The map modifiers offered in the map search, and the text no term of it may match: besides
+/// what [`map_background`] lists, the modifiers that no longer roll. Maps kept from earlier
+/// leagues still carry them, and a term that hit one would mark such a map wrongly.
+fn maps_and_background(table: &ModTable) -> (Vec<MapMod>, Vec<String>) {
+    let (maps, retired): (Vec<MapMod>, Vec<MapMod>) = map_mods(table).into_iter().partition(|m| m.rollable);
+    // A line a current modifier has too (another version of the same effect) is fair game.
+    let current: std::collections::HashSet<String> = maps.iter().flat_map(|m| m.text.lines().map(text_template)).collect();
+    let mut background = map_background(table);
+    background.extend(retired.iter().flat_map(|m| m.text.lines()).filter(|l| !current.contains(&text_template(l))).map(str::to_owned));
+    (maps, background)
+}
+
 /// The Inspect tab's "what can roll here" for one item.
 pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
-    let class = item.item_class.as_deref().unwrap_or_default();
+    // The influence tags are named after the base's item class (`Body Armour`), not the plural
+    // class line of the copied text (`Body Armours`).
+    let class = table.base(&item.base_type).map(|b| b.item_class.as_str()).or(item.item_class.as_deref()).unwrap_or_default();
     let tags = influence_tags(class, &item.influences);
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
     let mut mods: BaseMods = table.for_base(&item.base_type, item.item_level, &tags)?;
@@ -106,8 +120,7 @@ impl Engine {
                     .and_then(|c| c.mod_table(&cache))
                     .map(|cached| {
                         let table = cached.table;
-                        let maps: Vec<MapMod> = map_mods(&table).into_iter().filter(|m| m.rollable).collect();
-                        let background = map_background(&table);
+                        let (maps, background) = maps_and_background(&table);
                         Arc::new(Reference { table, maps, background })
                     })
                     .map_err(|e| e.to_string());
@@ -280,6 +293,21 @@ mod tests {
     }
 
     #[test]
+    fn an_influenced_item_can_roll_its_influence_modifiers() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade_data_{what}.json"))).unwrap();
+        let data = sextant_core::GameData::from_json(Game::Poe1, &api("stats"), &api("items"), &api("static")).unwrap();
+        let ring = |influence: &str| {
+            let text = format!("Item Class: Rings\nRarity: Rare\nDoom Loop\nPaua Ring\n--------\nItem Level: 84\n--------\n+25 to maximum Mana (implicit)\n--------\n+40 to maximum Life\n{influence}");
+            let item = sextant_core::parse_item(&text, Game::Poe1, &data).unwrap();
+            let v = modref_view(&table(), &item).unwrap();
+            v.suffixes.iter().any(|f| f.text.contains("Global Critical Strike Chance") && f.tiers.iter().any(|t| t.0 == "T1" || t.2.contains("16")))
+        };
+        assert!(ring("--------\nShaper Item\n"), "the shaper's critical strike suffix is in the pool");
+        assert!(!ring(""), "and not without the influence");
+    }
+
+    #[test]
     fn uniques_currency_and_gems_have_no_affix_pool() {
         let all = items();
         assert!(all.iter().any(|i| i.rarity == Rarity::Unique || i.gem.is_some() || i.stack_size.is_some()));
@@ -301,5 +329,29 @@ mod tests {
         for i in &reflect {
             assert!(!sextant_core::mapregex::search_matches(&built.text, &maps[*i].sample_full_text()), "{} should be filtered out", maps[*i].text);
         }
+    }
+
+    #[test]
+    fn terms_leave_modifiers_that_no_longer_roll_alone() {
+        let table = table();
+        let (maps, background) = maps_and_background(&table);
+        let retired: Vec<MapMod> = map_mods(&table).into_iter().filter(|m| !m.rollable).collect();
+        assert!(!retired.is_empty() && background.iter().any(|b| b == "Players have Blood Magic"));
+        // Wanting each current modifier in turn never marks a map for a retired one.
+        let mut covered = [0, 0];
+        for i in 0..maps.len() {
+            let before = build_regex_with(&maps, &[], &[i], search_limit(Game::Poe1), &map_background(&table));
+            covered[0] += usize::from(!before.text.is_empty());
+            let built = build_regex_with(&maps, &[], &[i], search_limit(Game::Poe1), &background);
+            if built.text.is_empty() {
+                continue;
+            }
+            covered[1] += 1;
+            for r in retired.iter().filter(|r| r.text.lines().all(|l| background.iter().any(|b| b == l))) {
+                assert!(!sextant_core::mapregex::search_matches(&built.text, &r.sample_full_text()), "{:?} hits retired {:?}", built.text, r.text);
+            }
+        }
+        // And no modifier that could be searched for before is lost to them.
+        assert_eq!(covered[0], covered[1]);
     }
 }
