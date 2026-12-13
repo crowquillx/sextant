@@ -705,7 +705,7 @@ impl Engine {
         let view = self.tools_view();
         let key = row.map(|r| format!("sheet-row-{r}")).unwrap_or_else(|| "sheet-title".to_owned());
         self.ui.panel.update(move |s, tx| {
-            s.tools = view;
+            s.adopt_tools(view);
             tx.scroll_into_view(key);
         });
     }

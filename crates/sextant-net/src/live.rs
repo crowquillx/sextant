@@ -55,8 +55,8 @@ pub enum LiveEnd {
     RateLimited(Option<Duration>),
     /// The connection failed or was closed: worth trying again.
     Dropped(String),
-    /// The site could not be reached at all (no address, no connection): the network is down
-    /// or the site is, which can last a while.
+    /// The site could not be reached at all (no address, no connection) or answered that it is
+    /// down (HTTP 5xx): the network is down or the site is, which can last a while.
     Unreachable(String),
 }
 
@@ -146,6 +146,7 @@ fn connect(target: &LiveTarget) -> Result<(TcpStream, tungstenite::WebSocket<tun
             401 | 403 => LiveEnd::SessionRefused,
             404 => LiveEnd::SearchGone,
             429 => LiveEnd::RateLimited(response.headers().get("retry-after").and_then(|v| v.to_str().ok()?.trim().parse().ok()).map(Duration::from_secs)),
+            status @ 500..=599 => LiveEnd::Unreachable(format!("the trade site answered HTTP {status}")),
             status => fail(format!("the trade site answered HTTP {status}")),
         }),
         Err(HandshakeError::Failure(e)) => Err(fail(e.to_string())),
@@ -278,6 +279,8 @@ mod tests {
             ("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", LiveEnd::SessionRefused),
             ("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", LiveEnd::SearchGone),
             ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n", LiveEnd::RateLimited(Some(Duration::from_secs(30)))),
+            // A site that is down is waited out like a network that is.
+            ("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n", LiveEnd::Unreachable("the trade site answered HTTP 503".into())),
             // A redirect is an answer like any other: the cookie does not follow it.
             ("HTTP/1.1 302 Found\r\nLocation: http://evil.example/\r\nContent-Length: 0\r\n\r\n", LiveEnd::Dropped("the trade site answered HTTP 302".into())),
         ] {

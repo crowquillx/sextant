@@ -618,7 +618,13 @@ fn catch_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bo
     }
     // An old log's last login was another day: its trade requests are long gone.
     let since_login = if stale { events.len() } else { ReplayScope::SinceLastLogin.start_index(events).min(events.len()) };
+    // The saved session is replaced by the one rebuilt from the log; one that began before it
+    // is over, and goes among the earlier sessions.
+    let saved_session = t.session.clone();
     t.session.replay(events, ReplayScope::SinceLastLogin);
+    if saved_session.summary(None).started < t.session.summary(None).started {
+        t.book.keep_session(&saved_session, None);
+    }
     t.level.replay(events);
     t.splits.replay(events);
     // The guide is one character's: an earlier login in the tail may have been another one.
@@ -626,7 +632,8 @@ fn catch_up(t: &mut Trackers<'_>, events: &[LogEvent], restored: bool, stale: bo
     // The app's own notes: characters and hideouts from the whole tail, the session log from
     // the last login on, using scratch trackers so nothing is counted twice.
     let guide = (std::mem::take(&mut t.book.guide_character), t.book.guide_fresh);
-    *t.book = Book { guide_character: guide.0, guide_fresh: guide.1, ..Book::default() };
+    let earlier = std::mem::take(&mut t.book.earlier);
+    *t.book = Book { guide_character: guide.0, guide_fresh: guide.1, earlier, ..Book::default() };
     let game = t.session.game();
     let mut scratch_session = SessionTracker::new(game);
     scratch_session.set_character(t.session.character().filter(|c| c.configured).map(|c| c.name.clone()));
@@ -1758,6 +1765,25 @@ mod tests {
         assert_eq!(t.book.earlier[0].started, LogTime::parse("2026/11/21 18:00:00").unwrap());
         let line = &t.book.earlier[0].line;
         assert!(line.starts_with("Session 28m 55s · 2 maps"), "{line}");
+    }
+
+    #[test]
+    fn a_rebuild_from_the_log_keeps_the_earlier_sessions() {
+        let line = |time: &str, payload: &str| sextant_log::parse_line(&format!("{time} 1 abc [INFO Client 1] {payload}"), Game::Poe1).unwrap();
+        let mut set = Set::new(Game::Poe1);
+        set.book.earlier.push(PastSession { started: LogTime::parse("2026/12/01 10:00:00").unwrap(), line: "Session 1h 0m".into() });
+        // The session saved last time, played before the tail read now.
+        set.session.feed(&line("2026/12/05 18:00:00", "Async connecting to login.pathofexile.com:20481"));
+        set.session.feed(&line("2026/12/05 18:00:05", "Generating level 83 area \"MapWorldsMesa\" with seed 1"));
+        set.session.feed(&line("2026/12/05 18:20:00", ": You have entered Mesa."));
+        let events = vec![
+            line("2026/12/08 20:00:00", "Async connecting to login.pathofexile.com:20481"),
+            line("2026/12/08 20:00:05", "Generating level 83 area \"MapWorldsMesa\" with seed 2"),
+        ];
+        start_up(&mut set.trackers(), &events, false, false);
+        let kept: Vec<String> = set.book.earlier.iter().map(|p| format!("{:?}", p.started)).collect();
+        assert_eq!(set.book.earlier.len(), 2, "{kept:?}");
+        assert_eq!(set.book.earlier[1].started, LogTime::parse("2026/12/05 18:00:00").unwrap());
     }
 
     #[test]

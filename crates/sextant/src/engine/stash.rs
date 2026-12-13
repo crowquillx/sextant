@@ -272,6 +272,7 @@ impl Snapshot {
             unvalued_by_reason: Vec::new(),
             prices_fetched_at: s.prices_fetched_at,
             chaos_per_divine: s.chaos_per_divine,
+            socketed_chaos: s.socketed_chaos,
         }
     }
 
@@ -325,6 +326,11 @@ pub fn not_comparable(newest: &Snapshot, other: &Snapshot) -> Option<String> {
             parts.push("the tabs are in another order".to_owned());
         }
         return Some(format!("it covers different tabs ({})", parts.join("; ")));
+    }
+    if a.socketed_gems_differ(b) {
+        let gems = a.socketed_chaos.or(b.socketed_chaos).unwrap_or(0.0);
+        let when = if a.socketed_chaos.is_none() { "the newest reading was" } else { "it was" };
+        return Some(format!("{when} taken before gems socketed in gear were valued (they come to {})", worth_text(gems, a.chaos_per_divine)));
     }
     None
 }
@@ -1763,6 +1769,18 @@ mod tests {
         other.snap.account = Some("Other#9999".into());
         assert!(not_comparable(&second, &other).is_some_and(|w| w.contains("another account")));
         assert!(!second.basis(false).is_comparable_with(&other.basis(false)));
+        // A reading from before socketed gems were valued is compared only while they are worthless.
+        let mut older = first.clone();
+        older.snap.socketed_chaos = None;
+        for (gems, comparable) in [(0.0, true), (12.0, false)] {
+            let mut newer = second.clone();
+            newer.snap.socketed_chaos = Some(gems);
+            assert_eq!(not_comparable(&newer, &older).is_none(), comparable);
+            assert_eq!(newer.basis(false).is_comparable_with(&older.basis(false)), comparable);
+        }
+        let mut newer = second.clone();
+        newer.snap.socketed_chaos = Some(12.0);
+        assert!(not_comparable(&newer, &older).is_some_and(|w| w.contains("before gems socketed in gear were valued")));
     }
 
     #[test]

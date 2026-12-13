@@ -175,14 +175,17 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                     wait = backoff(failures);
                     why = "the trade site is unreachable".to_owned();
                 }
-                // Maintenance, an overloaded site or a page in place of an answer: try again.
-                Err(e @ (NetError::Http { status: 500..=599, .. } | NetError::Decode(_))) => {
+                // Maintenance or an overloaded site is waited out the same way.
+                Err(NetError::Http { status: status @ 500..=599, .. }) => {
+                    failures = (failures + 1).min(MAX_FAILURES - 1);
+                    wait = backoff(failures);
+                    why = format!("the trade site answered HTTP {status}");
+                }
+                // A page in place of an answer may pass; one that stays means the site changed.
+                Err(NetError::Decode(_)) => {
                     failures += 1;
                     wait = backoff(failures);
-                    why = match e {
-                        NetError::Http { status, .. } => format!("the trade site answered HTTP {status}"),
-                        _ => "the trade site's answer could not be read".to_owned(),
-                    };
+                    why = "the trade site's answer could not be read".to_owned();
                 }
                 Err(e) => return end(e.to_string()),
             },

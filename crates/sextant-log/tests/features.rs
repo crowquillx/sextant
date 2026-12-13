@@ -72,6 +72,10 @@ fn trade_accepted_goes_to_the_partner_who_is_actually_there() {
     tr.feed(&p1("12:02:30", ": Buyer_Two has joined the area."));
     assert_eq!(tr.get(1).unwrap().partner_joined_at, Some(t("12:02:00")));
     assert_eq!(tr.feed(&p1("12:02:50", ": Trade accepted.")), Some(TradeChange::Unattributed { accepted: true }));
+    // A Trade press names one window: cancelled, the next one is a guess again.
+    tr.trading_with(1);
+    assert_eq!(tr.feed(&p1("12:02:55", ": Trade cancelled.")), Some(TradeChange::TradeCancelled(1)));
+    assert_eq!(tr.feed(&p1("12:02:56", ": Trade accepted.")), Some(TradeChange::Unattributed { accepted: true }));
     // The card's Trade button says whom the window is with, also when that buyer came first.
     tr.trading_with(1);
     match tr.feed(&p1("12:03:00", ": Trade accepted.")) {

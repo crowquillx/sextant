@@ -333,8 +333,9 @@ pub struct RegexResult {
     pub text: String,
     /// Length of `text` in characters.
     pub len: usize,
-    /// True when `text` is within the limit (always the case for the returned text;
-    /// check `uncovered` to know what had to be left out).
+    /// True when `text` is within the limit. Modifier terms are dropped until it is (check
+    /// `uncovered` to know what had to be left out); only the required terms of
+    /// [`build_regex_full`], which are never dropped, can leave it over.
     pub fits: bool,
     /// Indices of selected modifiers the expression does not cover, ascending: no term
     /// tells them apart from unselected modifiers, or their terms were dropped to respect
@@ -1175,6 +1176,9 @@ mod tests {
         assert_eq!((r.text.as_str(), r.uncovered.len()), (term.as_str(), 1), "{r:?}");
         let r = build_regex_full(&all, &[find(&all, "cannot Regenerate")], &[], CONSERVATIVE_SEARCH_LIMIT, &background, std::slice::from_ref(&term));
         assert!(r.fits && r.uncovered.is_empty() && r.text.ends_with(&term) && !search_matches(&r.text, &cruel), "{r:?}");
+        // Required terms longer than the limit on their own are kept, and the result says it does not fit.
+        let r = build_regex_full(&all, &[find(&all, "cannot Regenerate")], &[], term.chars().count() - 1, &background, std::slice::from_ref(&term));
+        assert_eq!((r.text.as_str(), r.fits, r.uncovered.len()), (term.as_str(), false, 1), "{r:?}");
         // A line the export lists is searchable, not background.
         let table2 = self::table(Game::Poe2);
         let (all2, background2) = (map_mods(&table2), map_background(&table2));

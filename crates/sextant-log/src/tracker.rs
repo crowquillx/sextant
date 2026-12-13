@@ -468,6 +468,7 @@ impl TradeTracker {
     /// new area when the log had a generation line.
     fn on_area_change(&mut self, ev: &LogEvent, area: Option<(&str, AreaKind)>, out: &mut Vec<TradeChange>) {
         self.present.clear();
+        self.trading = None;
         for r in &mut self.requests {
             if r.partner_in_area {
                 r.partner_in_area = false;
@@ -568,6 +569,7 @@ impl TradeTracker {
             EventKind::Connecting { server: ServerKind::Login, .. } | EventKind::ClientExit => {
                 // Logging out resets both modes in game.
                 self.awaiting_name = false;
+                self.trading = None;
                 self.present.clear();
                 self.area_id = None;
                 for r in &mut self.requests {
@@ -588,20 +590,22 @@ impl TradeTracker {
                 self.away.dnd_reply = autoreply.clone().filter(|_| *on);
                 out.push(TradeChange::AwayChanged);
             }
-            EventKind::TradeAccepted => match self.trade_partner_index() {
-                Some(i) => out.push(TradeChange::Completed(self.finish(i, ev.time))),
-                None if !self.requests.is_empty() => out.push(TradeChange::Unattributed { accepted: true }),
-                None => {}
-            },
-            EventKind::TradeCancelled => match self.trade_partner_index() {
-                Some(i) => {
-                    let r = &mut self.requests[i];
-                    r.cancelled_trades += 1;
-                    out.push(TradeChange::TradeCancelled(r.id));
+            EventKind::TradeAccepted | EventKind::TradeCancelled => {
+                // A Trade press names the partner of one trade window: the one closing now.
+                let partner = self.trade_partner_index();
+                self.trading = None;
+                let accepted = matches!(ev.kind, EventKind::TradeAccepted);
+                match partner {
+                    Some(i) if accepted => out.push(TradeChange::Completed(self.finish(i, ev.time))),
+                    Some(i) => {
+                        let r = &mut self.requests[i];
+                        r.cancelled_trades += 1;
+                        out.push(TradeChange::TradeCancelled(r.id));
+                    }
+                    None if !self.requests.is_empty() => out.push(TradeChange::Unattributed { accepted }),
+                    None => {}
                 }
-                None if !self.requests.is_empty() => out.push(TradeChange::Unattributed { accepted: false }),
-                None => {}
-            },
+            }
             _ => {}
         }
         out

@@ -256,6 +256,12 @@ impl Engine {
         let required: Vec<String> = map_numbers(game).iter().zip(&numbers).filter_map(|(n, v)| at_least_term(n, v.min)).collect();
         let built = build_regex_full(&r.maps, &avoid, &want, limit, &r.background, &required);
         let mut notes = Vec::new();
+        // Modifier terms make way for the "at least" terms, which are never cut.
+        if !built.fits {
+            notes.push(format!(
+                "The \"at least\" numbers alone are longer than the game's {limit}-character limit, so the game would cut the search short: clear one or more of them."
+            ));
+        }
         if !built.uncovered.is_empty() {
             let names: Vec<&str> = built.uncovered.iter().take(3).filter_map(|i| r.maps.get(*i)).map(|m| m.text.as_str()).collect();
             let more = built.uncovered.len().saturating_sub(names.len());

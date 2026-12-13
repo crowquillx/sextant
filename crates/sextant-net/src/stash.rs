@@ -264,6 +264,9 @@ pub struct StashItem {
     /// Character the item is on, for items read with [`StashClient::character_items`].
     #[serde(default)]
     pub character: Option<String>,
+    /// The item sits in a socket of another one (at the same place).
+    #[serde(default)]
+    pub socketed: bool,
     /// Everything else the API says about the item: modifiers of every kind,
     /// influences, flags (fractured, synthesised, mirrored, …), properties, quality,
     /// sockets and socketed gems, requirements, note.
@@ -377,6 +380,7 @@ fn parse_item(v: &Value, tab_index: u32) -> Option<StashItem> {
     Some(StashItem {
         inventory_id: detail.inventory_id.clone(),
         character: None,
+        socketed: false,
         detail: Some(Box::new(detail)),
         name: text(v, "name"),
         type_line,
@@ -408,6 +412,7 @@ fn parse_with_socketed(v: &Value, tab_index: u32) -> Vec<StashItem> {
     for s in socketed {
         if let Some(mut item) = parse_item(s, tab_index) {
             (item.x, item.y, item.inventory_id) = (holder.x, holder.y, holder.inventory_id.clone());
+            item.socketed = true;
             out.push(item);
         }
     }
@@ -1279,6 +1284,10 @@ pub struct StashSnapshot {
     /// Chaos per Divine at the time, so old snapshots can be re-read in either currency.
     #[serde(default)]
     pub chaos_per_divine: Option<f64>,
+    /// What the gems socketed in other items are worth (part of the total); `None` for
+    /// snapshots taken before such gems were valued.
+    #[serde(default)]
+    pub socketed_chaos: Option<f64>,
 }
 
 /// Relative size below which a value difference between two snapshots is rounding, not a change.
@@ -1330,13 +1339,28 @@ impl StashSnapshot {
         snap.missing_tabs = fetch.missing_tabs().into_iter().map(|t| t.name.clone()).collect();
         snap.unreadable_tabs = fetch.unreadable_tabs().into_iter().map(|t| t.name.clone()).collect();
         snap.prices_fetched_at = Some(prices.fetched_at);
+        let socketed: Vec<StashItem> = fetch.items.iter().filter(|i| i.socketed).cloned().collect();
+        snap.socketed_chaos = Some(if socketed.is_empty() { 0.0 } else { value_items(&socketed, prices).total_chaos });
         snap
     }
 
+    /// Whether one snapshot counts gems socketed in other items and the other, taken before
+    /// they were valued, would have left them out: the difference would look like a gain.
+    pub fn socketed_gems_differ(&self, other: &StashSnapshot) -> bool {
+        let counted = |s: &StashSnapshot| s.socketed_chaos.is_some_and(|v| v > 0.0);
+        (self.socketed_chaos.is_none() && counted(other)) || (other.socketed_chaos.is_none() && counted(self))
+    }
+
     /// Whether two snapshots describe the same thing and may be put on one chart or
-    /// subtracted: same league, same account, both complete, same tabs covered.
+    /// subtracted: same league, same account, both complete, same tabs covered, and socketed
+    /// gems either counted by both or worth nothing.
     pub fn is_comparable_with(&self, other: &StashSnapshot) -> bool {
-        !self.partial && !other.partial && self.league == other.league && self.account == other.account && self.covered_tabs == other.covered_tabs
+        !self.partial
+            && !other.partial
+            && self.league == other.league
+            && self.account == other.account
+            && self.covered_tabs == other.covered_tabs
+            && !self.socketed_gems_differ(other)
     }
 
     /// What changed since an earlier snapshot, biggest value change first.
@@ -1810,8 +1834,18 @@ mod tests {
         let emp = &items[1];
         assert_eq!((emp.type_line.as_str(), emp.gem_level, emp.tab_index, emp.x, emp.y), ("Empower Support", Some(3), 2, 4, 5));
         assert_eq!(emp.inventory_id.as_deref(), Some("Stash3"));
+        assert!(!items[0].socketed && emp.socketed);
         let v = value_items(&items, &prices());
         assert_eq!((v.items.len(), v.unvalued, v.total_chaos), (1, 1, 30.0));
+        // A snapshot says what the socketed gems come to, so it is never compared with one that
+        // left them out: the difference would look like a gain.
+        let fetch = StashFetch { items: items.clone(), ..Default::default() };
+        let snap = StashSnapshot::from_fetch("A#0001", "Standard", &fetch, &prices());
+        assert_eq!(snap.socketed_chaos, Some(30.0));
+        let older = StashSnapshot { socketed_chaos: None, ..snap.clone() };
+        assert!(snap.is_comparable_with(&snap.clone()) && !snap.is_comparable_with(&older) && !older.is_comparable_with(&snap));
+        let plain = StashSnapshot { socketed_chaos: Some(0.0), ..snap.clone() };
+        assert!(plain.is_comparable_with(&older));
 
         // So are gems in what a character wears.
         let character = format!(r#"{{"character":{{"name":"Hero","league":"Standard"}},"items":[{{"w":2,"h":3,"typeLine":"Vaal Regalia",
