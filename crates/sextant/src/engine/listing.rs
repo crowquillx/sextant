@@ -570,10 +570,11 @@ fn price_bars(prices: &[f64], unit: &str) -> Vec<PriceBar> {
         -2
     };
     let nth = |v: f64, step: f64| (v / step + 1e-6).floor();
-    let bars = |step: f64| (nth(cap, step) - nth(low, step)) as usize + 1;
+    // A price past any real one (a typo of a seller's) saturates rather than overflows.
+    let bars = |step: f64| ((nth(cap, step) - nth(low, step)) as usize).saturating_add(1);
     let Some(step) = (finest..=15).flat_map(|e| [1.0, 2.0, 5.0].map(|n| n * 10f64.powi(e))).find(|step| bars(*step) <= MAX_BARS) else { return Vec::new() };
     let first = nth(low, step);
-    let count = ((nth(high, step) - first) as usize + 1).min(MAX_BARS);
+    let count = ((nth(high, step) - first) as usize).saturating_add(1).min(MAX_BARS);
     let place = |v: f64| ((nth(v, step) - first) as usize).min(count - 1);
     (0..count)
         .map(|i| {
@@ -735,6 +736,14 @@ mod tests {
         // A spread too fine to label is not cut finer than the labels.
         assert_eq!(bars(&[0.4, 0.401, 0.41, 0.41]), [("0.4".to_owned(), 2), ("0.41".to_owned(), 2)]);
         assert_eq!(bars(&[120.0, 120.4, 121.0, 121.0]), [("120".to_owned(), 2), ("121".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn a_price_past_any_real_one_does_not_stop_the_chart() {
+        for prices in [[1.0, 1.0, 1.0, 1e20], [0.01, 0.02, 0.03, f64::MAX], [1.0, 2.0, 1e19, 1e20]] {
+            let bars = price_bars(&prices, "chaos");
+            assert!(bars.len() <= MAX_BARS);
+        }
     }
 
     #[test]

@@ -241,6 +241,10 @@ pub struct TradeTracker {
     hideout_visits: HashMap<String, u32>,
     #[serde(default)]
     home_hideout: Option<String>,
+    /// The request the player last opened a trade window for from its card
+    /// ([`TradeTracker::trading_with`]).
+    #[serde(default)]
+    trading: Option<u64>,
 }
 
 fn same_offer(a: &TradeOffer, b: &TradeOffer) -> bool {
@@ -351,6 +355,15 @@ impl TradeTracker {
     }
 
     /// Manually marks a request as completed (e.g. the user clicked "done").
+    /// Notes that the player asked for a trade window with the partner of request `id` (the
+    /// card's Trade button): the window that opens next is taken to be that one, also when
+    /// other buyers are in the area.
+    pub fn trading_with(&mut self, id: u64) {
+        if self.requests.iter().any(|r| r.id == id) {
+            self.trading = Some(id);
+        }
+    }
+
     pub fn complete(&mut self, id: u64, now: LogTime) -> Option<CompletedTrade> {
         let i = self.requests.iter().position(|r| r.id == id)?;
         Some(self.finish(i, now))
@@ -386,21 +399,24 @@ impl TradeTracker {
 
     /// The request a trade-window event belongs to.
     ///
-    /// The log never names the trade partner, so this is evidence-based: an incoming
-    /// request whose buyer is in our area (the one who joined last when there are several),
-    /// otherwise an outgoing request whose seller we are with (see
-    /// [`TradeRequest::partner_in_area`]). A request with neither is never picked: trading
-    /// with a friend while old whispers are open records nothing.
+    /// The log never names the trade partner, so this is evidence-based: the request whose
+    /// card opened the trade window ([`TradeTracker::trading_with`]) while its partner is
+    /// here; else the one incoming request whose buyer is in our area; else an outgoing
+    /// request whose seller we are with (see [`TradeRequest::partner_in_area`]). Two requests
+    /// with their buyers here and no card to say which is none: guessing would record the
+    /// wrong item and close the wrong card. A request with no partner here is never picked:
+    /// trading with a friend while old whispers are open records nothing.
     fn trade_partner_index(&self) -> Option<usize> {
-        let newest = |dir: TradeDirection| {
-            self.requests
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.direction == dir && r.partner_in_area)
-                .max_by_key(|(i, r)| (r.partner_joined_at.unwrap_or(r.last_seen), *i))
-                .map(|(i, _)| i)
-        };
-        newest(TradeDirection::Incoming).or_else(|| newest(TradeDirection::Outgoing))
+        if let Some(i) = self.trading.and_then(|id| self.requests.iter().position(|r| r.id == id && r.partner_in_area)) {
+            return Some(i);
+        }
+        let here = |dir: TradeDirection| self.requests.iter().enumerate().filter(move |(_, r)| r.direction == dir && r.partner_in_area).map(|(i, _)| i);
+        let mut buyers = here(TradeDirection::Incoming);
+        match (buyers.next(), buyers.next()) {
+            (Some(i), None) => Some(i),
+            (Some(_), Some(_)) => None,
+            (None, _) => here(TradeDirection::Outgoing).max_by_key(|i| (self.requests[*i].partner_joined_at.unwrap_or(self.requests[*i].last_seen), *i)),
+        }
     }
 
     fn on_whisper(&mut self, ev: &LogEvent, direction: TradeDirection, player: &str, guild: Option<&String>, text: &str) -> Option<TradeChange> {

@@ -216,13 +216,15 @@ impl Engine {
                     self.forward(format!("{} wants {} for {}", r.player, item_text(&r), price_text(&r)));
                 }
             }
+            // Sounds are for cards that are shown: incoming ones, when those are turned on.
             TradeChange::Repeated(id) => {
-                if t.sound_on_request && t.notifications && self.g(game).tracker.get(id).is_some_and(|r| r.direction == TradeDirection::Incoming) {
+                if t.sound_on_request && t.notifications && self.g(game).tracker.get(id).is_some_and(|r| r.direction == TradeDirection::Incoming && self.trade_wanted(r)) {
                     self.ui.play(Sound::Request);
                 }
             }
             TradeChange::PartnerJoined(id) => {
-                if t.sound_on_join && t.notifications {
+                // The buyer arriving: a seller joining the player's own party is no news.
+                if t.sound_on_join && t.notifications && self.g(game).tracker.get(id).is_some_and(|r| r.direction == TradeDirection::Incoming && self.trade_wanted(r)) {
                     self.ui.play(Sound::Join);
                 }
                 let incoming = self.g(game).tracker.get(id).is_some_and(|r| r.direction == TradeDirection::Incoming && r.offer.position.is_some());
@@ -233,7 +235,8 @@ impl Engine {
             }
             TradeChange::Completed(done) => {
                 self.save_history(game);
-                if self.highlight.is_some_and(|(g, _)| g == game) {
+                // The finished request's mark goes; another buyer's stays.
+                if self.highlight.is_some_and(|(g, id)| g == game && self.g(game).tracker.get(id).is_none()) {
                     self.highlight = None;
                     self.refresh_grid();
                 }
@@ -242,7 +245,7 @@ impl Engine {
             }
             TradeChange::Message(id) => {
                 // A follow-up ("can you do 4 div?") is as easy to miss as the first whisper.
-                let theirs = self.g(game).tracker.get(id).is_some_and(|r| r.chat.last().is_some_and(|m| !m.from_me));
+                let theirs = self.g(game).tracker.get(id).is_some_and(|r| self.trade_wanted(r) && r.chat.last().is_some_and(|m| !m.from_me));
                 if theirs && t.sound_on_request && t.notifications {
                     self.ui.play(Sound::Request);
                 }
@@ -457,7 +460,8 @@ impl Engine {
     fn trade_target(&self) -> Option<u64> {
         let game = self.active;
         let tracker = &self.g(game).tracker;
-        self.expanded.filter(|(g, id)| *g == game && tracker.get(*id).is_some()).map(|(_, id)| id).or_else(|| tracker.incoming().next().map(|r| r.id))
+        // Only a card on screen: with incoming cards turned off, no hidden buyer is acted on.
+        self.expanded.filter(|(g, id)| *g == game && tracker.get(*id).is_some_and(|r| self.trade_wanted(r))).map(|(_, id)| id).or_else(|| tracker.incoming().find(|r| self.trade_wanted(r)).map(|r| r.id))
     }
 
     /// Moves that choice to another of the cards on screen.
@@ -507,6 +511,9 @@ impl Engine {
             }
             TradeOp::TradeWith => {
                 self.chat(&format!("/tradewith {}", r.player), true);
+                // So the window that opens is known to be this request's, whoever else is here.
+                self.g_mut(game).tracker.trading_with(id);
+                self.g_mut(game).log.touch();
             }
             TradeOp::Thanks => {
                 if !t.msg_thanks.trim().is_empty() {

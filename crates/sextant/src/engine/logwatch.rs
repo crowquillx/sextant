@@ -1326,7 +1326,10 @@ impl Engine {
             // Without focus tracking, the game that is writing its log is the one being played.
             self.set_active(game);
         }
-        if let EventKind::WhisperFrom { player, .. } = &ev.kind {
+        // `{last}` in chat commands (invite, reply) is never a player on the ignore list.
+        if let EventKind::WhisperFrom { player, .. } = &ev.kind
+            && !self.cfg.trade.ignored.iter().any(|p| p.eq_ignore_ascii_case(player))
+        {
             self.last_whisper[game as usize] = Some(player.clone());
         }
         if matches!(ev.kind, EventKind::AreaEntered { .. }) && game == Game::Poe1 && self.stash.shown.take().is_some() {

@@ -55,6 +55,9 @@ pub enum LiveEnd {
     RateLimited(Option<Duration>),
     /// The connection failed or was closed: worth trying again.
     Dropped(String),
+    /// The site could not be reached at all (no address, no connection): the network is down
+    /// or the site is, which can last a while.
+    Unreachable(String),
 }
 
 /// What a live search reports while it runs.
@@ -111,7 +114,11 @@ fn connect(target: &LiveTarget) -> Result<(TcpStream, tungstenite::WebSocket<tun
     cookie.set_sensitive(true);
     headers.insert("Cookie", cookie);
 
-    let addresses = (host.as_str(), port).to_socket_addrs().map_err(|e| fail(format!("{host}: {e}")))?;
+    let unreachable = |what: String| match dropped(what, target) {
+        LiveEnd::Dropped(why) => LiveEnd::Unreachable(why),
+        other => other,
+    };
+    let addresses = (host.as_str(), port).to_socket_addrs().map_err(|e| unreachable(format!("{host}: {e}")))?;
     let mut last = format!("{host} has no address");
     let mut tcp = None;
     for address in addresses {
@@ -123,7 +130,7 @@ fn connect(target: &LiveTarget) -> Result<(TcpStream, tungstenite::WebSocket<tun
             Err(e) => last = e.to_string(),
         }
     }
-    let tcp = tcp.ok_or_else(|| fail(last))?;
+    let tcp = tcp.ok_or_else(|| unreachable(last))?;
     let timeouts = |t| tcp.set_read_timeout(Some(t)).and_then(|()| tcp.set_write_timeout(Some(CONNECT_TIMEOUT)));
     timeouts(CONNECT_TIMEOUT).map_err(|e| fail(e.to_string()))?;
     // A second handle on the same socket, to change its timeout once TLS has taken the first.
@@ -171,6 +178,8 @@ pub fn watch(target: &LiveTarget, stop: &AtomicBool, mut on: impl FnMut(LiveEven
                     Message::Text(text) => {
                         if let Some(event) = parse_message(&text) {
                             on(event);
+                            // Loading the listings can take a while; the site was not silent.
+                            heard = Instant::now();
                         }
                     }
                     Message::Close(frame) => return dropped(frame.map_or_else(|| "the trade site closed the connection".to_owned(), |f| format!("the trade site closed the connection ({})", f.code)), target),
@@ -295,6 +304,13 @@ mod tests {
         assert!(!why.contains(COOKIE), "{why}");
         assert!(!format!("{:?}", target(1)).contains(COOKIE));
         assert_eq!(watch(&target(1), &AtomicBool::new(true), |_| {}), LiveEnd::Stopped);
+    }
+
+    #[test]
+    fn a_site_that_cannot_be_reached_is_told_from_a_dropped_connection() {
+        // A port nobody listens on any more: the connection is refused.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert!(matches!(watch(&target(port), &AtomicBool::new(false), |_| {}), LiveEnd::Unreachable(_)));
     }
 
     /// One connection to the real site, with a session it cannot know: what comes back must be

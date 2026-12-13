@@ -66,16 +66,21 @@ fn trade_accepted_goes_to_the_partner_who_is_actually_there() {
     assert_eq!(tr.feed(&p1("12:01:00", ": Trade accepted.")), Some(TradeChange::Unattributed { accepted: true }));
     assert_eq!(tr.feed(&p1("12:01:05", ": Trade cancelled.")), Some(TradeChange::Unattributed { accepted: false }));
     assert_eq!((tr.requests().len(), tr.history().len()), (2, 0));
-    // Both arrive; the trade window belongs to the one who came last.
+    // Both arrive: a trade window is with either of them, and guessing would record the wrong
+    // item and close the wrong card.
     tr.feed(&p1("12:02:00", ": Buyer_One has joined the area."));
     tr.feed(&p1("12:02:30", ": Buyer_Two has joined the area."));
     assert_eq!(tr.get(1).unwrap().partner_joined_at, Some(t("12:02:00")));
+    assert_eq!(tr.feed(&p1("12:02:50", ": Trade accepted.")), Some(TradeChange::Unattributed { accepted: true }));
+    // The card's Trade button says whom the window is with, also when that buyer came first.
+    tr.trading_with(1);
     match tr.feed(&p1("12:03:00", ": Trade accepted.")) {
-        Some(TradeChange::Completed(done)) => assert_eq!((done.player.as_str(), done.item_amount), ("Buyer_Two", Some(10.0))),
+        Some(TradeChange::Completed(done)) => assert_eq!((done.player.as_str(), done.item.as_str()), ("Buyer_One", "Tabula Rasa Simple Robe")),
         other => panic!("{other:?}"),
     }
+    // Then only one buyer is waiting.
     match tr.feed(&p1("12:03:30", ": Trade accepted.")) {
-        Some(TradeChange::Completed(done)) => assert_eq!(done.player, "Buyer_One"),
+        Some(TradeChange::Completed(done)) => assert_eq!(done.player, "Buyer_Two"),
         other => panic!("{other:?}"),
     }
     // Nothing open any more: silence.

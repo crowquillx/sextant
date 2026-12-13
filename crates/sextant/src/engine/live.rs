@@ -30,6 +30,8 @@ const FETCH_SPACING: Duration = Duration::from_secs(3);
 const MAX_FAILURES: u32 = 6;
 /// …and one that lasted this long starts the count again.
 const STEADY: Duration = Duration::from_secs(5 * 60);
+/// A connection the site accepted and that lasted this long ends the run of failures too.
+const HELD: Duration = Duration::from_secs(30);
 const STOP_POLL: Duration = Duration::from_millis(250);
 
 /// How one watched search is doing.
@@ -167,10 +169,20 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                     wait = retry_after.max(Duration::from_secs(5));
                     why = "the trade site's rate limit".to_owned();
                 }
+                // Being offline is waited out however long it lasts: the watch is still wanted.
                 Err(NetError::Offline(_)) => {
-                    failures += 1;
+                    failures = (failures + 1).min(MAX_FAILURES - 1);
                     wait = backoff(failures);
                     why = "the trade site is unreachable".to_owned();
+                }
+                // Maintenance, an overloaded site or a page in place of an answer: try again.
+                Err(e @ (NetError::Http { status: 500..=599, .. } | NetError::Decode(_))) => {
+                    failures += 1;
+                    wait = backoff(failures);
+                    why = match e {
+                        NetError::Http { status, .. } => format!("the trade site answered HTTP {status}"),
+                        _ => "the trade site's answer could not be read".to_owned(),
+                    };
                 }
                 Err(e) => return end(e.to_string()),
             },
@@ -183,35 +195,43 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                 };
                 let since = Instant::now();
                 let mut fetched: Option<Instant> = None;
+                let mut ready = false;
                 let over = sextant_net::live::watch(&target, stop, |event| match event {
-                    LiveEvent::Ready => tell(What::State(LiveState::Live)),
+                    LiveEvent::Ready => {
+                        ready = true;
+                        tell(What::State(LiveState::Live));
+                    }
+                    // A message can name up to a hundred listings; they are loaded ten at a time.
                     LiveEvent::New(ids) => {
-                        if let Some(at) = fetched
-                            && !nap(stop, FETCH_SPACING.saturating_sub(at.elapsed()))
-                        {
-                            return;
-                        }
-                        let ids = &ids[..ids.len().min(FETCH_BATCH)];
-                        let mut got = client.fetch(ids, query);
-                        if let Err(NetError::RateLimited { retry_after, .. }) = &got
-                            && *retry_after <= Duration::from_secs(60)
-                            && nap(stop, *retry_after)
-                        {
-                            got = client.fetch(ids, query);
-                        }
-                        fetched = Some(Instant::now());
-                        match got {
-                            Ok(listings) => {
-                                tell(What::State(LiveState::Live));
-                                tell(What::Found(listings));
+                        for batch in ids.chunks(FETCH_BATCH) {
+                            if let Some(at) = fetched
+                                && !nap(stop, FETCH_SPACING.saturating_sub(at.elapsed()))
+                            {
+                                return;
                             }
-                            Err(NetError::SessionExpired) => tell(What::SessionRefused),
-                            // The next one may work; until then the player knows one was missed.
-                            Err(e) => tell(What::State(LiveState::Waiting(format!("a new listing could not be loaded ({e})")))),
+                            let mut got = client.fetch(batch, query);
+                            if let Err(NetError::RateLimited { retry_after, .. }) = &got
+                                && *retry_after <= Duration::from_secs(60)
+                                && nap(stop, *retry_after)
+                            {
+                                got = client.fetch(batch, query);
+                            }
+                            fetched = Some(Instant::now());
+                            match got {
+                                Ok(listings) => {
+                                    tell(What::State(LiveState::Live));
+                                    tell(What::Found(listings));
+                                }
+                                Err(NetError::SessionExpired) => return tell(What::SessionRefused),
+                                // The next one may work; until then the player knows one was missed.
+                                Err(e) => tell(What::State(LiveState::Waiting(format!("a new listing could not be loaded ({e})")))),
+                            }
                         }
                     }
                 });
-                if since.elapsed() >= STEADY {
+                // A connection that was accepted and held for a while is a good one, however it
+                // ended: the next attempt starts the count again.
+                if since.elapsed() >= STEADY || (ready && since.elapsed() >= HELD) {
                     failures = 0;
                 }
                 failures += 1;
@@ -224,10 +244,16 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                         why = "the trade site forgot the search".to_owned();
                     }
                     LiveEnd::RateLimited(time) => {
-                        wait = time.unwrap_or(Duration::from_secs(60));
+                        wait = time.unwrap_or(Duration::from_secs(60)).max(backoff(failures));
                         why = "the trade site's rate limit".to_owned();
                     }
                     LiveEnd::Dropped(text) => {
+                        wait = backoff(failures);
+                        why = text;
+                    }
+                    // Waited out however long it lasts, as an unreachable search is.
+                    LiveEnd::Unreachable(text) => {
+                        failures = failures.min(MAX_FAILURES - 1);
                         wait = backoff(failures);
                         why = text;
                     }
