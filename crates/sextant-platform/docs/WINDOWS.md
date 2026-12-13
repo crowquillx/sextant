@@ -9,8 +9,9 @@ Start Menu and autostart, overlays and DPI, and its own tester checklist) is
 described in [`docs/WINDOWS.md`](../../../docs/WINDOWS.md) at the workspace
 root.
 
-**Status: type-checked, never run.** Everything below was written and
-compiled on Linux:
+**Status: experimental.** The release workflow builds the application on Windows and
+starts it with `--version`, but none of the code below has been exercised against a real
+desktop or the game. Everything below was written and compiled on Linux:
 
 ```sh
 cargo check  -p sextant-platform --target x86_64-pc-windows-msvc --all-targets

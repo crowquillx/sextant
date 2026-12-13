@@ -134,4 +134,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: out/*
+          # The generated notes follow this text.
+          body: |
+            **Windows is experimental.** The `windows.zip` and `windows-setup.exe` builds start, but nobody has used them with the game yet. They aren't code-signed, so SmartScreen will warn. Linux is the supported platform.
           generate_release_notes: true

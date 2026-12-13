@@ -74,9 +74,9 @@ The menu entry and icon are the ones `sextant install` writes; a test keeps the 
 
 ## Not verified
 
-- The Windows script, the installer script and the release workflow have never run: there is no
-  Windows machine and no GitHub repository here. Expect to fix small things on the first run.
-- The Windows executable itself has never been run either; see `docs/WINDOWS.md`.
+- The Windows script, the installer script and the release workflow run in CI on every tag,
+  and CI starts the packaged `sextant.exe --version`. Nobody has installed the Windows build
+  or used it with the game; see `docs/WINDOWS.md`.
 - Nothing is code-signed. Windows SmartScreen will warn about the installer and the executable
   until they are signed with a certificate.
 - No AppImage, Flatpak or Snap. Sextant needs the host's Wayland compositor protocols, input

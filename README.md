@@ -26,7 +26,8 @@ sudo dnf install ./sextant-*.x86_64.rpm   # Fedora
 
 Other distributions can use the [Linux tarball](packaging/README.md).
 Sextant is developed and tested on Wayland. The [Windows build](docs/WINDOWS.md)
-has been type-checked but has never been run on Windows.
+is **experimental**: it is built and started on Windows in CI, but nobody has used it
+with the game yet.
 
 1. Run `sextant`. On first launch, **Settings → System** shows whether hotkeys, focus
    tracking and clipboard access work on your desktop. You can reopen settings from the tray.
@@ -176,3 +177,10 @@ Run `cargo build -p sextant` followed by `scripts/e2e.sh out/` to capture a new 
 Sextant is an independent project released under the [MIT licence](LICENSE).
 It is unaffiliated with Grinding Gear Games. See [third-party notices](NOTICE.md) for
 campaign routes, reference sheets, Path of Building data and their licences.
+
+One exception to the MIT licence: the bandit, labyrinth, vendor recipe and quest reward
+sheets come from the Path of Exile wikis and are licensed
+[CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). They are compiled into
+every release, so the released program can't be used commercially as it is. To build without
+them, add `default-features = false` to the `sextant-core` dependency in
+`crates/sextant/Cargo.toml`.

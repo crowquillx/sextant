@@ -6,7 +6,8 @@ checked on a real Windows machine yet, and a checklist for the first tester. The
 (focus tracking, key sending, clipboard, hotkey hooks, the doctor report) has its own page:
 [`crates/sextant-platform/docs/WINDOWS.md`](../crates/sextant-platform/docs/WINDOWS.md).
 
-**Status: type-checked, never run.** See [How this was checked](#how-this-was-checked). Until
+**Status: experimental. Built and started (`sextant.exe --version`) on Windows in CI, never
+used with the game.** See [How this was checked](#how-this-was-checked). Until
 someone works through the [tester checklist](#tester-checklist), treat everything under
 [Unverified assumptions](#unverified-assumptions) as a hypothesis.
 
