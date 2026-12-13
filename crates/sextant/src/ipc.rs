@@ -25,10 +25,13 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 
 #[cfg(unix)]
 pub fn path() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("sextant.sock"),
-        None => std::env::temp_dir().join(format!("sextant-{}.sock", std::env::var("USER").unwrap_or_else(|_| "user".into()))),
-    }
+    // A socket path has room for 107 bytes; a runtime directory deeper than that (a sandbox's)
+    // falls back to the temp directory like no runtime directory at all.
+    const SOCKET_PATH_MAX: usize = 107;
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|dir| PathBuf::from(dir).join("sextant.sock"))
+        .filter(|path| path.as_os_str().len() <= SOCKET_PATH_MAX)
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("sextant-{}.sock", std::env::var("USER").unwrap_or_else(|_| "user".into()))))
 }
 
 /// The lock that makes one instance the owner of the socket, held open (and so locked) for as
