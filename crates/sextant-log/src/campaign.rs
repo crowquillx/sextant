@@ -7,10 +7,12 @@
 //!   by HeartofPhos: the route in all its variants (league start or twinked rerun, each of
 //!   the four bandit choices), quest and vendor rewards per class, the gem table, crafting
 //!   recipes.
-//! * Path of Exile 2, Acts 1–4 (Acts 5 and 6 have no route yet): the default act-tracker guide of
+//! * Path of Exile 2, Acts 1–4: the default act-tracker guide of
 //!   [Exile UI](https://github.com/Lailloken/Exile-UI) by Lailloken, league-start and
 //!   twink-run variants, with its recommended levels and the file names of its zone-layout
 //!   and hint pictures (the pictures themselves are Exile UI's and are not shipped here).
+//!   Acts 5 and 6, new in 1.0, have no source yet: their zones in the order the game's area
+//!   table connects them, without quests, every step marked uncertain.
 //!
 //! A step is one visit to a zone: everything to do between entering it and leaving it. Zones
 //! that are visited several times appear as several steps. Steps the sources do not fully pin
@@ -131,7 +133,8 @@ pub struct CampaignAct {
 }
 
 /// The campaign route of a game with the steps of **all** variants (PoE1: Acts 1–10; PoE2:
-/// Acts 1–4, ending in the endgame town; Acts 5 and 6 came with 1.0 and have no route yet). Use [`steps_for`] for the steps of one variant.
+/// Acts 1–6, ending in the endgame town; Acts 5 and 6 list zones only). Use [`steps_for`] for
+/// the steps of one variant.
 pub fn route(game: Game) -> &'static [CampaignAct] {
     match game {
         Game::Poe1 => data::POE1,
@@ -801,12 +804,18 @@ mod tests {
         assert_eq!(coast, HashSet::from(["1_1_2", "2_6_2"]));
 
         let poe2 = route(Game::Poe2);
-        assert_eq!(poe2.len(), 4);
-        // Acts 5 and 6 have no route yet: the guide says so and stays in Act 4's town until the
-        // endgame.
-        let end = poe2[3].steps.iter().position(|s| s.objective.contains("Acts 5 and 6")).unwrap();
-        assert!(poe2[3].steps[end].area_id == "g4_town" && poe2[3].steps[end + 1..].iter().all(|s| s.area_id == "g_endgame_town"));
-        let all: Vec<&CampaignStep> = poe2.iter().flat_map(|a| a.steps).collect();
+        assert_eq!(poe2.len(), 6);
+        // Acts 5 and 6 come from the area table: every zone once, in an order that the table
+        // connects, all marked unverified, ending in the endgame town.
+        let later: Vec<&CampaignStep> = poe2[4..].iter().flat_map(|a| a.steps).collect();
+        assert!(later.iter().all(|s| s.uncertain && s.level.is_some() && s.variants == 0xFF));
+        assert_eq!(later.last().unwrap().area_id, "g_endgame_town");
+        for pair in later.windows(2) {
+            let (a, b) = (crate::area::area_info(Game::Poe2, pair[0].area_id).unwrap(), crate::area::area_info(Game::Poe2, pair[1].area_id).unwrap());
+            assert!(a.connections.iter().any(|c| c.eq_ignore_ascii_case(pair[1].area_id)) || b.connections.iter().any(|c| c.eq_ignore_ascii_case(pair[0].area_id)), "{} → {}", pair[0].zone, pair[1].zone);
+        }
+        assert_eq!(poe2[3].steps.last().unwrap().area_id, "g4_town");
+        let all: Vec<&CampaignStep> = poe2[..4].iter().flat_map(|a| a.steps).collect();
         assert!(all.iter().filter(|s| s.uncertain).count() * 10 < all.len(), "uncertain steps are the minority");
     }
 
@@ -974,7 +983,7 @@ mod tests {
         assert!(!enter(&mut p, "G1_3", "Mud Burrow"), "optional side area");
         assert!(!enter(&mut p, "G1_2", "Clearfell"));
         assert!(enter(&mut p, "G1_4", "The Grelwood"));
-        // The guide sends you into the Grim Tangle for its waypoint and straight back.
+        // The Grim Tangle is reached from here (for its checkpoint) without moving the guide.
         assert_eq!(p.current().unwrap().step.side_zones, ["The Grim Tangle"]);
         assert!(!enter(&mut p, "G1_6", "The Grim Tangle"));
         assert!(!enter(&mut p, "G1_4", "The Grelwood"));
@@ -982,7 +991,7 @@ mod tests {
             ("G1_5", "The Red Vale"),
             ("G1_town", "Clearfell Encampment"),
             ("G1_4", "The Grelwood"),
-            ("G1_town", "Clearfell Encampment"),
+            // Checkpoint-travel from the Grelwood, not through town.
             ("G1_6", "The Grim Tangle"),
             ("G1_7", "Cemetery of the Eternals"),
             ("G1_9", "Tomb of the Consort"),

@@ -1499,7 +1499,7 @@ mod tests {
         assert!(enter(&mut s, "11:00:00", "G2_1", "Vastiri Outskirts"));
         assert!(enter(&mut s, "12:00:00", "G3_1", "Sandswept Marsh"));
         assert!(enter(&mut s, "13:00:00", "G4_town", "Kingsmarch"));
-        // Acts 5 and 6 are not in the route; the area ids say which act they are.
+        // Names the route does not have; the area ids say which act they are.
         assert!(enter(&mut s, "14:00:00", "G5_1", "Somewhere new"));
         assert_eq!(s.current_act(), Some(5));
         assert!(enter(&mut s, "14:30:00", "G6_1", "Somewhere newer"));

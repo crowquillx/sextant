@@ -45,7 +45,7 @@ The passive tree of a build, with the next passives for the character's level (s
 | **Sales** | Your merchant-tab sale history for both games, with a notification for new sales, income per day in one currency, and CSV export. Needs you to sign in. |
 | **Builds** | Import from a Path of Building code, a link (pobb.in, pastebin, pob.codes, poe.ninja, rentry, poedb, Solved Exile, `pob://`), a Path of Exile 2 `.build` planner file, or one of your own characters. The library has folders, duplicate detection and "check for update". Skill sets follow your character's level and say which gems to pick up next. Builds export to `.build` files with a report of what could not be expressed. |
 | **Passive tree** | The build's tree, stage by stage, with search, keyboard control, a comparison between two stages, cluster jewels, and lists of keystones, notables, masteries and the next passives to take. |
-| **Guide** | Campaign route for both games (Path of Exile 2: Acts 1 to 4), per class, bandit choice and league-start or twink variant, with quest rewards for your class, vendor gems and recipes. It follows you through the zones, shows on the HUD only in the campaign's zones and towns, and remembers its place per character. Guides of your own add notes and objectives per area, hide or reorder the route's, filter quest rewards by kind, and pass to others as a code; the shipped route stays as it is. |
+| **Guide** | Campaign route for both games (Path of Exile 2: Acts 1 to 4 in full, the zones of Acts 5 and 6), per class, bandit choice and league-start or twink variant, with quest rewards for your class, vendor gems and recipes. It follows you through the zones, shows on the HUD only in the campaign's zones and towns, and remembers its place per character. Guides of your own add notes and objectives per area, hide or reorder the route's, filter quest rewards by kind, and pass to others as a code; the shipped route stays as it is. |
 | **Session** | Time per area and per map, maps with their tier and side areas, deaths, level history, act splits, monsters remaining; kept across restarts. |
 | **Reference sheets** | Anoints, essences, timeless jewels, Sanctum and trial relics, eldritch altars, Betrayal rewards, vendor recipes, lab trials, bandits and more, searchable across both games. |
 | **Chat commands** | `/hideout`, `/dnd`, `/kick`, anything you like, on hotkeys. `{last}` is the last player who whispered you, `{char}` your character. |
@@ -84,8 +84,9 @@ Stated here rather than discovered in play:
 - Timeless jewels in builds saved by current Path of Building are shown on their socket only; the
   passives they change are not computed. Blight-ravaged cluster jewels are not laid out.
 - poe.ninja character pages are recognised but cannot be imported at present; the reason is shown.
-- The Path of Exile 2 guide covers Acts 1 to 4. Acts 5 and 6, new in 1.0, have no route yet; the
-  guide says so and the act timer still counts them.
+- The Path of Exile 2 guide covers Acts 1 to 4. Of Acts 5 and 6, new in 1.0, it has the zones in
+  the order they connect, with their levels, waypoints and bosses, but no quests; those steps are
+  marked unverified.
 - The guide's zone-layout pictures are not bundled. Point Settings → Widgets at a folder of your
   own to have them shown.
 - Map-mod severities and build-profile suggestions are judgement calls; edit them.

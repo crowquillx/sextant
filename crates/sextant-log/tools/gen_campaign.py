@@ -10,7 +10,8 @@ Sources (both MIT, see NOTICE.md in this crate):
 * PoE1: github.com/HeartofPhos/exile-leveling
   `common/data/routes/act-*.txt`, `common/data/json/areas.json`, `common/data/json/quests.json`
 * PoE2: github.com/Lailloken/Exile-UI
-  `data/english/[leveltracker] default guide 2.json`
+  `data/english/[leveltracker] default guide 2.json` (Acts 1 to 4); Acts 5 and 6 are the zones of
+  this crate's own area table `src/area/poe2_areas.tsv` in the order of `LATER_ACTS`
 
 Every variant the sources offer is evaluated and the results are merged into one list of steps,
 each carrying a bit mask of the variants it belongs to (`CampaignStep::variants`):
@@ -274,14 +275,11 @@ def title(text):
 
 def poe2(root, twink, table):
     guide = json.loads((root / "data/english/[leveltracker] default guide 2.json").read_text(encoding="utf-8"))
-    # Path of Exile 2 1.0 (11 December 2026) removed the interludes, which the source still has as
-    # chapters 5 to 7, and added Acts 5 and 6, which it does not have yet. Keep Acts 1 to 4 and the
-    # endgame town at the very end; in between the guide says that it has no route. Drop this
-    # once the source covers them.
-    assert len(guide) == 7 and any("hooded one: (color:cc99ff)vastiri_desert" in line for line in guide[3][-1]), "the source changed: look at Acts 5 and 6"
-    endgame = guide[6][-1]
-    assert endgame[-1] == "<the_act-tracker_ends_here>" and "areaidg_endgame_town" in guide[6][-2][-1]
-    guide = guide[:3] + [guide[3][:-1] + [["acts 5 and 6 are new and not in this guide yet: follow the quest log until areaidg_endgame_town ;; the ziggurat refuge"], endgame]]
+    # Path of Exile 2 1.0 (11 December 2026) removed the interludes and added Acts 5 and 6. The
+    # source covers Acts 1 to 4 and ends in Kingsmarch; `later_acts` adds the rest.
+    assert len(guide) == 4 and guide[3][-1] == ["<the_act-tracker_ends_here>"], "the source changed: look at Acts 5 and 6"
+    assert "areaidg4_town" in guide[3][-2][-1], "the source changed: look at Acts 5 and 6"
+    guide = guide[:3] + [guide[3][:-1]]
     hint_dir = root / "img/GUI/leveling tracker/hints 2"
     # Exile UI shows `<key>.jpg` when a guide line contains the key (underscores for spaces).
     hint_keys = sorted(p.stem for p in hint_dir.glob("*.jpg"))
@@ -341,7 +339,8 @@ def poe2(root, twink, table):
             else:
                 break
         assert not line.startswith(("twinkrun", "leaguestart")), line
-        if line.startswith("<the_act-tracker"):
+        # Exile UI's own notes: where its guide ends, and what changed since the last version.
+        if line.startswith(("<the_act-tracker", "<guide_is_ready")):
             return "drop", optional, line
         m = re.match(r"\(hint\)_*\s*-?\s*", line)
         if m:
@@ -466,6 +465,77 @@ def poe2(root, twink, table):
             if area_id not in (zone, nxt) and names[area_id] not in step["side"]:
                 step["side"].append(names[area_id])
         zone = nxt
+    return steps + later_acts(zone, table)
+
+
+# Acts 5 and 6 of Path of Exile 2 1.0, which no source has a route for yet: every zone of the main
+# path in the order the game's area table connects them (`src/area/poe2_areas.tsv`), with the zones
+# that lead off it as side zones. `(act, area id, side zones)`; the first entry is the town the
+# source ends in. The quests are not known, so every step is marked uncertain.
+LATER_ACTS = [
+    (4, "g4_town", []),
+    (5, "g5_1", []),
+    (5, "g5_town", []),
+    (5, "g5_2", []),
+    (5, "g5_3_1", []),
+    (5, "g5_5", ["g5_6"]),
+    (5, "g5_7", []),
+    (5, "g5_8_1", ["g5_8_2"]),
+    (5, "g5_9", []),
+    (5, "g5_10", ["g5_4"]),
+    (5, "g5_11", []),
+    (5, "g5_12", ["g5_4"]),
+    (5, "g5_13", []),
+    (5, "g5_14", []),
+    (5, "g5_15", []),
+    (5, "g5_16", []),
+    (6, "g6_town", []),
+    (6, "g6_1", ["g6_2", "g6_3", "g6_4"]),
+    (6, "g6_5", []),
+    (6, "g6_6_1", []),
+    (6, "g6_6_2", []),
+    (6, "g_endgame_town", []),
+]
+
+
+def later_acts(start, table):
+    def linked(a, b):
+        return b in table[a]["links"] or a in table[b]["links"]
+
+    assert LATER_ACTS[0][1] == start, (start, LATER_ACTS[0])
+    steps = []
+    for i, (act, area_id, side) in enumerate(LATER_ACTS):
+        row = table[area_id]
+        town = "t" in row["flags"]
+        step = new_step(act, area_id, row["name"], town, row["level"], False)
+        step["has_waypoint"] = "w" in row["flags"]
+        step["uncertain"] = True
+        if "b" in row["flags"] and not town:
+            step["flags"].add("boss")
+        # Side zones alike (dead ends with a boss, say) are named together.
+        kinds = defaultdict(list)
+        for z in side:
+            assert linked(area_id, z), (area_id, z)
+            others = [table[o]["name"] for o in table[z]["links"] if o != area_id]
+            boss = " with a boss" if "b" in table[z]["flags"] else ""
+            kinds[f"also joins {others[0]}" if others else f"a dead end{boss}"].append(table[z]["name"])
+            step["side"].append(table[z]["name"])
+        for where, zones in kinds.items():
+            if len(zones) == 1:
+                add_task(step, f"{zones[0]} leads off here ({where})")
+            else:
+                add_task(step, f"{', '.join(zones[:-1])} and {zones[-1]} lead off here ({where.replace('a dead end', 'dead ends')} each)")
+        if i + 1 < len(LATER_ACTS):
+            nxt = LATER_ACTS[i + 1][1]
+            assert linked(area_id, nxt), (area_id, nxt)
+            add_task(step, f"Enter {table[nxt]['name']}")
+        else:
+            assert town, area_id
+            add_task(step, "The campaign is done: the map device here starts the endgame")
+        if i == 0:
+            add_hint(step, "Acts 5 and 6 are new in 1.0: this guide has their zones in the order they connect, not their quests")
+            add_hint(step, "The quest log says what to do in each zone")
+        steps.append(step)
     return steps
 
 
@@ -657,7 +727,7 @@ def main():
     for line in (Path(__file__).resolve().parent.parent / "src/area/poe2_areas.tsv").read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
             cols = line.split("\t")
-            table[cols[0].lower()] = {"level": int(cols[3]) if cols[3] else None, "flags": cols[4]}
+            table[cols[0].lower()] = {"name": cols[1], "level": int(cols[3]) if cols[3] else None, "flags": cols[4], "links": [c.lower() for c in cols[5].split(",") if c]}
     two = merge([(0x0F, poe2(exile_ui, False, table)), (0xF0, poe2(exile_ui, True, table))])
     # Act titles are the act's own town, which is the only "title" the sources carry.
     own1 = {1: "Lioneye's Watch", 2: "The Forest Encampment", 3: "The Sarn Encampment", 4: "Highgate", 5: "Overseer's Tower", 6: "Lioneye's Watch", 7: "The Bridge Encampment", 8: "The Sarn Encampment", 9: "Highgate", 10: "Oriath Docks"}
@@ -665,7 +735,7 @@ def main():
     for act, name in own1.items():
         assert name in seen1[act], (act, name, seen1[act])
     seen2 = town_titles(two)
-    own2 = {1: "Clearfell Encampment", 2: "The Ardura Caravan", 3: "Ziggurat Encampment", 4: "Kingsmarch"}
+    own2 = {1: "Clearfell Encampment", 2: "The Ardura Caravan", 3: "Ziggurat Encampment", 4: "Kingsmarch", 5: "The Hideaway", 6: "All That Remains"}
     for act, name in own2.items():
         assert any(t in name for t in seen2[act]), (act, name, seen2[act])
     out = [

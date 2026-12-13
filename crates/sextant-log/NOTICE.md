@@ -193,7 +193,7 @@ SOFTWARE.
 
 ## Exile UI
 
-- Source: https://github.com/Lailloken/Exile-UI (commit `31fd5da391e34dee8bbdbf144ab09895e4a166cb`)
+- Source: https://github.com/Lailloken/Exile-UI (commit `a75937da84acdd753670057b1e1b2e89eeb4a0d1`; the log wording below was read at `31fd5da391e34dee8bbdbf144ab09895e4a166cb`)
 - License: MIT
 - Used for: the Path of Exile 2 campaign data in `src/campaign/data.rs`: the default act-tracker guide (league-start and twink-run variants) and recommended levels from `data/english/`. Also the *file names* of its zone-layout pictures (`img/GUI/act-decoder/zones*/`) and hint pictures (`img/GUI/leveling tracker/hints 2/`); the pictures themselves are not included. The wording of the `/kills` reply and of the discoverable-hideout line comes from its sources.
 
