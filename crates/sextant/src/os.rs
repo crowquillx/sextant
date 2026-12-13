@@ -75,7 +75,6 @@ pub fn is_string_sid(sid: &str) -> bool {
 
 /// This computer's offset from UTC at `secs` (Unix time), in seconds, as the local clock had it
 /// then (daylight saving included). `None` when the system cannot say.
-#[cfg(any(windows, test))]
 pub fn local_utc_offset_at(secs: i64) -> Option<i64> {
     #[cfg(unix)]
     {

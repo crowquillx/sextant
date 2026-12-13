@@ -631,6 +631,11 @@ impl Engine {
     /// Removes the active build's profile: its maps are rated by the general settings again.
     pub(super) fn profile_reset(&mut self) {
         let Some(id) = self.builds.library.active(self.active).map(|s| s.id) else { return };
+        self.forget_profile(id);
+    }
+
+    /// Removes the profile kept under a build id.
+    pub(super) fn forget_profile(&mut self, id: u64) {
         if self.tools.profiles.remove(&id).is_some() {
             self.store_profiles();
         }

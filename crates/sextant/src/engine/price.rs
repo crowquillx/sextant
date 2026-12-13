@@ -60,10 +60,10 @@ pub enum Done {
     BuildJob(super::build::Job),
     /// A decoded sheet of passive tree icons: registry key, then width, height and RGBA pixels.
     TreeArt { key: String, result: Result<(u32, u32, Vec<u8>), String> },
-    Sales { game: Game, league: String, manual: bool, result: Result<Vec<sextant_net::merchant::Sale>, super::sales::SalesError> },
+    Sales { game: Game, league: String, account: String, manual: bool, result: Result<Vec<sextant_net::merchant::Sale>, super::sales::SalesError> },
     Tree { key: (Game, String), result: Result<(std::sync::Arc<sextant_core::tree::PassiveTree>, String), String> },
     Reference { game: Game, result: Result<std::sync::Arc<super::reference::Reference>, String> },
-    Meta { game: Game, result: Result<Option<(Vec<crate::ui::model::MetaRow>, String)>, String> },
+    Meta { game: Game, league: String, result: Result<Option<(Vec<crate::ui::model::MetaRow>, String)>, String> },
     Stash { league: String, result: Result<Box<super::stash::Reading>, super::stash::StashError> },
 }
 
@@ -539,8 +539,8 @@ impl Engine {
             Done::TreeArt { key, result } => self.on_tree_art(key, result),
             Done::Reference { game, result } => self.on_reference(game, result),
             Done::Tree { key, result } => self.on_tree(key, result),
-            Done::Sales { game, league, manual, result } => self.on_sales(game, league, manual, result),
-            Done::Meta { game, result } => self.on_meta(game, result),
+            Done::Sales { game, league, account, manual, result } => self.on_sales(game, league, account, manual, result),
+            Done::Meta { game, league, result } => self.on_meta(game, league, result),
             Done::Stash { league, result } => self.on_stash(league, result),
             Done::Leagues { game, names } => self.ui.update_settings(move |s| s.leagues[game as usize] = names),
             Done::Filters { game, result } => self.on_filters(game, result),

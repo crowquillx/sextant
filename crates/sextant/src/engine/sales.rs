@@ -23,7 +23,8 @@ use crate::ui::settings::Sound;
 const SALE_ROWS: usize = 150;
 /// Days on the income chart.
 const CHART_DAYS: usize = 30;
-pub const WINDOWS: [(&str, Option<u64>); 4] = [("Today", Some(86_400)), ("7 days", Some(7 * 86_400)), ("30 days", Some(30 * 86_400)), ("All", None)];
+/// The periods the Sales tab adds up, in calendar days ending today, like the chart's days.
+pub const WINDOWS: [(&str, Option<u64>); 4] = [("Today", Some(1)), ("7 days", Some(7)), ("30 days", Some(30)), ("All", None)];
 
 /// One log file, open.
 struct Book {
@@ -144,19 +145,32 @@ pub fn stamp(secs: u64, offset: i64) -> String {
     format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", rest / 3600, (rest % 3600) / 60)
 }
 
-/// This computer's offset from UTC right now, in seconds (Windows: through the active time zone).
-#[cfg(windows)]
-pub fn local_utc_offset() -> i64 {
-    crate::os::local_utc_offset_at(now_secs() as i64).unwrap_or(0)
+/// The offset from UTC sales are shown in: the one set in the settings, or this computer's time
+/// zone as it was at each moment, so a sale from before a change to or from summer time keeps
+/// its own day and hour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UtcOffset {
+    Fixed(i64),
+    Local,
 }
 
-/// This computer's offset from UTC right now, in seconds.
-#[cfg(unix)]
-pub fn local_utc_offset() -> i64 {
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let t = now_secs() as libc::time_t;
-    // SAFETY: both pointers are valid for the call; `localtime_r` writes only into `tm`.
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() { 0 } else { tm.tm_gmtoff as i64 }
+impl UtcOffset {
+    /// The offset at a Unix time, in seconds.
+    pub fn at(self, secs: u64) -> i64 {
+        match self {
+            Self::Fixed(o) => o,
+            Self::Local => crate::os::local_utc_offset_at(secs as i64).unwrap_or(0),
+        }
+    }
+}
+
+/// When the last `days` calendar days began (today counts as one), as a Unix time.
+fn window_start(now: u64, days: u64, offset: UtcOffset) -> u64 {
+    let off = offset.at(now);
+    let today = (now as i64 + off).div_euclid(86_400);
+    let start = (today - days.max(1) as i64 + 1) * 86_400;
+    // Midnight then may have had another offset than now (summer time).
+    (start - offset.at((start - off).max(0) as u64)).max(0) as u64
 }
 
 fn offset_text(offset: i64) -> String {
@@ -187,7 +201,8 @@ fn plain(value: &serde_json::Value) -> String {
     }
 }
 
-fn row(s: &Sale, now: u64, offset: i64) -> SaleRow {
+fn row(s: &Sale, now: u64, offset: UtcOffset) -> SaleRow {
+    let offset = offset.at(s.sold_at);
     let mut detail = Vec::new();
     if let Some(n) = s.stack_size.filter(|n| *n > 1) {
         detail.push(format!("×{n}"));
@@ -256,13 +271,13 @@ pub struct SalesQuery<'a> {
     pub rates: Option<&'a Rates>,
     /// Trade id of the currency to convert into.
     pub currency: &'a str,
-    pub utc_offset: i64,
+    pub utc_offset: UtcOffset,
 }
 
 /// The Sales tab's picture of the log.
 pub fn sales_view(log: &SaleLog, q: &SalesQuery) -> SalesView {
     let (label, span) = WINDOWS[q.window.min(WINDOWS.len() - 1)];
-    let since = span.map(|s| q.now.saturating_sub(s)).unwrap_or(0);
+    let since = span.map(|days| window_start(q.now, days, q.utc_offset)).unwrap_or(0);
     // The sales of this game and league that match the filter, as a log of their own, so the
     // totals, the conversion and the chart all describe exactly the rows shown.
     let found: Option<std::collections::HashSet<&str>> = (!q.filter.trim().is_empty()).then(|| log.search(q.filter).into_iter().map(|s| s.id.as_str()).collect());
@@ -294,7 +309,7 @@ pub fn sales_view(log: &SaleLog, q: &SalesQuery) -> SalesView {
                 let left: Vec<String> = income.unconverted.iter().map(|(c, a, n)| format!("{} {} ({n} sale{})", fmt_amount(*a), if c.is_empty() { "of an unnamed currency" } else { c }, if *n == 1 { "" } else { "s" })).collect();
                 v.converted_note = format!("Not in that figure, for want of an exchange rate: {}.", left.join(", "));
             }
-            let days = shown.daily_income(rates, q.currency, q.utc_offset);
+            let days = shown.daily_income(rates, q.currency, |t| q.utc_offset.at(t));
             let skip = days.len().saturating_sub(CHART_DAYS);
             v.days = days.iter().skip(skip).map(|d| (d.date.clone(), d.income.total as f32, d.income.sales + d.income.unconverted.iter().map(|u| u.2).sum::<usize>())).collect();
             v.days_currency = q.currency.to_owned();
@@ -369,8 +384,8 @@ impl Engine {
         if c.is_empty() { "divine".to_owned() } else { c }
     }
 
-    fn sales_offset(&self) -> i64 {
-        self.cfg.sales.utc_offset_minutes.map(|m| i64::from(m) * 60).unwrap_or_else(local_utc_offset)
+    fn sales_offset(&self) -> UtcOffset {
+        self.cfg.sales.utc_offset_minutes.map_or(UtcOffset::Local, |m| UtcOffset::Fixed(i64::from(m) * 60))
     }
 
     fn poll_line(&self, game: Game) -> String {
@@ -479,21 +494,21 @@ impl Engine {
         per.error.clear();
         per.asked = Some(Instant::now());
         show(self);
-        let (cfg, league, bus) = (self.net_config(), self.league(game), self.bus.clone());
+        let (cfg, league, account, bus) = (self.net_config(), self.league(game), self.sales_account(), self.bus.clone());
         spawn("sales", move || {
             // Asking for the history is also the check that the site accepts the session for
             // this game (`MerchantClient::validate_session` is this very request).
             let result = MerchantClient::new_for(game, &cfg, session).and_then(|c| c.history(&league)).map_err(|e| sales_error(&e));
-            bus.post(Msg::Done(Done::Sales { game, league, manual, result }));
+            bus.post(Msg::Done(Done::Sales { game, league, account, manual, result }));
         });
     }
 
-    pub(super) fn on_sales(&mut self, game: Game, league: String, manual: bool, result: Result<Vec<Sale>, SalesError>) {
+    pub(super) fn on_sales(&mut self, game: Game, league: String, account: String, manual: bool, result: Result<Vec<Sale>, SalesError>) {
         let label = if game == Game::Poe2 { "Merchant sales (PoE2)" } else { "Merchant sales (PoE1)" };
         let key = if game == Game::Poe2 { "sales.poe2" } else { "sales.poe1" };
         self.sales.per[game as usize].loading = false;
         match result {
-            Ok(sales) if league == self.league(game) => {
+            Ok(sales) if league == self.league(game) && account == self.sales_account() => {
                 let per = &mut self.sales.per[game as usize];
                 per.read_at = Some(now_secs());
                 per.not_before = None;
@@ -502,9 +517,11 @@ impl Engine {
                 let book = self.book(game);
                 // The first reading fills the log with what sold before; that is not news.
                 let first = book.log.is_empty() && !book.path.exists();
-                let known: std::collections::HashSet<String> = book.log.sales().iter().map(|s| s.id.clone()).collect();
-                let fresh: Vec<Sale> = sales.iter().filter(|s| !known.contains(&s.id)).cloned().collect();
-                let new = book.log.merge(sales);
+                // Only sales the log did not have: one it held without its item details is not news
+                // when they arrive.
+                let added = book.log.merge_added(sales);
+                let fresh: Vec<Sale> = book.log.sales().iter().filter(|s| added.contains(&s.id)).cloned().collect();
+                let new = added.len();
                 let saved = store_book(book);
                 let total = book.log.len();
                 match saved {
@@ -527,8 +544,8 @@ impl Engine {
                     }
                 }
             }
-            // The league was changed while the site was answering; the answer belongs to no
-            // open log, and the new league is read on its own turn.
+            // The league or the account was changed while the site was answering; the answer
+            // belongs to no open log, and the new one is read on its own turn.
             Ok(_) => {}
             Err(e) => {
                 let per = &mut self.sales.per[game as usize];
@@ -564,7 +581,7 @@ impl Engine {
             return;
         }
         let league = self.league(game);
-        let fallback = format!("sales-{}-{}-{}", if game == Game::Poe2 { "poe2" } else { "poe1" }, slug(&league), &stamp(now_secs(), self.sales_offset())[..10]);
+        let fallback = format!("sales-{}-{}-{}", if game == Game::Poe2 { "poe2" } else { "poe1" }, slug(&league), &stamp(now_secs(), self.sales_offset().at(now_secs()))[..10]);
         let path = Config::state_dir().join("exports").join(export_name(&name, &fallback));
         let book = self.book(game);
         let (count, csv) = (book.log.len(), book.log.to_csv());
@@ -642,7 +659,7 @@ mod tests {
     }
 
     fn query<'a>(game: Game, window: usize, filter: &'a str, now: u64, rates: Option<&'a Rates>) -> SalesQuery<'a> {
-        SalesQuery { game, league: "Standard", window, filter, now, rates, currency: "divine", utc_offset: 0 }
+        SalesQuery { game, league: "Standard", window, filter, now, rates, currency: "divine", utc_offset: UtcOffset::Fixed(0) }
     }
 
     fn newest(log: &SaleLog) -> u64 {
@@ -665,6 +682,39 @@ mod tests {
         assert_eq!(all.rows[0].when, "just now");
         // Without prices there is no converted figure, and the tab says why.
         assert!(all.converted.is_none() && all.converted_note.contains("poe.ninja"));
+    }
+
+    #[test]
+    fn windows_are_calendar_days_like_the_chart() {
+        let midnight = 20_000 * 86_400; // a midnight, UTC
+        let sale = |id: &str, at: u64| Sale { id: id.into(), sold_at: at, game: Some(Game::Poe2), league: Some("Standard".into()), item_name: id.into(), price_amount: 1.0, price_currency: "divine".into(), has_item: true, ..Sale::default() };
+        let mut log = SaleLog::new();
+        // 21:00 and 23:30 the evening before, 08:00 this morning, at UTC+1.
+        log.merge(vec![sale("evening", midnight - 4 * 3600), sale("late", midnight - 3600 / 2 - 3600), sale("morning", midnight + 7 * 3600)]);
+        let mut q = query(Game::Poe2, 0, "", midnight + 8 * 3600, None);
+        q.utc_offset = UtcOffset::Fixed(3600);
+        let today = sales_view(&log, &q);
+        assert_eq!(today.rows.iter().map(|r| r.item.as_str()).collect::<Vec<_>>(), ["morning"]);
+        // Seven days are today and the six before it, from midnight.
+        q.window = 1;
+        assert_eq!(sales_view(&log, &q).count, 3);
+        q.now = midnight + 6 * 86_400 - 3600 + 60; // 00:01 local, six days later
+        assert_eq!(sales_view(&log, &q).count, 1, "only this morning's sale is in the last seven days");
+    }
+
+    #[test]
+    fn a_sale_keeps_the_offset_of_its_own_season() {
+        // Summer time an hour ahead of winter time.
+        let summer = |t: u64| if t < 1_790_000_000 { 7200 } else { 3600 };
+        let at = 1_783_722_600; // 2026-07-10 22:30 UTC: 00:30 on the 11th at UTC+2
+        let mut log = SaleLog::new();
+        log.merge(vec![Sale { id: "a".into(), sold_at: at, game: Some(Game::Poe2), league: Some("Standard".into()), item_name: "Orb".into(), price_amount: 1.0, price_currency: "divine".into(), has_item: true, ..Sale::default() }]);
+        let mut rates = Rates { primary: "divine".into(), ..Rates::default() };
+        rates.per_primary.insert("divine".into(), 1.0);
+        let days = log.daily_income(&rates, "divine", summer);
+        // Midnight of the 11th at UTC+2 is 22:00 UTC on the 10th.
+        assert_eq!((days[0].date.as_str(), days[0].day_start), ("2026-07-11", 1_783_720_800));
+        assert_eq!(stamp(at, summer(at)), "2026-07-11 00:30");
     }
 
     #[test]
@@ -738,7 +788,7 @@ mod tests {
         let expected = log.converted_total(&rates, "divine");
         assert_eq!(full.converted, Some(Money { amount: expected.total, currency: "divine".into() }));
         assert!(expected.unconverted.is_empty() && full.converted_note.is_empty(), "{}", full.converted_note);
-        let days = log.daily_income(&rates, "divine", 0);
+        let days = log.daily_income(&rates, "divine", |_| 0);
         assert_eq!(full.days.len(), days.len().min(CHART_DAYS));
         assert_eq!(full.days.iter().map(|d| d.2).sum::<usize>(), log.len());
         assert!((full.days.iter().map(|d| f64::from(d.1)).sum::<f64>() - expected.total).abs() < 0.01 * expected.total.max(1.0));
@@ -754,9 +804,9 @@ mod tests {
         let none = sales_view(&log, &q);
         assert!(none.converted.is_none() && none.converted_note.contains("no-such-coin"));
         // The day boundary follows the offset.
-        let shifted = log.daily_income(&rates, "divine", 5 * 3600);
+        let shifted = log.daily_income(&rates, "divine", |_| 5 * 3600);
         let mut q = query(Game::Poe2, 3, "", now, Some(&rates));
-        q.utc_offset = 5 * 3600;
+        q.utc_offset = UtcOffset::Fixed(5 * 3600);
         assert_eq!(sales_view(&log, &q).days.iter().map(|d| d.0.clone()).collect::<Vec<_>>(), shifted.iter().map(|d| d.date.clone()).collect::<Vec<_>>());
     }
 

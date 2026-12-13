@@ -74,6 +74,10 @@ pub struct Library {
     /// Builds removed lately, newest last.
     #[serde(default)]
     pub trash: Vec<Trashed>,
+    /// The highest id ever given, so a removed build's id (and what is kept under it, like its
+    /// map profile) never passes to a new one.
+    #[serde(default)]
+    pub last_id: u64,
 }
 
 impl Library {
@@ -99,7 +103,7 @@ impl Library {
     }
 
     fn next_id(&self) -> u64 {
-        self.builds.iter().map(|b| b.id).chain(self.trash.iter().map(|t| t.stored.id)).max().unwrap_or(0) + 1
+        self.builds.iter().map(|b| b.id).chain(self.trash.iter().map(|t| t.stored.id)).max().unwrap_or(0).max(self.last_id) + 1
     }
 
     /// The saved build an import equals: the same content ([`Build::fingerprint`]), or the
@@ -119,6 +123,7 @@ impl Library {
     pub fn add(&mut self, build: Build, origin: String) -> u64 {
         let game = build.game;
         let id = self.next_id();
+        self.last_id = id;
         self.builds.insert(0, Stored { id, build, origin, title: None, folder: String::new(), added: now() });
         self.active[game as usize] = Some(id);
         id
@@ -171,9 +176,15 @@ impl Library {
         true
     }
 
+    /// Files a build under a folder. A folder of the same name in other letter case is the
+    /// same folder and keeps its spelling.
     pub fn set_folder(&mut self, id: u64, folder: &str) -> bool {
+        let Some(game) = self.get(id).map(|b| b.build.game) else { return false };
+        let folder = folder.trim();
+        let same = |f: &str| f.to_lowercase() == folder.to_lowercase();
+        let folder = self.builds.iter().find(|b| b.id != id && b.build.game == game && same(&b.folder)).map_or_else(|| folder.to_owned(), |b| b.folder.clone());
         let Some(b) = self.builds.iter_mut().find(|b| b.id == id) else { return false };
-        b.folder = folder.trim().to_owned();
+        b.folder = folder;
         true
     }
 
@@ -195,7 +206,7 @@ impl Library {
     pub fn folders(&self, game: Game) -> Vec<String> {
         let mut out: Vec<String> = self.builds.iter().filter(|b| b.build.game == game && !b.folder.is_empty()).map(|b| b.folder.clone()).collect();
         out.sort_by_key(|f| f.to_lowercase());
-        out.dedup();
+        out.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
         out
     }
 }
@@ -236,6 +247,8 @@ pub struct BuildState {
     /// The tree stage the viewer compares with.
     pub compare: [Option<usize>; 2],
     pub meta: [Option<(Vec<MetaRow>, String)>; 2],
+    /// The league the popular builds were read for: another league's are read again.
+    pub meta_league: [String; 2],
     pub meta_loading: [bool; 2],
     pub importing: bool,
     pub error: String,
@@ -911,6 +924,7 @@ impl Engine {
         let game = self.active;
         let i = game as usize;
         let shown = self.build_shown(game);
+        let league = self.league(game);
         let st = &self.builds;
         let mut view = match st.library.active(game) {
             Some(s) => {
@@ -987,7 +1001,7 @@ impl Engine {
                     .collect();
             }
         }
-        if let Some((rows, note)) = &st.meta[i] {
+        if let Some((rows, note)) = st.meta[i].as_ref().filter(|_| st.meta_league[i] == league) {
             view.meta = rows.clone();
             view.meta_note = note.clone();
         }
@@ -1101,24 +1115,26 @@ impl Engine {
     fn load_meta(&mut self) {
         let game = self.active;
         let i = game as usize;
-        if self.builds.meta[i].is_some() || self.builds.meta_loading[i] {
+        let league = self.league(game);
+        if (self.builds.meta[i].is_some() && self.builds.meta_league[i] == league) || self.builds.meta_loading[i] {
             return;
         }
         self.builds.meta_loading[i] = true;
-        let (cfg, cache, bus, league) = (self.net_config(), self.cache.clone(), self.bus.clone(), self.league(game));
+        let (cfg, cache, bus) = (self.net_config(), self.cache.clone(), self.bus.clone());
         spawn("meta", move || {
             let result = MetaBuilds::new(&cfg).and_then(|m| m.leagues_cached(&cache, game)).map(|(leagues, _)| meta_rows(&leagues, &league)).map_err(|e| e.to_string());
-            bus.post(Msg::Done(Done::Meta { game, result }));
+            bus.post(Msg::Done(Done::Meta { game, league, result }));
         });
     }
 
-    pub(super) fn on_meta(&mut self, game: Game, result: Result<Option<(Vec<MetaRow>, String)>, String>) {
+    pub(super) fn on_meta(&mut self, game: Game, league: String, result: Result<Option<(Vec<MetaRow>, String)>, String>) {
         let i = game as usize;
         self.builds.meta_loading[i] = false;
         match result {
             Ok(rows) => {
                 crate::status::clear("builds.meta");
                 self.builds.meta[i] = Some(rows.unwrap_or_default());
+                self.builds.meta_league[i] = league;
             }
             Err(e) => crate::status::warn("builds.meta", "Popular builds", format!("poe.ninja build statistics are unavailable: {e}"), ""),
         }
@@ -1193,7 +1209,10 @@ impl Engine {
         match replace {
             Some(id) if self.builds.library.replace(id, build.clone(), origin.clone()) => self.builds.library.active[i] = Some(id),
             _ => {
-                self.builds.library.add(build, origin);
+                let id = self.builds.library.add(build, origin);
+                // A library saved by an older version may give out the id of a build removed
+                // long ago; its map profile is not this build's.
+                self.forget_profile(id);
             }
         }
         (self.builds.set[i], self.builds.spec[i], self.builds.skill_set[i], self.builds.config_set[i], self.builds.compare[i]) = (None, None, None, None, None);
@@ -1651,6 +1670,31 @@ mod tests {
         // A library written before folders and names existed still loads.
         let old: Library = serde_json::from_str(&format!(r#"{{"builds":[{{"id":4,"build":{},"origin":""}}],"active":[4,null]}}"#, serde_json::to_string(&build).unwrap())).unwrap();
         assert_eq!(old.active(Game::Poe1).map(|b| b.id), Some(4));
+    }
+
+    #[test]
+    fn an_id_is_never_given_twice() {
+        let build = parse_pob_xml(&fixture("pob_poe1.xml")).unwrap();
+        let mut lib = Library::default();
+        let first = lib.add(build.clone(), String::new());
+        // Removed and pushed out of the trash: its id still does not come back, even after a reload.
+        lib.remove(first);
+        lib.trash.clear();
+        let lib2: Library = serde_json::from_str(&serde_json::to_string(&lib).unwrap()).unwrap();
+        let mut lib = lib2;
+        assert!(lib.add(build, String::new()) > first);
+    }
+
+    #[test]
+    fn folders_differing_only_in_case_are_listed_once() {
+        let build = parse_pob_xml(&fixture("pob_poe1.xml")).unwrap();
+        let mut lib = Library::default();
+        for f in ["Leveling", "leveling", "Leveling", "Bossing"] {
+            let id = lib.add(build.clone(), String::new());
+            lib.set_folder(id, f);
+        }
+        assert_eq!(lib.folders(Game::Poe1), ["Bossing", "Leveling"]);
+        assert_eq!(lib.builds.iter().filter(|b| b.folder == "Leveling").count(), 3, "filed under the folder's own spelling");
     }
 
     #[test]

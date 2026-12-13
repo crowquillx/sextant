@@ -222,8 +222,8 @@ fn civil(secs: u64) -> (String, String) {
 }
 
 fn csv_field(s: &str) -> String {
-    // Leading =, +, -, @ would be run as a formula by spreadsheet programs.
-    let risky = s.starts_with(['=', '+', '-', '@']) && s.parse::<f64>().is_err();
+    // Leading =, +, -, @, a tab or a carriage return would be run as a formula by spreadsheet programs.
+    let risky = s.starts_with(['=', '+', '-', '@', '\t', '\r']) && s.parse::<f64>().is_err();
     let s = if risky { format!("'{s}") } else { s.to_string() };
     if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
 }
@@ -658,6 +658,12 @@ impl SaleLog {
     /// with its item also fills in a pending one of the same time and price. Sales that
     /// fall off the end of the cap straight away are not counted either.
     pub fn merge(&mut self, new: Vec<Sale>) -> usize {
+        self.merge_added(new).len()
+    }
+
+    /// [`merge`](Self::merge), returning the ids of the sales the log did not have (a sale it
+    /// held without its item details is not one of them when the details arrive).
+    pub fn merge_added(&mut self, new: Vec<Sale>) -> Vec<String> {
         let mut index: HashMap<String, usize> = self.sales.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
         let mut added: Vec<String> = Vec::new();
         for sale in new {
@@ -701,7 +707,7 @@ impl SaleLog {
             let kept: std::collections::HashSet<&str> = self.sales.iter().map(|s| s.id.as_str()).collect();
             added.retain(|id| kept.contains(id.as_str()));
         }
-        added.len()
+        added
     }
 
     /// Sales with `since <= sold_at <= until` (Unix seconds), newest first.
@@ -770,16 +776,18 @@ impl SaleLog {
     }
 
     /// Converted income per calendar day, oldest day first (days without sales are
-    /// left out). `utc_offset_secs` shifts the day boundary to the user's time zone.
-    pub fn daily_income(&self, rates: &Rates, currency: &str, utc_offset_secs: i64) -> Vec<DayIncome> {
-        let mut days: BTreeMap<u64, Vec<&Sale>> = BTreeMap::new();
+    /// left out). `utc_offset_at` gives the user's offset from UTC at a Unix time, in
+    /// seconds, which places the day boundaries (it may differ in summer and winter).
+    pub fn daily_income(&self, rates: &Rates, currency: &str, utc_offset_at: impl Fn(u64) -> i64) -> Vec<DayIncome> {
+        let mut days: BTreeMap<u64, (i64, Vec<&Sale>)> = BTreeMap::new();
         for s in &self.sales {
-            let local = (s.sold_at as i64 + utc_offset_secs).max(0) as u64;
-            days.entry(local / 86_400).or_default().push(s);
+            let offset = utc_offset_at(s.sold_at);
+            let local = (s.sold_at as i64 + offset).max(0) as u64;
+            days.entry(local / 86_400).or_insert_with(|| (offset, Vec::new())).1.push(s);
         }
         days.into_iter()
-            .map(|(day, sales)| DayIncome {
-                day_start: (day as i64 * 86_400 - utc_offset_secs).max(0) as u64,
+            .map(|(day, (offset, sales))| DayIncome {
+                day_start: (day as i64 * 86_400 - offset).max(0) as u64,
                 date: civil(day * 86_400).0,
                 income: Self::convert(sales.into_iter(), rates, currency),
             })
@@ -1129,6 +1137,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_sale_filled_in_under_a_new_id_is_not_new() {
+        let sale = |id: &str, at: u64, amount: f64, item: bool| Sale { id: id.into(), sold_at: at, has_item: item, item_name: if item { "Orb".into() } else { String::new() }, price_amount: amount, price_currency: "divine".into(), ..Default::default() };
+        let mut log = SaleLog::new();
+        assert_eq!(log.merge_added(vec![sale("anon-1", 100, 4.0, false)]), ["anon-1"]);
+        // The pending 4 div sale gets its item (and so a new id) along with a new 2 div sale.
+        assert_eq!(log.merge_added(vec![sale("item-1@100", 100, 4.0, true), sale("item-2@200", 200, 2.0, true)]), ["item-2@200"]);
+        assert_eq!(log.len(), 2);
+    }
+
+    #[test]
     fn the_cap_drops_the_oldest() {
         let sale = |n: u64| Sale { id: format!("s{n}"), sold_at: n, item_name: format!("Item {n}"), price_amount: 1.0, price_currency: "exalted".into(), ..Default::default() };
         let mut log = SaleLog::with_cap(3);
@@ -1270,15 +1288,15 @@ mod tests {
         assert_eq!(log.sales()[0].price_in(&rates, "divine"), Some(3.0));
 
         // Per day, oldest first; the offset moves the day boundary.
-        let days = log.daily_income(&rates, "chaos", 0);
+        let days = log.daily_income(&rates, "chaos", |_| 0);
         assert_eq!(days.iter().map(|d| d.date.as_str()).collect::<Vec<_>>(), vec!["2026-12-05", "2026-12-06"]);
         assert_eq!(days[1].day_start, day6);
         assert_eq!((days[0].income.sales, days[0].income.unconverted.len(), days[1].income.sales), (0, 2, 2));
         // At UTC+1 the 23:59:30 sale of the 5th falls on the 6th.
-        let shifted = log.daily_income(&rates, "chaos", 3600);
+        let shifted = log.daily_income(&rates, "chaos", |_| 3600);
         assert_eq!(shifted[1].income.unconverted.len(), 1);
         assert_eq!(shifted[1].day_start, day6 - 3600);
-        assert!(SaleLog::new().daily_income(&rates, "chaos", 0).is_empty());
+        assert!(SaleLog::new().daily_income(&rates, "chaos", |_| 0).is_empty());
     }
 
     #[test]
