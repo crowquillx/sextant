@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use sextant_core::item::Affix;
 use sextant_core::mapregex::{MapMod, RegexResult, at_least_term, build_regex_full, dangerous_mods_at_least, map_background, map_mods, map_numbers, mod_ratings, search_limit};
@@ -25,11 +26,16 @@ pub struct Reference {
     background: Vec<String>,
 }
 
+/// How long after a failed download of the modifier data it is tried again, when something
+/// asks for it: a session started offline gets the data once the network is back.
+const REFERENCE_RETRY: Duration = Duration::from_secs(60);
+
 #[derive(Default)]
 pub struct ReferenceState {
     tables: [Option<Arc<Reference>>; 2],
     loading: [bool; 2],
-    failed: [Option<String>; 2],
+    /// The last failed download and when it failed: it is tried again after [`REFERENCE_RETRY`].
+    failed: [Option<(String, Instant)>; 2],
     /// What the user chose in the regex builder, by modifier id: 1 avoid, 2 want.
     chosen: [BTreeMap<String, u8>; 2],
     /// Minimums asked of the numbers above the modifiers, by [`map_numbers`] id.
@@ -177,7 +183,7 @@ impl Engine {
         if let Some(r) = &self.reference.tables[i] {
             return Some(r.clone());
         }
-        if !self.reference.loading[i] && self.reference.failed[i].is_none() {
+        if !self.reference.loading[i] && self.reference.failed[i].as_ref().is_none_or(|(_, at)| at.elapsed() >= REFERENCE_RETRY) {
             self.reference.loading[i] = true;
             let (cfg, cache, bus) = (self.net_config(), self.cache.clone(), self.bus.clone());
             spawn("reference", move || {
@@ -199,10 +205,15 @@ impl Engine {
         let i = game as usize;
         self.reference.loading[i] = false;
         match result {
-            Ok(r) => self.reference.tables[i] = Some(r),
+            Ok(r) => {
+                if self.reference.failed[i].take().is_some() {
+                    crate::status::clear("modref");
+                }
+                self.reference.tables[i] = Some(r);
+            }
             Err(e) => {
                 crate::status::warn("modref", "Modifier reference", e.to_string(), "");
-                self.reference.failed[i] = Some(e);
+                self.reference.failed[i] = Some((e, Instant::now()));
             }
         }
         if game == self.active {
@@ -213,8 +224,8 @@ impl Engine {
 
     fn reference_note(&self, game: Game) -> String {
         match &self.reference.failed[game as usize] {
-            Some(e) => format!("The game's modifier data could not be downloaded: {e}"),
-            None => "Downloading the game's modifier data (once; it is kept for a week)…".to_owned(),
+            Some((e, _)) if !self.reference.loading[game as usize] => format!("The game's modifier data could not be downloaded: {e}"),
+            _ => "Downloading the game's modifier data (once; it is kept for a week)…".to_owned(),
         }
     }
 
