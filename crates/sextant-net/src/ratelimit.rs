@@ -389,6 +389,12 @@ impl RateLimiter {
     /// Reserves one request slot for `endpoint`, blocking or failing according to the
     /// configured [`LimitMode`]. Must be called before every request.
     pub fn acquire(&self, endpoint: &str) -> Result<(), NetError> {
+        self.take(endpoint).map(|_| ())
+    }
+
+    /// [`RateLimiter::acquire`], saying which policy the slot was taken from and when (`None`
+    /// when nothing is known of the endpoint yet, and nothing was taken).
+    fn take(&self, endpoint: &str) -> Result<Option<(String, Duration)>, NetError> {
         let cfg = self.config();
         let mut waited = Duration::ZERO;
         loop {
@@ -396,13 +402,13 @@ impl RateLimiter {
                 let now = self.clock.now();
                 let mut inner = lock(&self.inner);
                 let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else {
-                    return Ok(()); // nothing known yet; the response will teach us
+                    return Ok(None); // nothing known yet; the response will teach us
                 };
                 let p = inner.policies.entry(name.clone()).or_default();
                 let wait = p.wait(now, &cfg);
                 if wait.is_zero() {
                     p.record(now);
-                    return Ok(());
+                    return Ok(Some((name, now)));
                 }
                 (wait, name)
             };
@@ -419,28 +425,19 @@ impl RateLimiter {
     }
 
     /// Takes a slot for `endpoint` ([`RateLimiter::acquire`]) and runs the request, giving the
-    /// slot back when the request never reached the server ([`NetError::never_sent`]).
+    /// slot back when the request never reached the server ([`NetError::never_sent`]): the
+    /// server did not count it, and on a flaky connection such slots would otherwise hold later
+    /// requests back.
     pub fn run<T>(&self, endpoint: &str, request: impl FnOnce() -> Result<T, NetError>) -> Result<T, NetError> {
-        self.acquire(endpoint)?;
+        let slot = self.take(endpoint)?;
         let result = request();
-        if result.as_ref().is_err_and(NetError::never_sent) {
-            self.release(endpoint);
+        if result.as_ref().is_err_and(NetError::never_sent)
+            && let Some((name, at)) = slot
+            && let Some(p) = lock(&self.inner).policies.get_mut(&name)
+        {
+            p.unrecord(at);
         }
         result
-    }
-
-    /// Gives back the slot the last [`RateLimiter::acquire`] for `endpoint` took, when its
-    /// request never reached the server (no connection, no name resolution): the server did not
-    /// count it, and on a flaky connection such slots would otherwise hold later requests back.
-    pub fn release(&self, endpoint: &str) {
-        let mut inner = lock(&self.inner);
-        let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else { return };
-        if let Some(p) = inner.policies.get_mut(&name) {
-            let latest = p.windows.iter().filter_map(|w| w.hits.back().copied()).max();
-            if let Some(at) = latest {
-                p.unrecord(at);
-            }
-        }
     }
 
     /// Feeds the headers of a response back into the limiter. Returns the lock-out
@@ -823,6 +820,22 @@ mod tests {
             assert!(l.run("search", || Err::<(), _>(unsent())).unwrap_err().never_sent());
         }
         assert_eq!(l.snapshot().iter().find(|p| p.policy == "trade-search-request-limit").unwrap().windows[0].used, 0);
+        // Only its own slot: another request that went out meanwhile keeps its own.
+        let (clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        let other = || {
+            clock.advance(S(1));
+            l.acquire("search").unwrap();
+            Err::<(), _>(unsent())
+        };
+        assert!(l.run("search", other).is_err());
+        let snap = l.snapshot();
+        let windows = &snap.iter().find(|p| p.policy == "trade-search-request-limit").unwrap().windows;
+        assert!(windows.iter().all(|w| w.used == 1), "{windows:?}");
+        // The hit kept is the other request's, a second later: it outlasts the first's window.
+        clock.advance(Duration::from_millis(9_700));
+        let snap = l.snapshot();
+        assert_eq!(snap.iter().find(|p| p.policy == "trade-search-request-limit").unwrap().windows[0].used, 1);
         // A request that reached the server keeps its slot, even when it failed.
         for _ in 0..4 {
             assert!(l.run("search", || Err::<(), _>(NetError::Offline("connection reset".into()))).is_err());

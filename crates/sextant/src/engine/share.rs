@@ -60,7 +60,8 @@ pub fn encode_fitting(game: Game, searches: &[&Saved]) -> Option<(String, usize)
             return Some((code, n));
         }
         // Base64 of JSON grows about as the searches do: start near the size that fits.
-        n = (n * MAX_CODE / code.len()).min(n - 1);
+        // At least the first is tried, however far over the code was.
+        n = (n * MAX_CODE / code.len()).max(1).min(n - 1);
     }
     None
 }
@@ -176,5 +177,10 @@ mod tests {
         // One search too large for any code is not made into one.
         let huge = Saved { body: json!({"query": {"name": "x".repeat(MAX_CODE)}}), ..saved("huge") };
         assert!(encode_fitting(Game::Poe2, &[&huge]).is_none());
+        // A small search before one far too large still makes a code of its own.
+        let enormous = Saved { body: json!({"query": {"name": "x".repeat(3 * MAX_CODE)}}), ..saved("enormous") };
+        let small = saved("small");
+        let (code, n) = encode_fitting(Game::Poe2, &[&small, &enormous]).unwrap();
+        assert_eq!((n, decode(&code).unwrap().1[0].name.as_str()), (1, "small"));
     }
 }

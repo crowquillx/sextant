@@ -3686,6 +3686,20 @@ mod tests {
     }
 
     #[test]
+    fn a_cluster_jewels_kind_is_read_from_its_enchantment() {
+        let large = ["Adds 8 Passive Skills (enchant)", "Added Small Passive Skills grant: 12% increased Physical Damage (enchant)", "{ Prefix Modifier \"Shining\" (Tier: 3) — Defences }"];
+        assert_eq!(cluster_jewel_kind("Large Cluster Jewel", large), Some(("affliction_physical_damage", "Physical Damage")));
+        // Small and medium curse jewels share their text; the size tells them apart.
+        let curse = ["Added Small Passive Skills grant: 2% increased Effect of your Curses (enchant)"];
+        assert_eq!(cluster_jewel_kind("Small Cluster Jewel", curse).map(|k| k.0), Some("affliction_curse_effect_small"));
+        assert_eq!(cluster_jewel_kind("Medium Cluster Jewel", curse).map(|k| k.0), Some("affliction_curse_effect"));
+        // A jewel from an older patch, with other numbers, is still known.
+        assert_eq!(cluster_jewel_kind("Large Cluster Jewel", ["Added Small Passive Skills grant: 10% increased Physical Damage"]).map(|k| k.0), Some("affliction_physical_damage"));
+        assert_eq!(cluster_jewel_kind("Large Cluster Jewel", ["Added Small Passive Skills grant: something new"]), None);
+        assert_eq!(cluster_jewel_kind("Cobalt Jewel", large), None);
+    }
+
+    #[test]
     fn orbit_tables() {
         assert_eq!(orbit_angles_degrees(1), vec![0.0]);
         assert_eq!(orbit_angles_degrees(6), vec![0.0, 60.0, 120.0, 180.0, 240.0, 300.0]);

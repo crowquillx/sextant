@@ -1414,8 +1414,12 @@ impl Engine {
         let fall_back = w.should_fall_back(id);
         w.physical(id, now);
         if fall_back && let Some(action) = Action::parse(id) {
-            w.fell_back(id, now);
             self.on_action(action);
+            // Timed from the end: the action blocks the engine, and the portal's activation of
+            // the same press waits behind it.
+            if let Some(w) = self.watchdog.as_mut() {
+                w.fell_back(id, Instant::now());
+            }
         }
     }
 

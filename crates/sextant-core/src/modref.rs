@@ -879,7 +879,11 @@ impl ModTable {
     /// [`ModTable::for_base`] for the base of that name carrying the tag `prefer`.
     pub fn for_base_tagged(&self, base_type_name: &str, prefer: Option<&str>, item_level: Option<u32>, extra_tags: &[&str]) -> Option<BaseMods> {
         let base = self.base_tagged(base_type_name, prefer)?;
-        let tags: HashSet<&str> = extra_tags.iter().copied().chain(base.tags.iter().map(String::as_str)).collect();
+        // A named map's bases each belong to one tier, and the first of that name may be of
+        // another: the tier the item states replaces the base's own.
+        let tier_given = extra_tags.iter().any(|t| is_map_tier_tag(t));
+        let own = base.tags.iter().map(String::as_str).filter(|t| !(tier_given && is_map_tier_tag(t)));
+        let tags: HashSet<&str> = extra_tags.iter().copied().chain(own.clone()).collect();
         let mut families: Vec<ModFamily> = Vec::new();
         let mut index: HashMap<(Affix, &str, &[String]), usize> = HashMap::new();
         for entry in self.mods.iter().filter(|m| m.domain == base.domain) {
@@ -933,7 +937,7 @@ impl ModTable {
             base: base.name.clone(),
             item_class: base.item_class.clone(),
             domain: base.domain.clone(),
-            tags: extra_tags.iter().map(|t| t.to_string()).chain(base.tags.iter().cloned()).collect(),
+            tags: extra_tags.iter().copied().chain(own).map(str::to_string).collect(),
             item_level,
             prefixes,
             suffixes,
@@ -1028,6 +1032,11 @@ impl ModTable {
         }
         Ok(Self::assemble(compact.game, bases, mods, compact.coverage))
     }
+}
+
+/// The tags that place a PoE1 map in a band of tiers (`low_tier_map` … `uber_tier_map`).
+fn is_map_tier_tag(tag: &str) -> bool {
+    matches!(tag, "low_tier_map" | "mid_tier_map" | "top_tier_map" | "uber_tier_map")
 }
 
 fn stat_strength(tier: &ModTier) -> f64 {
@@ -1748,6 +1757,21 @@ mod tests {
         // Before, no line of it was found.
         let found = hits.iter().flatten().count();
         assert!(found >= 5, "{found} of {} lines found: {hits:?}", lines.len());
+    }
+
+    /// A named map's first base may be of another tier than the item: the item's tier decides.
+    #[test]
+    fn a_named_map_rolls_only_its_own_tiers_modifiers() {
+        let t = table(Game::Poe1);
+        assert!(t.base("Arena Map").unwrap().tags.iter().any(|g| g == "low_tier_map"), "the fixture's first Arena Map is low tier");
+        let ids = |tier: &str| -> Vec<String> {
+            let mods = t.for_base_tagged("Arena Map", None, Some(83), &[tier]).unwrap();
+            assert!(!mods.tags.iter().any(|g| is_map_tier_tag(g) && g != tier), "{:?}", mods.tags);
+            mods.prefixes.iter().chain(&mods.suffixes).flat_map(|f| f.tiers.iter().map(|t| t.mod_id.clone())).collect()
+        };
+        let low_only = "MapBurningGround1MapWorlds_";
+        assert!(ids("low_tier_map").iter().any(|i| i == low_only));
+        assert!(!ids("mid_tier_map").iter().any(|i| i == low_only));
     }
 
     /// Runs against the full RePoE documents when `SEXTANT_REPOE_DIR` points at a directory

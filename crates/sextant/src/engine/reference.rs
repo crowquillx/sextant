@@ -165,7 +165,9 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
         tags.push(tag.to_owned());
     }
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-    let mut mods: BaseMods = table.for_base_tagged(base, defence.as_deref(), item.item_level, &tags)?;
+    // Of a named map's bases, the one of the item's tier.
+    let prefer = defence.as_deref().or(map_tier.filter(|_| tiered.is_none()).map(map_tier_tag));
+    let mut mods: BaseMods = table.for_base_tagged(base, prefer, item.item_level, &tags)?;
     mods.mark_item(item);
     // Path of Exile 2's export gives every modifier the same weight, so odds would be invented.
     let weighted = table.game() == Game::Poe1;
