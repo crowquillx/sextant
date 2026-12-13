@@ -121,6 +121,23 @@ pub fn set_game_focused(on: bool) {
     crate::desktop::game_focused(on);
 }
 
+/// Copied item text is a few kilobytes; a file much larger than this is not one.
+pub const CHECK_MAX_BYTES: u64 = 1 << 20;
+
+/// Reads a file of item text for `sextant check`. Only a small regular file is read: the socket
+/// has one thread, and a FIFO, a device or a game log would hold it, and every later command,
+/// for as long as the read takes.
+pub fn read_check_file(path: &std::path::Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    if meta.len() > CHECK_MAX_BYTES {
+        return Err(format!("{} is too large to be copied item text", path.display()));
+    }
+    std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
 /// What a command line means; `Err` is the message sent back to the client.
 pub fn interpret(line: &str) -> Result<Option<Cmd>, String> {
     let line = line.trim();
@@ -135,10 +152,7 @@ pub fn interpret(line: &str) -> Result<Option<Cmd>, String> {
             Some(a) => Ok(Some(Cmd::Action(a))),
             None => Err(format!("unknown action “{rest}” (see `sextant actions`)")),
         },
-        "check" => match std::fs::read_to_string(rest) {
-            Ok(text) => Ok(Some(Cmd::CheckText(text))),
-            Err(e) => Err(format!("cannot read {rest}: {e}")),
-        },
+        "check" => read_check_file(std::path::Path::new(rest)).map(|text| Some(Cmd::CheckText(text))),
         "show" if rest == "tree" => Ok(Some(Cmd::TreeOpen)),
         "show" if ["market", "history", "build", "tools", "guide", "session", "trades", "stash", "sales", "account"].contains(&rest) => Ok(Some(Cmd::ShowTab(rest.to_owned()))),
         "show" => Err(format!("unknown view “{rest}” (market, history, build, tree, tools, guide, session, trades, stash, sales, account)")),
@@ -536,6 +550,30 @@ mod tests {
         assert!(matches!(interpret("trigger command:hideout"), Ok(Some(Cmd::Action(Action::Command(_))))));
         assert!(interpret("trigger nope").is_err());
         assert!(interpret("dance").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_reads_only_small_regular_files() {
+        let dir = std::env::temp_dir().join(format!("sextant-ipc-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let item = dir.join("item.txt");
+        std::fs::write(&item, "Item Class: Rings\nRarity: Rare\n").unwrap();
+        assert!(matches!(interpret(&format!("check {}", item.display())), Ok(Some(Cmd::CheckText(t))) if t.starts_with("Item Class")));
+        // A FIFO with no writer would block the read, and the socket with it.
+        let fifo = dir.join("fifo");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `c` is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let started = std::time::Instant::now();
+        assert!(interpret(&format!("check {}", fifo.display())).unwrap_err().contains("not a file"));
+        assert!(interpret(&format!("check {}", dir.display())).unwrap_err().contains("not a file"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        let big = dir.join("Client.txt");
+        std::fs::File::create(&big).unwrap().set_len(CHECK_MAX_BYTES + 1).unwrap();
+        assert!(interpret(&format!("check {}", big.display())).unwrap_err().contains("too large"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(unix)]

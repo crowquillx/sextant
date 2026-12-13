@@ -3024,8 +3024,10 @@ impl Build {
 
     /// A key that is equal for two imports of the same build, whatever they are called and
     /// wherever they came from (a pasted code and its pobb.in link give the same key). It covers
-    /// game, class, ascendancy, level, skills, gear and trees; not the name, link, notes or
-    /// calculated numbers. 16 hex digits (FNV-1a, 64 bit); not a security hash.
+    /// what the author chose: game, class, ascendancy, level, skills (with quality variants),
+    /// gear, trees (with jewels, tattoos and their notes), notes and configuration; not the name,
+    /// link or calculated numbers. "Check for update" relies on it, so what it leaves out is a
+    /// change that check does not see. 16 hex digits (FNV-1a, 64 bit); not a security hash.
     pub fn fingerprint(&self) -> String {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         let mut feed = |bytes: &[u8]| {
@@ -3036,21 +3038,35 @@ impl Build {
             hash ^= 0xff;
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         };
+        let item = |i: &BuildItem| format!("{}|{}|{}|{:?}|{:?}|{:?}|{:?}", i.name, i.base, i.mods.join("\n"), i.note, i.quality, i.sockets, i.influences);
         feed(format!("{:?}|{}|{:?}|{:?}", self.game, self.class, self.ascendancy, self.level).as_bytes());
         for g in &self.skill_groups {
-            feed(format!("{}|{:?}|{}|{:?}", g.label, g.set, g.enabled, g.slot).as_bytes());
+            feed(format!("{}|{:?}|{}|{:?}|{:?}", g.label, g.set, g.enabled, g.slot, g.count).as_bytes());
             for gem in &g.gems {
                 feed(format!("{}|{:?}|{}|{}|{:?}", gem.name, gem.level, gem.quality, gem.enabled, gem.level_range).as_bytes());
+                feed(format!("{:?}|{:?}|{:?}|{}|{:?}|{:?}", gem.quality_id, gem.variant_id, gem.count, gem.corrupted, gem.minion, gem.note).as_bytes());
             }
         }
         for set in &self.item_sets {
             feed(set.title.as_bytes());
-            for (slot, item) in &set.slots {
-                feed(format!("{slot}|{}|{}|{}|{:?}", item.name, item.base, item.mods.join("\n"), item.note).as_bytes());
+            for (slot, i) in &set.slots {
+                feed(format!("{slot}|{}", item(i)).as_bytes());
             }
         }
         for tree in &self.trees {
             feed(format!("{}|{}|{:?}|{:?}", tree.title, tree.nodes.join(","), tree.mastery_effects, tree.level_range).as_bytes());
+            feed(format!("{:?}|{:?}|{:?}|{:?}|{}|{:?}", tree.attributes, tree.weapon_sets, tree.overrides, tree.node_notes, tree.notes.trim(), tree.secondary_ascendancy).as_bytes());
+            for (socket, jewel) in &tree.jewels {
+                feed(format!("{socket}|{}", item(jewel)).as_bytes());
+            }
+        }
+        let x = &self.extras;
+        feed(format!("{}|{:?}|{:?}|{:?}|{:?}|{:?}", self.notes.trim(), x.bandit, x.pantheon, x.config, x.custom_mods, x.spectres).as_bytes());
+        for c in &x.config_sets {
+            feed(format!("{}|{:?}|{:?}", c.title, c.inputs, c.custom_mods).as_bytes());
+        }
+        for i in &x.spare_items {
+            feed(item(i).as_bytes());
         }
         format!("{hash:016x}")
     }
@@ -4830,6 +4846,26 @@ Forge Maul
         assert_eq!(from_code.fingerprint(), from_xml.fingerprint());
         assert_eq!(from_xml.fingerprint().len(), 16);
         assert_ne!(load("pob_real_dual_saviour_3_13.xml").fingerprint(), from_xml.fingerprint());
+        // An author's change to what is chosen is a new version, whatever part it touches.
+        type Change = (&'static str, fn(&mut Build));
+        let changes: [Change; 6] = [
+            ("notes", |b| b.notes.push_str("\nNew section.")),
+            ("a gem's quality variant", |b| b.skill_groups[0].gems[0].quality_id = Some("Alternate1".into())),
+            ("a jewel", |b| b.trees[0].jewels.push((26725, BuildItem { name: "Cobalt Jewel".into(), mods: vec!["+12 to maximum Life".into()], ..BuildItem::default() }))),
+            ("a tattoo", |b| b.trees[0].overrides.push((1, "Tattoo of the Hinekora Warrior".into(), vec!["+8 to Strength".into()]))),
+            ("the configuration", |b| b.extras.config.push(("enemyIsBoss".into(), "Pinnacle".into()))),
+            ("a spare item", |b| b.extras.spare_items.push(BuildItem { name: "Spare".into(), ..BuildItem::default() })),
+        ];
+        for (what, change) in changes {
+            let mut changed = from_xml.clone();
+            change(&mut changed);
+            assert_ne!(changed.fingerprint(), from_xml.fingerprint(), "{what}");
+        }
+        // Calculated numbers are not the author's choice.
+        let mut recalculated = from_xml.clone();
+        recalculated.summary.push(("Life".into(), "9,999".into()));
+        recalculated.extras.stats.push(("Life".into(), "9999".into()));
+        assert_eq!(recalculated.fingerprint(), from_xml.fingerprint());
         // Where to download it again.
         assert_eq!(from_code.refresh_source().unwrap().fetch_url, "https://pobb.in/abc/raw");
         assert!(from_xml.refresh_source().is_none());

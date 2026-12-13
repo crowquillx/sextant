@@ -44,6 +44,10 @@ pub struct Stored {
     /// When it was imported or last updated, in Unix seconds.
     #[serde(default)]
     pub added: u64,
+    /// The `.build` file the last export wrote, with the [`Build::fingerprint`] of what it held:
+    /// the next export may replace that file while it is unchanged.
+    #[serde(default)]
+    pub exported: Option<(PathBuf, String)>,
 }
 
 impl Stored {
@@ -124,7 +128,7 @@ impl Library {
         let game = build.game;
         let id = self.next_id();
         self.last_id = id;
-        self.builds.insert(0, Stored { id, build, origin, title: None, folder: String::new(), added: now() });
+        self.builds.insert(0, Stored { id, build, origin, title: None, folder: String::new(), added: now(), exported: None });
         self.active[game as usize] = Some(id);
         id
     }
@@ -188,11 +192,13 @@ impl Library {
         true
     }
 
-    /// Moves a build one place up or down among the builds of its game.
-    pub fn move_by(&mut self, id: u64, by: i32) -> bool {
+    /// Moves a build one place up or down among the builds of its game, or with `in_folder`
+    /// among those of its folder: swapped with one the user cannot see, it would not move.
+    pub fn move_by(&mut self, id: u64, by: i32, in_folder: bool) -> bool {
         let Some(at) = self.builds.iter().position(|b| b.id == id) else { return false };
-        let game = self.builds[at].build.game;
-        let other = if by < 0 { self.builds[..at].iter().rposition(|b| b.build.game == game) } else { self.builds[at + 1..].iter().position(|b| b.build.game == game).map(|i| at + 1 + i) };
+        let (game, folder) = (self.builds[at].build.game, self.builds[at].folder.clone());
+        let near = |b: &Stored| b.build.game == game && (!in_folder || b.folder == folder);
+        let other = if by < 0 { self.builds[..at].iter().rposition(near) } else { self.builds[at + 1..].iter().position(near).map(|i| at + 1 + i) };
         match other {
             Some(other) => {
                 self.builds.swap(at, other);
@@ -231,7 +237,8 @@ pub enum Job {
     Refreshed { id: u64, result: Result<Box<Build>, String> },
     Characters { game: Game, result: Result<Vec<CharacterEntry>, String> },
     Planner { dirs: Vec<PlannerDir>, files: Vec<PlannerBuildFile> },
-    Exported(ExportView),
+    /// What was written, and for which saved build: `(id, file, fingerprint)`.
+    Exported(ExportView, Option<(u64, PathBuf, String)>),
 }
 
 /// What the Build tab keeps besides the library.
@@ -1054,8 +1061,8 @@ impl Engine {
                 self.builds.library.set_folder(id, &folder);
                 self.save_library();
             }
-            BuildCmd::Move { id, by } => {
-                if self.builds.library.move_by(id, by) {
+            BuildCmd::Move { id, by, in_folder } => {
+                if self.builds.library.move_by(id, by, in_folder) {
                     self.save_library();
                 }
             }
@@ -1324,8 +1331,14 @@ impl Engine {
                 }
                 self.builds.planner = Some((dirs, files));
             }
-            Job::Exported(view) => {
+            Job::Exported(view, written) => {
                 self.builds.exporting = false;
+                if let Some((id, path, print)) = written
+                    && let Some(b) = self.builds.library.builds.iter_mut().find(|b| b.id == id)
+                {
+                    b.exported = Some((path, print));
+                    self.save_library();
+                }
                 if view.ok {
                     // The new file belongs in the list of the game's builds.
                     self.builds.export = Some(view);
@@ -1400,15 +1413,18 @@ impl Engine {
     pub(super) fn build_export(&mut self) {
         let fail = |headline: String| ExportView { ok: false, headline, ..ExportView::default() };
         let game = Game::Poe2;
-        let Some(build) = self.active_build(game).filter(|_| self.active == game) else {
+        let Some(stored) = self.builds.library.active(game).filter(|_| self.active == game) else {
             self.builds.export = Some(fail("There is no Path of Exile 2 build to send.".into()));
             return self.refresh_build_view();
         };
         if self.builds.exporting {
             return;
         }
+        let (id, earlier, name) = (stored.id, stored.exported.clone(), stored.name());
         let shown = self.build_shown(game);
-        let build = with_shown_active(build, &shown);
+        let mut build = with_shown_active(&stored.build, &shown);
+        // The game lists the build, and the file is named, by what the user calls it.
+        build.name = name;
         let version = build.trees.iter().find(|t| t.active).or(build.trees.last()).map(|t| t.version.clone()).unwrap_or_default();
         let loaded = self.loaded_tree(game, &version);
         let (chosen, cfg, cache, bus) = (self.planner_chosen(), self.net_config(), self.cache.clone(), self.bus.clone());
@@ -1421,17 +1437,21 @@ impl Engine {
             // A folder that exists wins; a chosen one is created when only its last part is missing.
             let Some(dir) = dirs.iter().find(|d| d.exists).or(dirs.first()) else {
                 let view = fail("Sextant could not find the game's BuildPlanner folder (Documents/My Games/Path of Exile 2/BuildPlanner inside the game's Wine or Proton prefix). Set the folder under Settings → Widgets → Builds.".into());
-                return bus.post(Msg::Done(Done::BuildJob(Job::Exported(view))));
+                return bus.post(Msg::Done(Done::BuildJob(Job::Exported(view, None))));
             };
             // Passives of a Path of Building build can only be written with the tree's ids.
             let wanted = Some(version.as_str()).filter(|v| !v.trim().is_empty());
             let tree: Result<Arc<PassiveTree>, String> = loaded.map(Ok).unwrap_or_else(|| TreeClient::new(&cfg).and_then(|c| c.fetch(game, wanted, &cache)).map(|(t, _)| Arc::new(t)).map_err(|e| net_text(&e)));
             let tree_note = tree.as_ref().err().map(|e| format!("The passive tree data could not be loaded ({e}), so passives that need it were not written"));
-            let view = match write_build_file_with(&dir.path, &build, tree.as_ref().ok().map(Arc::as_ref)) {
-                Ok((path, export)) => export_view(&path, &export, tree_note),
-                Err(e) => fail(format!("Nothing was written to {}: {e}", dir.path.display())),
+            let earlier = earlier.as_ref().map(|(path, print)| (path.as_path(), print.as_str()));
+            let (view, written) = match write_build_file_with(&dir.path, &build, tree.as_ref().ok().map(Arc::as_ref), earlier) {
+                Ok((path, export)) => {
+                    let print = sextant_core::build::parse_build_file(&export.json).map(|b| b.fingerprint()).ok();
+                    (export_view(&path, &export, tree_note), print.map(|p| (id, path, p)))
+                }
+                Err(e) => (fail(format!("Nothing was written to {}: {e}", dir.path.display())), None),
             };
-            bus.post(Msg::Done(Done::BuildJob(Job::Exported(view))));
+            bus.post(Msg::Done(Done::BuildJob(Job::Exported(view, written))));
         });
     }
 
@@ -1461,10 +1481,39 @@ pub fn points_at(game: Game, level: u32) -> u32 {
     }
 }
 
+/// The path in a `file://` link (given without that prefix), as file managers copy one: `%20`
+/// and the like decoded, `localhost` dropped, and on Windows the `/` before a drive letter.
+fn file_url_path(rest: &str, windows: bool) -> String {
+    let rest = rest.strip_prefix("localhost").filter(|r| r.starts_with('/')).unwrap_or(rest);
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            (b, _, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    let path = String::from_utf8_lossy(&out).into_owned();
+    let drive = |p: &str| p.len() >= 3 && p.as_bytes()[1].is_ascii_alphabetic() && p.as_bytes()[2] == b':';
+    if windows && path.starts_with('/') && drive(&path) {
+        return path[1..].to_owned();
+    }
+    path
+}
+
 /// Turns what the user gave into text for the importer: a path to a file is read, anything
 /// else is passed on. The second value is the link, when it was one.
 fn read_input(input: &str) -> Result<(String, String), String> {
-    let path = input.strip_prefix("file://").unwrap_or(input);
+    let decoded = input.strip_prefix("file://").map(|rest| file_url_path(rest, cfg!(windows)));
+    let path = decoded.as_deref().unwrap_or(input);
     let expanded = match path.strip_prefix("~/") {
         Some(rest) => crate::os::home_dir().map(|h| h.join(rest)).unwrap_or_else(|| PathBuf::from(path)),
         None => PathBuf::from(path),
@@ -1625,11 +1674,20 @@ mod tests {
         let order = |lib: &Library| lib.builds.iter().filter(|b| b.build.game == Game::Poe1).map(|b| b.id).collect::<Vec<_>>();
         assert_eq!(order(&lib), vec![ids[2], ids[1], ids[0]]);
         // Moving skips the other game's builds and stops at the ends.
-        assert!(lib.move_by(ids[2], 1));
+        assert!(lib.move_by(ids[2], 1, false));
         assert_eq!(order(&lib), vec![ids[1], ids[2], ids[0]]);
-        assert!(!lib.move_by(ids[1], -1), "only the other game's build is above it");
-        assert!(!lib.move_by(ids[0], 1));
+        assert!(!lib.move_by(ids[1], -1, false), "only the other game's build is above it");
+        assert!(!lib.move_by(ids[0], 1, false));
         assert_eq!(lib.builds.iter().filter(|b| b.id == poe2).count(), 1);
+        // In a folder's list, a build moves past the builds it is shown with.
+        lib.set_folder(ids[1], "Bossing");
+        lib.set_folder(ids[0], "Bossing");
+        assert!(lib.move_by(ids[1], 1, true));
+        assert_eq!(order(&lib), vec![ids[0], ids[2], ids[1]], "swapped with the next build of the folder, not the one between");
+        assert!(!lib.move_by(ids[0], -1, true));
+        assert!(!lib.move_by(ids[2], 1, true), "alone in its (empty) folder");
+        assert!(lib.move_by(ids[2], 1, false), "the whole list still moves one place");
+        assert_eq!(order(&lib), vec![ids[0], ids[1], ids[2]]);
         // A name of the user's wins; the build's own name again clears it.
         lib.rename(ids[0], "  Mine  ");
         assert_eq!(lib.get(ids[0]).unwrap().name(), "Mine");
@@ -1845,7 +1903,7 @@ mod tests {
         // A real file written to a folder reports the same numbers.
         let dir = std::env::temp_dir().join(format!("sextant-export-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (path, written) = write_build_file_with(&dir, &b, Some(&tree)).unwrap();
+        let (path, written) = write_build_file_with(&dir, &b, Some(&tree), None).unwrap();
         assert_eq!((written.passives, written.skills, written.skipped_passives), (export.passives, export.skills, export.skipped_passives));
         let back = parse_build_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(back.game, Game::Poe2);
@@ -1994,6 +2052,23 @@ mod tests {
         let (_, origin) = read_input("https://pobb.in/abc").unwrap();
         assert_eq!(origin, "https://pobb.in/abc");
         assert!(read_input("/no/such/file.build").is_err());
+    }
+
+    #[test]
+    fn a_file_link_from_a_file_manager_is_read() {
+        assert_eq!(file_url_path("/home/u/My%20Builds/x%2By.build", false), "/home/u/My Builds/x+y.build");
+        assert_eq!(file_url_path("localhost/home/u/a.build", false), "/home/u/a.build");
+        assert_eq!(file_url_path("/home/u/caf%C3%A9.build", false), "/home/u/café.build");
+        // A stray percent sign is kept as it is.
+        assert_eq!(file_url_path("/home/u/100%.build", false), "/home/u/100%.build");
+        assert_eq!(file_url_path("/C:/Users/u/My%20Builds/a.build", true), "C:/Users/u/My Builds/a.build");
+        assert_eq!(file_url_path("/C:/Users/u/a.build", false), "/C:/Users/u/a.build");
+        let dir = std::env::temp_dir().join(format!("sextant-file-link-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("My Builds")).unwrap();
+        std::fs::write(dir.join("My Builds/a.build"), "{}").unwrap();
+        let link = format!("file://{}/My%20Builds/a.build", dir.display());
+        assert_eq!(read_input(&link).unwrap().0, "{}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

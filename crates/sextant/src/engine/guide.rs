@@ -512,10 +512,10 @@ impl Engine {
         let game = self.active;
         let Some(step) = guide_edit::find_step(game, key) else { return };
         if self.logs.book.selected(game).is_none() {
-            if self.logs.book.add(game, "My guide", Default::default()).is_none() {
+            let Some(name) = self.logs.book.add(game, "My guide", Default::default()).map(|g| g.name.clone()) else {
                 return self.toast(format!("You have {} guides already; delete one first.", guide_edit::MAX_GUIDES), Tone::Warn, 4);
-            }
-            self.toast("Your edits go into a guide of your own, “My guide”. The shipped route stays as it is.", Tone::Info, 5);
+            };
+            self.toast(format!("Your edits go into a guide of your own, “{name}”. The shipped route stays as it is."), Tone::Info, 5);
         }
         let Some(g) = self.logs.book.selected_mut(game) else { return };
         match change(step.step, g.areas.get(key)) {

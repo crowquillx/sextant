@@ -264,8 +264,9 @@ pub enum BuildCmd {
     Rename { id: u64, name: String },
     /// File a build under a folder; an empty name takes it out of its folder.
     Folder { id: u64, folder: String },
-    /// Move a build one place up (`-1`) or down (`1`) the list.
-    Move { id: u64, by: i32 },
+    /// Move a build one place up (`-1`) or down (`1`) the list; with `in_folder`, the list of
+    /// its folder, which is what the user sees while a folder is picked.
+    Move { id: u64, by: i32, in_folder: bool },
     /// Put back the build that was removed last.
     Restore,
     /// Download a build again from the link it came from.

@@ -141,6 +141,10 @@ fn remote(line: &str) -> i32 {
             eprintln!("sextant: {}", reply.strip_prefix("error: ").unwrap_or(&reply));
             1
         }
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {
+            eprintln!("sextant: the running Sextant did not answer in time");
+            1
+        }
         Err(_) => {
             eprintln!("sextant: not running (start it with `sextant`)");
             1
@@ -151,7 +155,14 @@ fn remote(line: &str) -> i32 {
 fn check(file: Option<&String>) -> i32 {
     let path = match file {
         Some(f) => match std::fs::canonicalize(f) {
-            Ok(p) => p,
+            // Checked here too, so what the running instance would refuse is said plainly.
+            Ok(p) => match ipc::read_check_file(&p) {
+                Ok(_) => p,
+                Err(e) => {
+                    eprintln!("sextant: {e}");
+                    return 2;
+                }
+            },
             Err(e) => {
                 eprintln!("sextant: {f}: {e}");
                 return 2;
@@ -159,8 +170,13 @@ fn check(file: Option<&String>) -> i32 {
         },
         None => {
             let mut text = String::new();
-            if std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).is_err() || text.trim().is_empty() {
+            let read = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), ipc::CHECK_MAX_BYTES + 1), &mut text);
+            if read.is_err() || text.trim().is_empty() {
                 eprintln!("sextant: no item text on stdin");
+                return 2;
+            }
+            if text.len() as u64 > ipc::CHECK_MAX_BYTES {
+                eprintln!("sextant: what came on stdin is too large to be copied item text");
                 return 2;
             }
             // The running instance reads the file before it answers, so it can go right after.
@@ -189,13 +205,26 @@ fn history(game: Option<&str>) -> i32 {
         }
     };
     let mut all: Vec<sextant_log::CompletedTrade> = Vec::new();
+    let mut code = 0;
     for g in games {
-        if let Ok(text) = std::fs::read_to_string(engine::history_path(*g)) {
-            all.extend(serde_json::from_str::<Vec<sextant_log::CompletedTrade>>(&text).unwrap_or_default());
+        let path = engine::history_path(*g);
+        let read = match std::fs::read_to_string(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(text) if text.trim().is_empty() => continue,
+            Ok(text) => serde_json::from_str::<Vec<sextant_log::CompletedTrade>>(&text).map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        // A file that cannot be read is said so, not printed as a history with no trades.
+        match read {
+            Ok(trades) => all.extend(trades),
+            Err(e) => {
+                eprintln!("sextant: {}: {e}", path.display());
+                code = 1;
+            }
         }
     }
     print!("{}", sextant_log::to_csv(&all));
-    0
+    code
 }
 
 /// Optional Umbriel configuration: shortcut overrides, layer rules and CLI keybind fallbacks.

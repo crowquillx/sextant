@@ -840,31 +840,42 @@ fn file_stem(name: &str) -> String {
 ///   accepted and what the planner cannot express is left out.
 /// * `dir` is created when only its last component is missing.
 /// * **Overwrite rule:** an existing file is replaced only when it is a regular `.build` file
-///   whose `name` equals this build's name, that is, an earlier export of the same build. Any
-///   other existing file (a different build, an unreadable file, a symlink) is left untouched and
-///   `<name>-2.build`, `<name>-3.build`, … is tried instead, up to 50.
+///   that holds this very build (the same name and [`Build::fingerprint`]). Any other existing
+///   file (a different build of the same name, an unreadable file, a symlink) is left untouched
+///   and `<name>-2.build`, `<name>-3.build`, … is tried instead, up to 50.
 /// * The write is atomic: a hidden temporary file without the `.build` extension (so the game's
 ///   file watcher never sees a half-written build) is renamed into place.
 pub fn write_build_file(dir: &Path, build: &Build) -> Result<PathBuf, String> {
-    write_build_file_with(dir, build, None).map(|(path, _)| path)
+    write_build_file_with(dir, build, None, None).map(|(path, _)| path)
 }
 
 /// [`write_build_file`] with the passive tree data, so the passives of a Path of Building build
 /// are written too ([`sextant_core::build::to_build_file_with`]). Also returns the account of
 /// what was written, left out and assumed, for showing to the user.
-pub fn write_build_file_with(dir: &Path, build: &Build, tree: Option<&PassiveTree>) -> Result<(PathBuf, BuildFileExport), String> {
+///
+/// `earlier` is the file an earlier export of this build wrote, with the fingerprint of what it
+/// wrote there: that file is replaced too while it still holds exactly that, so a changed build
+/// goes back into its own file rather than a new one each time.
+pub fn write_build_file_with(dir: &Path, build: &Build, tree: Option<&PassiveTree>, earlier: Option<(&Path, &str)>) -> Result<(PathBuf, BuildFileExport), String> {
     let export = to_build_file_with(build, tree).map_err(|e| e.to_string())?;
     if !dir.is_dir() {
         fs::create_dir(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
     let stem = file_stem(&build.name);
-    // The name as it will read back from the file.
-    let written_name = parse_build_file(&export.json).map(|b| b.name).map_err(|e| e.to_string())?;
+    // The build as it will read back from the file.
+    let written = parse_build_file(&export.json).map_err(|e| e.to_string())?;
+    let print = written.fingerprint();
     let target = (1..=50)
         .map(|n| dir.join(if n == 1 { format!("{stem}.build") } else { format!("{stem}-{n}.build") }))
         .find(|path| match fs::symlink_metadata(path) {
             Err(_) => true,
-            Ok(meta) => meta.is_file() && read_build_file(path).is_ok_and(|existing| existing.name == written_name),
+            Ok(meta) => {
+                meta.is_file()
+                    && read_build_file(path).is_ok_and(|existing| {
+                        let held = existing.fingerprint();
+                        (existing.name == written.name && held == print) || earlier.is_some_and(|(at, was)| at == path.as_path() && held == was)
+                    })
+            }
         })
         .ok_or_else(|| format!("too many other files named {stem}.build in {}", dir.display()))?;
     let tmp = dir.join(format!(".{stem}.{}.tmp", std::process::id()));
@@ -1220,6 +1231,31 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         assert_eq!(write_build_file(&dir, &other).unwrap(), second);
 
+        // Another build of the same name (two Path of Building builds both called "Level 88
+        // Deadeye", say) is not the same build: its file stays.
+        let mut changed = titan.clone();
+        changed.trees[0].nodes.pop();
+        assert_ne!(changed.fingerprint(), titan.fingerprint());
+        let third = write_build_file(&dir, &changed).unwrap();
+        assert_eq!(third, dir.join("Titan_Warrior-3.build"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        // A newer version of the build that wrote a file goes back into it, while it is unchanged.
+        let held = read_build_file(&path).unwrap().fingerprint();
+        let (again, _) = write_build_file_with(&dir, &changed, None, Some((&path, &held))).unwrap();
+        assert_eq!(again, path);
+        assert_eq!(read_build_file(&path).unwrap().fingerprint(), changed.fingerprint());
+        // ... but not once something else changed the file.
+        let mut edited = changed.clone();
+        edited.trees[0].nodes.pop();
+        let (beside, _) = write_build_file_with(&dir, &edited, None, Some((&path, &held))).unwrap();
+        assert_ne!(beside, path);
+        assert_eq!(read_build_file(&path).unwrap().fingerprint(), changed.fingerprint());
+        // The first file holds the first build again for what follows.
+        for extra in [&third, &beside] {
+            fs::remove_file(extra).unwrap();
+        }
+        assert_eq!(write_build_file_with(&dir, &titan, None, Some((&path, &changed.fingerprint()))).unwrap().0, path);
+
         // A file that is not a build is never overwritten.
         fs::write(dir.join("Notes.build"), "my own notes, not JSON").unwrap();
         let mut notes = titan.clone();
@@ -1339,13 +1375,13 @@ mod tests {
         let tree = PassiveTree::from_json(Game::Poe2, include_str!("../../../testdata/tree/poe2_pob_0_5_titan_trimmed.json")).unwrap();
         let build = parse_pob_code(POB2_CODE).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let (path, export) = write_build_file_with(dir.path(), &build, Some(&tree)).unwrap();
+        let (path, export) = write_build_file_with(dir.path(), &build, Some(&tree), None).unwrap();
         assert_eq!((export.passives, export.skipped_passives), (3, 0));
         let written = parse_build_file(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(written.trees[0].nodes, ["crossbow1", "lightning37", "jewel_slot1972"]);
         assert_eq!(written.ascendancy.as_deref(), Some("Ranger1"));
         // Without the tree the passives are left out, and the account says so.
-        let (_, blind) = write_build_file_with(dir.path(), &build, None).unwrap();
+        let (_, blind) = write_build_file_with(dir.path(), &build, None, None).unwrap();
         assert_eq!(blind.passives, 0);
         assert!(blind.omitted.iter().any(|o| o.starts_with("passive tree")));
     }

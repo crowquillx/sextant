@@ -618,10 +618,18 @@ impl Engine {
         let game = self.active;
         let Some(stored) = self.builds.library.active(game) else { return };
         let suggestion = suggest_profile(&stored.build, self.build_keystones(game).as_deref().unwrap_or_default());
-        let applied = suggestion.reasons.len();
+        if suggestion.reasons.is_empty() {
+            return self.toast("This build suggests no map rules.", Tone::Info, 3);
+        }
+        let current = self.tools.profiles.get(&stored.id).cloned().unwrap_or_default();
+        let changes: Vec<(String, u8)> = suggestion.reasons.iter().map(|r| (r.rule_id.clone(), state_of(r.severity))).filter(|(id, state)| rule_state(&current, id) != *state).collect();
+        if changes.is_empty() {
+            return self.toast("The profile already follows every suggestion.", Tone::Info, 3);
+        }
+        let applied = changes.len();
         self.edit_profile(|p| {
-            for r in &suggestion.reasons {
-                set_rule_state(p, &r.rule_id, state_of(r.severity));
+            for (id, state) in &changes {
+                set_rule_state(p, id, *state);
             }
             Ok(())
         });

@@ -279,8 +279,8 @@ fn library(s: &PanelState) -> El {
                 let mut tools = row().key(format!("build-{id}-tools")).w_full().px(8.0).py(5.0).gaps(5.0, 5.0).flex_wrap().center_y().fill(p.surface)
                     .child(theme::button("Rename", Btn::Normal).key(format!("build-{id}-rename")).on_press(move |s: &mut PanelState| s.build_ui.edit = Some((id, BuildEdit::Name, TextEdit::new(name.clone())))))
                     .child(theme::button("Folder", Btn::Normal).key(format!("build-{id}-folder")).on_press(move |s: &mut PanelState| s.build_ui.edit = Some((id, BuildEdit::Folder, TextEdit::new(folder.clone())))))
-                    .child(theme::button("▲", Btn::Normal).key(format!("build-{id}-up")).label("Move up").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Move { id, by: -1 })))
-                    .child(theme::button("▼", Btn::Normal).key(format!("build-{id}-down")).label("Move down").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Move { id, by: 1 })));
+                    .child(theme::button("▲", Btn::Normal).key(format!("build-{id}-up")).label("Move up").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Move { id, by: -1, in_folder: s.build_ui.folder.is_some() })))
+                    .child(theme::button("▼", Btn::Normal).key(format!("build-{id}-down")).label("Move down").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Move { id, by: 1, in_folder: s.build_ui.folder.is_some() })));
                 if r.can_refresh {
                     tools = tools.child(theme::button("Check for update", Btn::Normal).key(format!("build-{id}-refresh")).help("Downloads the build again from the link it came from").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Refresh(id))));
                 }
