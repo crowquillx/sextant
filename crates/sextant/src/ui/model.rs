@@ -340,6 +340,9 @@ pub struct QueryEdits {
     pub price_max: Option<f64>,
     pub account: String,
     pub exchange: Option<ExchangeOptions>,
+    /// The user changed the bulk quantity field, so its number asks for that much stock even
+    /// when it is the stack it started as.
+    pub quantity_typed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

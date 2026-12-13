@@ -1488,6 +1488,25 @@ impl Engine {
         });
     }
 
+    /// After a game switch: a "Load more" of the lists that came back whose answer was dropped
+    /// while the other game was shown (or is still to come, and will be) is given up, and the
+    /// list drawn again as it is, so "Load more" works again instead of waiting forever.
+    pub(super) fn redraw_dropped_loads(&mut self) {
+        let check = self.check.as_mut().and_then(|c| {
+            let generation = c.generation;
+            let r = c.results.as_mut().filter(|r| r.more_pending)?;
+            r.more_pending = false;
+            Some(generation)
+        });
+        if let Some(generation) = check {
+            self.push_results(false, generation, None);
+        }
+        if let Some(r) = self.market.as_mut().filter(|r| r.more_pending) {
+            r.more_pending = false;
+            self.push_results(true, self.market_generation, None);
+        }
+    }
+
     fn on_more(&mut self, market: bool, generation: u64, search: &str, asked: usize, got: FetchMany) {
         if market && self.market_generation != generation {
             return;
@@ -1495,8 +1514,9 @@ impl Engine {
         let note = got.error.as_ref().map(|e| format!("Loading more listings stopped early: {} Use “Load more” for the rest.", self.net_text(e)));
         let wait = got.error.as_ref().and_then(NetError::retry_after);
         let expired = matches!(got.error, Some(NetError::SessionExpired));
-        // Listings of a search that has since been replaced belong to none on screen.
-        let Some(r) = self.results_mut(market, generation).filter(|r| r.id == search) else { return };
+        // Listings of a search that has since been replaced belong to none on screen, and an
+        // answer nobody waits for any more (see `redraw_dropped_loads`) is not added twice.
+        let Some(r) = self.results_mut(market, generation).filter(|r| r.id == search && r.more_pending) else { return };
         r.more_pending = false;
         r.fetched += asked - got.remaining.len().min(asked);
         r.listings.extend(got.listings);

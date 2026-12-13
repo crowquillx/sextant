@@ -903,11 +903,30 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
 
 /// `theirs`, with every value `mine` changed from `old` taken from `mine`. The settings window
 /// keeps its edits not saved yet over what the engine wrote; the engine keeps what it wrote
-/// over a Save made on an older copy.
+/// over a Save made on an older copy. A list of plain values both changed (the ignored players:
+/// one typed in Settings, one ignored from a trade notice) gets the additions and removals of
+/// `mine` applied to `theirs`, so neither side's is lost.
 pub fn merge_changes(old: &Config, mine: &Config, theirs: &Config) -> Config {
     use serde_json::Value;
+    fn plain(list: &[Value]) -> bool {
+        list.iter().all(|v| !v.is_object() && !v.is_array())
+    }
     fn merge(old: &Value, mine: &Value, theirs: &mut Value) {
         if mine == old {
+            return;
+        }
+        if let (Value::Array(o), Value::Array(m), Value::Array(t)) = (old, mine, &mut *theirs)
+            && *t != *o
+            && plain(o)
+            && plain(m)
+            && plain(t)
+        {
+            t.retain(|v| m.contains(v) || !o.contains(v));
+            for v in m {
+                if !o.contains(v) && !t.contains(v) {
+                    t.push(v.clone());
+                }
+            }
             return;
         }
         let (Value::Object(o), Value::Object(m), Value::Object(t)) = (old, mine, &mut *theirs) else {
@@ -1094,10 +1113,20 @@ mod tests {
         engine.trade.ignored.push("Spammer".into());
         let merged = merge_changes(&base, &saved, &engine);
         assert_eq!((merged.general.opacity, merged.trade.ignored.as_slice()), (0.5, ["Spammer".to_owned()].as_slice()));
-        // A list both changed: the save's version, as it was typed.
+        // A list both changed: what each side added (and the save removed) is kept.
         let mut saved_list = saved.clone();
         saved_list.trade.ignored = vec!["Other".into()];
-        assert_eq!(merge_changes(&base, &saved_list, &engine).trade.ignored, ["Other"]);
+        assert_eq!(merge_changes(&base, &saved_list, &engine).trade.ignored, ["Spammer", "Other"]);
+        let mut old = base.clone();
+        old.trade.ignored = vec!["Gone".into(), "Kept".into()];
+        let mut mine = old.clone();
+        mine.trade.ignored = vec!["Kept".into(), "Typed".into()];
+        let mut theirs = old.clone();
+        theirs.trade.ignored.push("Spammer".into());
+        assert_eq!(merge_changes(&old, &mine, &theirs).trade.ignored, ["Kept", "Spammer", "Typed"]);
+        // Only one side changed it: that side's, order and all.
+        mine.trade.ignored = vec!["Kept".into(), "Gone".into()];
+        assert_eq!(merge_changes(&old, &mine, &old).trade.ignored, ["Kept", "Gone"]);
     }
 
     #[test]

@@ -224,16 +224,15 @@ pub const DEFAULT_IDLE_GAP_SECS: i64 = 3600;
 pub const DEFAULT_STALE_SECS: i64 = 600;
 
 /// The part of `delta` seconds of silence that counts as play. When a log line ends it, all of
-/// it up to `idle` and none of a longer one (a new sitting). When nothing confirms the player
-/// was there (`held`: the live clock, a pause, a resume), no more than `stale`: the live clock
-/// stops there, and what it showed is what a pause or a resume keeps, so it never goes back.
+/// it up to `idle`. Otherwise no more than `stale`: when nothing confirms the player was there
+/// (`held`: the live clock, a pause, a resume, a login), and when the silence was too long to
+/// be play (a new sitting). The live clock stops at `stale`, and whatever ends the silence
+/// keeps what it showed, so it never goes back.
 pub(crate) fn countable_gap(delta: i64, stale: i64, idle: i64, held: bool) -> i64 {
     if delta <= 0 {
         0
-    } else if held {
+    } else if held || delta > idle {
         delta.min(stale)
-    } else if delta > idle {
-        0
     } else {
         delta
     }
@@ -523,11 +522,9 @@ impl SessionTracker {
         let login = matches!(ev.kind, EventKind::Connecting { server: ServerKind::Login, .. });
         if login {
             // Back at character select, or the client (re)started. Without an exit line before
-            // it, a logout moments later had the character in its area until now: counted as
-            // the live clock showed it. A start hours later follows a client closed unseen.
-            if self.clock.is_some_and(|c| ev.time.secs_since(c) <= self.idle_gap_secs) {
-                self.advance_by(ev.time, true);
-            }
+            // it, the character was in its area until now as far as anything says: counted as
+            // the live clock showed it.
+            self.advance_by(ev.time, true);
             self.clock = None;
             self.afk = false;
             // Another character may be played next: a guessed one's level goes with the guess.
@@ -785,9 +782,10 @@ mod tests {
         enter(&mut t, "18:01:00", 60, "HideoutCelestial", 1, "Celestial Hideout");
         feed(&mut t, "18:02:00", ": Trade cancelled.");
         let s = t.summary(None);
-        // 5 minutes played, 5 minutes AFK, nothing while the client was closed.
+        // 5 minutes played, 5 minutes AFK; of the hours the client was closed, only the ten
+        // minutes the live clock showed (AFK, as the character was).
         assert_eq!(s.secs_in_hideout, 300 + 60);
-        assert_eq!(s.afk_secs, 300);
+        assert_eq!(s.afk_secs, 300 + 600);
         assert!(!s.afk);
     }
 

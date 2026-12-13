@@ -373,7 +373,7 @@ fn exchange_options(s: &PanelState, ex: &ExchangeOptions) -> El {
                 .child(text("Pay with").font(theme::SMALL).color(p.muted))
                 .child(field(&s.bulk_have, "bulk-have".into(), "chaos, divine", 0.0, 80, false, |s: &mut PanelState| &mut s.bulk_have))
                 .child(text("Quantity").font(theme::SMALL).color(p.muted))
-                .child(field(&s.bulk_qty, "bulk-qty".into(), "1 lot", 60.0, 7, false, |s: &mut PanelState| &mut s.bulk_qty)),
+                .child(field_with(&s.bulk_qty, "bulk-qty".into(), "1 lot", 60.0, 7, false, |s: &mut PanelState| &mut s.bulk_qty, |input| input.on_input_change(|s: &mut PanelState, _| s.bulk_qty_typed = true))),
         )
         .child(
             row().w_full().gap(5.0).flex_wrap()
@@ -883,8 +883,10 @@ mod tests {
     fn bulk_items_send_their_exchange_options() {
         let mut s = PanelState::new(Bus::dead());
         let q = QueryView { bulk: true, exchange: Some(ExchangeOptions { have: "chaos".into(), quantity: None, include_unfulfillable: false, collapse: true }), ..Default::default() };
+        s.bulk_qty_typed = true;
         s.set_item(4, ItemView::default(), q);
         assert_eq!(s.bulk_have.text, "chaos");
+        assert!(!s.edits().quantity_typed, "a new search starts untyped");
         s.bulk_qty = TextEdit::new(" 40 ");
         s.bulk_have = TextEdit::new("chaos, divine");
         assert_eq!(s.edits().exchange, Some(ExchangeOptions { have: "chaos, divine".into(), quantity: Some(40), include_unfulfillable: false, collapse: true }));

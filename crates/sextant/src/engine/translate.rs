@@ -678,8 +678,9 @@ pub fn apply_edits(q: &mut PriceQuery, view: &QueryView, edits: &QueryEdits, ctx
             ex.have = resolve_exchange_paying(data, &e.have, &ex.want.join(","), usual).map_err(|e| e.to_string())?.have;
         }
         // The quantity starts as the stack being priced, which scales offers without asking
-        // sellers for that much stock: only a quantity the user typed sets a minimum.
-        if e.quantity != ex.quantity {
+        // sellers for that much stock: only a quantity the user typed sets a minimum, the
+        // stack's own number typed again included.
+        if edits.quantity_typed || e.quantity != ex.quantity {
             ex.want_quantity(e.quantity);
         }
         ex.include_unfulfillable = e.include_unfulfillable;

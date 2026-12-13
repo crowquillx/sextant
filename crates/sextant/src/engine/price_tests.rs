@@ -125,6 +125,7 @@ fn ui_edits_end_up_in_the_trade_query() {
         price_max: Some(80.0),
         account: " SomeSeller#1234 ".into(),
         exchange: None,
+        quantity_typed: false,
     };
     edits.stats[added] = (true, Some(25.0), None);
     edits.groups[1] = (true, Some(1.0), None);
@@ -431,9 +432,16 @@ fn searching_a_stack_again_asks_no_minimum_until_a_quantity_is_typed() {
     let ex = q.exchange.as_ref().unwrap();
     assert_eq!((ex.quantity, ex.minimum), (Some(5), None));
     // A typed quantity asks for that much stock.
-    translate::apply_edits(&mut q, &view, &edits(ExchangeOptions { quantity: Some(30), ..options }), &ctx, &[]).unwrap();
+    translate::apply_edits(&mut q, &view, &edits(ExchangeOptions { quantity: Some(30), ..options.clone() }), &ctx, &[]).unwrap();
     let ex = q.exchange.as_ref().unwrap();
     assert_eq!((ex.quantity, ex.minimum), (Some(30), Some(30)));
+    // So does the stack's own number, typed.
+    let mut q5 = q.clone();
+    q5.exchange.as_mut().unwrap().want_quantity(None);
+    q5.exchange.as_mut().unwrap().quantity = Some(5);
+    translate::apply_edits(&mut q5, &view, &QueryEdits { quantity_typed: true, ..edits(options.clone()) }, &ctx, &[]).unwrap();
+    let ex = q5.exchange.as_ref().unwrap();
+    assert_eq!((ex.quantity, ex.minimum), (Some(5), Some(5)));
     // Clearing "pay with" goes back to the currencies the user set as usual.
     let cleared = ExchangeOptions { have: String::new(), ..view.exchange.clone().unwrap() };
     translate::apply_edits(&mut q, &view, &edits(cleared), &ctx, &["divine".to_owned()]).unwrap();

@@ -899,7 +899,8 @@ impl Engine {
     }
 
     fn set_active(&mut self, game: Game) {
-        if game != self.active {
+        let switched = game != self.active;
+        if switched {
             self.swap_workspace();
             // Not looked up at start while the other game was played.
             self.recheck_league(game);
@@ -913,6 +914,10 @@ impl Engine {
         self.logs.panel = None;
         self.refresh_log_panel();
         self.sync_game();
+        // After the panel shows the game's own lists.
+        if switched {
+            self.redraw_dropped_loads();
+        }
     }
 
     /// The game window on its output, in points: x, y, width, height.

@@ -293,10 +293,11 @@ fn real_poe2_lines_drive_the_trackers_without_a_name_line() {
     // The guide found its place from the id alone.
     assert_eq!(guide.current().unwrap().step.zone, "The Grelwood");
 
-    // A map, more than a year later: a new sitting, and the map run is recorded.
+    // A map, more than a year later: a new sitting, and the map run is recorded. Of the year,
+    // only the ten minutes the live clock showed count.
     session.feed(toolbelt[3]);
     let s = session.summary(None);
-    assert_eq!((s.maps_entered, s.secs_in_campaign), (1, 7 * 60 + 2));
+    assert_eq!((s.maps_entered, s.secs_in_campaign), (1, 7 * 60 + 2 + 600));
     let run = &session.map_runs()[0];
     assert_eq!((run.area_id.as_str(), run.level, run.tier, run.seed), ("MapSinkhole", 73, Some(9), 348342956));
     assert_eq!(run.name, "Sinkhole");

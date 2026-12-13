@@ -211,15 +211,16 @@ fn session_time_is_play_time() {
     assert_eq!(s.summary(Some(t("13:40:30"))).secs_in_hideout, 120 + 2400);
     s.set_stale_secs(600);
     // A silent gap longer than the idle limit between two lines is not play either: a new
-    // sitting starts.
+    // sitting starts. The line that ends it keeps what the live clock showed, no more.
     events.push(p1("15:00:30", ": Trade accepted."));
     events.push(p1("15:01:30", ": Trade cancelled."));
     s.feed(&events[15]);
+    assert_eq!(s.summary(None).secs_in_hideout, 120 + 600);
     s.feed(&events[16]);
-    assert_eq!(s.summary(None).secs_in_hideout, 180);
+    assert_eq!(s.summary(None).secs_in_hideout, 120 + 600 + 60);
     // The application can stop the clock itself (window gone).
     s.pause(t("15:02:00"));
-    assert_eq!((s.summary(Some(t("15:03:00"))).secs_in_hideout, s.summary(None).paused), (210, true));
+    assert_eq!((s.summary(Some(t("15:03:00"))).secs_in_hideout, s.summary(None).paused), (120 + 600 + 90, true));
 
     // Rebuilding from the log at start-up, by scope.
     assert_eq!(ReplayScope::All.start_index(&events), 0);
@@ -229,10 +230,10 @@ fn session_time_is_play_time() {
     assert_eq!(ReplayScope::Day(p1("2026/12/08 10:00:00", ": Trade accepted.").time).start_index(&events), events.len());
     let mut again = SessionTracker::new(Game::Poe1);
     again.replay(&events, ReplayScope::All);
-    assert_eq!(again.summary(None).secs_in_hideout, 180);
+    assert_eq!(again.summary(None).secs_in_hideout, 120 + 600 + 60);
     assert_eq!(again.map_runs(), s.map_runs());
     again.replay(&events, ReplayScope::SinceLastLogin);
-    assert_eq!((again.summary(None).secs_in_hideout, again.summary(None).maps_entered, again.summary(None).started), (60, 0, Some(t("13:00:00"))));
+    assert_eq!((again.summary(None).secs_in_hideout, again.summary(None).maps_entered, again.summary(None).started), (600 + 60, 0, Some(t("13:00:00"))));
 }
 
 #[test]
@@ -256,14 +257,15 @@ fn party_members_do_not_pollute_levels_and_state_survives_a_restart() {
     tr.feed(&p1("10:15:00", ": AFK mode is now OFF."));
     assert!(tr.feed(&p1("10:16:00", ": MyWitch (Witch) is now level 4")));
     assert_eq!(tr.secs_at_level(3), Some(13 * 60 - 600));
-    // Neither is the time after the game was closed, nor a long silent gap.
+    // Neither is the time after the game was closed, nor more of a long silent gap than the
+    // live clock showed.
     tr.feed(&p1("10:17:00", "Closing game gracefully"));
     assert_eq!(tr.secs_at_current_level(Some(t("10:50:00"))), Some(60));
     tr.set_character(Some("MyWitch".into()));
     tr.feed(&p1("11:00:00", "Connected to fra01.login.pathofexile.com in 16ms."));
     tr.feed(&p1("11:00:30", &generated(4, "1_1_3", 9)));
     tr.feed(&p1("14:00:30", ": Trade accepted."));
-    assert_eq!(tr.secs_at_current_level(None), Some(60 + 30));
+    assert_eq!(tr.secs_at_current_level(None), Some(60 + 30 + 600));
     assert_eq!(tr.area().map(|a| (a.name.as_str(), a.kind, a.level)), Some(("The Mud Flats", AreaKind::Campaign, Some(4))));
 
     let json = serde_json::to_string(&tr).unwrap();

@@ -500,7 +500,7 @@ impl LevelTracker {
         let restarted = matches!(ev.kind, EventKind::Connecting { server: ServerKind::Login, .. });
         if !restarted {
             self.played += self.countable(ev.time);
-        } else if self.last.is_some_and(|last| ev.time.secs_since(last) <= self.idle_gap_secs) {
+        } else {
             // Back at character select without an exit line: the character was in its area
             // until now, as far as the live clock showed it.
             self.played += self.countable_as(ev.time, true);
@@ -1012,11 +1012,9 @@ impl Splits {
             EventKind::Connecting { server: ServerKind::Login, .. } => {
                 self.at_select = true;
                 if self.started.is_some() && self.finished.is_none() {
-                    // Without an exit line before it, a logout moments after the last line:
-                    // counted as the live clock showed it. Hours later, the client was closed.
-                    if self.last.is_some_and(|last| ev.time.secs_since(last) <= crate::session::DEFAULT_IDLE_GAP_SECS) {
-                        self.tick_as(ev.time, true);
-                    }
+                    // Without an exit line before it, the time since the last line is counted
+                    // as the live clock showed it.
+                    self.tick_as(ev.time, true);
                     self.last = Some(ev.time);
                 }
             }
@@ -1296,18 +1294,19 @@ mod tests {
         tr.set_character(Some("Stormy".into()));
         tr.feed(&ev(g, "10:00:00", ": Stormy (Sorceress) is now level 10"));
         tr.feed(&ev(g, "10:05:00", ": Trade accepted."));
-        // Two hours later the client is started again.
+        // Two hours later the client is started again. Of the time it was closed, only the ten
+        // minutes the live clock showed count.
         tr.feed(&ev(g, "12:05:00", "Async connecting to fra.login.pathofexile.com:20481"));
         assert!(tr.area().is_none());
         // With a named character the history survives the restart.
         assert_eq!(tr.level(), Some(10));
         tr.feed(&ev(g, "12:10:00", ": Stormy (Stormweaver) is now level 11"));
-        assert_eq!(tr.secs_at_level(10), Some(600));
+        assert_eq!(tr.secs_at_level(10), Some(300 + 600 + 300));
         assert_eq!(tr.character().unwrap().class, "Stormweaver");
         // Skipping a level (or a new character with the same name) is not timed.
         tr.feed(&ev(g, "12:20:00", ": Stormy (Stormweaver) is now level 13"));
         assert_eq!(tr.history().last().unwrap().secs_at_previous, None);
-        assert_eq!(tr.avg_secs_per_level(10), Some(600.0));
+        assert_eq!(tr.avg_secs_per_level(10), Some(1200.0));
     }
 
     #[test]
@@ -1487,11 +1486,13 @@ mod tests {
         assert!(s.feed(&ev_on(g, "2026/02/02", "19:10:00", &area("1_2_1"))));
         // Act 1 took the 70 minutes played, not a day.
         assert_eq!(s.act_secs(1, None), Some(70 * 60));
-        // Away for two hours mid-act (no lines): not counted either.
+        // Away for two hours mid-act (no lines): only the ten minutes the live clock showed.
         s.feed(&ev_on(g, "2026/02/02", "19:20:00", ": You have entered The Southern Forest."));
+        let shown = s.total_secs(Some(LogTime::parse("2026/02/02 21:19:00").unwrap()));
         assert!(s.feed(&ev_on(g, "2026/02/02", "21:20:00", &area("1_3_1"))));
-        assert_eq!(s.act_secs(2, None), Some(10 * 60));
-        assert_eq!(s.total_secs(Some(LogTime::parse("2026/02/02 21:25:00").unwrap())), Some(70 * 60 + 10 * 60 + 5 * 60));
+        assert_eq!(s.total_secs(Some(LogTime::parse("2026/02/02 21:20:00").unwrap())), shown, "the line that ends the silence takes nothing back");
+        assert_eq!(s.act_secs(2, None), Some(10 * 60 + 10 * 60));
+        assert_eq!(s.total_secs(Some(LogTime::parse("2026/02/02 21:25:00").unwrap())), Some(70 * 60 + 20 * 60 + 5 * 60));
         // Walking back to the Twilight Strand from Lioneye's Watch is the same run.
         s.feed(&ev_on(g, "2026/02/02", "21:30:00", &area("1_1_town")));
         assert!(!s.feed(&ev_on(g, "2026/02/02", "21:31:00", &area("1_1_1"))));

@@ -43,6 +43,8 @@ pub struct PanelState {
     /// Bulk exchange item on the price tab: what is paid with, how many are wanted.
     pub(super) bulk_have: TextEdit,
     pub(super) bulk_qty: TextEdit,
+    /// The quantity field was changed since the search was shown.
+    pub(super) bulk_qty_typed: bool,
     /// The option list open under the editor.
     pub(super) picker: Option<Picker>,
     /// The "add a stat, a group or a filter" part of the editor is open.
@@ -144,6 +146,7 @@ impl PanelState {
             account_edit: TextEdit::new(""),
             bulk_have: TextEdit::new(""),
             bulk_qty: TextEdit::new(""),
+            bulk_qty_typed: false,
             picker: None,
             show_more: false,
             stat_search: TextEdit::new(""),
@@ -302,6 +305,7 @@ impl PanelState {
             self.bulk_have = TextEdit::new(ex.have.clone());
             self.bulk_qty = TextEdit::new(ex.quantity.map(|n| n.to_string()).unwrap_or_default());
         }
+        self.bulk_qty_typed = false;
         self.picker = None;
         self.kept = Kept::of(&query);
         self.query = query;
@@ -319,7 +323,7 @@ impl PanelState {
         let filter_edits = std::mem::take(&mut self.filter_edits);
         let price_edits = std::mem::take(&mut self.price_edits);
         let account_edit = std::mem::take(&mut self.account_edit);
-        let (bulk_have, bulk_qty) = (std::mem::take(&mut self.bulk_have), std::mem::take(&mut self.bulk_qty));
+        let (bulk_have, bulk_qty, bulk_qty_typed) = (std::mem::take(&mut self.bulk_have), std::mem::take(&mut self.bulk_qty), self.bulk_qty_typed);
         let picker = self.picker.take();
         self.set_query(query);
         self.picker = picker;
@@ -383,6 +387,7 @@ impl PanelState {
             new.collapse = was.collapse;
             self.bulk_have = bulk_have;
             self.bulk_qty = bulk_qty;
+            self.bulk_qty_typed = bulk_qty_typed;
         }
     }
 
@@ -430,6 +435,7 @@ impl PanelState {
                 include_unfulfillable: ex.include_unfulfillable,
                 collapse: ex.collapse,
             }),
+            quantity_typed: self.bulk_qty_typed,
         }
     }
 
