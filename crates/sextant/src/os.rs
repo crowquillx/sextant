@@ -1,7 +1,7 @@
 //! What differs between Linux and Windows below the features: the home directory, where files
 //! live, owner-only files, and local time. The decisions are plain functions over the values the
 //! system gave (environment variables, a SID string), so they are tested on every system; the
-//! Win32 calls that fetch those values live in [`win`].
+//! Win32 calls that fetch those values live in the `win` module (built on Windows only).
 
 use std::ffi::OsString;
 use std::path::PathBuf;

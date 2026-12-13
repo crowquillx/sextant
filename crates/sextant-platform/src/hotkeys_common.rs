@@ -54,7 +54,7 @@ pub struct HotkeyOptions {
     ///
     /// Supported on Windows (the low-level hook drops the event). The evdev
     /// listener on Linux only observes and refuses this option with
-    /// [`Error::Unsupported`](crate::Error::Unsupported); bind through the
+    /// [`Error::Unsupported`]; bind through the
     /// compositor there to keep a key from the game.
     pub swallow: bool,
 }

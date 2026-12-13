@@ -1,6 +1,6 @@
 //! User-configurable window recognition.
 //!
-//! The built-in rules ([`is_game_window`](super::is_game_window)) cover
+//! The built-in rules ([`is_game_window`]) cover
 //! Steam, Proton and plain Wine. Other launchers (Lutris wrappers, Bottles,
 //! custom Wine prefixes with a virtual desktop) can give the game window any
 //! class at all, so the user can add rules of their own:
