@@ -31,20 +31,39 @@ pub fn quarantine(path: &Path) -> Option<PathBuf> {
 /// Parses `text` with `parse`; on failure the file is quarantined and the problem reported.
 pub fn load_with<T: Default>(path: &Path, what: &str, parse: impl Fn(&str) -> Result<T, String>) -> T {
     let key = format!("state.{}", file_name(path));
+    let bak = backup_path(path);
+    let from_backup = || std::fs::read_to_string(&bak).ok().filter(|t| !t.trim().is_empty()).and_then(|t| parse(&t).ok());
+    // A file that cannot be used is moved aside before anything else happens: kept where it was,
+    // the next save would put it in `.bak` and the one after would delete it. The previous good
+    // version, when there is one, is better than starting empty.
+    let recover = |problem: String, aside_note: &str| -> T {
+        let kept = match quarantine(path) {
+            Some(aside) => format!("It was kept as {}{aside_note}.", aside.display()),
+            None => "It could not be moved aside and will be kept as .bak on the next save.".to_owned(),
+        };
+        if let Some(value) = from_backup() {
+            status::warn(&key, what, format!("{} {problem}; the previous copy was restored.", path.display()), kept);
+            return value;
+        }
+        status::error(&key, what, format!("{} {problem}; starting empty.", path.display()), kept);
+        T::default()
+    };
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
-        Err(e) => {
-            // Unreadable (permissions, I/O): leave it where it is, but say so. A save moves it
-            // aside (see `save_bytes`) rather than writing over it.
-            status::error(&key, what, format!("{} cannot be read: {e}", path.display()), "Fix the file's permissions; until then this starts empty.");
+        // Unreadable (permissions, I/O).
+        Err(e) => return recover(format!("cannot be read ({e})"), ": fix its permissions and move it back while Sextant is closed"),
+    };
+    // Bytes that are not text are damage like any other, not a permissions problem.
+    let parsed = match std::str::from_utf8(&bytes) {
+        // Sextant never writes an empty file; one is what a crash in the middle of a save
+        // leaves. With a backup to go back to, it is damage; without, simply nothing yet.
+        Ok(text) if text.trim().is_empty() => {
+            if bak.exists() {
+                return recover("was empty".to_owned(), "");
+            }
             return T::default();
         }
-    };
-    // Bytes that are not text are damage like any other, not a permissions problem: the file
-    // is moved aside and the backup tried, before a save could replace the backup with it.
-    let parsed = match std::str::from_utf8(&bytes) {
-        Ok(text) if text.trim().is_empty() => return T::default(),
         Ok(text) => parse(text),
         Err(e) => Err(format!("not text: {e}")),
     };
@@ -53,20 +72,7 @@ pub fn load_with<T: Default>(path: &Path, what: &str, parse: impl Fn(&str) -> Re
             status::clear(&key);
             value
         }
-        Err(e) => {
-            let kept = match quarantine(path) {
-                Some(aside) => format!("The damaged file was kept as {}.", aside.display()),
-                None => "The damaged file could not be moved aside and will be kept as .bak on the next save.".to_owned(),
-            };
-            // The previous good version, when there is one, is better than starting empty.
-            let bak = backup_path(path);
-            if let Some(value) = std::fs::read_to_string(&bak).ok().and_then(|t| parse(&t).ok()) {
-                status::warn(&key, what, format!("{} was damaged ({e}); the previous copy was restored.", path.display()), kept);
-                return value;
-            }
-            status::error(&key, what, format!("{} was damaged ({e}); starting empty.", path.display()), kept);
-            T::default()
-        }
+        Err(e) => recover(format!("was damaged ({e})"), ""),
     }
 }
 
@@ -89,6 +95,9 @@ pub fn save_bytes(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<(
     } else {
         std::fs::write(&tmp, bytes)?;
     }
+    // On disk before it takes the file's place: a crash just after the rename must not leave an
+    // empty file where the data was.
+    let _ = std::fs::OpenOptions::new().write(true).open(&tmp).and_then(|f| f.sync_all());
     if path.exists() {
         // A hard link would share the inode with the file about to be replaced, which is fine:
         // rename swaps the directory entry, the old inode stays reachable as `.bak`.
@@ -188,6 +197,51 @@ mod tests {
         // So the next save keeps the good backup's content rather than the damage.
         save(&p, &vec![9u32], false).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("e.json.bak")).unwrap(), "[7]");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn an_empty_file_with_a_backup_is_damage() {
+        let d = dir("blank");
+        let p = d.join("f.json");
+        save(&p, &vec![4u32], false).unwrap();
+        save(&p, &vec![4u32, 5], false).unwrap();
+        // What a crash in the middle of a save can leave.
+        std::fs::write(&p, "").unwrap();
+        assert_eq!(load::<Vec<u32>>(&p, "Test"), vec![4], "the backup is used");
+        assert!(!p.exists(), "the empty file is moved aside");
+        save(&p, &vec![6u32], false).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("f.json.bak")).unwrap(), "[4]", "the next save keeps the good backup");
+        // Without a backup an empty file is simply nothing yet.
+        let q = d.join("g.json");
+        std::fs::write(&q, "\n").unwrap();
+        assert!(load::<Vec<u32>>(&q, "Test").is_empty());
+        assert!(q.exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_is_moved_aside_before_saves_can_lose_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = dir("unreadable");
+        let p = d.join("h.json");
+        save(&p, &vec![1u32], false).unwrap();
+        save(&p, &vec![1u32, 2], false).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&p).is_ok() {
+            // Running as root: permissions do not stop reads.
+            let _ = std::fs::remove_dir_all(d);
+            return;
+        }
+        assert_eq!(load::<Vec<u32>>(&p, "Test"), vec![1], "the backup is used");
+        assert!(!p.exists(), "the unreadable file is moved aside");
+        save(&p, &vec![3u32], false).unwrap();
+        save(&p, &vec![3u32, 4], false).unwrap();
+        let aside: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("h.json.bad-")).collect();
+        assert_eq!(aside.len(), 1, "two saves later the unreadable file is still there");
+        std::fs::set_permissions(aside[0].path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(std::fs::read_to_string(aside[0].path()).unwrap(), "[1,2]");
         let _ = std::fs::remove_dir_all(d);
     }
 
