@@ -135,6 +135,8 @@ pub struct Results {
     pub body: Option<Value>,
     /// The prices of what is loaded.
     pub summary: Option<Summary>,
+    /// A "Load more" page is on its way: another press would fetch the same page again.
+    pub more_pending: bool,
 }
 
 /// The item currently in the price panel.
@@ -176,8 +178,8 @@ pub struct PriceState {
     schema_loading: [bool; 2],
     /// The session the trade clients carry right now.
     session_applied: Option<Secret>,
-    /// A session the trade site refused; it is not used again.
-    session_refused: Option<Secret>,
+    /// A session the trade site refused; it is not used again unless the player signs in with it.
+    pub(super) session_refused: Option<Secret>,
     league_pick: [bool; 2],
     /// Why prices could not be loaded, per game.
     price_error: [Option<String>; 2],
@@ -704,6 +706,7 @@ impl Engine {
             crate::status::clear("trade.session");
         }
         self.px.session_applied = want;
+        self.live_follow_session();
         // With a session the league list also names the account's private leagues.
         self.load_leagues();
     }
@@ -1440,6 +1443,7 @@ impl Engine {
             fetch_note,
             body: if market { None } else { self.check.as_ref().and_then(|c| c.searched.clone()) },
             summary: None,
+            more_pending: false,
         };
         if market {
             self.market = Some(results);
@@ -1460,11 +1464,12 @@ impl Engine {
         let market = generation == u64::MAX;
         self.sync_trade_session();
         let count = self.fetch_count();
-        let Some(r) = self.results_ref(market, generation).filter(|r| !r.bulk) else { return };
+        let Some(r) = self.results_mut(market, generation).filter(|r| !r.bulk && !r.more_pending) else { return };
         let ids = r.search.page(r.fetched, count).to_vec();
         if ids.is_empty() {
             return;
         }
+        r.more_pending = true;
         let (game, id) = (r.game, r.id.clone());
         let (client, bus) = (self.g(game).client.clone(), self.bus.clone());
         let generation = if market { self.market_generation } else { generation };
@@ -1484,6 +1489,7 @@ impl Engine {
         let expired = matches!(got.error, Some(NetError::SessionExpired));
         // Listings of a search that has since been replaced belong to none on screen.
         let Some(r) = self.results_mut(market, generation).filter(|r| r.id == search) else { return };
+        r.more_pending = false;
         r.fetched += asked - got.remaining.len().min(asked);
         r.listings.extend(got.listings);
         r.fetch_note = note;

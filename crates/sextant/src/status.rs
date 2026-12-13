@@ -208,9 +208,12 @@ mod tests {
     fn entries_replace_by_key_and_sort_problems_first() {
         set("t.a", "Alpha", Level::Ok, "fine", "");
         set("t.b", "Beta", Level::Error, "broken", "fix it");
+        // Other tests set entries of their own meanwhile, so the store's answer is what is checked.
+        let entry = |level| Entry { key: "t.a".into(), label: "Alpha".into(), level, text: "fine".into(), remedy: String::new(), at: now() };
+        assert!(!store(&entry(Level::Ok)), "an unchanged entry is not a change");
         let rev = revision();
+        assert!(store(&entry(Level::Error)) && revision() > rev);
         set("t.a", "Alpha", Level::Ok, "fine", "");
-        assert_eq!(revision(), rev, "an unchanged entry is not a change");
         set("t.a", "Alpha", Level::Warn, "limited", "");
         let mine: Vec<Entry> = all().into_iter().filter(|e| e.key.starts_with("t.")).collect();
         assert_eq!(mine.len(), 2);

@@ -1631,7 +1631,7 @@ pub fn parse_exchange(json: &str) -> Result<ExchangeResult, NetError> {
         .filter_map(|v| {
             let listing = v.get("listing")?;
             let account = listing.get("account").cloned().unwrap_or(Value::Null);
-            let offers = listing
+            let offers: Vec<ExchangeOffer> = listing
                 .get("offers")
                 .and_then(Value::as_array)
                 .map(|a| {
@@ -1653,6 +1653,11 @@ pub fn parse_exchange(json: &str) -> Result<ExchangeResult, NetError> {
                         .collect()
                 })
                 .unwrap_or_default();
+            // A seller with nothing readable on offer could not be traded with, and a row for
+            // nobody would put every row after it one seller out.
+            if offers.is_empty() {
+                return None;
+            }
             Some(ExchangeListing {
                 id: str_of(v, "id").unwrap_or_default(),
                 account: str_of(&account, "name").unwrap_or_default(),
@@ -2245,6 +2250,13 @@ mod tests {
 
         let empty = parse_exchange(r#"{"id":"x","complexity":null,"result":[],"total":0}"#).unwrap();
         assert!(empty.listings.is_empty());
+
+        // A seller whose only offer lacks an amount is left out, so rows and sellers stay in step.
+        let offer = |amount: &str| format!(r#"{{"exchange":{{"currency":"chaos","amount":{amount}}},"item":{{"currency":"divine","amount":1,"stock":5}}}}"#);
+        let seller = |id: &str, amount: &str| format!(r#"{{"id":"{id}","listing":{{"account":{{"name":"{id}"}},"offers":[{}]}}}}"#, offer(amount));
+        let json = format!(r#"{{"id":"q","result":[{},{},{}],"total":3}}"#, seller("A", "null"), seller("B", "150"), seller("C", "160"));
+        let r = parse_exchange(&json).unwrap();
+        assert_eq!(r.listings.iter().map(|l| l.account.as_str()).collect::<Vec<_>>(), ["B", "C"]);
     }
 
     #[test]

@@ -70,6 +70,7 @@ fn results(listings: Vec<Listing>, search: SearchResult, fetched: usize) -> Resu
         fetch_note: None,
         body: None,
         summary: None,
+        more_pending: false,
     }
 }
 

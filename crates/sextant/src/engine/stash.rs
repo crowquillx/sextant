@@ -1056,6 +1056,8 @@ impl Engine {
     pub(super) fn on_signed_in(&mut self, result: Result<SignedIn, String>) {
         match result {
             Ok(s) => {
+                // The site has just taken this session, whatever it refused before.
+                self.px.session_refused = None;
                 self.session = Some(s.session);
                 self.stash.expired = false;
                 crate::status::clear("session");
@@ -1082,6 +1084,8 @@ impl Engine {
     pub(super) fn sign_out(&mut self) {
         self.session = None;
         self.live_stop_all("you signed out");
+        // The trade clients stop carrying it now, not at the next search.
+        self.sync_trade_session();
         self.stash.expired = false;
         crate::status::clear("session");
         self.account_error.clear();

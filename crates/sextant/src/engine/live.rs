@@ -78,6 +78,17 @@ impl Watch {
     fn running(&self) -> bool {
         !matches!(self.state, LiveState::Ended(_))
     }
+
+    /// Starts this watch's thread as run `run`, stopping the one before (whose news is then
+    /// dropped, its run being gone).
+    fn connect(&mut self, run_id: u64, client: Arc<TradeClient>, bus: &crate::bus::Bus) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.stop = Arc::new(AtomicBool::new(false));
+        self.run = run_id;
+        self.state = LiveState::Connecting;
+        let (league, body, stop, bus) = (self.league.clone(), self.body.clone(), self.stop.clone(), bus.clone());
+        spawn("live", move || run(&client, &league, &body, &stop, |what| bus.post(Msg::Done(Done::Live(LiveNews { run: run_id, what })))));
+    }
 }
 
 #[derive(Default)]
@@ -115,19 +126,20 @@ fn nap(stop: &AtomicBool, time: Duration) -> bool {
     !stop.load(Ordering::Relaxed)
 }
 
-/// Adds what was found to what is already known, newest first. Returns how many are news: a
-/// listing seen before is only that when its price changed.
-fn add_hits(hits: &mut Vec<Listing>, found: Vec<Listing>) -> usize {
-    let mut news = 0;
+/// Adds what was found to what is already known, newest first. Returns how many are news, and
+/// the newest of them: a listing seen before is only news when its price changed.
+fn add_hits(hits: &mut Vec<Listing>, found: Vec<Listing>) -> (usize, Option<Listing>) {
+    let (mut news, mut newest) = (0, None);
     for listing in found.into_iter().filter(|l| !l.gone) {
         let known = hits.iter().position(|h| h.id == listing.id).map(|at| hits.remove(at));
         if known.is_none_or(|k| k.price != listing.price) {
             news += 1;
+            newest = Some(listing.clone());
         }
         hits.insert(0, listing);
     }
     hits.truncate(MAX_HITS);
-    news
+    (news, newest)
 }
 
 /// Runs on its own thread until stopped or beyond help.
@@ -268,25 +280,44 @@ impl Engine {
         if !client.has_session() {
             return self.toast("The trade site's live search needs your session. Sign in under Settings → General.", Tone::Warn, 5);
         }
-        self.live.runs += 1;
-        let (run_id, league, stop) = (self.live.runs, self.league(game), Arc::new(AtomicBool::new(false)));
-        self.live.watches.push(Watch {
+        let mut watch = Watch {
             saved,
-            run: run_id,
+            run: 0,
             game,
-            league: league.clone(),
+            league: self.league(game),
             name: s.name,
-            body: s.body.clone(),
-            stop: stop.clone(),
+            body: s.body,
+            stop: Arc::new(AtomicBool::new(false)),
             state: LiveState::Connecting,
             id: String::new(),
             hits: Vec::new(),
             unseen: 0,
             last_hit: None,
-        });
-        let bus = self.bus.clone();
-        spawn("live", move || run(&client, &league, &s.body, &stop, |what| bus.post(Msg::Done(Done::Live(LiveNews { run: run_id, what })))));
+        };
+        self.live.runs += 1;
+        watch.connect(self.live.runs, client, &self.bus);
+        self.live.watches.push(watch);
         self.push_saved();
+    }
+
+    /// The trade clients carry another session now: the watches connect again with it (what
+    /// they found is kept), or stop without one. A watch left on the old session would go on
+    /// with a cookie the site may since have replaced, and report its refusal as the new one's.
+    pub(super) fn live_follow_session(&mut self) {
+        if !self.live.watches.iter().any(Watch::running) {
+            return;
+        }
+        let client = self.g(self.active).client.clone();
+        if !client.has_session() {
+            return self.live_stop_all("the session was dropped");
+        }
+        let bus = self.bus.clone();
+        let live = &mut self.live;
+        for w in live.watches.iter_mut().filter(|w| w.running()) {
+            live.runs += 1;
+            w.connect(live.runs, client.clone(), &bus);
+        }
+        self.push_saved_rows();
     }
 
     pub(super) fn live_stop(&mut self, saved: u64) {
@@ -348,9 +379,8 @@ impl Engine {
             }
             What::Found(listings) => {
                 let w = &mut self.live.watches[at];
-                let newest = listings.iter().rfind(|l| !l.gone).cloned();
-                let news = add_hits(&mut w.hits, listings);
-                if let Some(l) = newest.filter(|_| news > 0) {
+                let (news, newest) = add_hits(&mut w.hits, listings);
+                if let Some(l) = newest {
                     w.unseen = (w.unseen + news).min(w.hits.len());
                     w.last_hit = Some(Instant::now());
                     let more = if news > 1 { format!(" and {} more", news - 1) } else { String::new() };
@@ -392,6 +422,7 @@ impl Engine {
             fetch_note: None,
             body: Some(w.body.clone()),
             summary: None,
+            more_pending: false,
         };
         let title = format!("{} · newest first", w.name);
         self.market_last = Some((w.name.clone(), Body::Search(w.body.clone())));
@@ -417,14 +448,18 @@ mod tests {
     #[test]
     fn finds_are_newest_first_and_counted_once() {
         let mut hits = Vec::new();
-        assert_eq!(add_hits(&mut hits, vec![listing("a", 1.0), listing("b", 2.0)]), 2);
+        assert_eq!(add_hits(&mut hits, vec![listing("a", 1.0), listing("b", 2.0)]).0, 2);
         assert_eq!(hits.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
-        assert_eq!(add_hits(&mut hits, vec![listing("a", 1.0)]), 0, "the same listing again");
-        assert_eq!(add_hits(&mut hits, vec![listing("a", 0.5)]), 1, "cheaper now");
+        assert_eq!(add_hits(&mut hits, vec![listing("a", 1.0)]), (0, None), "the same listing again");
+        assert_eq!(add_hits(&mut hits, vec![listing("a", 0.5)]).0, 1, "cheaper now");
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].price.as_ref().unwrap().amount, 0.5);
         let gone = Listing { gone: true, ..listing("c", 1.0) };
-        assert_eq!(add_hits(&mut hits, vec![gone]), 0);
+        assert_eq!(add_hits(&mut hits, vec![gone]).0, 0);
+        // The notice names the newest listing that is news, not one seen before.
+        let (news, newest) = add_hits(&mut hits, vec![listing("x", 3.0), listing("a", 0.5)]);
+        assert_eq!((news, newest.map(|l| l.id)), (1, Some("x".to_owned())));
+        assert_eq!(hits[0].id, "a", "the listing seen again still moves to the top");
         add_hits(&mut hits, (0..100).map(|i| listing(&i.to_string(), 1.0)).collect());
         assert_eq!(hits.len(), MAX_HITS);
         assert_eq!(hits[0].id, "99");
