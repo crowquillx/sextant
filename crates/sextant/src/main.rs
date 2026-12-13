@@ -274,7 +274,7 @@ static TRAY: std::sync::OnceLock<Tray> = std::sync::OnceLock::new();
 fn tray_menu(game: config::GameChoice) -> Vec<TrayItem> {
     let mut menu = vec![
         TrayItem::action("settings", "Settings"),
-        TrayItem::action("toggle-overlay", "Show or hide overlays"),
+        TrayItem::action("toggle-overlay", "Show or hide all overlays"),
         TrayItem::action("market", "Market search"),
         TrayItem::action("build", "Build"),
         TrayItem::action("tree", "Passive tree"),
@@ -316,7 +316,7 @@ fn tray_icon() -> TrayIcon {
 
 fn run() -> i32 {
     if ipc::send("ping").is_ok() {
-        eprintln!("sextant: already running; opening its settings");
+        eprintln!("sextant: already running; opening Settings");
         return remote("trigger settings");
     }
     // Started from the Start Menu or at sign-in: close the console window Windows opened.
@@ -332,7 +332,8 @@ fn run() -> i32 {
         status::warn("ui", "Display connection", "Sextant restarted itself after the display connection failed. The cause is in sextant.log, just before this start.", "If this keeps happening, send sextant.log with a bug report.");
     }
     if let Some(w) = warning {
-        status::error("config", "Settings file", format!("{w}. Defaults are in use for this run."), "Fix the file and restart. If you save settings first, the file is kept beside it as config.toml.bad-<time>.");
+        let trimmed = w.trim().trim_end_matches('.');
+        status::error("config", "Settings file", format!("{trimmed}. Defaults are in use for this run."), "Fix the file and restart. If you save settings first, the file is kept beside it as config.toml.bad-<timestamp>.");
     }
     let (tx, rx) = channel();
     let bus = Bus(tx);
@@ -344,7 +345,14 @@ fn run() -> i32 {
             status::log("another instance started at the same time; leaving it to that one");
             return 0;
         }
-        Err(e) => status::warn("ipc", "Control socket", format!("Unavailable: {e}"), "`sextant trigger` and compositor keybinds that call it will not work."),
+        Err(e) => {
+            let (label, remedy) = if cfg!(windows) {
+                ("Control pipe", "“sextant trigger” and other hotkey tools that call it will not work.")
+            } else {
+                ("Control socket", "“sextant trigger” and compositor shortcuts that call it will not work.")
+            };
+            status::warn("ipc", label, format!("Unavailable: {e}"), remedy);
+        }
     }
 
     let portal = match cfg.hotkeys.backend {
@@ -367,7 +375,7 @@ fn run() -> i32 {
         if portal {
             for (action, chord) in cfg.bound_actions() {
                 if slots.len() == SLOTS.len() {
-                    status::error(&format!("hotkey.{}", action.id()), "Hotkey", format!("More than {} hotkeys are bound; “{}” was left out.", SLOTS.len(), action.id()), "Unbind hotkeys you do not use.");
+                    status::error(&format!("hotkey.{}", action.id()), "Hotkeys", format!("More than {} hotkeys are bound; “{}” was left out.", SLOTS.len(), action.describe()), "Unbind hotkeys you do not use.");
                     continue;
                 }
                 // The portal's own spelling of the chord; what it cannot express (mouse buttons)
@@ -441,9 +449,10 @@ fn run() -> i32 {
         }
         if portal {
             let registered = slots_len;
+            let hotkey_word = if registered == 1 { "hotkey" } else { "hotkeys" };
             // Windows answers each RegisterHotKey at once; a refusal arrives as an error below.
             #[cfg(windows)]
-            status::ok("hotkeys", "Hotkeys", format!("{registered} hotkey(s) handed to Windows (RegisterHotKey). Combinations another program holds are listed as errors."));
+            status::ok("hotkeys", "Hotkeys", format!("{registered} {hotkey_word} registered with Windows (RegisterHotKey). Combinations another program holds are listed as errors."));
             #[cfg(not(windows))]
             {
                 let compositor = sextant_platform::env::detect_compositor();
@@ -452,7 +461,7 @@ fn run() -> i32 {
                 status::warn_unless_settled(
                     "hotkeys",
                     "Hotkeys",
-                    format!("{registered} hotkey(s) registered with the GlobalShortcuts portal; none has arrived yet."),
+                    format!("{registered} {hotkey_word} registered with the GlobalShortcuts portal; waiting for approval or first press."),
                     desktop::portal_waiting_remedy(&compositor),
                     std::time::Duration::from_secs(60),
                 );
@@ -469,7 +478,8 @@ fn run() -> i32 {
                     let errors = handle.take_shortcut_errors();
                     if !errors.is_empty() {
                         let text = errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ");
-                        status::error("hotkeys.portal", "Hotkey registration", format!("{} refused {} hotkey(s): {text}", desktop::SYSTEM_HOTKEYS_SUBJECT, errors.len()), desktop::SYSTEM_HOTKEYS_REFUSED_REMEDY);
+                        let word = if errors.len() == 1 { "hotkey" } else { "hotkeys" };
+                        status::error("hotkeys.portal", "Hotkey registration", format!("{} refused {} {word}: {text}.", desktop::SYSTEM_HOTKEYS_SUBJECT, errors.len()), desktop::SYSTEM_HOTKEYS_REFUSED_REMEDY);
                     }
                 }
             });
@@ -502,7 +512,7 @@ fn run() -> i32 {
                 Ok(tray) => {
                     let _ = TRAY.set(tray);
                 }
-                Err(e) => status::warn("tray", "Tray icon", format!("No tray host ({e:?})."), "Open settings with `sextant settings` or the settings hotkey."),
+                Err(e) => status::warn("tray", "Tray icon", format!("Tray icon unavailable ({e})."), "Open Settings with “sextant settings” or the settings hotkey."),
             }
         }
 
@@ -511,7 +521,7 @@ fn run() -> i32 {
             // Nothing else on screen says Sextant started: no window, and maybe no tray. Open
             // settings on the status page, and write the config so this happens once.
             if let Err(e) = cfg.save() {
-                status::error("config.save", "Settings", format!("Cannot write the first configuration: {e}"), "");
+                status::error("config.save", "Settings file", format!("Could not create initial settings file: {e}"), "Check permissions on your configuration directory.");
             }
             bus.send(Cmd::Action(Action::Settings));
         }

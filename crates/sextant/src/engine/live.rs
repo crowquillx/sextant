@@ -169,26 +169,26 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                 Err(NetError::SessionExpired) => return tell(What::SessionRefused),
                 Err(NetError::RateLimited { retry_after, .. }) => {
                     wait = retry_after.max(Duration::from_secs(5));
-                    why = "the trade site's rate limit".to_owned();
+                    why = "Rate limited by the trade site".to_owned();
                 }
                 // Being offline is waited out however long it lasts: the watch is still wanted.
                 Err(NetError::Offline(_)) => {
                     failures = (failures + 1).min(MAX_FAILURES - 1);
                     wait = backoff(failures);
-                    why = "the trade site is unreachable".to_owned();
+                    why = "The trade site is unreachable".to_owned();
                 }
                 // Maintenance or an overloaded site is waited out the same way.
                 Err(NetError::Http { status: status @ 500..=599, .. }) => {
                     failures = (failures + 1).min(MAX_FAILURES - 1);
                     wait = backoff(failures);
-                    why = format!("the trade site answered HTTP {status}");
+                    why = format!("The trade site returned an error ({status})");
                 }
                 // A page in place of an answer may pass; one that stays means the site changed.
                 Err(NetError::Decode(_)) => {
                     failures = (failures + 1).min(MAX_FAILURES - 1);
                     strikes += 1;
                     wait = backoff(failures);
-                    why = "the trade site's answer could not be read".to_owned();
+                    why = "The trade site's response could not be read".to_owned();
                 }
                 Err(e) => return end(e.to_string()),
             },
@@ -196,7 +196,7 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                 let target = match client.live_target(league, query) {
                     Ok(target) => target,
                     Err(NetError::SessionRequired) => return tell(What::SessionRefused),
-                    Err(NetError::InvalidInput(why)) => return end(format!("{why}.")),
+                    Err(NetError::InvalidInput(why)) => return end(format!("{}.", why.trim_end_matches('.'))),
                     Err(e) => return end(e.to_string()),
                 };
                 let since = Instant::now();
@@ -230,7 +230,7 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                                 }
                                 Err(NetError::SessionExpired) => return tell(What::SessionRefused),
                                 // The next one may work; until then the player knows one was missed.
-                                Err(e) => tell(What::State(LiveState::Waiting(format!("a new listing could not be loaded ({e})")))),
+                                Err(e) => tell(What::State(LiveState::Waiting(format!("A new listing could not be loaded ({e})")))),
                             }
                         }
                     }
@@ -250,11 +250,11 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
                     LiveEnd::SearchGone => {
                         id = None;
                         wait = backoff(failures);
-                        why = "the trade site forgot the search".to_owned();
+                        why = "The search expired on the trade site".to_owned();
                     }
                     LiveEnd::RateLimited(time) => {
                         wait = time.unwrap_or(Duration::from_secs(60)).max(backoff(failures));
-                        why = "the trade site's rate limit".to_owned();
+                        why = "Rate limited by the trade site".to_owned();
                     }
                     LiveEnd::Dropped(text) => {
                         wait = backoff(failures);
@@ -270,9 +270,9 @@ fn run(client: &TradeClient, league: &str, body: &Value, stop: &AtomicBool, tell
             }
         }
         if strikes >= MAX_FAILURES {
-            return end(format!("Gave up after {strikes} attempts: {why}."));
+            return end(format!("Stopped after {strikes} attempts ({why})."));
         }
-        tell(What::State(LiveState::Waiting(format!("{why}; trying again in {} s", wait.as_secs().max(1)))));
+        tell(What::State(LiveState::Waiting(format!("{why}; trying again in {}", super::listing::fmt_span(wait.as_secs().max(1) as i64)))));
         if !nap(stop, wait) {
             return;
         }
@@ -290,7 +290,10 @@ impl Engine {
         let (status, tone) = match &w.state {
             LiveState::Connecting => ("Connecting…".to_owned(), Tone::Neutral),
             LiveState::Live if w.hits.is_empty() => ("Watching for new listings".to_owned(), Tone::Good),
-            LiveState::Live => (format!("Watching · newest {}", w.last_hit.map_or_else(String::new, |t| format!("{} ago", super::listing::fmt_age(t.elapsed().as_secs() as i64)))), Tone::Good),
+            LiveState::Live => (match w.last_hit {
+                Some(t) => format!("Watching · newest {} ago", super::listing::fmt_age(t.elapsed().as_secs() as i64)),
+                None => "Watching for new listings".to_owned(),
+            }, Tone::Good),
             LiveState::Waiting(why) => (why.clone(), Tone::Warn),
             LiveState::Ended(why) => (why.clone(), Tone::Bad),
         };
@@ -304,10 +307,10 @@ impl Engine {
             return;
         }
         if s.exchange {
-            return self.toast("Only item searches can be watched: the trade site has no live bulk exchange", Tone::Warn, 4);
+            return self.toast("Only item searches can be watched: the trade site has no live bulk exchange.", Tone::Warn, 4);
         }
         if self.live.watches.iter().filter(|w| w.running()).count() >= MAX_WATCHES {
-            return self.toast(format!("{MAX_WATCHES} searches are being watched already; stop one first"), Tone::Warn, 4);
+            return self.toast(format!("Already watching {MAX_WATCHES} searches; stop one first."), Tone::Warn, 4);
         }
         self.sync_trade_session();
         let game = self.active;
@@ -344,7 +347,7 @@ impl Engine {
         }
         let client = self.g(self.active).client.clone();
         if !client.has_session() {
-            return self.live_stop_all("the session was dropped");
+            return self.live_stop_all("your session ended");
         }
         let bus = self.bus.clone();
         let live = &mut self.live;
@@ -379,7 +382,7 @@ impl Engine {
             return;
         }
         if self.live.watches.iter().any(|w| w.game != self.active) {
-            return self.live_stop_all("the other game is being played");
+            return self.live_stop_all("you switched games");
         }
         let league = self.league(self.active);
         if self.live.watches.iter().any(|w| w.league != league) {
@@ -419,7 +422,8 @@ impl Engine {
                     w.unseen = (w.unseen + news).min(w.hits.len());
                     w.last_hit = Some(Instant::now());
                     let more = if news > 1 { format!(" and {} more", news - 1) } else { String::new() };
-                    let text = format!("{}: {} for {}{more}", w.name, l.item.full_name(), price_text(&l));
+                    let price = if l.price.is_some() { format!(" for {}", price_text(&l)) } else { " (no listed price)".to_owned() };
+                    let text = format!("{}: {}{price}{more}", w.name, l.item.full_name());
                     self.forward(format!("Live search · {text}"));
                     self.toast(text, Tone::Good, 8);
                     if self.cfg.trade.sound_on_live {
@@ -436,7 +440,7 @@ impl Engine {
     pub(super) fn live_show(&mut self, saved: Option<u64>) {
         let found = self.live.watches.iter_mut().filter(|w| saved.is_none_or(|s| w.saved == s) && !w.hits.is_empty()).max_by_key(|w| w.last_hit);
         let Some(w) = found else {
-            let text = if self.live.watches.is_empty() { "No search is being watched. Save a search, then press Watch beside it on the Market tab." } else { "Nothing new has been listed yet" };
+            let text = if self.live.watches.is_empty() { "No search is being watched. Save a search, then press Watch beside it on the Market tab." } else { "Nothing new has been listed yet." };
             return self.toast(text, Tone::Neutral, 4);
         };
         w.unseen = 0;

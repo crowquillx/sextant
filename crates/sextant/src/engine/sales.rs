@@ -243,13 +243,13 @@ fn row(s: &Sale, now: u64, offset: UtcOffset) -> SaleRow {
         facts.push(("Buyer".to_owned(), b.clone()));
     }
     if !s.has_item {
-        facts.push(("Item".to_owned(), "the site has not attached the item's details yet; a later reading fills them in".to_owned()));
+        facts.push(("Item".to_owned(), "The trade site has not attached item details yet; a later refresh will fill them in.".to_owned()));
     }
     // Whatever else the site sent about the sale, under the names it used.
     facts.extend(s.extra.iter().map(|(k, v)| (k.clone(), plain(v))));
     SaleRow {
         id: s.id.clone(),
-        item: if s.item_name.is_empty() && s.base_type.is_empty() { "An item the site has not described yet".to_owned() } else { s.display_name().to_owned() },
+        item: if s.item_name.is_empty() && s.base_type.is_empty() { "Unnamed item (details pending)".to_owned() } else { s.display_name().to_owned() },
         detail: detail.join(" · "),
         price: (s.price_amount > 0.0).then(|| Money { amount: s.price_amount, currency: s.price_currency.clone() }),
         when: ago(now.saturating_sub(s.sold_at)),
@@ -299,7 +299,7 @@ pub fn sales_view(log: &SaleLog, q: &SalesQuery) -> SalesView {
     };
     match q.rates.filter(|r| !r.is_empty()) {
         None => v.converted_note = "Prices from poe.ninja are not loaded, so the income cannot be added up in one currency.".to_owned(),
-        Some(rates) if !rates.knows(q.currency) => v.converted_note = format!("The price data has no exchange rate for {}, so the income cannot be added up in it (Settings → Widgets → Sales).", q.currency),
+        Some(rates) if !rates.knows(q.currency) => v.converted_note = format!("poe.ninja has no exchange rate for {}, so income cannot be converted to it. Change the currency under Settings → Widgets → Sales.", q.currency),
         Some(rates) => {
             let income = shown.converted_between(rates, q.currency, since, u64::MAX);
             if income.sales > 0 {
@@ -307,7 +307,7 @@ pub fn sales_view(log: &SaleLog, q: &SalesQuery) -> SalesView {
             }
             if !income.unconverted.is_empty() {
                 let left: Vec<String> = income.unconverted.iter().map(|(c, a, n)| format!("{} {} ({n} sale{})", fmt_amount(*a), if c.is_empty() { "of an unnamed currency" } else { c }, if *n == 1 { "" } else { "s" })).collect();
-                v.converted_note = format!("Not in that figure, for want of an exchange rate: {}.", left.join(", "));
+                v.converted_note = format!("Excluded from this total (no exchange rate): {}.", left.join(", "));
             }
             let days = shown.daily_income(rates, q.currency, |t| q.utc_offset.at(t));
             let skip = days.len().saturating_sub(CHART_DAYS);
@@ -334,9 +334,9 @@ fn sales_error(e: &NetError) -> SalesError {
     let (ended, wait, text) = match e {
         NetError::Http { status: 410, .. } => (true, None, "That league has ended; the trade site no longer keeps its sales. What was read before is still here.".to_owned()),
         NetError::RateLimited { retry_after, local: true, .. } => {
-            (false, Some(*retry_after), format!("The trade site allows only a few readings of your sales per hour; the next one is possible in {}.", super::listing::fmt_age(retry_after.as_secs().max(1) as i64)))
+            (false, Some(*retry_after), format!("The trade site limits how often sales can be fetched. Try again in {}.", super::listing::fmt_age(retry_after.as_secs().max(1) as i64)))
         }
-        NetError::RateLimited { retry_after, .. } => (false, Some(*retry_after), format!("The trade site asks us to slow down; Sextant asks again no sooner than in {}.", super::listing::fmt_age(retry_after.as_secs().max(1) as i64))),
+        NetError::RateLimited { retry_after, .. } => (false, Some(*retry_after), format!("Rate limited by the trade site. Sextant will try again in {}.", super::listing::fmt_age(retry_after.as_secs().max(1) as i64))),
         e => (false, None, net_text(e)),
     };
     SalesError { text, expired: matches!(e, NetError::SessionExpired), ended, wait }
@@ -392,13 +392,13 @@ impl Engine {
         let mins = u64::from(self.cfg.sales.poll_minutes);
         let per = &self.sales.per[game as usize];
         if mins == 0 {
-            return "Reads when this tab is opened or Refresh is pressed (a timer can be set under Settings → Widgets → Sales).".to_owned();
+            return "Checks when this tab is opened or Refresh is pressed (a timer can be set under Settings → Widgets → Sales).".to_owned();
         }
         if !per.paused.is_empty() {
-            return format!("Checks itself every {mins} min · paused: {}", per.paused);
+            return format!("Auto-checks every {mins} min · paused: {}", per.paused);
         }
         let due = self.next_poll(game).map(|t| t.saturating_duration_since(Instant::now()).as_secs()).unwrap_or(0);
-        if due == 0 { format!("Checks itself every {mins} min · due now") } else { format!("Checks itself every {mins} min · next in {}", super::listing::fmt_age(due as i64)) }
+        if due == 0 { format!("Auto-checks every {mins} min · due now") } else { format!("Auto-checks every {mins} min · next in {}", super::listing::fmt_age(due as i64)) }
     }
 
     /// When the timer next asks the site for `game`'s sales; `None` is "now".
@@ -441,9 +441,9 @@ impl Engine {
         let per = &self.sales.per[game as usize];
         view.signed_in = signed_in;
         view.expired = self.stash.expired;
-        view.progress = if per.loading { "Reading your sales…".into() } else { String::new() };
+        view.progress = if per.loading { "Refreshing your sales…".into() } else { String::new() };
         view.error = per.error.clone();
-        view.updated = per.read_at.map(|t| format!("Read {}", ago(now_secs().saturating_sub(t)))).unwrap_or_default();
+        view.updated = per.read_at.map(|t| format!("Updated {}", ago(now_secs().saturating_sub(t)))).unwrap_or_default();
         view.poll = self.poll_line(game);
         (view.export_note, view.export_failed) = self.sales.export.clone();
         let urls: Vec<(String, String)> = view.rows.iter().filter(|r| !r.icon.is_empty()).map(|r| (r.icon.clone(), r.icon.clone())).collect();
@@ -506,7 +506,7 @@ impl Engine {
     }
 
     pub(super) fn on_sales(&mut self, game: Game, league: String, account: String, manual: bool, result: Result<Vec<Sale>, SalesError>) {
-        let label = if game == Game::Poe2 { "Merchant sales (PoE2)" } else { "Merchant sales (PoE1)" };
+        let label = if game == Game::Poe2 { "Merchant sales (PoE 2)" } else { "Merchant sales (PoE 1)" };
         let key = if game == Game::Poe2 { "sales.poe2" } else { "sales.poe1" };
         self.sales.per[game as usize].loading = false;
         match result {
@@ -527,15 +527,15 @@ impl Engine {
                 let saved = store_book(book);
                 let total = book.log.len();
                 match saved {
-                    Ok(()) => crate::status::ok(key, label, format!("{total} sales on file for {league}.")),
+                    Ok(()) => crate::status::ok(key, label, format!("{total} {} on file for {league}.", if total == 1 { "sale" } else { "sales" })),
                     Err(e) => {
-                        let text = format!("Your sales were read but could not be saved: {e}");
-                        crate::status::error(key, label, text.clone(), "Check that the state directory is writable.");
+                        let text = format!("Your sales were fetched but could not be saved: {e}");
+                        crate::status::error(key, label, text.clone(), "Check that Sextant's data folder is writable.");
                         self.sales.per[game as usize].error = text;
                     }
                 }
                 if new > 0 && first {
-                    self.toast(format!("Read {new} earlier merchant sale{}", if new == 1 { "" } else { "s" }), Tone::Neutral, 4);
+                    self.toast(format!("Loaded {new} earlier merchant sale{}.", if new == 1 { "" } else { "s" }), Tone::Neutral, 4);
                 } else if new > 0 && !fresh.is_empty() {
                     if notify {
                         let refs: Vec<&Sale> = fresh.iter().collect();
@@ -562,7 +562,7 @@ impl Engine {
                     per.error = scrub(&e.text);
                 }
                 if e.expired {
-                    self.session_refused("pathofexile.com no longer accepts the stored session (POESESSID). Sign in again.");
+                    self.session_refused("pathofexile.com no longer accepts the stored session. Sign in again under Settings → General.");
                 } else if e.wait.is_none() && !e.ended {
                     crate::status::warn(key, label, scrub(&e.text), "");
                     // Back off: a failing site is not asked again on the next tick.
@@ -591,7 +591,7 @@ impl Engine {
             ("There are no sales to export yet.".to_owned(), true)
         } else {
             match crate::store::save_bytes(&path, csv.as_bytes(), true) {
-                Ok(()) => (format!("Exported {count} sales to {}", path.display()), false),
+                Ok(()) => (format!("Exported {count} {} to {}.", if count == 1 { "sale" } else { "sales" }, path.display()), false),
                 Err(e) => (format!("Could not write {}: {e}", path.display()), true),
             }
         };
@@ -616,7 +616,7 @@ impl Engine {
             } else if self.sales.per[game as usize].ended.as_deref() == Some(league.as_str()) {
                 format!("{league} has ended")
             } else if !self.game_running(game) {
-                "the game does not seem to be running (its window is not focused and its log is quiet)".to_owned()
+                format!("{} does not seem to be running (window not focused and no recent game activity)", game.label())
             } else {
                 String::new()
             };

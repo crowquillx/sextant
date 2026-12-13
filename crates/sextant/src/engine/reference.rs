@@ -267,7 +267,12 @@ impl Engine {
             Some(r) => {
                 let mut view = modref_view(&r.table, &item).unwrap_or_default();
                 if let Some(days) = r.stale_days.filter(|_| !view.note.is_empty()) {
-                    view.note.push_str(&format!(" This copy of the data is {days} days old: a newer one could not be downloaded."));
+                    let age = match days {
+                        0 => "out of date".to_owned(),
+                        1 => "1 day old".to_owned(),
+                        n => format!("{n} days old"),
+                    };
+                    view.note.push_str(&format!(" This copy of the data is {age}: a newer one could not be downloaded."));
                 }
                 view
             }
@@ -355,16 +360,18 @@ impl Engine {
         // Modifier terms make way for the "at least" terms, which are never cut.
         if !built.fits {
             notes.push(format!(
-                "The \"at least\" numbers alone are longer than the game's {limit}-character limit, so the game would cut the search short: clear one or more of them."
+                "The “at least” numbers alone are longer than the game's {limit}-character limit, so the game would cut the search short: clear one or more of them."
             ));
         }
         if !built.uncovered.is_empty() {
             let names: Vec<&str> = built.uncovered.iter().take(3).filter_map(|i| r.maps.get(*i)).map(|m| m.text.as_str()).collect();
             let more = built.uncovered.len().saturating_sub(names.len());
+            let one = built.uncovered.len() == 1;
             notes.push(format!(
-                "{} chosen modifier{} cannot be searched for within the game's {limit}-character limit or on their own: {}{}.",
+                "{} chosen modifier{} cannot be searched for within the game's {limit}-character limit or on {} own: {}{}.",
                 built.uncovered.len(),
-                if built.uncovered.len() == 1 { "" } else { "s" },
+                if one { "" } else { "s" },
+                if one { "its" } else { "their" },
                 names.join("; "),
                 if more > 0 { format!(" and {more} more") } else { String::new() }
             ));
@@ -427,10 +434,10 @@ impl Engine {
         let game = self.active;
         let view = self.regex_view();
         if view.result.is_empty() {
-            return self.toast("Nothing to save yet: mark modifiers to avoid or require first", Tone::Warn, 3);
+            return self.toast("Nothing to save yet: mark modifiers to avoid or want first.", Tone::Warn, 3);
         }
         if let Some(n) = self.cfg.notes.iter().find(|n| n.body == view.result) {
-            return self.toast(format!("Already saved as “{}”", n.title), Tone::Neutral, 3);
+            return self.toast(format!("Already saved as “{}”.", n.title), Tone::Neutral, 3);
         }
         let base = regex_title(game, &view);
         let title = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base} ({n})") }).find(|t| !self.cfg.notes.iter().any(|n| &n.title == t)).unwrap_or(base);

@@ -40,7 +40,7 @@ pub const MAX_POB_XML_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_POB_CODE_CHARS: usize = 4 * 1024 * 1024;
 
 /// One line naming every source [`classify`] accepts; used in error messages.
-pub const SUPPORTED_SOURCES: &str = "a Path of Building code, a PoE2 .build file, or an https link to pobb.in, pastebin.com, poe.ninja/pob, \
+pub const SUPPORTED_SOURCES: &str = "a Path of Building code, a PoE 2 .build file, or an HTTPS link to pobb.in, pastebin.com, poe.ninja/pob, \
      poe.ninja/poe2/pob, a poe.ninja character page, maxroll.gg/poe/pob, maxroll.gg/poe2/pob, pob.codes, rentry.co, poedb.tw/pob or app.solvedexile.com/b";
 
 /// Why a build could not be read or written. The `Display` text is meant for the user.
@@ -85,7 +85,7 @@ impl fmt::Display for BuildError {
                 )
             }
             BuildError::Xml(why) => write!(f, "the Path of Building data could not be read: {why}"),
-            BuildError::Json(why) => write!(f, "the .build file could not be read: {why}"),
+            BuildError::Json(why) => write!(f, "could not read build data: {why}"),
             BuildError::Page(why) => write!(f, "the share page could not be read: {why}"),
             BuildError::WrongGame(why) => f.write_str(why),
             BuildError::NeedsFetch(url) => {
@@ -2631,15 +2631,19 @@ pub fn to_build_file_with(build: &Build, tree: Option<&PassiveTree>) -> Result<B
         }
         skipped_passives += unknown.len();
         if skipped_passives > 0 {
-            omitted.push(format!("{skipped_passives} passives (this tree data has no Build Planner id for them; the tree version may differ from the build's)"));
+            omitted.push(if skipped_passives == 1 {
+                "1 passive (this tree data has no Build Planner ID for it; the tree version may differ from the build's)".to_owned()
+            } else {
+                format!("{skipped_passives} passives (this tree data has no Build Planner ID for them; the tree version may differ from the build's)")
+            });
         }
     } else if build.trees.iter().any(|t| !t.nodes.is_empty()) {
         skipped_passives = build.trees.iter().find(|t| t.active).or(build.trees.first()).map_or(0, |t| t.nodes.len());
-        omitted.push("passive tree (translating node numbers into Build Planner ids needs the passive tree data, which was not loaded)".to_string());
+        omitted.push("passive tree (translating node numbers into Build Planner IDs needs the passive tree data, which was not loaded)".to_string());
     }
     let jewels = build.trees.iter().find(|t| t.active).or(build.trees.first()).map_or(0, |t| t.jewels.len());
     if jewels > 0 {
-        omitted.push(format!("{jewels} jewels socketed in the passive tree (the format has no place for jewels)"));
+        omitted.push(format!("{jewels} {} socketed in the passive tree (the format has no place for jewels)", if jewels == 1 { "jewel" } else { "jewels" }));
     }
     let passive_count = passives.len();
     if !passives.is_empty() {

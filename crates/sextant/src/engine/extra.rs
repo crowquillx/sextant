@@ -277,7 +277,7 @@ impl Engine {
             return;
         }
         if !self.plays(game) {
-            return self.toast(format!("{} is turned off in settings (General → Games)", game.label()), Tone::Warn, 4);
+            return self.toast(format!("{} is turned off under Settings → General → Games.", game.label()), Tone::Warn, 4);
         }
         self.set_active(game);
         // The game bar says it when the panel is up; otherwise say it once.
@@ -396,7 +396,7 @@ impl Engine {
                 let age = index.age().as_secs() / 60;
                 let (mut view, urls) = trends_view(game, index, &query, &self.stars[game as usize], age);
                 if index.stale {
-                    view.note.push_str(" · OUT OF DATE: refreshing failed");
+                    view.note.push_str(" · Out of date: refresh failed");
                     if let Some(e) = &index.refresh_error {
                         view.note.push_str(&format!(" ({e})"));
                     }
@@ -511,14 +511,14 @@ impl Engine {
         match self.clipboard.as_ref().map(|cb| cb.set_text(&code)) {
             Some(Ok(())) => self.toast(format!("Copied {what} as a code. Anyone can paste it into the Market search box."), Tone::Good, 4),
             Some(Err(e)) => self.toast(format!("Could not copy: {e}"), Tone::Bad, 4),
-            None => self.toast("There is no clipboard here. Settings → System says what is missing.", Tone::Bad, 4),
+            None => self.toast("Clipboard is unavailable. See Settings → System for details.", Tone::Bad, 4),
         }
     }
 
     pub(super) fn paste_saved(&mut self) {
         match self.clipboard.as_ref().and_then(|cb| cb.get_text().ok().flatten()) {
             Some(text) if super::share::is_code(&text) => self.import_saved(&text),
-            _ => self.toast("There is no search code on the clipboard; it would start with “sextant-search:”", Tone::Warn, 4),
+            _ => self.toast("No search code found on the clipboard; search codes start with “sextant-search:”.", Tone::Warn, 4),
         }
     }
 
@@ -626,7 +626,7 @@ impl Engine {
 
     fn persist_saved(&mut self) {
         if let Err(e) = store_saved(&self.saved) {
-            self.toast(format!("Cannot store saved searches: {e}"), Tone::Bad, 5);
+            self.toast(format!("Could not save searches: {e}"), Tone::Bad, 5);
         }
         self.push_saved();
     }

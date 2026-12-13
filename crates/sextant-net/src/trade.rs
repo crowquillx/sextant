@@ -2227,7 +2227,7 @@ mod tests {
         assert_eq!(r.total, 8);
         assert_eq!(r.listings.len(), 6);
         let first = &r.listings[0];
-        assert_eq!(first.character.as_deref(), Some("Pikininny"));
+        assert_eq!(first.character.as_deref(), Some("Placeholdra"));
         assert_eq!(first.status, OnlineStatus::Afk);
         let o = &first.offers[0];
         assert_eq!((o.pay_currency.as_str(), o.pay_amount, o.get_currency.as_str(), o.get_amount), ("chaos", 899.0, "divine", 1.0));
@@ -2235,7 +2235,7 @@ mod tests {
         assert_eq!(o.unit_price(), 899.0);
         assert_eq!(
             first.whisper_text(0, 2.0).unwrap(),
-            "@Pikininny Hi, I'd like to buy your 2 Divine Orb for my 1798 Chaos Orb in Standard"
+            "@Placeholdra Hi, I'd like to buy your 2 Divine Orb for my 1798 Chaos Orb in Standard"
         );
         // Server order (cheapest first) survives parsing even though keys are not sorted.
         let prices: Vec<f64> = r.listings.iter().map(|l| l.offers[0].unit_price()).collect();
@@ -2752,7 +2752,7 @@ mod tests {
         assert_eq!(o.totals(40), (40.0, 35960.0));
         let (text, lots) = first.whisper_for_quantity(0, 40.0).unwrap();
         assert_eq!(lots, 40);
-        assert_eq!(text, "@Pikininny Hi, I'd like to buy your 40 Divine Orb for my 35960 Chaos Orb in Standard");
+        assert_eq!(text, "@Placeholdra Hi, I'd like to buy your 40 Divine Orb for my 35960 Chaos Orb in Standard");
         assert!(first.whisper_for_quantity(3, 1.0).is_none());
 
         // A seller with several offers: all are kept, and lots round up to whole multiples.

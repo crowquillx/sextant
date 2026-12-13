@@ -133,7 +133,7 @@ pub fn saved_searches(s: &PanelState) -> El {
             line = line.child(if watching {
                 row_action("Stop", format!("saved-{id}-stop"), "Stop watching for new listings").on_press(move |s: &mut PanelState| s.bus.send(Cmd::LiveStop(id)))
             } else {
-                row_action("Watch", format!("saved-{id}-watch"), "Watch for new listings and say when there is one (needs your pathofexile.com session)").on_press(move |s: &mut PanelState| s.bus.send(Cmd::LiveStart(id)))
+                row_action("Watch", format!("saved-{id}-watch"), "Watch for new listings and notify you when one appears (requires signing in)").on_press(move |s: &mut PanelState| s.bus.send(Cmd::LiveStart(id)))
             });
         }
         line = line
@@ -164,7 +164,7 @@ pub fn saved_searches(s: &PanelState) -> El {
                     s.saved_edit = Some((id, edit));
                     s.take_keys();
                 }))
-                .child(row_action("Share", format!("saved-{id}-share"), "Copy this search as a code someone else can paste").on_press(move |s: &mut PanelState| s.bus.send(Cmd::ShareSaved(Some(id)))))
+                .child(row_action("Share", format!("saved-{id}-share"), "Copy this search as a shareable code").on_press(move |s: &mut PanelState| s.bus.send(Cmd::ShareSaved(Some(id)))))
                 .child(row_action("Trade site", format!("saved-{id}-site"), "Open this search on the trade site").on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenSaved(id))))
                 .children((n > 0).then(|| row_action("Up", format!("saved-{id}-up"), "Move this saved search up").on_press(move |s: &mut PanelState| s.bus.send(Cmd::MoveSaved { id, by: -1 }))))
                 .children((n + 1 < count).then(|| row_action("Down", format!("saved-{id}-down"), "Move this saved search down").on_press(move |s: &mut PanelState| s.bus.send(Cmd::MoveSaved { id, by: 1 }))));
@@ -175,13 +175,13 @@ pub fn saved_searches(s: &PanelState) -> El {
         list = list.child(
             row().key("saved-undo").w_full().h(24.0).px(8.0).gap(6.0).center_y()
                 .child(text(format!("Deleted “{name}”")).font(theme::SMALL).color(p.faint).truncate().grow(1.0).shrink())
-                .child(row_action("Undo", "saved-undo-button".into(), "Put the deleted search back").on_press(|s: &mut PanelState| s.bus.send(Cmd::RestoreSaved))),
+                .child(row_action("Undo", "saved-undo-button".into(), "Restore the deleted search").on_press(|s: &mut PanelState| s.bus.send(Cmd::RestoreSaved))),
         );
     }
     let head = row().w_full().gap(2.0).center_y()
         .child(theme::caption("Saved searches").grow(1.0))
-        .children((count > 1).then(|| row_action("Share all", "saved-share-all".into(), "Copy every saved search of this game as one code").on_press(|s: &mut PanelState| s.bus.send(Cmd::ShareSaved(None)))))
-        .child(row_action("Paste code", "saved-paste".into(), "Add the searches of a code someone shared, from the clipboard").on_press(|s: &mut PanelState| s.bus.send(Cmd::PasteSaved)));
+        .children((count > 1).then(|| row_action("Share all", "saved-share-all".into(), "Copy all saved searches for this game as one code").on_press(|s: &mut PanelState| s.bus.send(Cmd::ShareSaved(None)))))
+        .child(row_action("Paste code", "saved-paste".into(), "Import shared searches from the clipboard").on_press(|s: &mut PanelState| s.bus.send(Cmd::PasteSaved)));
     if count == 0 && s.saved_undo.is_none() {
         list = list.child(text("Save keeps a search here, to run again or to watch for new listings.").font(theme::SMALL).color(p.faint).wrap());
     }
@@ -279,15 +279,15 @@ pub fn trends_tab(s: &PanelState) -> El {
             line = line.child(el().w(96.0));
         }
         let key = r.key.clone();
-        let (glyph, hint) = if r.starred { (&rune_kit::glyphs::STAR_FILLED, "Take the star away") } else { (&rune_kit::glyphs::STAR, "Star: keep this in the Starred list") };
+        let (glyph, hint) = if r.starred { (&rune_kit::glyphs::STAR_FILLED, "Remove from Starred") } else { (&rune_kit::glyphs::STAR, "Add to Starred") };
         line = line.child(theme::icon_button(glyph, hint).key(format!("trend-{i}-star")).size(20.0, 20.0).on_press(move |s: &mut PanelState| s.bus.send(Cmd::TrendStar(key.clone()))));
         list = list.child(line);
     }
     if v.rows.is_empty() {
         let why = if v.starred && v.stars == 0 {
-            "Nothing is starred yet. The star beside an entry keeps it here."
+            "Nothing is starred yet. Click the star beside an entry to keep it here."
         } else if v.starred && s.trends_filter.text.trim().is_empty() {
-            "poe.ninja has no price for what you starred at the moment."
+            "poe.ninja has no prices for your starred items right now."
         } else {
             "Nothing matches that filter."
         };

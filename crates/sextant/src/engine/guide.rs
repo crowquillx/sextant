@@ -108,7 +108,7 @@ pub fn step_level(step: &CampaignStep, level: Option<u32>) -> (String, Tone) {
     }
     let mut tone = Tone::Neutral;
     if let Some((lo, hi)) = step.recommended {
-        parts.push(if lo == hi { format!("recommended level {lo}") } else { format!("recommended level {lo}–{hi}") });
+        parts.push(if lo == hi { format!("recommended level {lo}") } else { format!("recommended levels {lo}–{hi}") });
         if let (Some(level), Some((lo, hi))) = (level, step.recommended_levels()) {
             let level = level as f32;
             if level < lo {
@@ -333,7 +333,7 @@ impl Engine {
         ctx.log.book.guide_character = String::new();
         ctx.log.book.guide_fresh = true;
         ctx.log.touch();
-        self.toast("New character: the guide starts from the beginning", crate::ui::model::Tone::Info, 5);
+        self.toast("New character: the guide starts from the beginning.", crate::ui::model::Tone::Info, 5);
     }
 
     fn guide_changed(&mut self, game: Game) {
@@ -353,7 +353,7 @@ impl Engine {
     pub(super) fn guide_act(&mut self, act: u8) {
         let game = self.active;
         if !self.g_mut(game).campaign.set_act(act) {
-            self.toast(format!("The route has no act {act}"), Tone::Warn, 3);
+            self.toast(format!("The route has no Act {act}."), Tone::Warn, 3);
         }
         self.guide_changed(game);
     }
@@ -375,8 +375,8 @@ impl Engine {
         let area = self.g(game).session.current_area().and_then(|a| a.area_id.clone());
         match area {
             Some(area) if self.g_mut(game).campaign.resync_to_area(&area) => {}
-            Some(_) => self.toast("The area you are in is not a step of the route", Tone::Warn, 4),
-            None => self.toast("The game log has not named an area yet", Tone::Warn, 4),
+            Some(_) => self.toast("The area you are in is not a step of the route.", Tone::Warn, 4),
+            None => self.toast("The game log has not recorded an area yet.", Tone::Warn, 4),
         }
         self.guide_changed(game);
     }
@@ -418,7 +418,7 @@ impl Engine {
         let game = self.active;
         if self.logs.guides.remove(game, &name).is_some() {
             self.logs.guides_dirty = true;
-            self.toast(format!("Forgot the guide position of {}", if name.is_empty() { "the unnamed character" } else { &name }), Tone::Neutral, 3);
+            self.toast(format!("Cleared saved guide progress for {}.", if name.is_empty() { "the unnamed character" } else { &name }), Tone::Neutral, 3);
         }
         self.refresh_log_panel();
     }
@@ -451,7 +451,7 @@ impl Engine {
         match self.logs.book.add(game, &name, areas) {
             Some(g) => {
                 let name = g.name.clone();
-                self.toast(format!("Made “{name}”. Edit any step with Edit; the shipped route stays as it is."), Tone::Good, 4);
+                self.toast(format!("Created “{name}”. Edit any step with Edit; the built-in route stays unchanged."), Tone::Good, 4);
             }
             None => self.toast(format!("You have {} guides already; delete one first.", guide_edit::MAX_GUIDES), Tone::Warn, 4),
         }
@@ -471,7 +471,7 @@ impl Engine {
     pub(super) fn guide_delete(&mut self) {
         let Some(id) = self.logs.book.selected(self.active).map(|g| g.id.clone()) else { return };
         if let Some(g) = self.logs.book.remove(&id) {
-            self.toast(format!("Deleted “{}”; the guide shows the shipped route.", g.name), Tone::Neutral, 4);
+            self.toast(format!("Deleted “{}”. Switched back to the built-in route.", g.name), Tone::Neutral, 4);
         }
         self.guide_book_changed();
     }
@@ -479,13 +479,13 @@ impl Engine {
     /// Copies the guide shown as a code (see [`guide_edit::encode`]).
     pub(super) fn guide_export(&mut self) {
         let Some(g) = self.logs.book.selected(self.active) else {
-            return self.toast("The shipped route has nothing to share: make a guide of your own first.", Tone::Warn, 4);
+            return self.toast("The built-in route has nothing to share: create a custom guide first.", Tone::Warn, 4);
         };
         let (code, name) = (guide_edit::encode(g), g.name.clone());
         match self.clipboard.as_ref().map(|cb| cb.set_text(&code)) {
             Some(Ok(())) => self.toast(format!("Copied “{name}” as a code. Import it under Tools → Guide."), Tone::Good, 4),
             Some(Err(e)) => self.toast(format!("Could not copy: {e}"), Tone::Bad, 4),
-            None => self.toast("There is no clipboard here. Settings → System says what is missing.", Tone::Bad, 4),
+            None => self.toast("Clipboard is unavailable. See Settings → System for details.", Tone::Bad, 4),
         }
     }
 
@@ -494,7 +494,7 @@ impl Engine {
         let game = self.active;
         let text = self.clipboard.as_ref().and_then(|cb| cb.get_text().ok().flatten()).unwrap_or_default();
         if !guide_edit::is_code(&text) {
-            return self.toast("There is no guide code on the clipboard; it would start with “sextant-guide:”", Tone::Warn, 4);
+            return self.toast("No guide code found on the clipboard; guide codes start with “sextant-guide:”.", Tone::Warn, 4);
         }
         let (name, areas) = match guide_edit::decode(&text, game) {
             Ok(read) => read,
@@ -504,7 +504,11 @@ impl Engine {
         match self.logs.book.add(game, &name, areas) {
             Some(g) => {
                 let name = g.name.clone();
-                let note = if unknown > 0 { format!(" {} of its areas are not in this version's route; they are kept for a later one.", unknown) } else { String::new() };
+                let note = match unknown {
+                    0 => String::new(),
+                    1 => " 1 area is not in this version's route; it is kept for a later version.".to_owned(),
+                    n => format!(" {n} areas are not in this version's route; they are kept for a later version."),
+                };
                 self.toast(format!("Added “{name}”.{note}"), Tone::Good, 5);
             }
             None => self.toast(format!("You have {} guides already; delete one first.", guide_edit::MAX_GUIDES), Tone::Warn, 4),
@@ -538,7 +542,7 @@ impl Engine {
             let Some(name) = self.logs.book.add(game, "My guide", Default::default()).map(|g| g.name.clone()) else {
                 return self.toast(format!("You have {} guides already; delete one first.", guide_edit::MAX_GUIDES), Tone::Warn, 4);
             };
-            self.toast(format!("Your edits go into a guide of your own, “{name}”. The shipped route stays as it is."), Tone::Info, 5);
+            self.toast(format!("Your edits go into a custom guide, “{name}”. The built-in route stays unchanged."), Tone::Info, 5);
         }
         let Some(g) = self.logs.book.selected_mut(game) else { return };
         match change(step.step, g.areas.get(key)) {
@@ -662,7 +666,12 @@ impl Engine {
         }
         let files = existing_layout_images(&dir, game, area_id);
         if files.is_empty() {
-            return (Vec::new(), format!("The route names {} for this zone; none of them is in {}.", plural(wanted as u32, "layout picture"), dir.display()));
+            let msg = if wanted == 1 {
+                format!("The route names 1 layout picture for this area; it was not found in {}.", dir.display())
+            } else {
+                format!("The route names {} for this area; none of them were found in {}.", plural(wanted as u32, "layout picture"), dir.display())
+            };
+            return (Vec::new(), msg);
         }
         let mut keys = Vec::new();
         let mut failed = Vec::new();
@@ -795,7 +804,7 @@ impl Engine {
             (view.level, view.level_tone) = step_level(cur.step, level);
             view.tags = step_tags(cur.step);
             if cur.step.optional {
-                view.tags.insert(0, Tag::new("optional", Tone::Neutral));
+                view.tags.insert(0, Tag::new("Optional", Tone::Neutral));
             }
             if let Some(note) = variant_note(cur.step) {
                 view.tags.push(Tag::new(note, Tone::Neutral));

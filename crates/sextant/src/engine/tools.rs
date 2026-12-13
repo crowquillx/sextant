@@ -280,7 +280,7 @@ pub fn profile_view(game: Game, build: &str, profile: Option<&MapProfile>, sugge
         .collect();
     let own = p.rules.iter().map(|r| (pattern_text(r), r.severity.as_str().to_owned(), r.label.clone(), r.validate().err().map(|e| e.problem()).unwrap_or_default())).collect();
     let tally = |state: u8| rules.iter().filter(|r| r.state == state && !r.hidden).count();
-    let mut summary: Vec<String> = [(5, "cannot run"), (4, "warning"), (3, "info"), (2, "wanted"), (1, "ignored")].iter().filter(|(s, _)| tally(*s) > 0).map(|(s, word)| format!("{} {word}", tally(*s))).collect();
+    let mut summary: Vec<String> = [(5, "cannot run", "cannot run"), (4, "warning", "warnings"), (3, "info", "info"), (2, "wanted", "wanted"), (1, "ignored", "ignored")].iter().filter(|(s, _, _)| tally(*s) > 0).map(|(s, one, many)| count(tally(*s), one, many)).collect();
     let overruled = rules.iter().filter(|r| r.hidden && r.state != 0).count();
     if overruled > 0 {
         summary.push(format!("{overruled} hidden in Settings"));
@@ -493,9 +493,9 @@ impl Engine {
         self.tools.rated_for = Some(self.rating_build(game));
         let build = self.builds.library.active(game).map(|s| s.name());
         view.profile = match (&build, self.map_profile(game)) {
-            (Some(name), Some(_)) => format!("Rated with the map profile of {name}"),
-            (Some(name), None) => format!("Rated with the general settings ({name} has no map profile; Tools → Map check makes one)"),
-            (None, _) => "Rated with the general settings".to_owned(),
+            (Some(name), Some(_)) => format!("Rated with the map profile for “{name}”"),
+            (Some(name), None) => format!("Rated with general Settings (“{name}” has no map profile; Tools → Map check creates one)"),
+            (None, _) => "Rated with general Settings".to_owned(),
         };
         view.broken_rules = self.map_rules(game).errors;
         if let Some(p) = self.map_profile(game) {
@@ -558,7 +558,7 @@ impl Engine {
 
     fn map_settings_errors(&self) -> Vec<String> {
         let mut errors = build_rules(&self.cfg.map_check, None, self.active).errors;
-        errors.extend(self.tools.unmatched_ignores.iter().map(|e| format!("“{e}” in the list of built-in warnings to hide names no built-in rule; it is kept but hides nothing.")));
+        errors.extend(self.tools.unmatched_ignores.iter().map(|e| format!("“{e}” in your hidden-warnings list does not match any built-in rule; it is kept in Settings but hides nothing.")));
         errors
     }
 
@@ -594,7 +594,7 @@ impl Engine {
     fn edit_profile(&mut self, edit: impl FnOnce(&mut MapProfile) -> Result<(), String>) {
         let game = self.active;
         let Some((id, name)) = self.builds.library.active(game).map(|s| (s.id, s.name())) else {
-            return self.toast("Make a build active first: a map profile belongs to a build", Tone::Warn, 4);
+            return self.toast("Select an active build first: a map profile belongs to a build.", Tone::Warn, 4);
         };
         let mut profile = self.tools.profiles.get(&id).cloned().unwrap_or_else(|| MapProfile { name: name.clone(), ..MapProfile::default() });
         if let Err(e) = edit(&mut profile) {
@@ -661,7 +661,7 @@ impl Engine {
             }
             Ok(())
         });
-        self.toast(format!("Applied {}", count(applied, "suggestion", "suggestions")), Tone::Good, 3);
+        self.toast(format!("Applied {}.", count(applied, "suggestion", "suggestions")), Tone::Good, 3);
     }
 
     /// Removes the active build's profile: its maps are rated by the general settings again.

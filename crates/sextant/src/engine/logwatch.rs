@@ -415,8 +415,8 @@ impl Book {
                 self.extras.character_age = Some(*secs);
                 self.push(ev.time, format!("Character created {} ago", long_span(*secs)), 4);
             }
-            EventKind::DeathCount { deaths } => self.push(ev.time, format!("{deaths} deaths in total"), 4),
-            EventKind::KillCount { kills } => self.push(ev.time, format!("{kills} monsters killed in total"), 4),
+            EventKind::DeathCount { deaths } => self.push(ev.time, format!("{deaths} {} in total", if *deaths == 1 { "death" } else { "deaths" }), 4),
+            EventKind::KillCount { kills } => self.push(ev.time, format!("{kills} {} killed in total", if *kills == 1 { "monster" } else { "monsters" }), 4),
             EventKind::MonstersRemaining { count, more_than } => {
                 self.push(ev.time, super::session::monsters_text(*count, *more_than), 4)
             }
@@ -826,7 +826,7 @@ pub struct Logs {
 
 fn source_text(source: LocationSource) -> &'static str {
     match source {
-        LocationSource::Override => "the path set in settings",
+        LocationSource::Override => "the path set in Settings",
         LocationSource::Steam => "a Steam library",
         LocationSource::WinePrefix => "a Wine prefix",
         LocationSource::GamesDir => "a launcher's games folder",
@@ -1084,7 +1084,7 @@ impl Engine {
                     }
                 });
                 if let Err(e) = spawned {
-                    crate::status::error(&Self::log_key(game), &format!("{} log", game.label()), format!("Cannot start the thread that reads {}: {e}", location.path.display()), "Restart Sextant.");
+                    crate::status::error(&Self::log_key(game), &format!("{} log", game.label()), format!("Cannot start watching {}: {e}", location.path.display()), "Restart Sextant.");
                     return;
                 }
                 let log = &mut self.g_mut(game).log;
@@ -1146,7 +1146,7 @@ impl Engine {
                 (
                     crate::status::Level::Warn,
                     format!("Client.txt was not found. {looked}"),
-                    format!("Trade notifications, the guide and session stats for {} need it. Set the path on the game's settings page, or start the game once; Sextant looks again every 30 seconds.", game.label()),
+                    format!("Trade notifications, the guide and session stats for {} need it. Set the path under Settings → {}, or start the game once; Sextant checks again every 30 seconds.", game.label(), game.label()),
                 )
             }
             (Some(loc), Some(st)) => {
@@ -1157,21 +1157,24 @@ impl Engine {
                     n => format!(" The file was replaced {n} times since Sextant started."),
                 };
                 if let Some(e) = &st.last_error {
-                    (crate::status::Level::Error, format!("Cannot read {place}: {e}"), "Check the file's permissions. Sextant keeps trying; trade notifications, the guide and session stats stand still until it can read the log.".to_owned())
+                    (crate::status::Level::Error, format!("Cannot read {place}: {e}"), "Check the file's permissions. Sextant keeps trying; trade notifications, the guide and session stats are paused until the log can be read.".to_owned())
                 } else if !st.open {
                     (
                         crate::status::Level::Warn,
                         format!("Waiting for the game to create {place}.{rotated}"),
-                        "The install was found, but it has no log yet. Start the game once; Sextant picks the file up by itself.".to_owned(),
+                        "The install was found, but it has no log yet. Start the game once; Sextant will detect the file automatically.".to_owned(),
                     )
                 } else {
-                    let how = if st.notify { "told about every write" } else { "checked twice a second" };
+                    let how = if st.notify { "using file notifications" } else { "checked twice a second" };
                     let quiet = st.last_new_data.and_then(|t| SystemTime::now().duration_since(t).ok()).is_none_or(|d| d > QUIET_AFTER);
                     let activity = match (quiet, st.last_new_data) {
                         (false, _) => "The game is writing to it.".to_owned(),
-                        (true, Some(t)) => format!("Nothing has been written since {} (the game is closed or idle).", wall_clock(t)),
-                        (true, None) => match loc.modified {
-                            Some(t) => format!("Nothing has been written since Sextant started; the file was last written at {}.", wall_clock(t)),
+                        (true, Some(t)) => match wall_clock(t) {
+                            s if s.is_empty() => "Nothing has been written recently (the game is closed or idle).".to_owned(),
+                            s => format!("Nothing has been written since {s} (the game is closed or idle)."),
+                        },
+                        (true, None) => match loc.modified.map(wall_clock).filter(|s| !s.is_empty()) {
+                            Some(s) => format!("Nothing has been written since Sextant started; the file was last written at {s}."),
                             None => "Nothing has been written since Sextant started.".to_owned(),
                         },
                     };
@@ -1264,8 +1267,10 @@ impl Engine {
         let (how, changes) = start_up(&mut trackers, &events, same_log, stale);
         ctx.log.start = match how {
             StartUp::Continued(0) => "Continued from the saved session; nothing was written to the log while Sextant was closed.".to_owned(),
+            StartUp::Continued(1) => "Continued from the saved session and caught up on 1 log event written while Sextant was closed.".to_owned(),
             StartUp::Continued(n) => format!("Continued from the saved session and caught up on {n} log events written while Sextant was closed."),
             StartUp::Replayed(0) => "The log had no recent events to rebuild a session from.".to_owned(),
+            StartUp::Replayed(1) => "Rebuilt from the last event of the log: the session since the last login, levels, act splits and open trade requests.".to_owned(),
             StartUp::Replayed(n) => format!("Rebuilt from the last {n} events of the log: the session since the last login, levels, act splits and open trade requests."),
         };
         if let StartUp::Replayed(_) = how {

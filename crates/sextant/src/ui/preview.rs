@@ -159,7 +159,7 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("bare", |s: &mut hud::HudState| { let v = &mut s.view; v.show_guide = false; v.area.clear(); v.area_kind.clear(); v.area_time.clear(); v.level.clear(); v.xp_note.clear(); v.splits.clear(); v.stats.clear(); v.timer = None; }),
                     ("guide-only", |s: &mut hud::HudState| s.view.show_session = false),
                 ],
-                ..AppSpec::new("Sextant hud preview", (hud::HUD_WIDTH + 48.0, 520.0), mock_hud, |s, cx| backdrop().child(hud::view(s, cx)))
+                ..AppSpec::new("Sextant HUD preview", (hud::HUD_WIDTH + 48.0, 520.0), mock_hud, |s, cx| backdrop().child(hud::view(s, cx)))
             };
             App::new(spec).args(argv).run();
             Ok(())
@@ -209,7 +209,7 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
             App::new(spec).args(argv).run();
             Ok(())
         }
-        other => Err(format!("unknown preview “{other}” (try: panel, trades, hud, grid, tree, toast)")),
+        other => Err(format!("unknown preview “{other}” (try: panel, trades, settings, hud, grid, tree, toast)")),
     }
 }
 
@@ -265,7 +265,7 @@ pub fn mock_search() -> SearchView {
             l(75.0, "chaos", 1, "TujenHaggler", Presence::Online, "1d", "ilvl 84", false),
             l(0.5, "divine", 1, "SirusDied", Presence::Online, "2d", "ilvl 85", false),
         ],
-        histogram: [("45", 1), ("50", 3), ("55", 1), ("60", 1), ("65", 2), ("70", 0), ("75", 1), ("80+", 1)].iter().map(|(l, n)| PriceBar { label: (*l).into(), help: format!("{n} listings at {l} chaos"), count: *n }).collect(),
+        histogram: [("45", 1), ("50", 3), ("55", 1), ("60", 1), ("65", 2), ("70", 0), ("75", 1), ("80+", 1)].iter().map(|(l, n)| PriceBar { label: (*l).into(), help: format!("{n} {} at {l} chaos", if *n == 1 { "listing" } else { "listings" }), count: *n }).collect(),
         histogram_title: "Asking prices in chaos · 10 listings".into(),
         can_load_more: true,
         remaining: 90,

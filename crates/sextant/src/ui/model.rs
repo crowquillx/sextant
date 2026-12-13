@@ -1017,7 +1017,7 @@ pub struct StashFilter {
     pub minimum: usize,
 }
 
-pub const STASH_MINIMUMS: [&str; 4] = ["Any value", "1 chaos", "10 chaos", "1 divine"];
+pub const STASH_MINIMUMS: [&str; 4] = ["Any value", "1+ chaos", "10+ chaos", "1+ divine"];
 
 /// Items without a price, grouped by why.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1583,14 +1583,14 @@ pub fn currency_short(id: &str) -> &str {
         "alt" => "alt",
         "vaal" => "vaal",
         "regal" => "regal",
-        "gcp" => "gcp",
+        "gcp" => "GCP",
         "chance" => "chance",
         "fusing" => "fuse",
-        "jewellers" => "jew",
+        "jewellers" => "jewel",
         "chrome" => "chrom",
         "annul" => "annul",
         "aug" => "aug",
-        "transmute" => "trans",
+        "transmute" => "transm",
         other => other,
     }
 }

@@ -180,12 +180,12 @@ impl From<Legacy> for Snapshot {
                 tabs: old.tabs,
                 top,
                 partial,
-                missing_tabs: if partial { vec![format!("{} tabs (names were not recorded)", old.missing_tabs)] } else { Vec::new() },
+                missing_tabs: if partial { vec![format!("{} {} (names were not recorded)", old.missing_tabs, if old.missing_tabs == 1 { "tab" } else { "tabs" })] } else { Vec::new() },
                 unvalued: old.unvalued as usize,
                 chaos_per_divine: old.chaos_per_divine,
                 ..StashSnapshot::default()
             },
-            gaps: if partial { vec![(format!("{} tabs", old.missing_tabs), "the site's rate limit ran out before they were read".to_owned())] } else { Vec::new() },
+            gaps: if partial { vec![(format!("{} {}", old.missing_tabs, if old.missing_tabs == 1 { "tab" } else { "tabs" }), "the site's rate limit ran out before reading finished".to_owned())] } else { Vec::new() },
             tabs,
             trimmed: true,
             ..Snapshot::default()
@@ -551,7 +551,7 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
         })
         .collect();
     match chosen {
-        None if earlier.is_empty() => v.changes_note = "This is the first reading; the next one shows what changed.".to_owned(),
+        None if earlier.is_empty() => v.changes_note = "This is the first snapshot; the next one will show what changed.".to_owned(),
         None => v.changes_note = "No earlier reading can be compared with this one (see below for why).".to_owned(),
         Some(base) => {
             let ago = fmt_age(s.taken_at.saturating_sub(base.snap.taken_at) as i64);
@@ -594,10 +594,14 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
                                     })
                                     .collect();
                                 if more > 0 {
-                                    v.changes_note = format!("{more} smaller changes are not listed.");
+                                    v.changes_note = if more == 1 {
+                                        "1 smaller change is not listed.".to_owned()
+                                    } else {
+                                        format!("{more} smaller changes are not listed.")
+                                    };
                                 }
                             }
-                            None => v.changes_note = "The two readings cannot be compared.".to_owned(),
+                            None => v.changes_note = "These two snapshots cannot be compared.".to_owned(),
                         }
                     }
                 }
@@ -631,10 +635,11 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
     by_value.sort_by(|a, b| b.1.total_cmp(&a.1));
     v.tabs = by_value.iter().take(24).map(|(name, c)| (name.clone(), worth_text(*c, rate))).collect();
     let tab_count = if last.tabs.is_empty() { s.tabs.len() } else { last.tabs.len() };
+    let tabs_label = if tab_count == 1 { "1 tab".to_owned() } else { format!("{tab_count} tabs") };
     v.coverage = match last.characters.len() {
-        0 => format!("{tab_count} tabs"),
-        1 => format!("{tab_count} tabs · 1 character"),
-        n => format!("{tab_count} tabs · {n} characters"),
+        0 => tabs_label,
+        1 => format!("{tabs_label} · 1 character"),
+        n => format!("{tabs_label} · {n} characters"),
     };
 
     // Items, narrowed by the filter.
@@ -736,9 +741,9 @@ pub fn read_stash(client: &StashClient, account: &str, league: &str, only_tabs: 
     let fail = |e: &NetError| StashError { expired: matches!(e, NetError::SessionExpired), text: net_text(e) };
     say("Checking the session…".to_owned());
     match client.validate_session() {
-        Err(NetError::SessionExpired) => return Err(StashError { expired: true, text: "pathofexile.com no longer accepts the stored session (POESESSID). Sign in again under Settings → General.".into() }),
+        Err(NetError::SessionExpired) => return Err(StashError { expired: true, text: "pathofexile.com no longer accepts the stored session. Sign in again under Settings → General.".into() }),
         Ok(Some(name)) if !same_account(&name, account) => {
-            return Err(StashError { expired: false, text: format!("The session belongs to the account {name}, but the account name in settings is {account}. Correct the name under Settings → General.") });
+            return Err(StashError { expired: false, text: format!("The session belongs to the account {name}, but Settings → General has {account}. Update the account name under Settings → General.") });
         }
         // The account page could not be read (offline, changed): the stash request decides.
         Ok(_) | Err(_) => {}
@@ -757,7 +762,7 @@ pub fn read_stash(client: &StashClient, account: &str, league: &str, only_tabs: 
         let wanted: Vec<u32> = listing.tabs.iter().filter(|t| only_tabs.iter().any(|n| n.trim().eq_ignore_ascii_case(t.name.trim()))).map(|t| t.index).collect();
         if wanted.is_empty() {
             let have: Vec<&str> = listing.tabs.iter().map(|t| t.name.as_str()).collect();
-            return Err(StashError { expired: false, text: format!("None of the tabs named under Settings → Widgets → Stash ({}) exists in {league}. The league's tabs are: {}.", only_tabs.join(", "), have.join(", ")) });
+            return Err(StashError { expired: false, text: format!("None of the tabs named under Settings → Widgets → Stash ({}) exist in {league}. The league's tabs are: {}.", only_tabs.join(", "), have.join(", ")) });
         }
         chosen.set(Some(wanted.len()));
         client.fetch_tabs_listed(account, league, listing, &wanted, &mut progress).map_err(|e| fail(&e))?
@@ -772,7 +777,8 @@ pub fn read_stash(client: &StashClient, account: &str, league: &str, only_tabs: 
             break;
         }
         waited += wait;
-        say(format!("The site asks us to slow down: waiting {} s, {} tabs to go", wait.as_secs(), stop.remaining.len()));
+        let left = stop.remaining.len();
+        say(format!("Rate limited by pathofexile.com: waiting {}, {left} {} to go", super::listing::fmt_span(wait.as_secs().max(1) as i64), if left == 1 { "tab" } else { "tabs" }));
         sleep(wait);
         client.fetch_more(account, league, &mut fetch, &mut progress);
     }
@@ -786,7 +792,7 @@ pub fn read_stash(client: &StashClient, account: &str, league: &str, only_tabs: 
         gaps.push((t.name.clone(), why_stopped.clone()));
     }
     for t in fetch.unreadable_tabs() {
-        gaps.push((t.name.clone(), format!("the site does not return the items of {} tabs; its value is unknown, not zero", t.kind_label())));
+        gaps.push((t.name.clone(), format!("the site does not return items from a {} tab; its value is unknown, not zero", t.kind_label())));
     }
     // Named tabs that the league does not have are a gap too: the player asked for them.
     for name in only_tabs.iter().filter(|n| !fetch.tabs.iter().any(|t| t.name.trim().eq_ignore_ascii_case(n.trim()))) {
@@ -1064,7 +1070,7 @@ impl Engine {
     /// Checks a new session against the site before keeping it.
     pub(super) fn sign_in(&mut self, account: String, session: Option<Secret>) {
         let Some(store) = self.secrets.clone() else {
-            self.account_error = "The secret store is still opening; try again in a moment.".into();
+            self.account_error = "The system keyring is still opening; try again in a moment.".into();
             return self.push_account();
         };
         let Some(session) = session.or_else(|| self.session.clone()) else {
@@ -1112,7 +1118,7 @@ impl Engine {
                 self.sales_signed_in();
                 let mut notes: Vec<String> = Vec::new();
                 if let Some(e) = s.store_error {
-                    notes.push(format!("Signed in, but the keyring would not store the session ({}); it lasts until Sextant exits.", scrub(&e)));
+                    notes.push(format!("Signed in, but the keyring could not store the session ({}); it will last until Sextant exits.", scrub(&e)));
                 }
                 notes.extend(s.note);
                 self.account_error = notes.join(" ");
@@ -1139,7 +1145,7 @@ impl Engine {
             let bus = self.bus.clone();
             spawn("sign-out", move || {
                 if let Err(e) = store.delete(POESESSID_KEY) {
-                    bus.post(Msg::Done(Done::AccountError(format!("Signed out here, but the keyring kept the session: {}", scrub(&e)))));
+                    bus.post(Msg::Done(Done::AccountError(format!("Signed out, but the keyring could not remove the session: {}", scrub(&e)))));
                 }
             });
         }
@@ -1159,10 +1165,10 @@ impl Engine {
         let first = !std::mem::replace(&mut self.stash.expired, true);
         self.drop_trade_session();
         self.account_error = text.to_owned();
-        crate::status::error("session", "pathofexile.com session", "The site no longer accepts the stored session (POESESSID).", "Sign in again under Settings → General. The stash tracker and merchant sales wait until then.");
+        crate::status::error("session", "pathofexile.com session", "The site no longer accepts the stored session.", "Sign in again under Settings → General. Signed-in features are paused until then.");
         self.push_account();
         if first {
-            self.toast("Your Path of Exile session has expired: sign in again under Settings → General", Tone::Warn, 8);
+            self.toast("Your Path of Exile session has expired. Sign in again under Settings → General.", Tone::Warn, 8);
         }
     }
 
@@ -1188,7 +1194,7 @@ impl Engine {
                 self.save_config();
             }
             // The token stays in the (private) settings file and keeps working.
-            Err(e) => crate::status::warn("keyring.telegram", "Keyring", format!("The Telegram token could not be stored: {e}"), "It is kept until Sextant exits."),
+            Err(e) => crate::status::warn("keyring.telegram", "Keyring", format!("The Telegram token could not be stored: {e}"), "It stays in the settings file, which only you can read."),
         }
         self.push_account();
     }
@@ -1324,7 +1330,7 @@ impl Engine {
         let path = Config::state_dir().join("exports").join(super::sales::export_name("", &name));
         let (count, csv) = (last.entries().len(), last.to_csv());
         let (text, tone) = match crate::store::save_bytes(&path, csv.as_bytes(), true) {
-            Ok(()) => (format!("Exported {count} priced entries to {}", path.display()), Tone::Good),
+            Ok(()) => (format!("Exported {count} priced {} to {}.", if count == 1 { "item" } else { "items" }, path.display()), Tone::Good),
             Err(e) => (format!("Could not write {}: {e}", path.display()), Tone::Warn),
         };
         self.stash_export_note = text.clone();
@@ -1355,14 +1361,14 @@ impl Engine {
             let league = self.league(Game::Poe1);
             let floor = self.marks_floor();
             match self.tab_book().and_then(|b| b.marks(&league, tab, floor)) {
-                Some(m) if !m.marks.is_empty() => self.toast(format!("Open the tab “{}” in game. The marks go when you leave the area, or press the close hotkey.", m.tab), Tone::Neutral, 5),
+                Some(m) if !m.marks.is_empty() => self.toast(format!("Open the “{}” tab in game. The price overlay clears when you leave the area or press the close hotkey.", m.tab), Tone::Neutral, 5),
                 Some(m) if m.count > 0 => {
                     self.stash.shown = None;
-                    self.toast(format!("The site did not say where the items of “{}” are, so they cannot be marked", m.tab), Tone::Warn, 4);
+                    self.toast(format!("The site did not return item positions for “{}”, so they cannot be marked.", m.tab), Tone::Warn, 4);
                 }
                 _ => {
                     self.stash.shown = None;
-                    self.toast("Nothing in that tab is worth enough to mark. Press Refresh if it was read long ago.", Tone::Neutral, 4);
+                    self.toast("No items in that tab meet the minimum value to mark. Press Refresh if the snapshot is old.", Tone::Neutral, 4);
                 }
             }
         }
@@ -1394,7 +1400,7 @@ impl Engine {
             game: rect,
             grid: crate::ui::grid::stash_rect(rect[2], rect[3], false),
             cells: found.cells,
-            label: format!("{} · {} in {} items of {} or more", found.tab, worth_text(found.total, rate), found.count, worth_text(floor, rate)),
+            label: format!("{} · {} in {} {} of {} or more", found.tab, worth_text(found.total, rate), found.count, if found.count == 1 { "item" } else { "items" }, worth_text(floor, rate)),
             note: format!("read {} ago", fmt_age(now().saturating_sub(read) as i64)),
             marks: found
                 .marks
@@ -1529,7 +1535,7 @@ impl Engine {
         let paused = if self.stash.expired {
             "the session has expired"
         } else if !self.game_running(Game::Poe1) {
-            "Path of Exile does not seem to be running (its window is not focused and its log is quiet)"
+            "Path of Exile does not seem to be running (window not focused and no recent game activity)"
         } else if !self.cfg.price_check.ninja {
             "poe.ninja prices are turned off"
         } else {

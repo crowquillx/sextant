@@ -169,28 +169,37 @@ const NEARBY: usize = 9;
 
 fn gem_lookup(s: &PanelState) -> El {
     let p = pal();
-    let mut body = section("Gem lookup").child(row().w_full().child(field(&s.logs.gem_filter, "gem-filter", "Gem name: when can it be used?", |s| &mut s.logs.gem_filter, |_| {}, None)));
+    let mut body = section("Gem lookup").child(row().w_full().child(field(&s.logs.gem_filter, "gem-filter", "Search gems by name…", |s| &mut s.logs.gem_filter, |_| {}, None)));
     let needle = s.logs.gem_filter.text.trim().to_lowercase();
     if needle.len() >= 2 {
         let mut hits: Vec<&sextant_log::Gem> = sextant_log::gems().iter().filter(|g| g.name.to_lowercase().contains(&needle)).collect();
         hits.sort_by_key(|g| (!g.name.to_lowercase().starts_with(&needle), g.required_level, g.name));
         if hits.is_empty() {
-            body = body.child(note("No gem of that name in the route's table."));
+            body = body.child(note("No matching gem found."));
         }
         let more = hits.len().saturating_sub(12);
         let mut list = list_box();
         for (i, g) in hits.into_iter().take(12).enumerate() {
-            let attribute = format!("{:?}", g.attribute);
+            let kind = match (g.attribute, g.support) {
+                (sextant_log::GemAttribute::Strength, true) => "Strength support",
+                (sextant_log::GemAttribute::Strength, false) => "Strength",
+                (sextant_log::GemAttribute::Dexterity, true) => "Dexterity support",
+                (sextant_log::GemAttribute::Dexterity, false) => "Dexterity",
+                (sextant_log::GemAttribute::Intelligence, true) => "Intelligence support",
+                (sextant_log::GemAttribute::Intelligence, false) => "Intelligence",
+                (sextant_log::GemAttribute::None, true) => "Support",
+                (sextant_log::GemAttribute::None, false) => "Skill",
+            };
             list = list.child(
                 row().w_full().min_h(26.0).px(8.0).gap(8.0).center_y().fill(stripe(i))
                     .child(text(g.name).font(theme::BODY).color(theme::rarity_color(Rarity::Gem)).truncate().grow(1.0).shrink().min_w(0.0))
-                    .child(text(if g.support { format!("{attribute} support") } else { attribute }).font(theme::SMALL).color(p.muted))
+                    .child(text(kind).font(theme::SMALL).color(p.muted))
                     .child(text(format!("level {}", g.required_level)).font(theme::NUM).color(p.text)),
             );
         }
         body = body.child(list);
         if more > 0 {
-            body = body.child(note(&format!("{more} more: type more of the name.")));
+            body = body.child(note(&format!("{more} more — keep typing to narrow results.")));
         }
     }
     body
@@ -200,30 +209,30 @@ fn gem_lookup(s: &PanelState) -> El {
 fn guide_picker(s: &PanelState) -> El {
     let v = &s.logs.guide;
     let mut chips = row().w_full().gap(4.0).flex_wrap()
-        .child(theme::chip("Shipped route", v.guide.is_none().then_some(true)).key("guide-pick-builtin").help("The route as Sextant ships it").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideSelect(None))));
+        .child(theme::chip("Built-in route", v.guide.is_none().then_some(true)).key("guide-pick-builtin").help("The default built-in route").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideSelect(None))));
     for (i, (id, name)) in v.guides.iter().cloned().enumerate() {
         let on = v.guide.as_deref() == Some(id.as_str());
-        chips = chips.child(theme::chip(&name, on.then_some(true)).key(format!("guide-pick-{i}")).help("A guide of your own").on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideSelect(Some(id.clone())))));
+        chips = chips.child(theme::chip(&name, on.then_some(true)).key(format!("guide-pick-{i}")).help("Custom guide").on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideSelect(Some(id.clone())))));
     }
     let editing = s.logs.editing;
     let mut tools = row().w_full().gap(6.0).center_y().flex_wrap()
-        .child(theme::chip("Edit", editing.then_some(true)).key("guide-edit").help("Notes and objectives per area. Picking a step shows it in the editor; your place in the route does not move.").on_press(|s: &mut PanelState| {
+        .child(theme::chip("Edit", editing.then_some(true)).key("guide-edit").help("Edit notes and objectives per area. Picking a step opens it in the editor without moving your place in the route.").on_press(|s: &mut PanelState| {
             s.logs.editing = !s.logs.editing;
             if !s.logs.editing {
                 s.bus.send(Cmd::GuideBrowse(None));
             }
         }))
-        .child(theme::button("New guide", Btn::Ghost).key("guide-new").help("A guide of your own, starting as a copy of the one shown").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideNew)))
-        .child(theme::button("Paste code", Btn::Ghost).key("guide-import").help("Add the guide whose code is on the clipboard").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideImport)));
+        .child(theme::button("New guide", Btn::Ghost).key("guide-new").help("Create a custom guide starting from the one shown").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideNew)))
+        .child(theme::button("Paste code", Btn::Ghost).key("guide-import").help("Import a guide code from the clipboard").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideImport)));
     if v.guide.is_some() {
         tools = tools
-            .child(theme::button("Copy code", Btn::Ghost).key("guide-export").help("The guide's edits as a line of text to pass on. Nothing about you or your characters is in it.").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideExport)))
+            .child(theme::button("Copy code", Btn::Ghost).key("guide-export").help("Copy this guide's edits as a shareable code. Nothing about you or your characters is included.").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideExport)))
             .child(theme::button("Rename", Btn::Ghost).key("guide-rename").on_press(|s: &mut PanelState| {
                 let name = s.logs.guide.guide.as_ref().and_then(|id| s.logs.guide.guides.iter().find(|(g, _)| g == id)).map(|(_, n)| n.clone()).unwrap_or_default();
                 s.logs.name_edit = TextEdit::new(&name);
                 s.logs.renaming = !s.logs.renaming;
             }))
-            .child(theme::button(if s.logs.confirm_delete { "Delete: sure?" } else { "Delete" }, Btn::Ghost).key("guide-delete").help("Delete this guide of your own").on_press(|s: &mut PanelState| {
+            .child(theme::button(if s.logs.confirm_delete { "Confirm delete?" } else { "Delete" }, Btn::Ghost).key("guide-delete").help("Delete this custom guide").on_press(|s: &mut PanelState| {
                 if s.logs.confirm_delete {
                     s.logs.confirm_delete = false;
                     s.bus.send(Cmd::GuideDelete);
@@ -284,11 +293,11 @@ fn guide_editor(s: &PanelState, e: &GuideEditView) -> El {
     }
     if e.edited {
         let key = e.key.clone();
-        head = head.child(theme::button("Restore area", Btn::Ghost).key("guide-restore").help("Drop the note and objective changes of this area").on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideRestoreArea(key.clone()))));
+        head = head.child(theme::button("Restore area", Btn::Ghost).key("guide-restore").help("Reset this area's notes and objectives to default").on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideRestoreArea(key.clone()))));
     }
     card = card.child(head);
     if s.logs.guide.guide.is_none() {
-        card = card.child(note("The shipped route is not changed: your first edit makes a guide of your own."));
+        card = card.child(note("The built-in route stays unchanged; your first edit creates a custom guide."));
     }
     card = card.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.note_edit, "guide-note", "A note for this area", |s| &mut s.logs.note_edit, save_note, Some(pin_step))).child(theme::button("Save note", Btn::Normal).key("guide-note-save").on_press(save_note)));
     let mut list = list_box();
@@ -303,9 +312,9 @@ fn guide_editor(s: &PanelState, e: &GuideEditView) -> El {
         let mut line = row().key(format!("guide-edit-row-{i}")).w_full().min_h(30.0).px(8.0).py(4.0).gap(6.0).center_y().fill(stripe(i))
             .child(text(r.text.clone()).font(theme::BODY).color(color).wrap().grow(1.0).shrink().min_w(0.0));
         if r.custom {
-            line = line.child(theme::tag(&Tag::new("yours", Tone::Info)));
+            line = line.child(theme::tag(&Tag::new("Custom", Tone::Info)));
         } else if r.hidden {
-            line = line.child(theme::tag(&Tag::new("hidden", Tone::Neutral)));
+            line = line.child(theme::tag(&Tag::new("Hidden", Tone::Neutral)));
         }
         if i > 0 {
             line = line.child(theme::button("Up", Btn::Ghost).key(format!("guide-edit-up-{i}")).on_press(send(RowOp::Up(i))));
@@ -323,7 +332,7 @@ fn guide_editor(s: &PanelState, e: &GuideEditView) -> El {
         list = list.child(line);
     }
     card = card.child(list);
-    card = card.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.row_edit, "guide-row-add", "An objective of your own", |s| &mut s.logs.row_edit, add_row, Some(pin_step))).child(theme::button("Add", Btn::Normal).key("guide-row-add-btn").on_press(add_row)));
+    card = card.child(row().w_full().gap(6.0).center_y().child(field(&s.logs.row_edit, "guide-row-add", "Add a custom objective", |s| &mut s.logs.row_edit, add_row, Some(pin_step))).child(theme::button("Add", Btn::Normal).key("guide-row-add-btn").on_press(add_row)));
     if e.missing > 0 {
         let one = e.missing == 1;
         card = card.child(note(&format!("{} objective{} of this edit {} no longer in the route and {} left out.", e.missing, if one { "" } else { "s" }, if one { "is" } else { "are" }, if one { "is" } else { "are" })));
@@ -377,13 +386,13 @@ fn current_step(v: &GuidePanelView) -> El {
         card = card.child(block);
     }
     if !v.quests.is_empty() {
-        card = card.child(note(&if v.class.is_empty() { "Rewards for every class are listed: the log has not shown your class yet.".to_owned() } else { format!("Rewards are the ones offered to a {}.", v.class) }));
+        card = card.child(note(&if v.class.is_empty() { "Rewards for every class are listed: the log has not shown your class yet.".to_owned() } else { format!("Showing rewards offered to {}.", v.class) }));
     }
     for r in &v.recipes {
         card = card.child(row().w_full().gap(6.0).items_start().child(theme::tag(&Tag::new("Recipe", Tone::Info))).child(text(r.clone()).font(theme::SMALL).color(p.text).wrap().grow(1.0).shrink().min_w(0.0)));
     }
     if !v.build_gems.is_empty() {
-        let mut gems = col().w_full().gap(1.0).child(theme::caption("Build: pick up"));
+        let mut gems = col().w_full().gap(1.0).child(theme::caption("Build gems to pick up"));
         for g in &v.build_gems {
             gems = gems.child(text(g.clone()).font(theme::SMALL).color(theme::rarity_color(Rarity::Gem)).wrap());
         }
@@ -405,7 +414,7 @@ pub fn guide_section(s: &PanelState) -> El {
     let v = &s.logs.guide;
     let mut body = col().w_full().gap(12.0);
     if v.steps.is_empty() && v.acts.is_empty() {
-        return body.child(empty_hint(&["The route is being read", "The guide appears as soon as the game log has been looked at."]));
+        return body.child(empty_hint(&["Loading route…", "The guide will appear as soon as the game log is read."]));
     }
     // Whose guide, and how far.
     let ink = if v.finished { p.good } else { theme::lettering() };
@@ -421,7 +430,7 @@ pub fn guide_section(s: &PanelState) -> El {
     let mut acts = row().w_full().gap(4.0).center_y().flex_wrap().child(theme::caption("Act").pr(4.0));
     for (number, title, shown) in v.acts.iter().cloned() {
         acts = acts.child(
-            theme::chip(&number.to_string(), shown.then_some(true)).w(32.0).grow(1.0).label(format!("Act {number}")).checked(shown).key(format!("guide-act-{number}")).help(if title.is_empty() { format!("Start at act {number}") } else { format!("{title}: start at its first step") })
+            theme::chip(&number.to_string(), shown.then_some(true)).w(32.0).grow(1.0).label(format!("Act {number}")).checked(shown).key(format!("guide-act-{number}")).help(if title.is_empty() { format!("Start at Act {number}") } else { format!("{title}: start at its first step") })
                 .on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideAct(number))),
         );
     }
@@ -444,7 +453,7 @@ pub fn guide_section(s: &PanelState) -> El {
         .child(
             theme::chip("Follow me", auto.then_some(true)).key("guide-auto").help("Jump to the step of an area you enter out of order. Off: only move forward one step at a time.").on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideAutoResync(!auto))),
         );
-    route = route.child(spacer()).child(theme::button("Start over", Btn::Ghost).key("guide-reset").help("Back to the first step of act 1").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideReset)));
+    route = route.child(spacer()).child(theme::button("Start over", Btn::Ghost).key("guide-reset").help("Back to the first step of Act 1").on_press(|s: &mut PanelState| s.bus.send(Cmd::GuideReset)));
     body = body.child(section("Route").child(route));
     // Moving by hand.
     let mut nav = row().w_full().gap(6.0).center_y().flex_wrap()
@@ -467,7 +476,7 @@ pub fn guide_section(s: &PanelState) -> El {
         body = body.child(current_step(v));
     }
     if let Some((skill, support)) = &v.start_gems {
-        body = body.child(note(&format!("A {} starts with {skill} and finds {support} in the first chest.", if v.class.is_empty() { "character of this class" } else { v.class.as_str() })));
+        body = body.child(note(&format!("{} starts with {skill} and finds {support} in the first chest.", if v.class.is_empty() { "This class" } else { v.class.as_str() })));
     }
 
     // The act's steps.
@@ -493,10 +502,10 @@ pub fn guide_section(s: &PanelState) -> El {
         };
         let mut meta = row().gap(4.0).flex_wrap();
         if r.optional {
-            meta = meta.child(theme::tag(&Tag::new("optional", Tone::Neutral)));
+            meta = meta.child(theme::tag(&Tag::new("Optional", Tone::Neutral)));
         }
         if r.edited {
-            meta = meta.child(theme::tag(&Tag::new("edited", Tone::Info)));
+            meta = meta.child(theme::tag(&Tag::new("Edited", Tone::Info)));
         }
         for t in &r.tags {
             meta = meta.child(theme::tag(t));
@@ -524,12 +533,12 @@ pub fn guide_section(s: &PanelState) -> El {
     let count = match current {
         Some(c) => format!("{} of {}", c + 1, v.steps.len()),
         None if done && !v.steps.is_empty() => format!("all {} done", v.steps.len()),
-        None => format!("{} steps", v.steps.len()),
+        None => format!("{} step{}", v.steps.len(), if v.steps.len() == 1 { "" } else { "s" }),
     };
     let mut steps = section(&format!("Steps of this act · {count}")).child(list);
     if v.steps.len() > NEARBY + 3 {
         let whole = s.logs.whole_act;
-        steps = steps.child(row().w_full().child(theme::button(if whole { "Show only the steps around the current one" } else { "Show the whole act" }, Btn::Ghost).key("guide-whole-act").on_press(|s: &mut PanelState| s.logs.whole_act = !s.logs.whole_act)));
+        steps = steps.child(row().w_full().child(theme::button(if whole { "Show nearby steps" } else { "Show the whole act" }, Btn::Ghost).key("guide-whole-act").on_press(|s: &mut PanelState| s.logs.whole_act = !s.logs.whole_act)));
     }
     body = body.child(steps);
     body = body.child(gem_lookup(s));
@@ -537,12 +546,12 @@ pub fn guide_section(s: &PanelState) -> El {
     if !v.saved.is_empty() {
         let mut list = list_box();
         for (i, (name, place)) in v.saved.iter().cloned().enumerate() {
-            let shown = if name.is_empty() { "(not named yet)".to_owned() } else { name.clone() };
+            let shown = if name.is_empty() { "(unnamed character)".to_owned() } else { name.clone() };
             let pin = name.clone();
             let mut line = row().key(format!("guide-saved-{i}")).w_full().min_h(30.0).px(8.0).py(4.0).gap(8.0).center_y().fill(stripe(i))
                 .child(col().grow(1.0).shrink().min_w(0.0).child(text(shown).font(theme::BODY).color(p.text).truncate()).child(text(place).font(theme::SMALL).color(p.faint).truncate()));
             if !name.is_empty() {
-                line = line.child(theme::button("Play", Btn::Ghost).key(format!("guide-saved-{i}-play")).help("Follow this character: its guide is loaded where it was left").on_press(move |s: &mut PanelState| s.bus.send(Cmd::SetCharacter(Some(pin.clone())))));
+                line = line.child(theme::button("Follow", Btn::Ghost).key(format!("guide-saved-{i}-play")).help("Follow this character and load its guide position").on_press(move |s: &mut PanelState| s.bus.send(Cmd::SetCharacter(Some(pin.clone())))));
             }
             line = line.child(theme::button("Forget", Btn::Ghost).key(format!("guide-saved-{i}-forget")).on_press(move |s: &mut PanelState| s.bus.send(Cmd::GuideForget(name.clone()))));
             list = list.child(line);
@@ -581,17 +590,17 @@ fn session_overview(s: &PanelState) -> El {
     let paused = v.paused;
     let mut clock = row().w_full().gap(6.0).center_y().flex_wrap();
     if paused {
-        clock = clock.child(theme::tag(&Tag::new("paused", Tone::Warn)));
+        clock = clock.child(theme::tag(&Tag::new("Paused", Tone::Warn)));
     }
     clock = clock
         .child(text(if v.area.is_empty() { "No area yet".to_owned() } else { v.area.clone() }).font(theme::SMALL).color(p.muted).wrap().grow(1.0).shrink().min_w(0.0))
-        .child(theme::button(if paused { "Resume" } else { "Pause" }, Btn::Normal).key("session-pause").help("Stop counting time until you resume (or start the game again)").on_press(move |s: &mut PanelState| s.bus.send(Cmd::SessionPause(!paused))))
+        .child(theme::button(if paused { "Resume" } else { "Pause" }, Btn::Normal).key("session-pause").help(if paused { "Resume counting session time" } else { "Stop counting time until you resume or start the game again" }).on_press(move |s: &mut PanelState| s.bus.send(Cmd::SessionPause(!paused))))
         .child(theme::button("New session", Btn::Ghost).key("session-reset").help("Totals, map history and the session log start over. Levels and the guide stay.").on_press(|s: &mut PanelState| s.bus.send(Cmd::SessionReset)));
     body = body.child(clock);
     if !v.totals.is_empty() {
         let mut totals = section("This session").child(facts(&v.totals));
         if !v.summary.is_empty() {
-            let copy = super::panel_tools::copy_button("session-copy".into(), v.summary.clone(), "Copy summary").help("Copy the session as one line, to paste into a chat");
+            let copy = super::panel_tools::copy_button("session-copy".into(), v.summary.clone(), "Copy summary").help("Copy the session as one line to paste into chat");
             totals = totals.child(row().w_full().child(spacer()).child(copy));
         }
         body = body.child(totals);
@@ -712,7 +721,7 @@ fn session_feed(s: &PanelState) -> El {
     let lines = if all { &v.feed_all } else { &v.feed };
     let toggle = theme::chip(&format!("Chat and server lines · {}", v.chatter), all.then_some(true))
         .key("session-feed-chatter")
-        .help("Also list public chat, whispers and connections to instance servers, as the game's log has them")
+        .help("Also list public chat, whispers and connections to instance servers from the game log")
         .on_press(|s: &mut PanelState| s.logs.log_chatter = !s.logs.log_chatter);
     let plain: String = lines.iter().rev().map(|(t, l, _)| format!("{t} {l}\n")).collect();
     let mut head = row().key("session-feed-head").w_full().gap(8.0).center_y().child(text("Newest first").font(theme::SMALL).color(p.muted)).child(toggle).child(spacer());

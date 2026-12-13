@@ -73,22 +73,22 @@ pub fn decode(text: &str) -> Result<(Game, Vec<Import>, usize), String> {
     let text = text.trim();
     // A code that went through chat or e-mail comes back with line breaks in it, which do not
     // count; a text much longer than a code is not read at all.
-    let too_long = || Err("That code is too long to be saved searches".to_owned());
+    let too_long = || Err("That code is too long to be a saved search code.".to_owned());
     if text.len() > 2 * MAX_CODE {
         return too_long();
     }
-    let rest = text.get(PREFIX.len()..).filter(|_| is_code(text)).ok_or("That is not a saved search code; it would start with “sextant-search:”")?;
-    let (version, packed) = rest.split_once(':').ok_or("That search code is cut short")?;
+    let rest = text.get(PREFIX.len()..).filter(|_| is_code(text)).ok_or("That is not a saved search code; valid codes start with “sextant-search:”.")?;
+    let (version, packed) = rest.split_once(':').ok_or("That search code is incomplete.")?;
     if version != VERSION {
-        return Err("That search code was made by a newer Sextant".into());
+        return Err("That search code uses an unsupported format version (it may require a newer version of Sextant).".into());
     }
     let packed: String = packed.chars().filter(|c| !c.is_whitespace()).collect();
     if PREFIX.len() + version.len() + 1 + packed.len() > MAX_CODE {
         return too_long();
     }
-    let bytes = URL_SAFE_NO_PAD.decode(packed.trim_end_matches('=')).map_err(|_| "That search code is damaged or cut short")?;
-    let shared: Shared = serde_json::from_slice(&bytes).map_err(|_| "That search code is damaged or cut short")?;
-    let game = Game::ALL.into_iter().find(|g| g.short() == shared.game).ok_or("That search code is for a game Sextant does not know")?;
+    let bytes = URL_SAFE_NO_PAD.decode(packed.trim_end_matches('=')).map_err(|_| "That search code is invalid or incomplete.")?;
+    let shared: Shared = serde_json::from_slice(&bytes).map_err(|_| "That search code is invalid or incomplete.")?;
+    let game = Game::ALL.into_iter().find(|g| g.short() == shared.game).ok_or("That search code is for an unrecognised game.")?;
     let total = shared.searches.len();
     let searches: Vec<Import> = shared
         .searches
@@ -102,7 +102,7 @@ pub fn decode(text: &str) -> Result<(Game, Vec<Import>, usize), String> {
         })
         .collect();
     if searches.is_empty() {
-        return Err("There is no search in that code".into());
+        return Err("That search code contains no valid searches.".into());
     }
     let left_out = total - searches.len();
     Ok((game, searches, left_out))

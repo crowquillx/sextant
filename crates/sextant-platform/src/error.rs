@@ -32,17 +32,17 @@ pub enum Error {
     Io(#[from] io::Error),
     /// Wayland connection or protocol failure (Linux only in practice; the
     /// variant exists everywhere so that matches compile on every system).
-    #[error("wayland error: {0}")]
+    #[error("Wayland error: {0}")]
     Wayland(String),
     /// An IPC peer (Umbriel, Hyprland, niri, sway) or a Win32 call answered
     /// with an error or nonsense.
-    #[error("ipc error: {0}")]
+    #[error("IPC error: {0}")]
     Ipc(String),
     /// A chord, key name or config value could not be parsed.
     #[error("parse error: {0}")]
     Parse(String),
     /// A key or character has no mapping in the active keyboard layout.
-    #[error("no key produces {0} in the active keyboard layout")]
+    #[error("no key produces “{0}” in the active keyboard layout")]
     Unmappable(String),
     /// An operation did not finish in time.
     #[error("timed out: {0}")]

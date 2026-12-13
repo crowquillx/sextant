@@ -189,9 +189,9 @@ pub fn next_passives(build: &Build, spec: usize, level: Option<u32>, tree: &Pass
                 // What is still held or comes later; passives whose levels have passed are gone.
                 let target = build.planner_allocation_from(level, Some(tree));
                 let have = build.planner_allocation(Some(level), Some(tree));
-                (tree.levelling_order(Some(&have), &target), format!("In the order the build file lists them, after what it has taken by level {level}."))
+                (tree.levelling_order(Some(&have), &target), format!("In the order the .build file lists them, after what it has taken by level {level}."))
             }
-            None => (tree.levelling_order(None, &build.planner_allocation(None, Some(tree))), "The whole order of the build file. Your character's level is not known yet: it is read from the game's log when you log in or level up.".to_owned()),
+            None => (tree.levelling_order(None, &build.planner_allocation(None, Some(tree))), "The whole order of the .build file. Your character's level is not known yet: it is read from the game log when you log in or level up.".to_owned()),
         };
         return (!steps.is_empty()).then(|| TreeList { title: "Next passives".into(), rows: steps.iter().map(row).collect(), note });
     }
@@ -211,9 +211,15 @@ pub fn next_passives(build: &Build, spec: usize, level: Option<u32>, tree: &Pass
         let held = previous.as_ref().map(|(_, a)| tree.main_points(a)).unwrap_or(0);
         let paid = steps.iter().filter(|s| !s.refund && !s.ascendancy && !s.free).count();
         skip = (budget.saturating_sub(held) as usize).min(paid);
+        let pts = if budget == 1 { "1 passive point".to_owned() } else { format!("{budget} passive points") };
+        let skipped = match skip {
+            0 => "none of this stage's steps are skipped".to_owned(),
+            1 => "the first step is taken as done".to_owned(),
+            n => format!("the first {n} steps are taken as done"),
+        };
         note.push_str(&match build.game {
-            Game::Poe1 => format!(" A level {level} character has about {budget} passive points (levels plus an estimate of quest rewards), so the first {skip} steps are taken as done."),
-            Game::Poe2 => format!(" A level {level} character has at least {budget} passive points from levels (quest rewards are not counted), so the first {skip} steps are taken as done."),
+            Game::Poe1 => format!(" A level {level} character has about {pts} (levels plus an estimate of quest rewards), so {skipped}."),
+            Game::Poe2 => format!(" A level {level} character has at least {pts} from levels (quest rewards are not counted), so {skipped}."),
         });
         if skip == paid && paid > 0 {
             note.push_str(" That covers every main-tree passive of this stage.");
@@ -346,7 +352,7 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
     let total = layout.total_points;
     let mut points = vec![match total.filter(|t| t.total > 0) {
         Some(t) => format!("{} of {} points", layout.main_points, t.total),
-        None => format!("{} points", layout.main_points),
+        None => format!("{} {}", layout.main_points, if layout.main_points == 1 { "point" } else { "points" }),
     }];
     if layout.ascendancy_points > 0 {
         points.push(match total.filter(|t| t.ascendancy > 0) {
@@ -365,14 +371,20 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
     // Everything the drawing cannot show, said once each. Missing passives lead.
     let mut notes = Vec::new();
     if layout.unknown_allocated > 0 {
-        notes.push(format!("{} of this build's passives are not in tree {version} and are not drawn", layout.unknown_allocated));
+        notes.push(if layout.unknown_allocated == 1 {
+            format!("1 of this build's passives is not in tree {version} and is not drawn.")
+        } else {
+            format!("{} of this build's passives are not in tree {version} and are not drawn.", layout.unknown_allocated)
+        });
     }
     for (_, jewel) in stage.jewels.iter().filter(|(_, j)| j.base.contains("Timeless Jewel")) {
         let changed = layout.nodes.iter().filter(|n| n.changed_by.as_deref() == Some(jewel.name.as_str())).count();
-        notes.push(if changed > 0 {
+        notes.push(if changed == 1 {
+            format!("{}: the 1 passive it changes is shown as the build recorded it.", jewel.name)
+        } else if changed > 0 {
             format!("{}: the {changed} passives it changes are shown as the build recorded them.", jewel.name)
         } else {
-            format!("{} is a timeless jewel. It is shown on its socket only: what it turns the passives around it into is not drawn, because this build does not record it and Sextant has no lookup tables for timeless jewels.", jewel.name)
+            format!("{} is a timeless jewel. It is shown on its socket only: its passive transformations are not drawn because this build does not record them and Sextant has no lookup tables for timeless jewels.", jewel.name)
         });
     }
     for c in layout.clusters.iter() {
@@ -388,7 +400,10 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
         let mut rows: Vec<TreeListRow> = d.added.iter().map(|e| TreeListRow { name: format!("+ {}", e.name), ..entry_row(e, Tone::Good) }).collect();
         rows.extend(d.removed.iter().map(|e| TreeListRow { name: format!("− {}", e.name), ..entry_row(e, Tone::Bad) }));
         rows.extend(d.masteries_changed.iter().map(|e| TreeListRow { name: format!("↻ {}", e.name), ..entry_row(e, Tone::Info) }));
-        let note = format!("Against “{from}”: {} passives to take ({} points), {} to refund ({} points), {} in both. Cluster-jewel passives are not compared.", d.added.len(), d.added_points, d.removed.len(), d.removed_points, d.unchanged);
+        let take_p = if d.added.len() == 1 { "passive" } else { "passives" };
+        let add_pts = if d.added_points == 1 { "point" } else { "points" };
+        let rem_pts = if d.removed_points == 1 { "point" } else { "points" };
+        let note = format!("Against “{from}”: {} {take_p} to take ({} {add_pts}), {} to refund ({} {rem_pts}), {} in both. Cluster-jewel passives are not compared.", d.added.len(), d.added_points, d.removed.len(), d.removed_points, d.unchanged);
         lists.push(TreeList { title: "Changes".into(), rows, note });
     }
     lists.extend(next_passives(build, spec, shown.level, tree));
@@ -416,7 +431,7 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
                     detail.push(format!("Small passives: {small}"));
                 }
                 if c.problem.is_none() {
-                    detail.push(format!("{} passives drawn", c.nodes.len()));
+                    detail.push(format!("{} {} drawn", c.nodes.len(), if c.nodes.len() == 1 { "passive" } else { "passives" }));
                 }
                 let pos = layout.nodes.iter().find(|n| n.id == c.socket).map(|n| [n.x, n.y]);
                 TreeListRow { name: c.jewel.clone(), detail: detail.join(" · "), pos, id: c.socket, tone: if c.problem.is_some() { Tone::Warn } else { Tone::Neutral } }
@@ -428,7 +443,7 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
     lists.extend(list("Changed passives", &s.changed, "Passives a tattoo or a timeless jewel turned into something else."));
     if !layout.unknown_ids.is_empty() {
         let rows = layout.unknown_ids.iter().map(|id| TreeListRow { name: id.clone(), detail: "not in this tree".into(), pos: None, id: 0, tone: Tone::Warn }).collect();
-        lists.push(TreeList { title: "Not in this tree".into(), rows, note: format!("Passive ids the build lists that tree {version} does not have: the build was made for another game version, or they belong to a jewel Sextant could not place.") });
+        lists.push(TreeList { title: "Not in this tree".into(), rows, note: format!("Passive IDs the build lists that tree {version} does not have: the build was made for another game version, or they belong to a jewel Sextant could not place.") });
     }
 
     let ascendancy = {
@@ -455,9 +470,10 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
             .trees
             .iter()
             .map(|t| {
-                let mut d = vec![format!("{} passives", t.node_count.max(t.nodes.len()))];
+                let nodes = t.node_count.max(t.nodes.len());
+                let mut d = vec![format!("{nodes} {}", if nodes == 1 { "passive" } else { "passives" })];
                 if let Some((a, b)) = t.level_range {
-                    d.push(if b >= 100 { format!("from level {a}") } else { format!("levels {a}–{b}") });
+                    d.push(if b >= 100 { format!("from level {a}") } else if a == b || b == 0 { format!("level {a}") } else { format!("levels {a}–{b}") });
                 }
                 if t.active {
                     d.push("the author's choice".into());

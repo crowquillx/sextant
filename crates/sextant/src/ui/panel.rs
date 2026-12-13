@@ -239,11 +239,11 @@ impl PanelState {
         // Answers for a parked search are dropped, so it must not look as if it were still running.
         for view in [&mut old.search, &mut old.market] {
             if view.status == SearchStatus::Loading {
-                view.status = SearchStatus::Error("Interrupted by switching games. Search again.".into());
+                view.status = SearchStatus::Error("Stopped when you switched games. Search again.".into());
             }
         }
         if old.value.test.progress.take().is_some() {
-            old.value.test.note = "Stopped when you switched games. Test again for the rest.".into();
+            old.value.test.note = "Stopped when you switched games. Run the test again.".into();
         }
         old.keys = false;
         self.parked = Some(Box::new(old));
@@ -607,7 +607,7 @@ fn header(s: &PanelState) -> El {
     let mut buttons = row().gap(2.0);
     // Items checked before, to go back to; with no item shown they are listed anyway.
     if s.tab == Tab::Price && s.item.is_some() && has_recent(s) {
-        let help = if s.recent_open { "Hide the items checked lately" } else { "Items checked lately: check one again" };
+        let help = if s.recent_open { "Hide recent checks" } else { "Show recent checks" };
         buttons = buttons.child(theme::icon_button(&glyphs::CLOCK, help).key("panel-recent").checked(s.recent_open).on_press(|s: &mut PanelState| s.recent_open = !s.recent_open));
     }
     buttons = buttons.child(theme::icon_button(&glyphs::CLOSE, "Close (Esc)").key("panel-close").on_press(|s: &mut PanelState| s.bus.send(Cmd::PanelClosed)));
@@ -708,15 +708,15 @@ fn price_tab(s: &PanelState) -> El {
     }
     if s.item.is_none() {
         if s.notice.is_none() {
-            body = body.child(empty_hint(&["No item yet", "Hover an item in game and press the price check hotkey."]).key("price-empty"));
+            body = body.child(empty_hint(&["No item yet", "Hover over an item in game and press the price check hotkey."]).key("price-empty"));
         }
         if !s.recent.is_empty() {
-            body = body.child(col().w_full().gap(1.0).child(theme::caption("Checked lately")).child(recent_rows(s)).key("price-recent"));
+            body = body.child(col().w_full().gap(1.0).child(theme::caption("Recent checks")).child(recent_rows(s)).key("price-recent"));
         }
         return body;
     }
     if s.recent_open && has_recent(s) {
-        body = body.child(col().w_full().gap(1.0).padding(6.0).well().child(theme::caption("Checked lately")).child(recent_rows(s)).key("price-recent"));
+        body = body.child(col().w_full().gap(1.0).padding(6.0).well().child(theme::caption("Recent checks")).child(recent_rows(s)).key("price-recent"));
     }
     if !s.estimates.is_empty() {
         body = body.child(estimates(s).key("price-estimates"));
@@ -789,11 +789,11 @@ fn sourced_note(source: &str, note: &str) -> String {
 fn candidates(s: &PanelState) -> El {
     const SHOWN: usize = 8;
     let p = pal();
-    let mut list = col().w_full().gap(1.0).child(theme::caption("Unidentified: it can be"));
+    let mut list = col().w_full().gap(1.0).child(theme::caption("Possible uniques"));
     for (i, c) in s.candidates.iter().take(SHOWN).enumerate() {
         let name = c.name.clone();
         list = list.child(
-            row().key(format!("candidate-{i}")).w_full().h(26.0).px(6.0).gap(8.0).center_y().radius(theme::R).hover_fill(p.surface).cursor(rune::Cursor::Pointer).role("button").label(c.name.clone()).help("Search the market for it")
+            row().key(format!("candidate-{i}")).w_full().h(26.0).px(6.0).gap(8.0).center_y().radius(theme::R).hover_fill(p.surface).cursor(rune::Cursor::Pointer).role("button").label(c.name.clone()).help("Search the market for this unique")
                 .on_press(move |s: &mut PanelState| {
                     s.tab = Tab::Market;
                     s.market_query = TextEdit::new(name.clone());
@@ -865,7 +865,7 @@ fn why_section(s: &PanelState) -> Option<El> {
         body = std::mem::replace(&mut body, col()).child(sec);
     };
     if !v.reasons.is_empty() {
-        section("How sure is it", "why-sure", v.reasons.iter().map(|r| small(r, p.muted)).collect());
+        section("How sure is it?", "why-sure", v.reasons.iter().map(|r| small(r, p.muted)).collect());
     }
     if !v.drivers.is_empty() || v.test.possible {
         let mut lines: Vec<El> = Vec::new();
@@ -873,10 +873,10 @@ fn why_section(s: &PanelState) -> Option<El> {
             lines.push(driver_row(&d.label, d.share, &d.note, &d.why).key(format!("driver-{i}")));
         }
         if !v.test.measured {
-            lines.push(small("A rule of thumb from what buyers usually look for. The test searches again without each ticked box in turn, to see what the price does.", p.faint));
+            lines.push(small("Estimated from what buyers usually value. “Test on the market” searches again without each ticked filter in turn to see how the price changes.", p.faint));
         }
         lines.push(test_line(s).key("why-test"));
-        section(if v.test.measured { "What each box adds" } else { "What it comes from" }, "why-drivers", lines);
+        section(if v.test.measured { "What each filter adds" } else { "What drives the price" }, "why-drivers", lines);
     }
     if let Some(e) = s.estimates.iter().find(|e| !e.parts.is_empty()) {
         let rows = e.parts.iter().enumerate().map(|(i, (stat, share))| driver_row(stat, *share, &format!("{:.0}%", share * 100.0), "").key(format!("part-{i}"))).collect();
@@ -885,8 +885,8 @@ fn why_section(s: &PanelState) -> Option<El> {
     let mut how: Vec<El> = v.how.iter().map(|h| small(h, p.muted)).collect();
     for e in &s.estimates {
         match e.source.as_str() {
-            "poe.ninja" => how.push(small("poe.ninja: the going rate in the whole league, refreshed every half hour.", p.muted)),
-            "poeprices.info" => how.push(small("poeprices.info: a machine's guess from what similar rares are listed for.", p.muted)),
+            "poe.ninja" => how.push(small("poe.ninja: the league-wide going rate, refreshed every 30 minutes.", p.muted)),
+            "poeprices.info" => how.push(small("poeprices.info: an automated estimate from similar rare listings.", p.muted)),
             _ => {}
         }
     }
@@ -924,7 +924,7 @@ fn test_line(s: &PanelState) -> El {
         line = line.child(
             theme::button(if t.measured { "Test again" } else { "Test on the market" }, Btn::Normal)
                 .key("test-value")
-                .help("Up to five searches, about twenty seconds")
+                .help("Runs up to 5 searches (about 20 seconds)")
                 .on_press(|s: &mut PanelState| s.bus.send(Cmd::TestValue { generation: s.generation, edits: s.edits() })),
         );
     }
@@ -969,8 +969,7 @@ fn actions(s: &PanelState) -> El {
     let p = pal();
     let loading = s.search.status == SearchStatus::Loading;
     let status = match &s.search.status {
-        SearchStatus::Idle => String::new(),
-        SearchStatus::Loading => "Searching…".into(),
+        SearchStatus::Idle | SearchStatus::Loading => String::new(),
         SearchStatus::Done => match s.search.total {
             0 => "No listings match".into(),
             1 => "1 listing".into(),
@@ -995,7 +994,7 @@ fn actions(s: &PanelState) -> El {
                 .default_button()
                 .on_press(|s: &mut PanelState| s.search_now()),
         )
-        .child(if s.search.listings.is_empty() {
+        .child(if s.search.listings.is_empty() || loading {
             text(status).font(theme::SMALL).color(status_color).grow(1.0).shrink().wrap().max_lines(2)
         } else {
             // The listings sit under the editor: one press brings them up.
@@ -1030,7 +1029,7 @@ fn inspect_tab(s: &PanelState) -> El {
     }
     let Some(item) = &s.item else {
         if s.notice.is_none() {
-            body = body.child(empty_hint(&["No item yet", "Hover an item in game and press the inspect hotkey."]).key("inspect-empty"));
+            body = body.child(empty_hint(&["No item yet", "Hover over an item in game and press the inspect hotkey."]).key("inspect-empty"));
         }
         return body;
     };
@@ -1093,7 +1092,7 @@ fn mod_row(m: &ModView) -> El {
     }
     let mut c = col().w_full().gap(3.0).child(head);
     let mut meta = row().w_full().gap(8.0).center_y().pl(9.0);
-    meta = meta.child(text(m.kind.clone()).font(theme::CAPTION).color(kc.alpha(0.85)).w(62.0));
+    meta = meta.child(text(theme::kind_label(&m.kind).to_owned()).font(theme::CAPTION).color(kc.alpha(0.85)).w(62.0));
     if let Some(roll) = m.roll {
         let roll = roll.clamp(0.0, 1.0);
         let c = if roll >= 0.9 { p.good } else if roll >= 0.5 { p.accent } else { p.muted };
@@ -1139,15 +1138,15 @@ fn market_tab(s: &PanelState) -> El {
         )
         .child(theme::button("Search", Btn::Primary).key("market-search").on_press(market_search));
     let exchange = row().w_full().gap(8.0).center_y()
-        .child(market_field(&s.exchange_have, "exchange-have", "I have (chaos)", |s: &mut PanelState| &mut s.exchange_have, market_exchange))
+        .child(market_field(&s.exchange_have, "exchange-have", "I have (e.g. chaos)", |s: &mut PanelState| &mut s.exchange_have, market_exchange))
         .child(icon(&theme::ICON_SWAP, 14.0).color(p.faint))
-        .child(market_field(&s.exchange_want, "exchange-want", "I want (divine)", |s: &mut PanelState| &mut s.exchange_want, market_exchange))
-        .child(theme::button("Rates", Btn::Normal).key("exchange-search").on_press(market_exchange));
+        .child(market_field(&s.exchange_want, "exchange-want", "I want (e.g. divine)", |s: &mut PanelState| &mut s.exchange_want, market_exchange))
+        .child(theme::button("Rates", Btn::Normal).key("exchange-search").help("Search bulk exchange rates").on_press(market_exchange));
     let exchange_options = row().w_full().gap(5.0).center_y().flex_wrap()
         .child(text("Quantity").font(theme::SMALL).color(p.muted))
         .child(field_submitting(&s.exchange_qty, "exchange-qty".into(), "1 lot", 60.0, 7, false, |s: &mut PanelState| &mut s.exchange_qty, market_exchange))
-        .child(theme::chip("Sellers short of stock too", s.exchange_short.then_some(true)).key("exchange-short").help("Also list sellers who cannot fill one whole lot").on_press(|s: &mut PanelState| s.exchange_short = !s.exchange_short))
-        .child(theme::chip("One offer per seller", s.exchange_collapse.then_some(true)).key("exchange-collapse").on_press(|s: &mut PanelState| s.exchange_collapse = !s.exchange_collapse));
+        .child(theme::chip("Include low stock", s.exchange_short.then_some(true)).key("exchange-short").help("Also list sellers who cannot fill a whole lot").on_press(|s: &mut PanelState| s.exchange_short = !s.exchange_short))
+        .child(theme::chip("One offer per seller", s.exchange_collapse.then_some(true)).key("exchange-collapse").help("Show only the best offer from each seller").on_press(|s: &mut PanelState| s.exchange_collapse = !s.exchange_collapse));
     body = body
         .child(col().w_full().gap(6.0).child(theme::caption("Search listings")).child(search))
         .child(col().w_full().gap(6.0).child(theme::caption("Bulk exchange")).child(exchange).child(exchange_options));
@@ -1168,7 +1167,7 @@ fn market_tab(s: &PanelState) -> El {
             body = body.child(
                 row().w_full().gap(8.0).center_y()
                     .child(text(summary).font(theme::SMALL).color(p.muted).wrap().grow(1.0).shrink())
-                    .child(theme::button("Save", Btn::Ghost).key("save-market").help("Keep this search for later").on_press(|s: &mut PanelState| s.bus.send(Cmd::SaveSearch { market: true, edits: None })))
+                    .child(theme::button("Save", Btn::Ghost).key("save-market").help("Save this search").on_press(|s: &mut PanelState| s.bus.send(Cmd::SaveSearch { market: true, edits: None })))
                     .child(theme::icon_button(&theme::ICON_EXTERNAL, "Open these results on the trade site").key("market-open-trade").on_press(|s: &mut PanelState| s.bus.send(Cmd::OpenMarketSite))),
             );
         }

@@ -151,8 +151,8 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 # 2. Let your user read the keyboard and mouse (hotkeys and Ctrl+wheel without a portal):
 sudo usermod -aG input \"$USER\"
 #
-# Log out and back in afterwards. Membership of `input` lets every program you run read your
-# keyboard, so skip step 2 if the GlobalShortcuts portal works on your compositor.
+# Log out and back in afterwards. Membership in the `input` group lets every program you run read
+# your keyboard, so skip step 2 if the GlobalShortcuts portal works on your compositor.
 ";
 
 /// What Windows needs instead of a root setup: nothing, with the two situations that do need
@@ -164,13 +164,13 @@ keyboard and mouse hooks; neither needs administrator rights or a driver.
 
 Two things to check if keys or hotkeys do nothing in the game:
 
-1. The game must not run as administrator while Sextant does not. Windows blocks a program's
-   keys to a window with higher privileges and hides that window's key presses from it. Look at
-   the Compatibility tab of the game's and its launcher's shortcuts (\"Run this program as an
-   administrator\"), or start Sextant as administrator too.
+1. The game must not run as administrator while Sextant does not. Windows blocks Sextant from
+   sending keys to a window with higher privileges and hides that window's key presses from it.
+   Check the Compatibility tab on the shortcuts for the game and its launcher (\"Run this program
+   as an administrator\"), or start Sextant as administrator too.
 
 2. Overlays cannot draw above a game in exclusive fullscreen. In Path of Exile choose
-   Options > Graphics > Display Mode > Windowed Fullscreen.
+   Options → Graphics → Display Mode → Windowed Fullscreen.
 
 `sextant doctor` reports both.
 ";
@@ -178,10 +178,10 @@ Two things to check if keys or hotkeys do nothing in the game:
 /// Words that differ between the two systems in [`cli`].
 #[cfg(not(windows))]
 mod words {
-    pub const MENU: &str = "Application-menu entry";
+    pub const MENU: &str = "Application menu entry";
     pub const AUTOSTART: &str = "Starts with your session";
     pub const NOT_AUTOSTART: &str = "Not started automatically. Add --autostart, or turn it on in Settings → System.";
-    pub const REMOVED: &str = "Removed the application-menu and autostart entries.";
+    pub const REMOVED: &str = "Removed the application menu and autostart entries.";
     pub const NEXT: &str = "Run `sextant doctor` to see what this compositor supports; `sextant install --root-setup` prints the optional system setup.";
 }
 

@@ -41,7 +41,7 @@ fn map_row(run: &MapRun, live: i64) -> MapRow {
         notes.push(Tag::new(if run.deaths == 1 { "1 death".to_owned() } else { format!("{} deaths", run.deaths) }, Tone::Bad));
     }
     if let Some(k) = run.kills {
-        notes.push(Tag::new(format!("{k} kills"), Tone::Neutral));
+        notes.push(Tag::new(if k == 1 { "1 kill".to_owned() } else { format!("{k} kills") }, Tone::Neutral));
     }
     if run.entries > 1 {
         notes.push(Tag::new(format!("entered {}×", run.entries), Tone::Neutral));
@@ -50,7 +50,7 @@ fn map_row(run: &MapRun, live: i64) -> MapRow {
         notes.push(Tag::new(format!("{} side area{} · {}", run.side_areas, if run.side_areas == 1 { "" } else { "s" }, fmt_span(run.side_secs)), Tone::Info));
     }
     if run.hideout_discoverable {
-        notes.push(Tag::new("hideout to find", Tone::Accent));
+        notes.push(Tag::new("Hideout to discover", Tone::Accent));
     }
     let mut detail = format!("level {} · seed {}", run.level, run.seed);
     if !run.speakers.is_empty() {
@@ -209,7 +209,7 @@ impl Engine {
                 if let Some((act, secs)) = ctx.splits.act_durations(now).last().copied().filter(|_| ctx.splits.finished().is_none()) {
                     view.splits.push((format!("Act {act}"), fmt_clock(secs)));
                 }
-                view.splits.push((if ctx.splits.finished().is_some() { "Campaign, finished".to_owned() } else { "Campaign".to_owned() }, fmt_clock(total)));
+                view.splits.push((if ctx.splits.finished().is_some() { "Campaign complete".to_owned() } else { "Campaign".to_owned() }, fmt_clock(total)));
             }
         }
         if hud.stats {
@@ -296,7 +296,7 @@ impl Engine {
             put("In side areas", fmt_span(sum.secs_in_side_areas));
         }
         if sum.secs_in_endgame_content > 0 {
-            put("Lab, heist, delve, bosses", fmt_span(sum.secs_in_endgame_content));
+            put("Lab, Heist, Delve, bosses", fmt_span(sum.secs_in_endgame_content));
         }
         put("Deaths", sum.deaths.to_string());
         if sum.party_deaths > 0 {
@@ -304,7 +304,7 @@ impl Engine {
         }
         put("Levels gained", sum.levels_gained.to_string());
         if let Some((count, more)) = sum.monsters_remaining {
-            put("Here", monsters_text(count, more));
+            put("Monsters remaining", monsters_text(count, more));
         }
         if let Some(v) = sum.played_secs {
             put("/played", long_span(v));
@@ -371,7 +371,7 @@ impl Engine {
             .iter()
             .rev()
             .map(|l| {
-                let took = records.iter().find(|r| r.level == l.level && r.reached == l.time).and_then(|r| r.secs_at_previous).map(|s| format!("{} on level {}", fmt_span(s), l.level.saturating_sub(1))).unwrap_or_default();
+                let took = records.iter().find(|r| r.level == l.level && r.reached == l.time).and_then(|r| r.secs_at_previous).map(|s| format!("{} at level {}", fmt_span(s), l.level.saturating_sub(1))).unwrap_or_default();
                 let place = l.area_id.as_deref().map(|id| sextant_log::area_name(game, id).0).unwrap_or_default();
                 (format!("{} · {}", l.level, l.class), format!("{}{}", clock(l.time), if place.is_empty() { String::new() } else { format!(" · {place}") }), took)
             })
@@ -411,8 +411,8 @@ impl Engine {
                         None => day_clock(t),
                     }));
                 }
-                facts.push(("Read".into(), format!("{} lines, {} understood · {:.1} MB in", st.lines, st.events, st.position as f64 / 1_048_576.0)));
-                facts.push(("Watching by".into(), if st.notify { "file notifications".into() } else { "polling twice a second".into() }));
+                facts.push(("Read".into(), format!("{} {}, {} understood · {:.1} MB read", st.lines, if st.lines == 1 { "line" } else { "lines" }, st.events, st.position as f64 / 1_048_576.0)));
+                facts.push(("Watching via".into(), if st.notify { "file notifications".into() } else { "checking twice a second".into() }));
                 if st.rotations > 0 {
                     facts.push(("Replaced".into(), format!("{}× since Sextant started", st.rotations)));
                 }
@@ -424,7 +424,7 @@ impl Engine {
         }
         view.log = facts;
         if let Some(language) = log.language {
-            view.log_warning = format!("This log is written by a {language} client, which Sextant cannot read beyond area changes: no trade cards, level-ups, deaths or AFK state.");
+            view.log_warning = format!("This log is written by a {language} client, which Sextant cannot read beyond area changes: no trade cards, level-ups, deaths or AFK/DND.");
         }
         view
     }
@@ -473,7 +473,7 @@ impl Engine {
         let now = self.log_now(game);
         let ctx = self.g_mut(game);
         let Some(now) = now.or(ctx.session.last_event()) else {
-            return self.toast("There is no session yet: the game log has not been read", Tone::Warn, 4);
+            return self.toast("There is no session yet: the game log has not been read.", Tone::Warn, 4);
         };
         ctx.log.book.paused = pause;
         if pause {

@@ -106,7 +106,7 @@ pub fn search_sheets(game: Game, query: &str, limit: usize) -> Vec<SheetHit> {
                 row: None,
                 label: sheet.title.clone(),
                 column: 0,
-                snippet: format!("{} rows", sheet.rows.len()),
+                snippet: format!("{} {}", sheet.rows.len(), if sheet.rows.len() == 1 { "row" } else { "rows" }),
                 score: 2000,
             });
         }

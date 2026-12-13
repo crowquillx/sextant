@@ -155,10 +155,12 @@ pub fn interpret(line: &str) -> Result<Option<Cmd>, String> {
         "check" => read_check_file(std::path::Path::new(rest)).map(|text| Some(Cmd::CheckText(text))),
         "show" if rest == "tree" => Ok(Some(Cmd::TreeOpen)),
         "show" if ["market", "history", "build", "tools", "guide", "session", "trades", "stash", "sales", "account"].contains(&rest) => Ok(Some(Cmd::ShowTab(rest.to_owned()))),
+        "show" if rest.is_empty() => Err("missing view (market, history, build, tree, tools, guide, session, trades, stash, sales, account)".into()),
         "show" => Err(format!("unknown view “{rest}” (market, history, build, tree, tools, guide, session, trades, stash, sales, account)")),
         "game" => match rest {
             "1" | "poe1" => Ok(Some(Cmd::SetGame(false))),
             "2" | "poe2" => Ok(Some(Cmd::SetGame(true))),
+            "" => Err("missing game (1 or 2)".into()),
             _ => Err(format!("unknown game “{rest}” (1 or 2)")),
         },
         other => Err(format!("unknown command “{other}”")),
@@ -480,7 +482,7 @@ mod pipe {
                             crate::status::warn(
                                 "ipc.refused",
                                 "Control pipe",
-                                format!("Refused {refused} connection(s) from a program running as another user."),
+                                format!("Refused {refused} {} from a program running as another user.", if refused == 1 { "connection" } else { "connections" }),
                                 "Only your own account can control Sextant. If you did not expect this, check which programs are running.",
                             );
                         }

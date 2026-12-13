@@ -180,7 +180,7 @@ pub fn item_view(item: &ParsedItem, rules: &[DangerRule]) -> ItemView {
             tags.push(Tag::new(format!("{}S", s.count), Tone::Neutral));
         }
         if s.rune_sockets > 0 {
-            tags.push(Tag::new(format!("{} rune sockets", s.rune_sockets), Tone::Neutral));
+            tags.push(Tag::new(format!("{} rune {}", s.rune_sockets, if s.rune_sockets == 1 { "socket" } else { "sockets" }), Tone::Neutral));
         }
     }
     if let Some(s) = &item.stack_size
@@ -192,7 +192,7 @@ pub fn item_view(item: &ParsedItem, rules: &[DangerRule]) -> ItemView {
         tags.push(Tag::new(i.label(), Tone::Info));
     }
     if let Some(n) = item.memory_strands {
-        tags.push(Tag::new(format!("Memory Strands {n}"), Tone::Info));
+        tags.push(Tag::new(format!("Memory strands {n}"), Tone::Info));
     }
     if let Some(t) = item.talisman_tier {
         tags.push(Tag::new(format!("Talisman tier {t}"), Tone::Accent));
@@ -286,7 +286,7 @@ pub fn item_view(item: &ParsedItem, rules: &[DangerRule]) -> ItemView {
         match (s.resolve, s.max_resolve) {
             (Some(r), Some(m)) => props.push(("Resolve".into(), format!("{r} / {m}"))),
             (Some(r), None) => props.push(("Resolve".into(), r.to_string())),
-            (None, Some(m)) => props.push(("Maximum Resolve".into(), m.to_string())),
+            (None, Some(m)) => props.push(("Maximum resolve".into(), m.to_string())),
             (None, None) => {}
         }
         if let Some(v) = s.inspiration {
@@ -297,7 +297,7 @@ pub fn item_view(item: &ParsedItem, rules: &[DangerRule]) -> ItemView {
         }
     }
     if let Some(xp) = item.stored_experience {
-        props.push(("Stored Experience".into(), format!("{xp:.0}")));
+        props.push(("Stored experience".into(), format!("{xp:.0}")));
     }
     for room in &item.temple {
         props.push((if room.open { "Open room".into() } else { "Obstructed room".into() }, room.name.clone()));
@@ -621,7 +621,7 @@ pub fn query_view(item: Option<&ParsedItem>, q: &PriceQuery, ctx: &ViewCtx) -> Q
     toggles.push(Toggle { id: "collapse".into(), label: "One listing per seller".into(), state: q.filters.collapse_by_account.then_some(true) });
 
     let statuses: Vec<(String, String)> = ListingStatus::ALL.iter().map(|s| (s.option().to_owned(), s.label().to_owned())).collect();
-    let mut listed: Vec<(String, String)> = vec![(String::new(), "Any Time".into())];
+    let mut listed: Vec<(String, String)> = vec![(String::new(), "Any time".into())];
     listed.extend(ListedWithin::ALL.iter().map(|w| (w.option().to_owned(), w.label().to_owned())));
     let f = &q.filters;
     let category = f.category.as_deref().filter(|_| f.use_category);
@@ -756,7 +756,7 @@ pub fn apply_edits(q: &mut PriceQuery, view: &QueryView, edits: &QueryEdits, ctx
 pub fn apply_op(q: &mut PriceQuery, op: &QueryOp, ctx: &ViewCtx, pinned: &mut Vec<String>) -> Result<(), String> {
     match op {
         QueryOp::AddStat(id, option) => {
-            let entry = ctx.data.and_then(|d| d.stat_option(id, *option)).ok_or("That stat is not in the trade site's list any more.")?;
+            let entry = ctx.data.and_then(|d| d.stat_option(id, *option)).ok_or("That stat is no longer in the trade site's list.")?;
             if q.stats.iter().any(|s| s.id == entry.id && s.option == entry.option && s.source == StatSource::Custom) {
                 return Err("That stat is already in the search.".into());
             }
@@ -806,7 +806,7 @@ pub fn apply_op(q: &mut PriceQuery, op: &QueryOp, ctx: &ViewCtx, pinned: &mut Ve
                 }
             }
             None => {
-                let def = ctx.schema.and_then(|s| s.find(group, id)).ok_or("The trade site's filter list is not loaded yet.")?;
+                let def = ctx.schema.and_then(|s| s.find(group, id)).ok_or("The trade site's filter list is still loading. Try again in a moment.")?;
                 if q.filter(group, id).is_some() {
                     return Err(format!("“{}” is already in the search.", def.text));
                 }

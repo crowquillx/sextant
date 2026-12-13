@@ -155,7 +155,7 @@ pub(super) fn anoints_poe2(json: &str) -> Option<Sheet> {
         dated(doc),
         &["Notable", "Distilled emotions", "Grants"],
         rows,
-        &["Instil an amulet with the three distilled emotions to allocate the notable."],
+        &["Instill an amulet with the three distilled emotions to allocate the notable."],
     )
 }
 

@@ -47,8 +47,8 @@ fn guide(s: &HudState) -> El {
         .children(v.show_game.then(|| super::panel_extra::game_badge(v.poe2)))
         .child(text(v.act.clone()).font(theme::SMALL_STRONG).color(p.accent).truncate().shrink().min_w(0.0))
         .child(spacer())
-        .child(text(v.progress.clone()).font(theme::SMALL).color(p.faint).help("Step of the route"))
-        .child(theme::icon_button(&glyphs::CHEVRON_DOWN, "The whole route, rewards and route settings").key("guide-open").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::ShowTab("guide".into()))))
+        .child(text(v.progress.clone()).font(theme::SMALL).color(p.faint).help("Current step in the route"))
+        .child(theme::icon_button(&glyphs::CHEVRON_DOWN, "Open the full route, rewards and settings").key("guide-open").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::ShowTab("guide".into()))))
         .child(theme::icon_button(&glyphs::CHEVRON_LEFT, "Previous step").key("guide-prev").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::Guide(-1))))
         .child(theme::icon_button(&glyphs::CHEVRON_RIGHT, "Next step").key("guide-next").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::Guide(1))));
     let mut list = col().w_full().gap(5.0);
@@ -84,7 +84,7 @@ fn guide(s: &HudState) -> El {
             meta = meta.child(text(st.zone.clone()).font(theme::SMALL).color(p.faint));
         }
         if st.optional {
-            meta = meta.child(theme::tag(&Tag::new("optional", Tone::Neutral)));
+            meta = meta.child(theme::tag(&Tag::new("Optional", Tone::Neutral)));
         }
         for t in &st.tags {
             meta = meta.child(theme::tag(t));
@@ -95,7 +95,7 @@ fn guide(s: &HudState) -> El {
         }
         if st.current && !v.gems.is_empty() {
             // The active build's gems that are within reach now.
-            let mut gems = col().w_full().gap(1.0).pt(2.0).child(theme::caption("Build: pick up"));
+            let mut gems = col().w_full().gap(1.0).pt(2.0).child(theme::caption("Build gems to pick up"));
             for g in &v.gems {
                 gems = gems.child(text(g.clone()).font(theme::SMALL).color(theme::rarity_color(Rarity::Gem)).wrap());
             }
@@ -126,7 +126,7 @@ fn session(s: &HudState) -> El {
     }
     head = head
         .child(clock(&v.area_time, if paused { p.muted } else { p.accent }))
-        .child(theme::icon_button(&glyphs::CHEVRON_DOWN, "Session totals, map history, levels and the session log").key("session-open").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::ShowTab("session".into()))));
+        .child(theme::icon_button(&glyphs::CHEVRON_DOWN, "Open session totals, map history, levels and log").key("session-open").size(20.0, 20.0).on_press(|s: &mut HudState| s.bus.send(Cmd::ShowTab("session".into()))));
     c = c.child(head);
     if paused || !v.away.is_empty() {
         let mut state = row().w_full().gap(4.0).center_y().flex_wrap();
@@ -135,7 +135,7 @@ fn session(s: &HudState) -> El {
         }
         if paused {
             state = state
-                .child(theme::tag(&Tag::new("paused", Tone::Warn)))
+                .child(theme::tag(&Tag::new("Paused", Tone::Warn)))
                 .child(spacer())
                 .child(theme::button("Resume", Btn::Ghost).key("session-resume").on_press(|s: &mut HudState| s.bus.send(Cmd::SessionPause(false))));
         }

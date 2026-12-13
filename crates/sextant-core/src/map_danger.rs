@@ -716,7 +716,7 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
     // Who deals the main skill's damage.
     let main = gems(true);
     let proxy = if keystone("Ancestral Bond") {
-        Some("Ancestral Bond: only your totems deal damage".to_string())
+        Some("Ancestral Bond means only your totems deal damage".to_string())
     } else if let Some(g) = main.iter().find(|g| is_totem(&g.name)) {
         Some(format!("the main skill is used by totems ({})", g.name))
     } else if let Some(g) = main.iter().find(|g| word(&g.name, "trap")) {

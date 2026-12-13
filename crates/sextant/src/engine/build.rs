@@ -361,7 +361,7 @@ fn item_view(slot: &str, item: &BuildItem) -> BuildItemView {
     }
     tags.extend(item.influences.iter().cloned());
     if item.corrupted {
-        tags.push("Corrupted".into());
+        tags.push("corrupted".into());
     }
     if item.active {
         tags.push("in use".into());
@@ -376,7 +376,7 @@ fn item_view(slot: &str, item: &BuildItem) -> BuildItemView {
     };
     let mut details = Vec::new();
     if let Some(id) = item.pob_id {
-        details.push(format!("Path of Building item {id}"));
+        details.push(format!("Path of Building item ID: {id}"));
     }
     if let (Some(x), y) = (item.slot_x, item.slot_y.unwrap_or(0)) {
         details.push(format!("Inventory column {x}, row {y}"));
@@ -494,10 +494,10 @@ fn gem_view(x: &Gem) -> ((String, String, bool), Vec<String>) {
         extra.push(format!("part {n}"));
     }
     if let Some(n) = x.stage_count {
-        extra.push(format!("{n} stages"));
+        extra.push(format!("{n} {}", if n == 1 { "stage" } else { "stages" }));
     }
     if let Some(n) = x.mine_count {
-        extra.push(format!("{n} mines"));
+        extra.push(format!("{n} {}", if n == 1 { "mine" } else { "mines" }));
     }
     if !x.enabled {
         extra.push("switched off".into());
@@ -514,7 +514,8 @@ fn gem_view(x: &Gem) -> ((String, String, bool), Vec<String>) {
     }
     let mut details = Vec::new();
     if let Some(q) = &x.quality_id {
-        details.push(format!("Quality type: {} ({q})", quality_variant(q)));
+        let label = quality_variant(q);
+        details.push(if label == *q { format!("Quality type: {label}") } else { format!("Quality type: {label} ({q})") });
     }
     if let Some(v) = &x.variant_id {
         details.push(format!("Variant: {v}"));
@@ -526,10 +527,10 @@ fn gem_view(x: &Gem) -> ((String, String, bool), Vec<String>) {
         details.push(format!("The minion wears item set {n}"));
     }
     if let Some(id) = &x.skill_id {
-        details.push(format!("Skill id: {id}"));
+        details.push(format!("Skill ID: {id}"));
     }
     if let Some(id) = &x.id {
-        details.push(format!("Gem id: {id}"));
+        details.push(format!("Gem ID: {id}"));
     }
     details.extend(pairs("", &x.other));
     ((name, d, x.support), details)
@@ -664,7 +665,13 @@ pub fn build_view_with(b: &Build, shown: &Shown) -> BuildView {
             }
         }
         if !what.is_empty() {
-            level_note = format!("Your character is level {level}: showing the {} meant for that level.", what.join(", "));
+            let joined = match what.as_slice() {
+                [a] => (*a).to_owned(),
+                [a, b] => format!("{a} and {b}"),
+                [a, b, c] => format!("{a}, {b} and {c}"),
+                _ => what.join(", "),
+            };
+            level_note = format!("Your character is level {level}: showing the {joined} for that level.");
         }
     }
     let by_hand = shown.set.is_some() || shown.skill_set.is_some() || shown.spec.is_some();
@@ -690,7 +697,7 @@ pub fn build_view_with(b: &Build, shown: &Shown) -> BuildView {
             .map(|s| {
                 let mut d: Vec<String> = range(s.level_range).into_iter().collect();
                 if s.use_second_weapon_set {
-                    d.push("fights with its second weapon set".into());
+                    d.push("uses weapon set 2".into());
                 }
                 if s.active {
                     d.push("the author's choice".into());
@@ -699,18 +706,19 @@ pub fn build_view_with(b: &Build, shown: &Shown) -> BuildView {
             })
             .collect(),
         items,
-        spare: x.spare_items.iter().map(|i| item_view("Not worn", i)).collect(),
+        spare: x.spare_items.iter().map(|i| item_view("Unequipped", i)).collect(),
         trees: b
             .trees
             .iter()
             .map(|t| {
-                let mut detail = vec![format!("{} passives", t.node_count.max(t.nodes.len()))];
+                let nodes = t.node_count.max(t.nodes.len());
+                let mut detail = vec![format!("{nodes} {}", if nodes == 1 { "passive" } else { "passives" })];
                 detail.extend(range(t.level_range));
                 if let Some(w) = t.weapon_set {
                     detail.push(format!("weapon set {w}"));
                 }
                 if !t.jewels.is_empty() {
-                    detail.push(format!("{} jewels", t.jewels.len()));
+                    detail.push(format!("{} {}", t.jewels.len(), if t.jewels.len() == 1 { "jewel" } else { "jewels" }));
                 }
                 (if t.title.trim().is_empty() { "Passive tree".to_owned() } else { t.title.clone() }, detail.join(" · "), t.notes.clone())
             })
@@ -723,7 +731,7 @@ pub fn build_view_with(b: &Build, shown: &Shown) -> BuildView {
                 .iter()
                 .map(|s| {
                     let mut d: Vec<String> = range(s.level_range).into_iter().collect();
-                    d.push(format!("{} skills", s.groups.len()));
+                    d.push(format!("{} {}", s.groups.len(), if s.groups.len() == 1 { "skill" } else { "skills" }));
                     if s.active {
                         d.push("the author's choice".into());
                     }
@@ -884,7 +892,7 @@ pub fn meta_rows(leagues: &[LeagueMeta], playing: &str) -> Option<(Vec<MetaRow>,
         i -= 3;
         total.insert(i, ',');
     }
-    let mut note = format!("poe.ninja · {} · {total} characters", league.league);
+    let mut note = format!("poe.ninja · {} · {total} {}", league.league, if league.total == 1 { "character" } else { "characters" });
     if !playing.is_empty() && !league.league.eq_ignore_ascii_case(playing) {
         note.push_str(&format!(" (no statistics for {playing})"));
     }
@@ -1072,7 +1080,7 @@ impl Engine {
             BuildCmd::Restore => {
                 if let Some(id) = self.builds.library.restore() {
                     let name = self.builds.library.get(id).map(Stored::name).unwrap_or_default();
-                    self.builds.notice = format!("{name} is back in your builds.");
+                    self.builds.notice = format!("Restored “{name}” to your builds.");
                     self.builds.revision += 1;
                     self.save_library();
                 }
@@ -1108,8 +1116,8 @@ impl Engine {
 
     fn save_library(&mut self) {
         if let Err(e) = self.builds.library.store() {
-            self.builds.error = format!("Could not save the build list: {e}");
-            crate::status::error("builds.save", "Build library", format!("The build list could not be saved: {e}"), "Check that the state folder is writable.");
+            self.builds.error = format!("Could not save the build library: {e}");
+            crate::status::error("builds.save", "Build library", format!("The build library could not be saved: {e}"), "Check that Sextant's data folder is writable.");
         } else {
             crate::status::clear("builds.save");
         }
@@ -1182,7 +1190,7 @@ impl Engine {
             Ok((build, origin)) => {
                 let game = build.game;
                 if !self.plays(game) {
-                    self.builds.error = format!("That is a {} build, and {} is turned off in settings.", game.label(), game.label());
+                    self.builds.error = format!("That is a {} build, which is turned off under Settings → General.", game.label());
                     return self.refresh_build_view();
                 }
                 match self.builds.library.matching(&build, &origin) {
@@ -1193,7 +1201,7 @@ impl Engine {
                         if game == self.active {
                             self.ui.update_panel(|s| s.build_section = crate::ui::panel_tools::BUILD_LIBRARY);
                         } else {
-                            self.toast(format!("That {} build is already saved: open that game's Build tab to choose what to do", game.label()), Tone::Warn, 6);
+                            self.toast(format!("That {} build is already saved: open that game's Build tab to choose what to do.", game.label()), Tone::Warn, 6);
                         }
                     }
                     None => self.keep_import(*build, origin, None),
@@ -1224,7 +1232,7 @@ impl Engine {
             self.builds.error = format!("The build is loaded but could not be saved: {e}");
         }
         if game != self.active {
-            self.toast(format!("{name} is a {} build: it is in that game's Build tab", game.label()), Tone::Good, 6);
+            self.toast(format!("“{name}” is a {} build: it is in that game's Build tab.", game.label()), Tone::Good, 6);
         } else {
             self.ui.update_panel(|s| s.build_section = 0);
         }
@@ -1259,7 +1267,7 @@ impl Engine {
     pub(super) fn build_delete(&mut self, id: u64) {
         let name = self.builds.library.get(id).map(Stored::name);
         if self.builds.library.remove(id) {
-            self.builds.notice = format!("Removed {}.", name.unwrap_or_default());
+            self.builds.notice = format!("Removed “{}”.", name.unwrap_or_default());
             self.builds.refresh_notes.retain(|n| n.0 != id);
             self.builds.revision += 1;
             self.save_library();
@@ -1328,7 +1336,7 @@ impl Engine {
                 self.builds.planner_loading = false;
                 let broken = files.iter().filter(|f| f.build.is_err()).count();
                 if broken > 0 {
-                    crate::status::warn("builds.planner", "Build planner folder", format!("{broken} .build file(s) in the game's BuildPlanner folder could not be read."), "They are listed with the reason in the Build tab's library.");
+                    crate::status::warn("builds.planner", "Build planner folder", format!("{broken} .build {} in the game's BuildPlanner folder could not be read.", if broken == 1 { "file" } else { "files" }), "They are listed with the reason in the Build tab's library.");
                 } else {
                     crate::status::clear("builds.planner");
                 }
@@ -1439,13 +1447,18 @@ impl Engine {
             let dirs = find_build_planner_dirs_for_user(&chosen);
             // A folder that exists wins; a chosen one is created when only its last part is missing.
             let Some(dir) = dirs.iter().find(|d| d.exists).or(dirs.first()) else {
-                let view = fail("Sextant could not find the game's BuildPlanner folder (Documents/My Games/Path of Exile 2/BuildPlanner inside the game's Wine or Proton prefix). Set the folder under Settings → Widgets → Builds.".into());
+                let location = if cfg!(windows) {
+                    "Documents\\My Games\\Path of Exile 2\\BuildPlanner"
+                } else {
+                    "Documents/My Games/Path of Exile 2/BuildPlanner inside the game's Wine or Proton prefix"
+                };
+                let view = fail(format!("Sextant could not find the game's BuildPlanner folder ({location}). Set the folder under Settings → Widgets → Builds."));
                 return bus.post(Msg::Done(Done::BuildJob(Job::Exported(view, None))));
             };
             // Passives of a Path of Building build can only be written with the tree's ids.
             let wanted = Some(version.as_str()).filter(|v| !v.trim().is_empty());
             let tree: Result<Arc<PassiveTree>, String> = loaded.map(Ok).unwrap_or_else(|| TreeClient::new(&cfg).and_then(|c| c.fetch(game, wanted, &cache)).map(|(t, _)| Arc::new(t)).map_err(|e| net_text(&e)));
-            let tree_note = tree.as_ref().err().map(|e| format!("The passive tree data could not be loaded ({e}), so passives that need it were not written"));
+            let tree_note = tree.as_ref().err().map(|e| format!("The passive tree data could not be loaded ({e}), so passives that need it were not written."));
             let earlier = earlier.as_ref().map(|(path, print)| (path.as_path(), print.as_str()));
             let (view, written) = match write_build_file_with(&dir.path, &build, tree.as_ref().ok().map(Arc::as_ref), earlier) {
                 Ok((path, export)) => {
@@ -1524,8 +1537,11 @@ fn read_input(input: &str) -> Result<(String, String), String> {
     let looks_like_file = expanded.is_absolute() && !input.contains('\n') && input.len() < 1024;
     if looks_like_file {
         let meta = std::fs::metadata(&expanded).map_err(|e| format!("Cannot read {}: {e}", expanded.display()))?;
-        if !meta.is_file() || meta.len() > sextant_net::builds::MAX_BUILD_FILE_BYTES {
-            return Err(format!("{} is not a build file Sextant can read.", expanded.display()));
+        if !meta.is_file() {
+            return Err(format!("{} is not a file.", expanded.display()));
+        }
+        if meta.len() > sextant_net::builds::MAX_BUILD_FILE_BYTES {
+            return Err(format!("{} is too large to be a build file.", expanded.display()));
         }
         let text = std::fs::read_to_string(&expanded).map_err(|e| format!("Cannot read {}: {e}", expanded.display()))?;
         return Ok((text, String::new()));

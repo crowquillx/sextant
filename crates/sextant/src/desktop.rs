@@ -116,11 +116,11 @@ fn game_window_rows(blocked: Option<bool>, notification: Option<i32>, self_eleva
             "game.elevated",
             "Game runs as administrator",
             Some(crate::status::Level::Error),
-            "Path of Exile runs with higher privileges than Sextant. Windows then blocks Sextant's keys to the game and hides the game's key presses from Sextant's hotkeys.",
+            "Path of Exile is running with higher privileges than Sextant. Windows blocks Sextant from sending keys to the game and hides the game's key presses from Sextant's hotkeys.",
             if self_elevated == Some(true) {
-                "Sextant is elevated too and still blocked: the game may run under another account. Start both as the same user."
+                "Sextant is already running as administrator, but is still blocked: the game may be running under another account. Start both as the same user."
             } else {
-                "Start the game without administrator rights (check the Compatibility tab of the game's and its launcher's shortcuts), or start Sextant as administrator too."
+                "Start the game without administrator rights (check the Compatibility tab on the shortcuts for the game and its launcher), or start Sextant as administrator too."
             },
         )
     } else {
@@ -131,7 +131,7 @@ fn game_window_rows(blocked: Option<bool>, notification: Option<i32>, self_eleva
             "game.fullscreen",
             "Exclusive fullscreen",
             Some(crate::status::Level::Warn),
-            "The game runs in exclusive fullscreen. Windows lets no other window draw above it, so Sextant's overlays stay hidden while it has focus.",
+            "The game is running in exclusive fullscreen. Windows does not allow other windows to draw above it, so Sextant's overlays stay hidden while it has focus.",
             "In Path of Exile choose Options → Graphics → Display Mode → Windowed Fullscreen.",
         )
     } else {
@@ -153,31 +153,31 @@ pub const BACKEND_CHOICES: &[(&str, &str)] = if cfg!(windows) {
 };
 
 pub const HOTKEYS_INTRO: &str = if cfg!(windows) {
-    "Press Record and then the keys, or write chords like ctrl+d, ctrl+shift+f, f5, mouse4 or numpadadd. Leave a field empty to unbind."
+    "Press Record and then the keys, or type combinations like ctrl+d, ctrl+shift+f, f5, mouse4 or numpadadd. Leave a field empty to unbind."
 } else {
-    "Press Record and then the keys, or write chords like ctrl+d, ctrl+shift+f, f5, mouse4 or numpadadd. Leave a field empty to unbind. On Umbriel, KDE and GNOME the compositor owns the final binding and can change it in its own shortcut settings."
+    "Press Record and then the keys, or type combinations like ctrl+d, ctrl+shift+f, f5, mouse4 or numpadadd. Leave a field empty to unbind. On Umbriel, KDE and GNOME the compositor owns the final binding and can change it in its own shortcut settings."
 };
 
 pub const THUMB_PRESET_HELP: &str = if cfg!(windows) {
-    "Price check on the back button (mouse4), inspect on the forward one (mouse5), so the hand on WASD can stay there. Needs the Automatic or Hook backend."
+    "Bind price check to the back button (mouse4) and inspect to the forward button (mouse5), keeping your hand on WASD. Needs the Automatic or Hook backend."
 } else {
-    "Price check on the back button (mouse4), inspect on the forward one (mouse5), so the hand on WASD can stay there. Mouse buttons are read from the input devices (the `input` group), never through the portal."
+    "Bind price check to the back button (mouse4) and inspect to the forward button (mouse5), keeping your hand on WASD. Mouse buttons are read from the input devices (the “input” group), never through the portal."
 };
 
 pub const BACKEND_HELP: &str = if cfg!(windows) {
-    "Automatic and Hook use a keyboard and mouse hook: every chord works, including mouse buttons and Ctrl+wheel. RegisterHotKey asks Windows for each chord instead (no hook, but no mouse buttons or wheel, and a chord another program holds fails). “Off” leaves hotkeys to other tools that run `sextant trigger <action>`."
+    "Automatic and Hook use a keyboard and mouse hook: every combination works, including mouse buttons and Ctrl+wheel. RegisterHotKey asks Windows for each combination instead (no hook, but no mouse buttons or wheel, and a combination held by another program fails). “Off” leaves hotkeys to other tools that run “sextant trigger <action>”."
 } else {
-    "Automatic uses the GlobalShortcuts portal and falls back to reading input devices. “Off” leaves binding to compositor keybinds that run `sextant trigger <action>`."
+    "Automatic uses the GlobalShortcuts portal and falls back to reading input devices. “Off” leaves binding to compositor shortcuts that run “sextant trigger <action>”."
 };
 
 pub const STASH_SCROLL_HELP: &str = if cfg!(windows) {
-    "Uses the mouse hook (not available with RegisterHotKey alone). With the pointer over the stash the game switches tabs by itself as well, so a step counts twice there unless “Keep hotkeys from the game” is on."
+    "Uses the mouse hook (not available with RegisterHotKey alone). With the pointer over the stash, the game also switches tabs on its own, so a step counts twice there unless “Keep hotkeys from the game” is on."
 } else {
-    "Needs read access to input devices (the `input` group). With the pointer over the stash the game switches tabs by itself as well, so a step counts twice there: scroll with the pointer beside the stash."
+    "Needs read access to input devices (the “input” group). With the pointer over the stash, the game also switches tabs on its own, so a step counts twice there: scroll with the pointer beside the stash."
 };
 
 pub const SWALLOW_LABEL: &str = "Keep hotkeys from the game";
-pub const SWALLOW_HELP: &str = "While the game has focus, a hotkey's keys (and a bound Ctrl+wheel) do not reach the game as well. In other windows they are only observed. Applies after a restart.";
+pub const SWALLOW_HELP: &str = "While the game has focus, hotkeys (and Ctrl+wheel when enabled) do not pass through to the game. In other windows they work normally. Applies after a restart.";
 
 /// Where secrets are kept, for the account and Telegram texts.
 pub const KEYRING_NAME: &str = if cfg!(windows) { "Windows Credential Manager" } else { "system keyring (Secret Service)" };
@@ -188,16 +188,16 @@ pub const NO_DEVICES: &str = if cfg!(windows) { "The keyboard and mouse hooks ar
 /// the hook count on Windows.
 pub fn listening_line(devices: usize, what: &str) -> String {
     if cfg!(windows) {
-        let hooks = if devices >= 2 { "the keyboard and mouse hooks".to_owned() } else { format!("{devices} hook(s)") };
+        let hooks = if devices >= 2 { "the keyboard and mouse hooks".to_owned() } else { format!("{devices} {}", if devices == 1 { "hook" } else { "hooks" }) };
         format!("Listening through {hooks}{what}.")
     } else {
-        format!("Listening on {devices} device(s){what}.")
+        format!("Listening on {devices} {}{what}.", if devices == 1 { "device" } else { "devices" })
     }
 }
 
 /// The two switches of Settings → System → Desktop, and what they say when used.
 pub const MENU_SWITCH: (&str, &str) = if cfg!(windows) {
-    ("Show Sextant in the Start Menu", "Adds a shortcut to your own Start Menu programs.")
+    ("Show Sextant in the Start Menu", "Adds a shortcut to your Start Menu.")
 } else {
     ("Show Sextant in the application menu", "Adds a launcher entry for your user.")
 };
@@ -209,9 +209,9 @@ pub const AUTOSTART_SWITCH: (&str, &str) = if cfg!(windows) {
 };
 pub const AUTOSTART_REMOVED: &str = if cfg!(windows) { "Sextant no longer starts when you sign in" } else { "Sextant no longer starts with the session" };
 pub const THIS_SYSTEM_HELP: &str = if cfg!(windows) {
-    "What Sextant can use on this PC: elevation, fullscreen mode, hooks and key sending. The same report is printed by `sextant doctor`."
+    "What Sextant can use on this PC: elevation, fullscreen mode, hooks and key sending. The same report is printed by “sextant doctor”."
 } else {
-    "What Sextant can use on this compositor. The same report is printed by `sextant doctor`."
+    "What Sextant can use on this compositor. The same report is printed by “sextant doctor”."
 };
 
 /// The status row for the hotkey listener, and what its failure is called.
@@ -228,7 +228,7 @@ pub const SYSTEM_HOTKEYS_SUBJECT: &str = if cfg!(windows) { "Windows" } else { "
 pub const SYSTEM_HOTKEYS_REFUSED_REMEDY: &str = if cfg!(windows) {
     "Another program holds that combination. Change it in Settings → Hotkeys, or switch the hotkey backend to Hook."
 } else {
-    "Change the combination in Settings → Hotkeys, or switch the hotkey backend to evdev."
+    "Change the combination in Settings → Hotkeys, or switch the hotkey backend to Devices."
 };
 
 /// What to do while portal hotkeys are registered and none has arrived yet, for this desktop
@@ -236,10 +236,10 @@ pub const SYSTEM_HOTKEYS_REFUSED_REMEDY: &str = if cfg!(windows) {
 #[cfg(not(windows))]
 pub fn portal_waiting_remedy(compositor: &sextant_platform::Compositor) -> String {
     use sextant_platform::Compositor as C;
-    let fallback = "or set Settings → Hotkeys → Backend to evdev.";
+    let fallback = "or set Settings → Hotkeys → Backend to Devices.";
     match compositor {
-        C::Umbriel => format!("Umbriel asks you to approve them once, on a physical keyboard; after that press one in the game. To bind them in Umbriel's own configuration instead, run `sextant umbriel-config`, {fallback}"),
-        C::Hyprland => format!("Hyprland needs a `bind = …, global, dev.sextant.Sextant:<action>` line per hotkey: Settings → System has them to paste, {fallback}"),
+        C::Umbriel => format!("Umbriel asks you to approve them once, on a physical keyboard; after that press one in the game. To bind them in Umbriel's own configuration instead, run “sextant umbriel-config”, {fallback}"),
+        C::Hyprland => format!("Hyprland needs a “bind = …, global, dev.sextant.Sextant:<action>” line per hotkey: copy them from Settings → System, {fallback}"),
         C::Gnome => format!("GNOME asks you to approve them once; check them in Settings → Keyboard → Keyboard Shortcuts, {fallback}"),
         C::Kde => format!("Check them in System Settings → Keyboard → Shortcuts (Sextant), {fallback}"),
         _ => format!("Press one in the game. If nothing happens, bind the keys in your desktop's own shortcut settings, {fallback}"),
@@ -261,7 +261,7 @@ pub fn umbriel_hotkey_status(apps: &[sextant_platform::umbriel::ShortcutApplicat
     if pending > 0 {
         return Some((
             Level::Warn,
-            format!("Umbriel is waiting for you to approve {pending} hotkey(s)."),
+            format!("Umbriel is waiting for you to approve {pending} {}.", if pending == 1 { "hotkey" } else { "hotkeys" }),
             "Confirm Umbriel's shortcut dialog with a physical keyboard; the hotkeys work from then on.".to_owned(),
         ));
     }
@@ -276,12 +276,12 @@ pub fn umbriel_hotkey_status(apps: &[sextant_platform::umbriel::ShortcutApplicat
         })
         .collect();
     if unassigned.is_empty() {
-        return Some((Level::Ok, format!("{} hotkey(s) approved in Umbriel and delivered by the GlobalShortcuts portal.", live.len()), String::new()));
+        return Some((Level::Ok, format!("{} {} approved in Umbriel and delivered by the GlobalShortcuts portal.", live.len(), if live.len() == 1 { "hotkey" } else { "hotkeys" }), String::new()));
     }
     Some((
         Level::Warn,
-        format!("Umbriel approved {} of {} hotkey(s). Not assigned: {}.", live.len() - unassigned.len(), live.len(), unassigned.join(", ")),
-        "Pick other combinations in Settings → Hotkeys, or assign them in Umbriel's configuration (`sextant umbriel-config`).".to_owned(),
+        format!("Umbriel approved {} of {} {}. Not assigned: {}.", live.len() - unassigned.len(), live.len(), if live.len() == 1 { "hotkey" } else { "hotkeys" }, unassigned.join(", ")),
+        "Pick other combinations in Settings → Hotkeys, or assign them in Umbriel's configuration (“sextant umbriel-config”).".to_owned(),
     ))
 }
 
@@ -342,7 +342,7 @@ mod tests {
         if cfg!(windows) {
             assert_eq!(line, "Listening through the keyboard and mouse hooks for hotkeys and Ctrl+wheel.");
         } else {
-            assert_eq!(line, "Listening on 2 device(s) for hotkeys and Ctrl+wheel.");
+            assert_eq!(line, "Listening on 2 devices for hotkeys and Ctrl+wheel.");
         }
     }
 

@@ -437,7 +437,8 @@ impl InputAccess {
         match self {
             InputAccess::Granted { denied: 0, .. } => BackendState::Working,
             InputAccess::Granted { readable, denied } => BackendState::degraded(format!(
-                "{readable} input device(s) readable, {denied} not"
+                "{readable} input {} readable, {denied} not",
+                if *readable == 1 { "device" } else { "devices" }
             )),
             InputAccess::Denied { remedy } => BackendState::unavailable(
                 if cfg!(windows) {

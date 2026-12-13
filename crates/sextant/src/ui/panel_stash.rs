@@ -63,7 +63,7 @@ pub(super) fn expired_card(key: &'static str) -> El {
             .child(
                 col().grow(1.0).shrink().min_w(0.0).gap(2.0)
                     .child(text("Your Path of Exile session has expired").font(theme::BODY_STRONG).color(p.bad))
-                    .child(text("pathofexile.com no longer accepts the stored POESESSID. Nothing more is read until you sign in again; what was read before is shown below.").font(theme::SMALL).color(p.muted).wrap()),
+                    .child(text("pathofexile.com no longer accepts your saved session. New data will not be fetched until you sign in again; your last snapshot is shown below.").font(theme::SMALL).color(p.muted).wrap()),
             )
             .child(theme::button("Sign in again", Btn::Primary).key(format!("{key}-open")).on_press(|s: &mut PanelState| s.bus.send(Cmd::ShowTab("account".into())))),
     )
@@ -101,11 +101,11 @@ pub fn stash_tab(s: &PanelState) -> El {
     let v = &s.stash;
     let mut body = col().padding(14.0).gap(12.0);
     if !v.supported {
-        return body.child(empty_hint(&["No stash tracker in Path of Exile 2", "The game has no stash API, so there is nothing to read. Sales shows what sold through your merchant tabs."]));
+        return body.child(empty_hint(&["No stash tracker in Path of Exile 2", "Path of Exile 2 has no stash API, so Sextant cannot read your stash. Use Sales to see what sold through your merchant tabs."]));
     }
     if !v.signed_in {
         return body
-            .child(empty_hint(&["Sign in to value your stash", "Sextant reads your stash tabs from pathofexile.com and prices what it finds with poe.ninja. Your session is kept in the system keyring where there is one, and never in a file."]))
+            .child(empty_hint(&["Sign in to value your stash", "Sextant reads your stash tabs from pathofexile.com and prices what it finds with poe.ninja. Your session is kept in the system keyring when available, and never in a file."]))
             .child(row().w_full().justify_center().child(theme::button("Open account settings", Btn::Primary).key("stash-signin").on_press(|s: &mut PanelState| s.bus.send(Cmd::ShowTab("account".into())))));
     }
     if v.expired {
@@ -128,7 +128,7 @@ pub fn stash_tab(s: &PanelState) -> El {
                 total = total.child(text(sub.join(" · ")).font(theme::SMALL).color(p.muted));
             }
         }
-        None => total = total.child(text("Not read yet").font(theme::BODY).color(p.muted)),
+        None => total = total.child(text("No snapshot yet").font(theme::BODY).color(p.muted)),
     }
     head = head.child(total).child(spacer());
     if v.history.len() > 1 {
@@ -136,10 +136,10 @@ pub fn stash_tab(s: &PanelState) -> El {
     }
     if v.total.is_some() {
         head = head.child(
-            theme::button("Export", Btn::Ghost).key("stash-export").help("Write the priced items of this reading to a CSV file, for a spreadsheet").on_press(|s: &mut PanelState| s.bus.send(Cmd::StashExport)),
+            theme::button("Export", Btn::Ghost).key("stash-export").help("Export priced items to a CSV file").on_press(|s: &mut PanelState| s.bus.send(Cmd::StashExport)),
         );
     }
-    head = head.child(theme::button(if busy { "Reading…" } else { "Refresh" }, Btn::Primary).key("stash-refresh").on_press(|s: &mut PanelState| {
+    head = head.child(theme::button(if busy { "Refreshing…" } else { "Refresh" }, Btn::Primary).key("stash-refresh").on_press(|s: &mut PanelState| {
         if s.stash.progress.is_empty() {
             s.bus.send(Cmd::StashRefresh);
         }
@@ -167,7 +167,7 @@ pub fn stash_tab(s: &PanelState) -> El {
         }
         body = body.child(
             col().key("stash-gaps").w_full().padding(10.0).gap(6.0).radius(theme::R).fill(p.warn.alpha(0.08)).border(1.0, p.warn.alpha(0.5))
-                .child(text(if v.partial { "This reading is partial: the total leaves these out" } else { "Not part of this reading" }).font(theme::SMALL_STRONG).color(p.warn).wrap())
+                .child(text(if v.partial { "This snapshot is partial: the total leaves these out" } else { "Not included in this snapshot" }).font(theme::SMALL_STRONG).color(p.warn).wrap())
                 .child(list),
         );
     }
@@ -208,7 +208,7 @@ pub fn stash_tab(s: &PanelState) -> El {
                     }
                     line = line.child(what);
                     line = if c.selected {
-                        line.child(text("compared").font(theme::SMALL_STRONG).color(p.accent))
+                        line.child(text("Comparing").font(theme::SMALL_STRONG).color(p.accent))
                     } else {
                         line.child(theme::button("Compare", Btn::Ghost).key(format!("stash-compare-{i}-pick")).on_press(move |s: &mut PanelState| s.bus.send(Cmd::StashCompare(at))))
                     };
@@ -237,7 +237,7 @@ pub fn stash_tab(s: &PanelState) -> El {
                         .child(text(t.kind.clone()).font(theme::SMALL).color(p.faint))
                         .child(text(t.value.clone()).font(theme::NUM).color(p.text).w(70.0))
                         .child(match t.index {
-                            Some(tab) => el().w(58.0).child(theme::chip(if t.shown { "Marked" } else { "Mark" }, t.shown.then_some(true)).key(format!("stash-tab-{i}-mark")).help("Show over the open stash tab what its items are worth").on_press(move |s: &mut PanelState| s.bus.send(Cmd::StashShow(tab)))),
+                            Some(tab) => el().w(58.0).child(theme::chip(if t.shown { "Marked" } else { "Mark" }, t.shown.then_some(true)).key(format!("stash-tab-{i}-mark")).help("Show item values over the open stash tab").on_press(move |s: &mut PanelState| s.bus.send(Cmd::StashShow(tab)))),
                             None => el().w(58.0),
                         }),
                 );
@@ -260,10 +260,13 @@ pub fn stash_tab(s: &PanelState) -> El {
     // Items.
     if v.total.is_some() {
         let mut block = col().w_full().gap(6.0)
-            .child(theme::caption(&match (&v.filter, v.filter == StashFilter::default()) {
-                (_, true) => format!("Most valuable · {} priced entries", v.items_total),
-                (f, _) if !f.text.is_empty() => format!("{} entries match “{}” · {}", v.items_total, f.text, v.items_value),
-                _ => format!("{} entries · {}", v.items_total, v.items_value),
+            .child(theme::caption(&{
+                let entries = |n: usize| if n == 1 { "1 entry".to_owned() } else { format!("{n} entries") };
+                match (&v.filter, v.filter == StashFilter::default()) {
+                    (_, true) => format!("Most valuable · {} priced {}", v.items_total, if v.items_total == 1 { "entry" } else { "entries" }),
+                    (f, _) if !f.text.is_empty() => format!("{} {} “{}” · {}", entries(v.items_total), if v.items_total == 1 { "matches" } else { "match" }, f.text, v.items_value),
+                    _ => format!("{} · {}", entries(v.items_total), v.items_value),
+                }
             }))
             .child(narrow(v))
             .child(row().w_full().child(field(&s.local.stash_filter, "stash-filter", "Filter by item, kind or tab", |s| &mut s.local.stash_filter, send_filter, Some(send_filter))));
@@ -286,7 +289,11 @@ pub fn stash_tab(s: &PanelState) -> El {
         }
         let mut notes = Vec::new();
         if v.items_more > 0 {
-            notes.push(format!("{} more entries match and are counted in the total; narrow the filter to see them.", v.items_more));
+            notes.push(if v.items_more == 1 {
+                "1 more entry matches and is counted in the total; narrow the filter to see it.".to_owned()
+            } else {
+                format!("{} more entries match and are counted in the total; narrow the filter to see them.", v.items_more)
+            });
         }
         if v.ambiguous > 0 {
             notes.push(format!("{} {} priced by guessing between variants the stash does not tell apart (marked ≈).", v.ambiguous, if v.ambiguous == 1 { "entry is" } else { "entries are" }));
@@ -301,8 +308,9 @@ pub fn stash_tab(s: &PanelState) -> El {
     if v.unvalued > 0 || !v.missing_price_types.is_empty() {
         let mut block = col().key("stash-unvalued").w_full().gap(6.0).child(theme::caption(&format!("Not counted · {} without a price", v.unvalued)));
         if !v.missing_price_types.is_empty() {
+            let those = if v.missing_price_types.len() == 1 { "that kind" } else { "those kinds" };
             block = block.child(
-                text(format!("poe.ninja had no price list for {} when this was valued, so items of those kinds have no price here.", v.missing_price_types.join(", "))).key("stash-missing-types").font(theme::SMALL).color(p.warn).wrap(),
+                text(format!("poe.ninja had no price list for {} when this was valued, so items of {those} have no price here.", v.missing_price_types.join(", "))).key("stash-missing-types").font(theme::SMALL).color(p.warn).wrap(),
             );
         }
         if !v.unvalued_groups.is_empty() {
@@ -315,7 +323,7 @@ pub fn stash_tab(s: &PanelState) -> El {
                     .child(text(group.count.to_string()).font(theme::NUM).color(p.muted));
                 if can_open {
                     let reason = group.reason.clone();
-                    head = head.child(theme::button(if open { "Hide" } else { "List" }, Btn::Ghost).key(format!("stash-unvalued-{g}-fold")).on_press(move |s: &mut PanelState| s.local.unvalued_open = if open { None } else { Some(reason.clone()) }));
+                    head = head.child(theme::button(if open { "Hide" } else { "Show" }, Btn::Ghost).key(format!("stash-unvalued-{g}-fold")).on_press(move |s: &mut PanelState| s.local.unvalued_open = if open { None } else { Some(reason.clone()) }));
                 }
                 list = list.child(head);
                 if open {
@@ -330,7 +338,7 @@ pub fn stash_tab(s: &PanelState) -> El {
                         list = list.child(row().w_full().px(8.0).pl(18.0).py(3.0).child(text(format!("and {} more", group.more)).font(theme::SMALL).color(p.faint)));
                     }
                 } else if !can_open && group.more > 0 {
-                    list = list.child(row().w_full().px(8.0).pl(18.0).py(3.0).child(text("The item list of this reading was not kept; only the count.").font(theme::SMALL).color(p.faint)));
+                    list = list.child(row().w_full().px(8.0).pl(18.0).py(3.0).child(text("Only the count was kept for this snapshot, not the item list.").font(theme::SMALL).color(p.faint)));
                 }
             }
             block = block.child(list);
@@ -341,7 +349,7 @@ pub fn stash_tab(s: &PanelState) -> El {
     let mut foot = col().key("stash-foot").w_full().gap(2.0);
     let mut first = Vec::new();
     if !v.updated.is_empty() {
-        first.push(format!("Read {}", v.updated));
+        first.push(format!("Updated {}", v.updated));
     }
     if !v.prices_note.is_empty() {
         first.push(v.prices_note.clone());

@@ -579,10 +579,10 @@ impl Default for Trade {
             auto_dismiss_secs: 0,
             msg_thanks: "Thank you, good luck!".into(),
             msg_still_interested: "Hi, are you still interested in {item} for {price}?".into(),
-            msg_busy: "I'm busy right now, I'll invite you in a moment.".into(),
+            msg_busy: "I'm busy right now — I'll invite you in a moment.".into(),
             msg_sold: "Sorry, {item} is already sold.".into(),
             quick_replies: vec![
-                QuickReply { label: "1 min".into(), text: "One minute please.".into(), dismiss: false },
+                QuickReply { label: "1 min".into(), text: "One minute, please.".into(), dismiss: false },
             ],
             history_days: 14,
             telegram_bot_token: None,
@@ -685,7 +685,7 @@ fn default_commands() -> Vec<ChatCommand> {
         cmd("deaths", "Death count", "/deaths", true),
         cmd("kingsmarch", "Go to Kingsmarch", "/kingsmarch", true),
         cmd("invite-last", "Invite last whisperer", "/invite {last}", true),
-        cmd("whois-last", "Who is last whisperer", "/whois {last}", true),
+        cmd("whois-last", "Look up last whisperer (/whois)", "/whois {last}", true),
         cmd("reply", "Reply to last whisper", "@{last} ", false),
     ]
 }

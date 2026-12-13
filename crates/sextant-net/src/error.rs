@@ -7,7 +7,7 @@ use std::time::Duration;
 pub enum NetError {
     /// The server answered 429, or the local limiter refused/gave up waiting.
     /// `retry_after` is how long the caller must wait before trying again.
-    #[error("rate limited{}: wait {} s", policy.as_deref().map(|p| format!(" ({p})")).unwrap_or_default(), retry_after.as_secs_f32().ceil())]
+    #[error("rate limited{}: wait {}s", policy.as_deref().map(|p| format!(" ({p})")).unwrap_or_default(), (retry_after.as_secs_f32().ceil() as u64).max(1))]
     RateLimited {
         /// Time to wait before the next attempt.
         retry_after: Duration,
@@ -33,16 +33,16 @@ pub enum NetError {
         message: String,
     },
     /// The body could not be decoded into the expected shape.
-    #[error("decode error: {0}")]
+    #[error("could not read response: {0}")]
     Decode(String),
     /// No connection could be made (DNS, TCP, TLS, timeout).
     #[error("offline or unreachable: {0}")]
     Offline(String),
     /// The call needs a `POESESSID` but none is configured.
-    #[error("this action requires a logged-in session (POESESSID)")]
+    #[error("this action requires signing in under Settings → General")]
     SessionRequired,
     /// The server refused the `POESESSID` (401/403, or a redirect to the login page).
-    #[error("session expired or invalid: log in again (POESESSID was refused)")]
+    #[error("session expired or invalid: sign in again under Settings → General")]
     SessionExpired,
     /// The caller passed arguments the API would reject.
     #[error("invalid input: {0}")]

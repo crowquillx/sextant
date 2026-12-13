@@ -342,7 +342,7 @@ impl Engine {
         let clipboard = match Clipboard::resilient() {
             Ok(c) => Some(c),
             Err(e) => {
-                crate::status::error("clipboard", "Clipboard", format!("{e}"), "Every item feature reads the game's Ctrl+C through the clipboard. Run `sextant doctor` for details.");
+                crate::status::error("clipboard", "Clipboard", format!("{e}"), "Every item feature reads the game's Ctrl+C through the clipboard. Run “sextant doctor” for details.");
                 None
             }
         };
@@ -491,7 +491,7 @@ impl Engine {
             for (action, chord) in self.cfg.bound_actions() {
                 match Chord::parse(&chord) {
                     Ok(c) => bindings.push((action.id(), Binding::Key(c))),
-                    Err(e) => crate::status::error(&format!("hotkey.{}", action.id()), "Hotkey", format!("“{chord}” for {} is not a usable key combination: {e}", action.id()), "Change it in Settings → Hotkeys."),
+                    Err(e) => crate::status::error(&format!("hotkey.{}", action.id()), "Hotkeys", format!("“{chord}” for “{}” is not a usable key combination: {e}", action.describe()), "Change it in Settings → Hotkeys."),
                 }
             }
         }
@@ -503,14 +503,14 @@ impl Engine {
             // Chords no portal can express (mouse buttons) go to the devices directly.
             for (action, chord) in self.cfg.bound_actions() {
                 let Ok(c) = Chord::parse(&chord) else {
-                    crate::status::error(&format!("hotkey.{}", action.id()), "Hotkey", format!("“{chord}” for {} is not a usable key combination.", action.id()), "Change it in Settings → Hotkeys.");
+                    crate::status::error(&format!("hotkey.{}", action.id()), "Hotkeys", format!("“{chord}” for “{}” is not a usable key combination.", action.describe()), "Change it in Settings → Hotkeys.");
                     continue;
                 };
                 if c.to_portal_accelerator().is_err() {
                     if sextant_platform::hotkeys::can_read_input_devices() {
                         bindings.push((action.id(), Binding::Key(c)));
                     } else {
-                        crate::status::error(&format!("hotkey.{}", action.id()), "Hotkey", format!("“{chord}” for {} cannot be a portal shortcut, and the input devices cannot be read.", action.id()), sextant_platform::hotkeys::INPUT_GROUP_HINT);
+                        crate::status::error(&format!("hotkey.{}", action.id()), "Hotkeys", format!("“{chord}” for “{}” cannot be a portal shortcut, and the input devices cannot be read.", action.describe()), sextant_platform::hotkeys::INPUT_GROUP_HINT);
                     }
                 }
             }
@@ -807,7 +807,7 @@ impl Engine {
             return;
         }
         if action.sends_keys() && self.own_focused {
-            self.toast("Sextant's settings window has the keyboard: click the game first", Tone::Warn, 3);
+            self.toast("Sextant's Settings window has focus: click the game first.", Tone::Warn, 3);
             return;
         }
         if action.sends_keys() && !self.may_send_keys() {
@@ -1125,7 +1125,7 @@ impl Engine {
 
     fn save_config(&mut self) {
         if let Err(e) = self.cfg.save() {
-            crate::status::error("config.save", "Settings", format!("Cannot save the configuration: {e}"), "");
+            crate::status::error("config.save", "Settings", format!("Cannot save settings: {e}"), "");
         }
         let cfg = self.cfg.clone();
         self.ui.update_settings(move |s| s.set_config(cfg));
@@ -1313,7 +1313,12 @@ impl Engine {
                 if unknown
                     && let Some(grown) = before.and_then(|b| after.checked_sub(b.stats.len())).filter(|n| *n > 0)
                 {
-                    self.toast(format!("The trade site lists {grown} new modifiers; check the item again to search them."), Tone::Info, 5);
+                    let msg = if grown == 1 {
+                        "The trade site lists 1 new modifier; check the item again to search it.".to_owned()
+                    } else {
+                        format!("The trade site lists {grown} new modifiers; check the item again to search them.")
+                    };
+                    self.toast(msg, Tone::Info, 5);
                 }
                 if game == self.active {
                     self.preload_icons();
@@ -1323,7 +1328,7 @@ impl Engine {
                 }
             }
             Err(e) => {
-                crate::status::error(&format!("data.{}", game.label()), "Trade data", format!("{}: {e}", game.label()), "Price checks need this; it is retried on the next check.");
+                crate::status::error(&format!("data.{}", game.label()), "Trade data", format!("{}: {e}", game.label()), "Price checks need this data; Sextant will retry on the next price check.");
                 self.toast(format!("Could not load {} trade data: {e}", game.label()), Tone::Bad, 6);
             }
         }
@@ -1379,7 +1384,7 @@ impl Engine {
             match self.character_name(self.active) {
                 Some(name) => text = text.replace("{char}", &name),
                 None => {
-                    self.toast("Your character is not known yet. Set it on the game's settings page, or level up once.", Tone::Warn, 5);
+                    self.toast(format!("Your character is not known yet. Set it under Settings → {}, or level up once.", self.active.label()), Tone::Warn, 5);
                     return false;
                 }
             }
@@ -1480,8 +1485,8 @@ impl Engine {
                 let mark = cb.mark();
                 if let Err(e) = keys.tap_clean(&chord, held) {
                     let message = match e {
-                        sextant_platform::Error::Timeout(_) => "Let go of the hotkey's Ctrl/Alt/Shift a little sooner: Sextant waits for them before it presses Ctrl+C, and gave up.".to_owned(),
-                        e => format!("Could not send the copy key: {e}"),
+                        sextant_platform::Error::Timeout(_) => "Release Ctrl/Alt/Shift a little sooner: Sextant waits for modifier keys to be released before pressing Ctrl+C, and timed out.".to_owned(),
+                        e => format!("Could not send Ctrl+C: {e}"),
                     };
                     return (Err(message), i > 0);
                 }
@@ -1494,7 +1499,7 @@ impl Engine {
                     return (Ok(text), late);
                 }
             }
-            (Err("Nothing was copied. Hover an item in the game and press the hotkey again.".into()), true)
+            (Err("Nothing was copied. Hover over an item in game and press the hotkey again.".into()), true)
         };
         if !restore {
             return copy(cb).0;
@@ -1532,19 +1537,22 @@ impl Engine {
         match w.poll(now) {
             sextant_platform::keybinds::PortalHealth::Unconfirmed => {}
             sextant_platform::keybinds::PortalHealth::Healthy => crate::status::ok("hotkeys", "Hotkeys", "Delivered by the GlobalShortcuts portal."),
-            sextant_platform::keybinds::PortalHealth::NotDelivering { id, misses } => crate::status::warn(
-                "hotkeys",
-                "Hotkeys",
-                format!("The keys for “{id}” were pressed {misses} times and the GlobalShortcuts portal did not deliver them. Sextant is reading them from the input devices instead."),
-                "On Hyprland the portal needs a `bind = …, global, …` line per hotkey: Settings → System has the lines to paste. Elsewhere check the shortcut in your desktop's keyboard settings, or set Hotkeys → Backend to Devices.",
-            ),
+            sextant_platform::keybinds::PortalHealth::NotDelivering { id, misses } => {
+                let name = Action::parse(&id).map(|a| a.describe()).unwrap_or(id);
+                crate::status::warn(
+                    "hotkeys",
+                    "Hotkeys",
+                    format!("The keys for “{name}” were pressed {misses} {} and the GlobalShortcuts portal did not deliver them. Sextant is reading them from the input devices instead.", if misses == 1 { "time" } else { "times" }),
+                    "On Hyprland the portal needs a “bind = …, global, …” line per hotkey: Settings → System has the lines to paste. Elsewhere check the shortcut in your desktop's keyboard settings, or set Settings → Hotkeys → Backend to Devices.",
+                );
+            }
         }
     }
 
     /// A key that could not be sent: said on screen, since the hotkey otherwise just "did nothing".
     fn key_error(&mut self, e: &sextant_platform::Error) {
         match e {
-            sextant_platform::Error::Timeout(_) => self.toast("Let go of the hotkey's Ctrl/Alt/Shift a little sooner: Sextant waits for them before typing, and gave up.", Tone::Warn, 5),
+            sextant_platform::Error::Timeout(_) => self.toast("Release Ctrl/Alt/Shift a little sooner: Sextant waits for modifier keys to be released before typing, and timed out.", Tone::Warn, 5),
             e => {
                 self.toast(format!("Could not type into the game: {e}"), Tone::Bad, 5);
                 self.refresh_backends();

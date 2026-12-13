@@ -162,7 +162,12 @@ fn rows(c: &Check) -> (Vec<Row>, Vec<Row>) {
             {
                 missed = true;
                 score = score.max(0.6);
-                mark = Mark { level: 3, why: format!("Only {have} of the {of} listings have this. Tick it to compare with those that do."), measured: false };
+                let why = if have == 0 {
+                    format!("None of the {of} listings have this. Tick it to compare with listings that do.")
+                } else {
+                    format!("Only {have} of the {of} listings have this. Tick it to compare with those that do.")
+                };
+                mark = Mark { level: 3, why, measured: false };
             }
             let mark = tested(&part).unwrap_or(mark);
             Row { part, label: filled(s), enabled: s.enabled && s.searchable, score, mark, missed }
@@ -220,7 +225,9 @@ fn certainty(c: &Check, r: &Results, missed: &[&Row]) -> (Option<Certainty>, Vec
     // Worst first; each reason holds the estimate down to its own level.
     let mut found: Vec<(Certainty, String)> = Vec::new();
     if let Some((m, total)) = &c.similar {
-        found.push((Certainty::Low, format!("{total} items a little worse than yours go from ≈ {} {}. Trust that over the few listings of your exact one.", fmt_amount(m.amount), currency_short(&m.currency))));
+        let items = plural(*total as usize, "item", "items");
+        let verb = if *total == 1 { "goes" } else { "go" };
+        found.push((Certainty::Low, format!("{items} a little worse than yours {verb} from ≈ {} {}. Trust that over the few listings of your exact item.", fmt_amount(m.amount), currency_short(&m.currency))));
     }
     if s.sample < 3 {
         found.push((Certainty::Low, format!("There {} to go by.", if s.sample == 1 { "is only 1 price".to_owned() } else { format!("are only {} prices", s.sample) })));
@@ -271,13 +278,14 @@ fn how(c: &Check, r: &Results, ticked: usize) -> Vec<String> {
         };
         let what = if c.query.use_name { c.query.name.as_deref().or(c.query.base_type.as_deref()) } else { c.query.base_type.as_deref().filter(|_| c.query.use_base_type) };
         let what = what.map(|w| format!(" for {w}")).unwrap_or_default();
-        let boxes = if ticked == 0 { String::new() } else { format!(" with the {}", plural(ticked, "ticked box", "ticked boxes")) };
+        let boxes = if ticked == 0 { String::new() } else { format!(" with {}", plural(ticked, "ticked filter", "ticked filters")) };
         out.push(format!("Searched the trade site{what}{boxes}, listings {who}."));
         let total = if r.total >= 10_000 { "10,000 or more".to_owned() } else { r.total.to_string() };
         out.push(match r.total {
             1 => "1 listing matches.".to_owned(),
             n if n <= r.listings.len() as u64 => format!("{total} listings match."),
-            _ => format!("{total} listings match. The cheapest {} were looked at.", r.listings.len()),
+            _ if r.listings.len() == 1 => format!("{total} listings match. The cheapest listing was sampled."),
+            _ => format!("{total} listings match. The cheapest {} were sampled.", r.listings.len()),
         });
     }
     let Some(s) = &r.summary else { return out };

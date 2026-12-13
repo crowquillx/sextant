@@ -272,9 +272,9 @@ impl Engine {
             }
             TradeChange::Unattributed { accepted } => {
                 if accepted {
-                    self.toast("A trade was accepted, but Sextant cannot tell which request it was for. Press Thanks on the right card.", Tone::Neutral, 6);
+                    self.toast("A trade was accepted, but Sextant cannot tell which request it was for. Press Thanks on the matching card.", Tone::Neutral, 6);
                 } else {
-                    self.note_trade(game, "A trade was cancelled that belongs to none of the open requests".to_owned(), Tone::Neutral);
+                    self.note_trade(game, "A trade was cancelled, but it did not match any open request.".to_owned(), Tone::Neutral);
                 }
             }
             TradeChange::AutoDismissed(r) => {
@@ -284,7 +284,7 @@ impl Engine {
             }
             TradeChange::Ignored { player } => {
                 crate::status::log(&format!("ignored a trade whisper from {player} (ignore list)"));
-                self.note_trade(game, format!("Dropped a trade whisper from {player} (ignore list)"), Tone::Neutral);
+                self.note_trade(game, format!("Ignored a trade whisper from {player} (ignore list)"), Tone::Neutral);
             }
         }
         self.g_mut(game).log.touch();
@@ -399,9 +399,9 @@ impl Engine {
         .is_some_and(|h| !h.trim().is_empty());
         let hideout_name = |id: &str| ctx.log.book.hideouts.iter().find(|(known, _, _)| known.eq_ignore_ascii_case(id)).map(|(_, name, _)| name.clone()).unwrap_or_else(|| id.to_owned());
         let hideout = match (tracker.home_hideout(), configured) {
-            (Some(id), true) => format!("{} (set in settings)", hideout_name(id)),
-            (Some(id), false) => format!("{} (the hideout you enter most; set it in settings if that is wrong)", hideout_name(id)),
-            (None, _) => "Not known yet. Until you have entered your hideout twice, or set it in settings, a buyer joining any hideout you stand in counts as arrived.".to_owned(),
+            (Some(id), true) => format!("{} (set in Settings → {})", hideout_name(id), game.label()),
+            (Some(id), false) => format!("{} (the hideout you enter most; set it in Settings → {} if that is wrong)", hideout_name(id), game.label()),
+            (None, _) => format!("Not known yet. Until you have entered your hideout twice, or set it in Settings → {}, a buyer joining any hideout you are in counts as arrived.", game.label()),
         };
         let money = |amount: Option<f64>, currency: &Option<String>| match (amount, currency) {
             (Some(a), Some(c)) => format!("{} {c}", fmt_amount(a)),

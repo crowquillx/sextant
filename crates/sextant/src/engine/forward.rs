@@ -56,20 +56,20 @@ impl Engine {
             // Not following redirects keeps the secret in the address where it was sent.
             let transport = match UreqTransport::without_redirects(proxy.as_deref(), Duration::from_secs(15)) {
                 Ok(transport) => transport,
-                Err(e) => return crate::status::warn("forward", "Notifications", format!("A notification could not be sent: {e}"), ""),
+                Err(e) => return crate::status::warn("forward", "Notifications", format!("A notification could not be sent: {e}"), "Check your proxy settings under Settings → General."),
             };
             // The secret is part of the address; keep it out of the log whatever the error says.
             if let Some((token, chat)) = telegram {
                 let body = serde_json::json!({ "chat_id": chat, "text": text }).to_string();
                 match post(&transport, &format!("https://api.telegram.org/bot{}/sendMessage", token.expose()), body) {
                     Ok(()) => crate::status::clear("telegram"),
-                    Err(e) => crate::status::warn("telegram", "Telegram", format!("A notification could not be sent: {}", e.replace(token.expose(), "<token>")), "Check the bot token and chat id in Settings → Trade."),
+                    Err(e) => crate::status::warn("telegram", "Telegram", format!("A notification could not be sent: {}", e.replace(token.expose(), "<token>")), "Check the bot token and chat ID under Settings → Trade."),
                 }
             }
             if let Some(url) = discord {
                 match post(&transport, url.expose(), discord_body(&text)) {
                     Ok(()) => crate::status::clear("discord"),
-                    Err(e) => crate::status::warn("discord", "Discord", format!("A notification could not be sent: {}", e.replace(url.expose(), "<webhook>")), "Check the webhook in Settings → Trade."),
+                    Err(e) => crate::status::warn("discord", "Discord", format!("A notification could not be sent: {}", e.replace(url.expose(), "<webhook>")), "Check the webhook URL under Settings → Trade."),
                 }
             }
         });

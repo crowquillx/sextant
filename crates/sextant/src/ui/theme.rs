@@ -235,6 +235,32 @@ pub fn kind_color(kind: &str) -> Color {
     }
 }
 
+/// Display label for a modifier kind.
+pub fn kind_label(kind: &str) -> &str {
+    match kind {
+        "pseudo" => "Total",
+        "implicit" => "Implicit",
+        "crafted" => "Crafted",
+        "fractured" => "Fractured",
+        "enchant" => "Enchant",
+        "rune" => "Rune",
+        "desecrated" => "Desecrated",
+        "prefix" => "Prefix",
+        "suffix" => "Suffix",
+        "explicit" => "Explicit",
+        "scourge" => "Scourge",
+        "crucible" => "Crucible",
+        "sanctum" => "Sanctum",
+        "ultimatum" => "Ultimatum",
+        "monster" => "Monster",
+        "delve" => "Delve",
+        "veiled" => "Veiled",
+        "mutated" => "Mutated",
+        "skill" => "Skill",
+        other => other,
+    }
+}
+
 pub fn currency_color(id: &str) -> Color {
     match id {
         "divine" => hex("#f2d98c"),

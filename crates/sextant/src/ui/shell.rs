@@ -251,7 +251,12 @@ impl Ui {
     pub fn open_url(&self, url: String) {
         self.app.update_if(move |_, tx| {
             if let Err(e) = tx.open_url(&url) {
-                crate::status::warn("browser", "Opening links", format!("{url} could not be opened: {e:?}"), "Set a default browser (xdg-settings).");
+                let remedy = if cfg!(windows) {
+                    "Set a default web browser in Windows settings."
+                } else {
+                    "Set a default web browser in your desktop settings (or with xdg-settings)."
+                };
+                crate::status::warn("browser", "Opening links", format!("Could not open {url}: {e}"), remedy);
             }
             false
         });

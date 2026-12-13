@@ -54,7 +54,7 @@ pub(super) fn field(edit: &TextEdit, key: &'static str, placeholder: &'static st
 }
 
 pub(super) fn copy_button(key: String, what: String, label: &'static str) -> El {
-    theme::button(label, Btn::Ghost).key(key).help("Copy to the clipboard").on_press_tx(move |s: &mut PanelState, tx: &mut Tx| {
+    theme::button(label, Btn::Ghost).key(key).help("Copy to clipboard").on_press_tx(move |s: &mut PanelState, tx: &mut Tx| {
         tx.copy(what.clone());
         s.bus.send(Cmd::Copied);
     })
@@ -132,25 +132,25 @@ fn import_row(s: &PanelState) -> El {
         .child(theme::caption("Import a build"))
         .child(
             row().w_full().gap(8.0)
-                .child(field(&s.build_import, "build-import", "Paste a link, a Path of Building code, or a file path", |s| &mut s.build_import, import_build, None))
+                .child(field(&s.build_import, "build-import", "Paste a link, a Path of Building code or a file path", |s| &mut s.build_import, import_build, None))
                 .child(theme::button("Import", Btn::Primary).key("build-import-go").on_press(import_build)),
         )
-        .child(text(if v.import_hint.is_empty() { "Path of Building codes and links to the build sites.".to_owned() } else { v.import_hint.clone() }).font(theme::SMALL).color(p.faint).wrap());
+        .child(text(if v.import_hint.is_empty() { "Path of Building codes and links to supported build sites.".to_owned() } else { v.import_hint.clone() }).font(theme::SMALL).color(p.faint).wrap());
     // The account's own characters, straight from pathofexile.com.
     let mut own = row().w_full().gap(8.0).center_y();
     own = if v.can_characters {
-        own.child(theme::button(if v.characters.is_some() { "Hide my characters" } else { "Import one of my characters" }, Btn::Normal).key("build-characters").help("Lists your account's characters on pathofexile.com; the one you pick is imported with its gear, gems, passives and jewels").on_press(|s: &mut PanelState| {
+        own.child(theme::button(if v.characters.is_some() { "Hide my characters" } else { "Import one of my characters" }, Btn::Normal).key("build-characters").help("List your account's characters on pathofexile.com; the one you pick is imported with its gear, gems, passives and jewels").on_press(|s: &mut PanelState| {
             let open = s.build.characters.is_some();
             build_cmd(s, if open { crate::bus::BuildCmd::CharactersClose } else { crate::bus::BuildCmd::Characters });
         }))
     } else {
         own.child(text("Sign in to import your own characters from pathofexile.com.").font(theme::SMALL).color(p.faint).wrap().grow(1.0).shrink())
-            .child(theme::button("Account", Btn::Ghost).key("build-signin").on_press(|s: &mut PanelState| s.bus.send(Cmd::ShowTab("account".into()))))
+            .child(theme::button("Account settings", Btn::Ghost).key("build-signin").on_press(|s: &mut PanelState| s.bus.send(Cmd::ShowTab("account".into()))))
     };
     c = c.child(own);
     if let Some(ch) = &v.characters {
         if ch.loading {
-            c = c.child(text("Reading your characters…").font(theme::SMALL).color(p.muted));
+            c = c.child(text("Loading your characters…").font(theme::SMALL).color(p.muted));
         }
         if !ch.error.is_empty() {
             c = c.child(text(ch.error.clone()).font(theme::SMALL).color(p.bad).wrap());
@@ -198,7 +198,7 @@ fn edit_row(s: &PanelState, id: u64, what: BuildEdit) -> El {
     }
     let mut c = col().key(format!("build-{id}-edit")).w_full().px(8.0).py(6.0).gap(6.0).fill(p.surface).child(
         row().w_full().gap(6.0).center_y()
-            .child(field(edit, "build-edit", if what == BuildEdit::Name { "Name (empty for the build's own)" } else { "Folder (empty for none)" }, access, submit, None))
+            .child(field(edit, "build-edit", if what == BuildEdit::Name { "Name (leave empty for default)" } else { "Folder (leave empty for none)" }, access, submit, None))
             .child(theme::button("Save", Btn::Primary).key("build-edit-save").on_press(submit))
             .child(theme::button("Cancel", Btn::Ghost).key("build-edit-cancel").on_press(|s: &mut PanelState| s.build_ui.edit = None)),
     );
@@ -224,8 +224,8 @@ fn library(s: &PanelState) -> El {
     if let Some(name) = &v.undo {
         body = body.child(
             row().key("build-undo").w_full().min_h(30.0).px(10.0).gap(8.0).center_y().well()
-                .child(text(format!("Removed {name}")).font(theme::SMALL).color(p.muted).truncate().grow(1.0).shrink())
-                .child(theme::button("Undo", Btn::Normal).key("build-undo-go").help("Puts the build back where it was").on_press(|s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Restore))),
+                .child(text(format!("Removed “{name}”")).font(theme::SMALL).color(p.muted).truncate().grow(1.0).shrink())
+                .child(theme::button("Undo", Btn::Normal).key("build-undo-go").help("Restore the build where it was").on_press(|s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Restore))),
         );
     }
     if !v.library.is_empty() {
@@ -269,7 +269,7 @@ fn library(s: &PanelState) -> El {
                         s.bus.send(Cmd::BuildSelect(id));
                     })
                     .child(names)
-                    .child(theme::button(if open { "Done" } else { "Manage" }, Btn::Ghost).key(format!("build-{id}-more")).help("Rename, file in a folder, move, check for an update, remove").on_press(move |s: &mut PanelState| {
+                    .child(theme::button(if open { "Done" } else { "Manage" }, Btn::Ghost).key(format!("build-{id}-more")).help("Rename, file in a folder, move, check for an update or remove").on_press(move |s: &mut PanelState| {
                         s.build_ui.row = if s.build_ui.row == Some(id) { None } else { Some(id) };
                         s.build_ui.edit = None;
                     })),
@@ -282,9 +282,9 @@ fn library(s: &PanelState) -> El {
                     .child(theme::button("▲", Btn::Normal).key(format!("build-{id}-up")).label("Move up").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Move { id, by: -1, in_folder: s.build_ui.folder.is_some() })))
                     .child(theme::button("▼", Btn::Normal).key(format!("build-{id}-down")).label("Move down").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Move { id, by: 1, in_folder: s.build_ui.folder.is_some() })));
                 if r.can_refresh {
-                    tools = tools.child(theme::button("Check for update", Btn::Normal).key(format!("build-{id}-refresh")).help("Downloads the build again from the link it came from").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Refresh(id))));
+                    tools = tools.child(theme::button("Check for update", Btn::Normal).key(format!("build-{id}-refresh")).help("Download the build again from its source link").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Refresh(id))));
                 }
-                tools = tools.child(theme::button("Remove", Btn::Ghost).key(format!("build-{id}-del")).help("Removes the build; it can be put back with Undo").on_press(move |s: &mut PanelState| {
+                tools = tools.child(theme::button("Remove", Btn::Ghost).key(format!("build-{id}-del")).help("Remove this build (can be restored with Undo)").on_press(move |s: &mut PanelState| {
                     s.build_ui.row = None;
                     s.bus.send(Cmd::BuildDelete(id));
                 }));
@@ -295,17 +295,22 @@ fn library(s: &PanelState) -> El {
             }
             shown += 1;
         }
-        section = section.child(if shown == 0 { text("No build is filed in this folder.").font(theme::SMALL).color(p.muted) } else { list });
+        section = section.child(if shown == 0 { text("No builds in this folder.").font(theme::SMALL).color(p.muted) } else { list });
         body = body.child(section);
     }
     if s.poe2 {
         let pl = &v.planner;
         let mut section = col().w_full().gap(6.0).child(
             row().w_full().gap(8.0).center_y().child(theme::caption("Builds in the game's folder")).child(spacer())
-                .child(theme::button(if pl.loading { "Looking…" } else { "Look again" }, Btn::Ghost).key("planner-scan").on_press(|s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::PlannerScan))),
+                .child(theme::button(if pl.loading { "Scanning…" } else { "Scan again" }, Btn::Ghost).key("planner-scan").on_press(|s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::PlannerScan))),
         );
         if pl.dirs.is_empty() && !pl.loading {
-            section = section.child(text("Sextant found no BuildPlanner folder (Documents/My Games/Path of Exile 2/BuildPlanner inside the game's Wine or Proton prefix). Start the game once, or set the folder under Settings → Widgets → Builds.").font(theme::SMALL).color(p.muted).wrap());
+            let location = if cfg!(windows) {
+                "Documents\\My Games\\Path of Exile 2\\BuildPlanner"
+            } else {
+                "Documents/My Games/Path of Exile 2/BuildPlanner inside the game's Wine or Proton prefix"
+            };
+            section = section.child(text(format!("Sextant found no BuildPlanner folder ({location}). Start the game once, or set the folder under Settings → Widgets → Builds.")).font(theme::SMALL).color(p.muted).wrap());
         }
         for (origin, path, exists) in &pl.dirs {
             section = section.child(text(format!("{origin}: {path}{}", if *exists { "" } else { " (not created yet)" })).font(theme::SMALL).color(p.faint).wrap().selectable(true));
@@ -316,11 +321,11 @@ fn library(s: &PanelState) -> El {
                 let path = f.path.clone();
                 let mut names = col().grow(1.0).shrink().min_w(0.0).child(text(f.name.clone()).font(theme::BODY).color(if f.error.is_empty() { p.text } else { p.muted }).truncate()).child(text(f.detail.clone()).font(theme::SMALL).color(p.faint).truncate());
                 if !f.error.is_empty() {
-                    names = names.child(text(format!("Cannot be read: {}", f.error)).font(theme::SMALL).color(p.bad).wrap());
+                    names = names.child(text(format!("Could not read: {}", f.error)).font(theme::SMALL).color(p.bad).wrap());
                 }
                 let mut line = row().key(format!("planner-{i}")).w_full().min_h(34.0).px(8.0).py(3.0).gap(8.0).center_y().fill(stripe(i)).child(names);
                 if f.in_library {
-                    line = line.child(text("in your builds").font(theme::SMALL).color(p.good));
+                    line = line.child(text("In library").font(theme::SMALL).color(p.good));
                 } else if f.error.is_empty() {
                     line = line.child(theme::button("Import", Btn::Normal).key(format!("planner-{i}-go")).on_press(move |s: &mut PanelState| {
                         s.build.progress = "Importing…".into();
@@ -566,13 +571,13 @@ pub fn build_tab(s: &PanelState) -> El {
     }
     if v.can_refresh {
         let id = v.id;
-        actions = actions.child(theme::button("Check for update", Btn::Normal).key("build-refresh").help("Downloads the build again from the link it came from and says whether it changed").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Refresh(id))));
+        actions = actions.child(theme::button("Check for update", Btn::Normal).key("build-refresh").help("Download the build again from its source link and check for changes").on_press(move |s: &mut PanelState| build_cmd(s, crate::bus::BuildCmd::Refresh(id))));
     }
     if !v.pob_code.is_empty() {
-        actions = actions.child(copy_button("build-copy-code".into(), v.pob_code.clone(), "Copy PoB code").help("Copies the build as a Path of Building code, exactly as it was imported"));
+        actions = actions.child(copy_button("build-copy-code".into(), v.pob_code.clone(), "Copy PoB code").help("Copy the build as a Path of Building code, exactly as imported"));
     }
     if v.can_export {
-        actions = actions.child(theme::button("Send to the in-game planner", Btn::Normal).key("build-export").help("Writes a .build file, with the sets shown here, into the game's BuildPlanner folder and reports what was written").on_press(|s: &mut PanelState| s.bus.send(Cmd::BuildExport)));
+        actions = actions.child(theme::button("Send to the in-game planner", Btn::Normal).key("build-export").help("Write a .build file with the active sets into the game's BuildPlanner folder").on_press(|s: &mut PanelState| s.bus.send(Cmd::BuildExport)));
     }
     card = card.child(actions);
     if let Some(r) = v.library.iter().find(|r| r.id == v.id).filter(|r| !r.refresh_note.is_empty()) {
@@ -585,7 +590,7 @@ pub fn build_tab(s: &PanelState) -> El {
         card = card.child(text(v.export_note.clone()).font(theme::SMALL).color(p.muted).wrap());
     }
     body = body.child(card).child(segments("build-sec", &BUILD_SECTIONS, s.build_section, |s, i| s.build_section = i));
-    let details_toggle = || theme::button(if details { "Hide details" } else { "Details" }, Btn::Ghost).key("build-details").help("Ids, variants and everything else the source says").on_press(|s: &mut PanelState| s.build_ui.details = !s.build_ui.details);
+    let details_toggle = || theme::button(if details { "Hide details" } else { "Details" }, Btn::Ghost).key("build-details").help("Show IDs, variants and extra source details").on_press(|s: &mut PanelState| s.build_ui.details = !s.build_ui.details);
     match s.build_section {
         0 => {
             if v.skill_sets.len() > 1 {
@@ -615,7 +620,7 @@ pub fn build_tab(s: &PanelState) -> El {
                 let mut c = col().key(format!("skill-{i}")).w_full().padding(10.0).gap(4.0).radius(theme::R).border(1.0, if sk.main { p.accent.alpha(0.5) } else { p.border }).opacity(if sk.disabled { 0.6 } else { 1.0 });
                 let mut title = row().w_full().gaps(3.0, 6.0).flex_wrap().center_y().child(text(sk.label.clone()).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink());
                 if sk.main {
-                    title = title.child(theme::tag(&Tag::new("main", Tone::Accent)));
+                    title = title.child(theme::tag(&Tag::new("Main", Tone::Accent)));
                 }
                 for t in &sk.tags {
                     title = title.child(theme::tag(&Tag::new(t.clone(), if t == "switched off" { Tone::Warn } else { Tone::Info })));
@@ -632,7 +637,7 @@ pub fn build_tab(s: &PanelState) -> El {
                     if details {
                         // The market knows a gem by its plain name.
                         let what = name.split(" ×").next().unwrap_or(name).trim_start_matches("Anomalous ").trim_start_matches("Divergent ").trim_start_matches("Phantasmal ").to_owned();
-                        line = line.child(theme::button("Market", Btn::Ghost).key(format!("skill-{i}-gem-{g}-market")).help("Searches the trade site for this gem in the Market tab").on_press(move |s: &mut PanelState| find_on_market(s, what.clone())));
+                        line = line.child(theme::button("Market", Btn::Ghost).key(format!("skill-{i}-gem-{g}-market")).help("Search the trade site for this gem in the Market tab").on_press(move |s: &mut PanelState| find_on_market(s, what.clone())));
                     }
                     c = c.child(line);
                     if details {
@@ -672,7 +677,7 @@ pub fn build_tab(s: &PanelState) -> El {
                 body = body.child(gear_card(it, format!("gear-{i}"), details));
             }
             if !v.spare.is_empty() {
-                body = body.child(col().w_full().gap(2.0).child(theme::caption(&format!("Not worn · {}", v.spare.len()))).child(text("Items in the build's item list that no slot or tree socket uses: swaps and alternatives the author kept.").font(theme::SMALL).color(p.faint).wrap()));
+                body = body.child(col().w_full().gap(2.0).child(theme::caption(&format!("Unequipped · {}", v.spare.len()))).child(text("Items in the build's item list that no slot or tree socket uses: swaps and alternatives the author kept.").font(theme::SMALL).color(p.faint).wrap()));
                 for (i, it) in v.spare.iter().enumerate() {
                     body = body.child(gear_card(it, format!("spare-{i}"), details));
                 }
@@ -697,8 +702,8 @@ pub fn build_tab(s: &PanelState) -> El {
             }
             if !v.trees.is_empty() {
                 body = body.child(row().w_full().gap(8.0).center_y()
-                    .child(theme::button("Open the passive tree", Btn::Primary).key("tree-open").help("Draws the tree full screen: drag to pan, scroll to zoom").on_press(|s: &mut PanelState| s.bus.send(Cmd::TreeOpen)))
-                    .child(text("Drag to pan, scroll to zoom, hover a passive to read it. The lists below are beside the tree too.").font(theme::SMALL).color(p.faint).wrap().grow(1.0).shrink()));
+                    .child(theme::button("Open the passive tree", Btn::Primary).key("tree-open").help("Open the full-screen passive tree viewer").on_press(|s: &mut PanelState| s.bus.send(Cmd::TreeOpen)))
+                    .child(text("Drag to pan, scroll to zoom, hover over a passive to read it. The lists below are beside the tree too.").font(theme::SMALL).color(p.faint).wrap().grow(1.0).shrink()));
                 body = body.child(tree_lists(s));
             }
         }
@@ -808,7 +813,7 @@ fn regex_section(s: &PanelState) -> El {
         foot = foot.child(
             theme::button("Start from my map check", Btn::Normal)
                 .key("regex-danger")
-                .help("Avoids every modifier the map check rates a warning or deadly, by your settings and the active build's map profile. Click a modifier rated good twice to require it")
+                .help("Avoid every modifier the map check rates as warning or deadly, using your settings and the active build's map profile. Click a modifier rated good twice to require it")
                 .on_press(|s: &mut PanelState| s.bus.send(Cmd::RegexReset(true))),
         );
     }
@@ -1013,7 +1018,7 @@ fn sheets_section(s: &PanelState) -> El {
             title = title.child(text(sh.category.clone()).font(theme::SMALL).color(p.faint));
         }
         if sh.other_game {
-            title = title.child(text("a sheet of the other game").font(theme::SMALL_STRONG).color(p.warn));
+            title = title.child(text("Other game").font(theme::SMALL_STRONG).color(p.warn));
         }
         body = body.child(title);
         let marked = !sh.marks.is_empty();
@@ -1056,7 +1061,7 @@ fn sheets_section(s: &PanelState) -> El {
             let mut foot = row().key("sheet-attribution").w_full().gap(8.0).center_y().child(text(format!("Source: {}", if sh.source.is_empty() { sh.attribution.clone() } else { sh.source.clone() })).font(theme::SMALL).color(p.faint).wrap().grow(1.0).shrink().min_w(0.0));
             if !sh.source_url.is_empty() {
                 let url = sh.source_url.clone();
-                foot = foot.child(theme::button("Open source", Btn::Ghost).key("sheet-source").help("Opens the sheet's source in your browser").on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenUrl(url.clone()))));
+                foot = foot.child(theme::button("Open source", Btn::Ghost).key("sheet-source").help("Open the sheet's source in your browser").on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenUrl(url.clone()))));
             }
             body = body.child(foot);
         }
@@ -1064,9 +1069,9 @@ fn sheets_section(s: &PanelState) -> El {
     if !v.links.is_empty() {
         let mut links = row().w_full().flex_wrap().gaps(6.0, 6.0);
         for (i, (label, url)) in v.links.iter().cloned().enumerate() {
-            links = links.child(theme::button(&label, Btn::Normal).key(format!("ref-link-{i}")).help("Opens in your browser").on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenUrl(url.clone()))));
+            links = links.child(theme::button(&label, Btn::Normal).key(format!("ref-link-{i}")).help("Open in your browser").on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenUrl(url.clone()))));
         }
-        body = body.child(col().w_full().gap(6.0).child(theme::caption("Elsewhere")).child(links));
+        body = body.child(col().w_full().gap(6.0).child(theme::caption("External links")).child(links));
     }
     if v.sheets.is_empty() && v.links.is_empty() {
         body = body.child(empty_hint(&["No sheets for this game yet"]));
@@ -1111,7 +1116,7 @@ fn map_check_section(s: &PanelState) -> El {
             .child(text("Maps are rated by the built-in list and your rules in Settings → Widgets → Map check. Make a build active on the Build tab to rate modifiers for that build alone; the list below shows the built-in ratings.").font(theme::SMALL).color(p.muted).wrap());
     } else {
         head = head
-            .child(row().w_full().gap(8.0).center_y().child(text(format!("Map profile of {}", v.build)).font(theme::BODY_STRONG).color(p.text).wrap().grow(1.0).shrink().min_w(0.0)).child(if v.exists {
+            .child(row().w_full().gap(8.0).center_y().child(text(format!("Map profile for {}", v.build)).font(theme::BODY_STRONG).color(p.text).wrap().grow(1.0).shrink().min_w(0.0)).child(if v.exists {
                 theme::button("Remove profile", Btn::Ghost).key("profile-reset").help("Rates this build's maps by the general settings again").on_press(|s: &mut PanelState| s.bus.send(Cmd::ProfileReset))
             } else {
                 el()
@@ -1287,9 +1292,14 @@ pub fn map_check(item: &ItemView) -> Option<El> {
         body = body.child(theme::caption("Wanted")).child(lines(&m.good, "good"));
     }
     if !m.unknown.is_empty() {
+        let unknown_note = if m.unknown.len() == 1 {
+            "Sextant does not recognise this modifier, so it cannot say whether it is safe. Read it yourself."
+        } else {
+            "Sextant does not recognise these modifiers, so it cannot say whether they are safe. Read them yourself."
+        };
         let mut block = col().key("map-unknown").w_full().px(10.0).py(7.0).gap(3.0).radius(theme::R).border(1.0, p.border_strong)
             .child(text(format!("Not checked · {}", m.unknown.len())).font(theme::SMALL_STRONG).color(p.text))
-            .child(text("Sextant does not know these modifiers, so it cannot say whether they are safe. Read them yourself.").font(theme::SMALL).color(p.muted).wrap());
+            .child(text(unknown_note).font(theme::SMALL).color(p.muted).wrap());
         for t in &m.unknown {
             block = block.child(text(t.clone()).font(theme::SMALL).color(p.text).wrap());
         }
@@ -1384,7 +1394,8 @@ pub fn sales_tab(s: &PanelState) -> El {
     }
     let busy = !v.progress.is_empty();
     let window = SALE_WINDOWS.iter().position(|w| *w == v.window).unwrap_or(1);
-    let mut earned = col().gap(3.0).grow(1.0).shrink().min_w(0.0).child(theme::caption(&format!("Earned · {}", v.window.to_lowercase())));
+    let window_label = if v.window == "All" { "all time".to_owned() } else { v.window.to_lowercase() };
+    let mut earned = col().gap(3.0).grow(1.0).shrink().min_w(0.0).child(theme::caption(&format!("Earned · {window_label}")));
     if v.totals.is_empty() {
         earned = earned.child(text("Nothing sold").font(theme::BODY).color(p.muted));
     } else {
@@ -1393,15 +1404,16 @@ pub fn sales_tab(s: &PanelState) -> El {
             line = line.child(theme::money(m, i == 0));
         }
         earned = earned.child(line);
-        let mut sub = row().gap(6.0).center_y().child(text(format!("{} sales", v.count)).font(theme::SMALL).color(p.muted));
+        let sales_count = if v.count == 1 { "1 sale".to_owned() } else { format!("{} sales", v.count) };
+        let mut sub = row().gap(6.0).center_y().child(text(sales_count).font(theme::SMALL).color(p.muted));
         if let Some(m) = &v.converted {
-            sub = sub.child(text("· in all ≈").font(theme::SMALL).color(p.muted)).child(theme::money(m, false));
+            sub = sub.child(text("· total ≈").font(theme::SMALL).color(p.muted)).child(theme::money(m, false));
         }
         earned = earned.child(sub);
     }
     body = body.child(
         theme::card().w_full().padding(12.0).child(
-            row().w_full().gap(10.0).items_end().child(earned).child(theme::button(if busy { "Reading…" } else { "Refresh" }, Btn::Primary).key("sales-refresh").on_press(|s: &mut PanelState| {
+            row().w_full().gap(10.0).items_end().child(earned).child(theme::button(if busy { "Refreshing…" } else { "Refresh" }, Btn::Primary).key("sales-refresh").on_press(|s: &mut PanelState| {
                 if s.sales.progress.is_empty() {
                     s.bus.send(Cmd::SalesRefresh);
                 }
@@ -1465,14 +1477,19 @@ pub fn sales_tab(s: &PanelState) -> El {
         }
         body = body.child(list);
         if v.more > 0 {
-            body = body.child(text(format!("{} more sales match and are in the totals; search or pick a shorter window to see them, or export everything below.", v.more)).font(theme::SMALL).color(p.faint).wrap());
+            let more_msg = if v.more == 1 {
+                "1 more sale matches and is included in the totals; search or pick a shorter window to see it, or export everything below.".to_owned()
+            } else {
+                format!("{} more sales match and are included in the totals; search or pick a shorter window to see them, or export everything below.", v.more)
+            };
+            body = body.child(text(more_msg).font(theme::SMALL).color(p.faint).wrap());
         }
     }
     // Export.
-    let mut export = col().key("sales-export").w_full().gap(6.0).child(theme::caption("Export for a spreadsheet")).child(
+    let mut export = col().key("sales-export").w_full().gap(6.0).child(theme::caption("Export to CSV")).child(
         row().w_full().gap(8.0)
             .child(field(&s.local.export_name, "sales-export-name", "File name (optional)", |s| &mut s.local.export_name, export_sales, None))
-            .child(theme::button("Export CSV", Btn::Normal).key("sales-export-go").help("Writes every sale of this league on file, with modifiers, as a CSV in Sextant's state folder").on_press(export_sales)),
+            .child(theme::button("Export CSV", Btn::Normal).key("sales-export-go").help("Write every saved sale for this league, with modifiers, to a CSV file in Sextant's data folder").on_press(export_sales)),
     );
     if !v.export_note.is_empty() {
         export = export.child(text(v.export_note.clone()).key("sales-export-note").font(theme::SMALL).color(if v.export_failed { p.bad } else { p.good }).wrap().selectable(true));

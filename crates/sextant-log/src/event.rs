@@ -941,8 +941,8 @@ mod tests {
             })
         );
         assert_eq!(
-            p("@From ПШОД_подпишись: hello: there"),
-            Some(EventKind::WhisperFrom { player: "ПШОД_подпишись".into(), guild: None, text: "hello: there".into() })
+            p("@From Тест_Персонаж: hello: there"),
+            Some(EventKind::WhisperFrom { player: "Тест_Персонаж".into(), guild: None, text: "hello: there".into() })
         );
         assert_eq!(p("@To SellerGuy: ty"), Some(EventKind::WhisperTo { player: "SellerGuy".into(), text: "ty".into() }));
     }

@@ -306,15 +306,16 @@ pub fn scrub_secret(text: String, secret: Option<&str>) -> String {
 }
 
 const SIGN_IN_HINT: &str = "Sign in under Settings → General";
+const SIGN_IN_AGAIN_HINT: &str = "Sign in again under Settings → General";
 
 fn error_text(e: &NetError) -> String {
     match e {
         NetError::Offline(_) => "The trade site is unreachable. Check your connection.".into(),
         NetError::Api { message, .. } => message.clone(),
         NetError::Http { status: 400, message } => format!("The trade site rejected this search: {message}"),
-        NetError::Http { status: 403, .. } => "The trade site refused the request (403). It may be down for maintenance.".into(),
+        NetError::Http { status: 403, .. } => "The trade site refused the request. It may be down for maintenance.".into(),
         NetError::SessionRequired => format!("This needs your pathofexile.com session. {SIGN_IN_HINT}."),
-        NetError::SessionExpired => format!("The trade site refused your session: it has expired. {SIGN_IN_HINT} again."),
+        NetError::SessionExpired => format!("The trade site refused your session: it has expired. {SIGN_IN_AGAIN_HINT}."),
         NetError::RateLimited { retry_after, .. } => format!("Rate limited by the trade site: wait {}.", fmt_span(retry_after.as_secs().max(1) as i64)),
         other => other.to_string(),
     }
@@ -365,7 +366,7 @@ fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) ->
         total: r.total.min(u32::MAX as u64) as u32,
         listings: rows,
         histogram: summary.as_ref().map(|s| s.histogram.clone()).unwrap_or_default(),
-        histogram_title: summary.as_ref().map(|s| format!("Asking prices in {} · {} listings", currency_short(&s.median.currency), s.sample)).unwrap_or_default(),
+        histogram_title: summary.as_ref().map(|s| format!("Asking prices in {} · {} {}", currency_short(&s.median.currency), s.sample, if s.sample == 1 { "listing" } else { "listings" })).unwrap_or_default(),
         can_load_more: remaining > 0,
         remaining: remaining as u32,
         not_returned: if r.bulk { 0 } else { r.search.not_returned().min(u32::MAX as u64) as u32 },
@@ -487,7 +488,14 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
         Ok(found) => found,
         // Said of every rare there is, so in a few words.
         Err(Unpriced::RareGear) => return Err("poe.ninja does not price rare items.".into()),
-        Err(why) => return Err(format!("poe.ninja does not price this: {}.", why.label())),
+        Err(Unpriced::MagicGear) => return Err("poe.ninja does not price magic items.".into()),
+        Err(Unpriced::NormalGear) => return Err("poe.ninja has no base price for this normal item.".into()),
+        Err(Unpriced::UnidentifiedUnique) => return Err("poe.ninja cannot price an unidentified unique.".into()),
+        Err(Unpriced::UnknownUnique) => return Err("poe.ninja has no price for this unique.".into()),
+        Err(Unpriced::UnknownGem) => return Err("poe.ninja has no price for this gem.".into()),
+        Err(Unpriced::UnknownMap) => return Err("poe.ninja has no price for this map.".into()),
+        Err(Unpriced::UnknownClusterJewel) => return Err("poe.ninja has no price for this cluster jewel.".into()),
+        Err(Unpriced::NotListed) => return Err("poe.ninja does not list this item.".into()),
     };
     let entry = found.entry;
     let primary = primary_currency(item.game);
@@ -515,7 +523,7 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
     }
     let mut notes = Vec::new();
     if found.ambiguous {
-        notes.push("poe.ninja lists several variants of this item at different prices and nothing here tells them apart: this is a guess.".to_owned());
+        notes.push("poe.ninja lists several variants of this item at different prices and nothing here tells them apart. Treat this as a guess.".to_owned());
     }
     if prices.stale {
         notes.push(format!("These prices are {}; refreshing them failed.", prices_age(prices).unwrap_or_else(|| "of unknown age".to_owned())));
@@ -642,8 +650,8 @@ impl Engine {
                     Err(e) if e.contains(sextant_net::SERVICE_GONE) => {
                         // Its address shows someone else's page: the item text is not sent there again.
                         self.px.poeprices_gone = true;
-                        crate::status::warn("poeprices", "poeprices.info", "Its address answers with a web page instead of estimates, so it is not asked again until Sextant restarts.", "Turn it off in Settings → Price check.");
-                        Err("poeprices.info is not answering as a price service; it is not asked again until restart.".to_owned())
+                        crate::status::warn("poeprices", "poeprices.info", "poeprices.info returned a web page instead of estimates, so it will not be queried again until Sextant restarts.", "Turn it off in Settings → Price check.");
+                        Err("poeprices.info is not responding as a price service and has been paused until restart.".to_owned())
                     }
                     Err(e) => {
                         crate::status::warn("poeprices", "poeprices.info", format!("No estimate: {e}"), "");
@@ -651,7 +659,7 @@ impl Engine {
                     }
                 };
                 if outcome.is_ok() {
-                    crate::status::ok("poeprices", "poeprices.info", "Answering.");
+                    crate::status::ok("poeprices", "poeprices.info", "Working.");
                 }
                 self.ui.update_panel(move |s| {
                     if s.generation == generation {
@@ -697,11 +705,11 @@ impl Engine {
             match client.set_session(want.clone()) {
                 Ok(()) => self.g_mut(game).client = Arc::new(client),
                 // The error text never holds the value.
-                Err(e) => crate::status::warn("trade.session", "Trade site session", format!("The stored session cannot be used for trade searches: {e}"), format!("{SIGN_IN_HINT} again.")),
+                Err(e) => crate::status::warn("trade.session", "Trade site session", format!("The stored session cannot be used for trade searches: {e}"), format!("{SIGN_IN_AGAIN_HINT}.")),
             }
         }
         if self.g(self.active).client.has_session() {
-            crate::status::ok("trade.session", "Trade site session", "Signed in: listings can be travelled to and whispered through the trade site, and private leagues can be searched.");
+            crate::status::ok("trade.session", "Trade site session", "Signed in: you can travel to hideouts, whisper through the trade site and search private leagues.");
         } else {
             crate::status::clear("trade.session");
         }
@@ -715,9 +723,8 @@ impl Engine {
     pub(super) fn trade_session_refused(&mut self) {
         self.drop_trade_session();
         // The stash and merchant pages use the same cookie on the same site: it is gone there too.
-        self.session_refused("pathofexile.com no longer accepts the stored session (POESESSID). Sign in again.");
-        crate::status::warn("trade.session", "Trade site session", "The trade site refused the stored session (it has expired). Searches go on signed out.", format!("{SIGN_IN_HINT} again to travel to hideouts, whisper through the site, or search private leagues."));
-        self.toast(format!("The trade site refused your session. {SIGN_IN_HINT} again."), Tone::Warn, 6);
+        self.session_refused("pathofexile.com no longer accepts the stored session. Sign in again under Settings → General.");
+        crate::status::warn("trade.session", "Trade site session", "The trade site refused the stored session (it has expired). Searches will continue signed out.", format!("{SIGN_IN_AGAIN_HINT} to travel to hideouts, whisper through the site or search private leagues."));
     }
 
     /// Stops sending a session the site has refused, without telling the player (the caller does).
@@ -767,9 +774,9 @@ impl Engine {
                 let count = schema.filters().count();
                 self.px.schema[i] = Some(Arc::new(*schema));
                 if stale {
-                    crate::status::warn(&key, "Trade filter list", format!("{}: using an old copy of the trade site's filter list ({count} filters); refreshing it failed.", game.label()), "It is fetched again on the next start.");
+                    crate::status::warn(&key, "Trade filter list", format!("{}: using an old copy of the trade site's filter list ({count} {}); refreshing it failed.", game.label(), if count == 1 { "filter" } else { "filters" }), "Sextant will try refreshing it on the next start.");
                 } else {
-                    crate::status::ok(&key, "Trade filter list", format!("{}: {count} filters.", game.label()));
+                    crate::status::ok(&key, "Trade filter list", format!("{}: {count} {}.", game.label(), if count == 1 { "filter" } else { "filters" }));
                 }
                 if game == self.active {
                     self.push_filter_catalog();
@@ -779,7 +786,7 @@ impl Engine {
             }
             Err(e) => {
                 let e = scrub_secret(e, self.session.as_ref().map(Secret::expose));
-                crate::status::warn(&key, "Trade filter list", format!("{}: the trade site's filter list could not be loaded: {e}", game.label()), "Searches still work; adding other filters to a search does not until this loads. It is retried on the next price check.");
+                crate::status::warn(&key, "Trade filter list", format!("{}: the trade site's filter list could not be loaded: {e}", game.label()), "Searches still work, but adding extra filters is unavailable until this loads. Sextant will retry on the next price check.");
             }
         }
     }
@@ -816,7 +823,7 @@ impl Engine {
             let from_trade = client.default_league().map_err(|e| error_text(&e)).and_then(|l| l.map(|l| l.id).ok_or_else(|| "the trade site lists no leagues".to_owned()));
             let result = from_trade.or_else(|trade_error| match ninja.as_ref().map(|n| n.default_league(game)) {
                 Some(Ok(Some(l))) => Ok(l.name),
-                Some(Ok(None)) => Err(format!("{trade_error}; poe.ninja lists no league either")),
+                Some(Ok(None)) => Err(format!("{trade_error}; poe.ninja lists no leagues either")),
                 Some(Err(e)) => Err(format!("{trade_error}; poe.ninja: {e}")),
                 None => Err(trade_error),
             });
@@ -857,12 +864,12 @@ impl Engine {
         let name = match result {
             Ok(name) => {
                 crate::status::ok(&key, &format!("{} league", game.label()), if name == "Standard" { "No challenge league is running: using Standard. Change it in Settings → General.".to_owned() } else { format!("Using {name}, the current challenge league. Change it in Settings → General.") });
-                self.toast(format!("{}: prices and searches use the {name} league. Change it in Settings.", game.label()), Tone::Info, 6);
+                self.toast(format!("{}: prices and searches use the {name} league. Change it in Settings → General.", game.label()), Tone::Info, 6);
                 name
             }
             Err(e) => {
                 crate::status::warn(&key, &format!("{} league", game.label()), format!("The current league could not be found ({e}); using Standard."), "Set your league in Settings → General.");
-                self.toast(format!("{}: could not find the current league, using Standard. Set yours in Settings → General.", game.label()), Tone::Warn, 8);
+                self.toast(format!("{}: could not find the current league; using Standard. Set yours in Settings → General.", game.label()), Tone::Warn, 8);
                 "Standard".to_owned()
             }
         };
@@ -912,14 +919,14 @@ impl Engine {
         let prices = self.g(game).prices.clone();
         match (&error, &prices) {
             (Some(e), _) => {
-                crate::status::warn(&key, "poe.ninja prices", format!("{} ({league}): {e}", game.label()), "Estimates, market history and stash values are missing until this works; it is retried every half hour.");
+                crate::status::warn(&key, "poe.ninja prices", format!("{} ({league}): {e}", game.label()), "Price estimates, market history and stash values are unavailable until this succeeds. Sextant retries every 30 minutes.");
                 self.px.price_error[game as usize] = Some(format!("poe.ninja prices could not be loaded: {e}"));
             }
             (None, Some(index)) => {
                 self.px.price_error[game as usize] = None;
                 let (text, tone) = price_footer(index);
                 if tone == Tone::Warn {
-                    crate::status::warn(&key, "poe.ninja prices", format!("{}: {text}", game.label()), "Old prices are still shown, marked as such; refreshing is retried every half hour.");
+                    crate::status::warn(&key, "poe.ninja prices", format!("{}: {text}", game.label()), "Cached prices are still shown, marked as out of date. Sextant retries every 30 minutes.");
                 } else {
                     crate::status::ok(&key, "poe.ninja prices", format!("{}: {text}", game.label()));
                 }
@@ -1048,7 +1055,7 @@ impl Engine {
         let Some(text) = self.px.recent.text(game, id).map(str::to_owned) else { return };
         let Some(data) = self.g(game).data.clone() else {
             self.ensure_data(game);
-            return self.toast(format!("Still loading {} trade data, try again in a moment", game.label()), Tone::Warn, 4);
+            return self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
         };
         match parse_item(&text, game, &data) {
             Ok(item) => self.open_check(item, Tab::Price),
@@ -1075,10 +1082,10 @@ impl Engine {
         let panel = matches!(action, Action::PriceCheck | Action::Inspect);
         let Some(data) = self.g(game).data.clone() else {
             self.ensure_data(game);
-            self.toast(format!("Still loading {} trade data, try again in a moment", game.label()), Tone::Warn, 4);
+            self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
             return;
         };
-        let item = self.copy_item(held).and_then(|text| parse_item(&text, game, &data).map_err(|e| format!("That does not look like an item ({e}). Hover an item and try again.")));
+        let item = self.copy_item(held).and_then(|text| parse_item(&text, game, &data).map_err(|e| format!("That does not look like an item ({e}). Hover over an item and try again.")));
         let item = match item {
             Ok(item) => item,
             Err(msg) if panel => return self.notice(msg, Tone::Warn),
@@ -1100,7 +1107,7 @@ impl Engine {
         let game = self.active;
         let Some(data) = self.g(game).data.clone() else {
             self.ensure_data(game);
-            return self.toast(format!("Still loading {} trade data, try again in a moment", game.label()), Tone::Warn, 4);
+            return self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
         };
         match parse_item(&text, game, &data) {
             Ok(item) => self.open_check(item, Tab::Price),
@@ -1425,7 +1432,7 @@ impl Engine {
             _ => (self.active, self.league(self.active)),
         };
         let wait = found.fetch_error.as_ref().and_then(NetError::retry_after);
-        let fetch_note = found.fetch_error.as_ref().map(|e| format!("Loading the listings stopped early: {} Use “Load more” for the rest.", self.net_text(e)));
+        let fetch_note = found.fetch_error.as_ref().map(|e| format!("Loading the listings stopped early: {}. Use “Load more” for the rest.", self.net_text(e).trim_end_matches('.')));
         if matches!(found.fetch_error, Some(NetError::SessionExpired)) {
             self.trade_session_refused();
         }
@@ -1512,7 +1519,7 @@ impl Engine {
         if market && self.market_generation != generation {
             return;
         }
-        let note = got.error.as_ref().map(|e| format!("Loading more listings stopped early: {} Use “Load more” for the rest.", self.net_text(e)));
+        let note = got.error.as_ref().map(|e| format!("Loading more listings stopped early: {}. Use “Load more” for the rest.", self.net_text(e).trim_end_matches('.')));
         let wait = got.error.as_ref().and_then(NetError::retry_after);
         let expired = matches!(got.error, Some(NetError::SessionExpired));
         // Listings of a search that has since been replaced belong to none on screen, and an
@@ -1593,17 +1600,17 @@ impl Engine {
             match l.whisper_for_quantity(offer, wanted) {
                 Some((text, lots)) => {
                     let (receive, pay) = o.totals(lots);
-                    let summary = format!("{} {} for {} {}", fmt_amount(receive), o.get_currency, fmt_amount(pay), currency_short(&o.pay_currency));
+                    let summary = format!("{} {} for {} {}", fmt_amount(receive), currency_short(&o.get_currency), fmt_amount(pay), currency_short(&o.pay_currency));
                     if self.chat(&text, true) {
                         self.toast(format!("Whisper sent to {seller}: {summary}"), Tone::Good, 3);
                     }
                 }
-                None if l.whisper.is_some() => self.toast(format!("{seller}'s stock does not cover a single lot of that offer any more"), Tone::Warn, 4),
+                None if l.whisper.is_some() => self.toast(format!("{seller}'s stock no longer covers a single lot of that offer."), Tone::Warn, 4),
                 None => match l.whisper_token.clone().filter(|_| has_session && l.status != OnlineStatus::Offline) {
                     Some(token) => self.send_token(market, generation, l.id.clone(), seller, token, None),
                     None => {
                         let url = site_url(r);
-                        self.toast("This offer is bought on the trade site; opening it", Tone::Info, 3);
+                        self.toast("This offer is bought on the trade site; opening it in your browser.", Tone::Info, 3);
                         self.ui.open_url(url);
                     }
                 },
@@ -1645,7 +1652,7 @@ impl Engine {
             },
             (RowAction::Site, _) | (_, None) => {
                 let url = site_url(r);
-                let why = if l.instant_buyout && !has_session { format!("Instant buyout needs your session to travel from here ({SIGN_IN_HINT}); opening the trade site") } else { "This listing is bought on the trade site; opening it".to_owned() };
+                let why = if l.instant_buyout && !has_session { format!("Instant buyout needs your session to travel from here ({SIGN_IN_HINT}); opening the trade site.") } else { "This listing is bought on the trade site; opening it in your browser.".to_owned() };
                 self.toast(why, Tone::Info, 4);
                 self.ui.open_url(url);
             }
@@ -1654,7 +1661,7 @@ impl Engine {
                 // Tokens live a few minutes; an expired one is refused, so get a fresh listing first.
                 let expired = l.token_expires_at().is_some_and(|exp| (exp as i64) <= unix_now() + 5);
                 if expired && refetched {
-                    return self.toast("The trade site keeps handing out an expired token for this listing. Search again.", Tone::Warn, 5);
+                    return self.toast("The trade site returned an expired listing link. Search again to refresh.", Tone::Warn, 5);
                 }
                 if expired {
                     let (client, bus, query) = (self.g(r.game).client.clone(), self.bus.clone(), r.id.clone());
@@ -1701,7 +1708,7 @@ impl Engine {
                     if let Some(l) = r.listings.iter_mut().find(|l| l.id == listing) {
                         l.gone = true;
                     }
-                    self.toast("The trade site did not start the travel: the listing is most likely gone", Tone::Warn, 5);
+                    self.toast("Could not travel to the seller's hideout: the listing is most likely gone.", Tone::Warn, 5);
                 } else {
                     r.confirm = Some(listing);
                 }
@@ -1811,13 +1818,13 @@ impl Engine {
             return match link {
                 Ok(link) if link.game != game => self.market_error(format!("That is a {} search: switch to that game first.", link.game.label())),
                 Ok(link) => self.market_start(link.title(), Body::Search(link.to_trade_json())),
-                Err(TradeLinkError::NotASearch) => self.market_error("That is a page of the trade site, but not a search for items. Copy the address after searching there.".into()),
-                Err(TradeLinkError::Opaque) => self.market_error("That link does not say what it searches for. Open it in the browser, press Search, and copy the address again.".into()),
+                Err(TradeLinkError::NotASearch) => self.market_error("That is a trade site page, not an item search. Copy the address after searching there.".into()),
+                Err(TradeLinkError::Opaque) => self.market_error("That link does not say what it searches for. Open it in the browser, press Search and copy the address again.".into()),
             };
         }
         let Some(data) = self.g(game).data.clone() else {
             self.ensure_data(game);
-            return self.market_error(format!("Still loading {} trade data, try again in a moment.", game.label()));
+            return self.market_error(format!("Still loading {} trade data. Try again in a moment.", game.label()));
         };
         let defaults = self.query_defaults(game);
         let (title, body) = market_body(&data, &text, &defaults);
@@ -1829,7 +1836,7 @@ impl Engine {
         let game = self.active;
         let Some(data) = self.g(game).data.clone() else {
             self.ensure_data(game);
-            return self.market_error(format!("Still loading {} trade data, try again in a moment.", game.label()));
+            return self.market_error(format!("Still loading {} trade data. Try again in a moment.", game.label()));
         };
         let defaults = self.query_defaults(game);
         match exchange_body(&data, &want, &options, &defaults) {

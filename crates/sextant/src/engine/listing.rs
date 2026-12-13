@@ -146,12 +146,18 @@ pub fn listing_lines(l: &Listing, now: i64, league: &str) -> Vec<(String, String
         OnlineStatus::Afk => "AFK",
         OnlineStatus::Offline => "offline",
     };
-    let mut who = vec![format!("Seller {seller}"), state.to_owned()];
+    let mut who = vec![format!("Seller: {seller}"), state.to_owned()];
     if let Some(lang) = l.account_language.as_deref().filter(|lang| !lang.is_empty() && !lang.starts_with("en")) {
-        who.push(format!("account language {lang}"));
+        let lang = super::trade::language_name(lang).unwrap_or(lang);
+        who.push(format!("account language: {lang}"));
     }
     if let Some(r) = l.account_realm.as_deref().filter(|r| !r.is_empty() && *r != "pc" && *r != "poe2") {
-        who.push(format!("realm {r}"));
+        let realm = match r {
+            "sony" => "PlayStation",
+            "xbox" => "Xbox",
+            other => other,
+        };
+        who.push(format!("realm: {realm}"));
     }
     match l.online_league.as_deref() {
         Some(playing) if !league.is_empty() && playing != league => who.push(format!("playing in {playing}")),
@@ -172,18 +178,27 @@ pub fn listing_lines(l: &Listing, now: i64, league: &str) -> Vec<(String, String
         listed.push(format!("Fee {fee} gold"));
     }
     if l.in_demand {
-        listed.push("In demand: travelling may ask for a confirmation".to_owned());
+        listed.push("In demand: travelling may require confirmation".to_owned());
     }
     if let Some(p) = &l.price
         && !p.kind.is_empty()
     {
-        listed.push(format!("{} {} {}", p.kind, fmt_amount(p.amount), p.currency));
+        let kind = match p.kind.as_str() {
+            "~b/o" => "Buyout",
+            "~price" => "Fixed price",
+            other => other,
+        };
+        listed.push(format!("{kind} {} {}", fmt_amount(p.amount), currency_short(&p.currency)));
     }
     if let Some(t) = l.indexed.as_deref().and_then(parse_iso) {
         listed.push(format!("listed {} ago", fmt_age(now - t)));
     }
     if let Some(m) = l.method.as_deref().filter(|m| !m.is_empty()) {
-        listed.push(format!("via {m}"));
+        let via = match m {
+            "psapi" => "public stash",
+            other => other,
+        };
+        listed.push(format!("via {via}"));
     }
     if let Some(name) = l.stash_name.as_deref().filter(|n| !n.is_empty()) {
         listed.push(match l.stash_pos {
@@ -224,7 +239,8 @@ pub fn listing_lines(l: &Listing, now: i64, league: &str) -> Vec<(String, String
         });
     }
     if item.w > 0 && item.h > 0 {
-        facts.push(format!("{}×{} cells", item.w, item.h));
+        let cells = if item.w == 1 && item.h == 1 { "cell" } else { "cells" };
+        facts.push(format!("{}×{} {cells}", item.w, item.h));
     }
     if !facts.is_empty() {
         prop(&mut out, facts.join(" · "));
@@ -252,7 +268,7 @@ pub fn listing_lines(l: &Listing, now: i64, league: &str) -> Vec<(String, String
         (f.memory_item, "Memory item"),
         (f.locked_to_character, "Locked to character"),
         (f.locked_to_account, "Locked to account"),
-        (!item.verified, "Not verified by the site"),
+        (!item.verified, "Not verified by the trade site"),
     ]
     .iter()
     .filter(|(on, _)| *on)
@@ -298,11 +314,14 @@ pub fn listing_lines(l: &Listing, now: i64, league: &str) -> Vec<(String, String
         }
     }
     if let Some(p) = x.base_defence_percentile {
-        ext.push(format!("base defence percentile {p}%"));
+        ext.push(format!("Base defence percentile {p}%"));
     }
     match (x.prefixes, x.suffixes) {
         (None, None) => {}
-        (p, s) => ext.push(format!("{} prefixes, {} suffixes", p.unwrap_or(0), s.unwrap_or(0))),
+        (p, s) => {
+            let (p, s) = (p.unwrap_or(0), s.unwrap_or(0));
+            ext.push(format!("{p} {}, {s} {}", if p == 1 { "prefix" } else { "prefixes" }, if s == 1 { "suffix" } else { "suffixes" }));
+        }
     }
     if !ext.is_empty() {
         prop(&mut out, ext.join(" · "));
@@ -454,12 +473,13 @@ pub fn exchange_rows(listings: &[ExchangeListing], now: i64, wanted: Option<u32>
                 RowAction::Site
             };
             let mut lines = Vec::new();
-            let mut who = vec![format!("Seller {}", match l.character.as_deref().filter(|c| !c.is_empty()) {
+            let mut who = vec![format!("Seller: {}", match l.character.as_deref().filter(|c| !c.is_empty()) {
                 Some(c) => format!("{c} ({})", l.account),
                 None => l.account.clone(),
             })];
             if let Some(lang) = l.account_language.as_deref().filter(|lang| !lang.is_empty() && !lang.starts_with("en")) {
-                who.push(format!("account language {lang}"));
+                let lang = super::trade::language_name(lang).unwrap_or(lang);
+                who.push(format!("account language: {lang}"));
             }
             match l.online_league.as_deref() {
                 Some(playing) if !opts.league.is_empty() && playing != opts.league => who.push(format!("playing in {playing}")),
@@ -541,7 +561,7 @@ pub fn summarize_asks(asks: &[Ask], rates: Option<&Rates>) -> Option<Summary> {
     let mut s = summarize(&prices, rates)?;
     let mut dropped = Vec::new();
     if repeats > 0 {
-        dropped.push(format!("{repeats} more by sellers already counted"));
+        dropped.push(if repeats == 1 { "1 more by a seller already counted".to_owned() } else { format!("{repeats} more by sellers already counted") });
     }
     if old > 0 {
         dropped.push(format!("{old} listed over two weeks ago and never sold"));

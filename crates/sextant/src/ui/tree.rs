@@ -597,8 +597,8 @@ fn tooltip(n: &TreeNodeView, at: [f32; 2], size: [f32; 2]) -> El {
         what.push("taken by this build".into());
     }
     match n.diff {
-        1 => what.push("not in the stage compared with".into()),
-        -1 => what.push("only in the stage compared with".into()),
+        1 => what.push("added in this stage".into()),
+        -1 => what.push("dropped from this stage".into()),
         _ => {}
     }
     let mut card = col().w(width).padding(10.0).gap(3.0).radius(theme::R).fill(p.bg).border(1.0, p.border_strong).shadow(0.0, 18.0, p.shadow)
@@ -615,7 +615,8 @@ fn tooltip(n: &TreeNodeView, at: [f32; 2], size: [f32; 2]) -> El {
         lines += 1 + s.len() / 46;
     }
     if n.stats.len() > TOOLTIP_LINES {
-        card = card.child(text(format!("… and {} more lines", n.stats.len() - TOOLTIP_LINES)).font(theme::SMALL).color(p.faint));
+        let more = n.stats.len() - TOOLTIP_LINES;
+        card = card.child(text(format!("… and {more} more line{}", if more == 1 { "" } else { "s" })).font(theme::SMALL).color(p.faint));
         lines += 1;
     }
     for r in &n.reminder {
@@ -682,10 +683,10 @@ fn side_panel(s: &TreeState, height: f32, needle: &str, matches: &[usize]) -> El
         title: "Search".into(),
         rows: matches.iter().take(SEARCH_ROWS).map(|i| &v.nodes[*i]).map(|n| TreeListRow { name: n.name.clone(), detail: n.stats.join(" · "), pos: Some(n.pos), id: n.id, tone: if n.taken { super::model::Tone::Accent } else { super::model::Tone::Neutral } }).collect(),
         note: match matches.len() {
-            0 => "No passive of this tree matches.".into(),
+            0 => "No matching passives in this tree.".into(),
             n if n > SEARCH_ROWS => format!("{n} passives match; the first {SEARCH_ROWS} are listed. What the build takes comes first."),
-            1 => "1 passive matches. Enter goes to it.".into(),
-            n => format!("{n} passives match. What the build takes comes first. Enter goes to the next one."),
+            1 => "1 passive matches. Press Enter to jump to it.".into(),
+            n => format!("{n} passives match. What the build takes comes first. Press Enter to jump to the next match."),
         },
     });
     let count = v.lists.len() + usize::from(search.is_some());
@@ -745,7 +746,7 @@ fn spec_menu(s: &TreeState, height: f32) -> El {
         let detail = v.spec_details.get(i).cloned().unwrap_or_default();
         let mut line = col().key(format!("tree-menu-{i}")).w_full().px(10.0).py(6.0).gap(1.0).fill(if on { p.accent_dim } else { Color::TRANSPARENT })
             .child(text(title.clone()).font(theme::BODY).color(if on { p.accent } else if unusable { p.faint } else { p.text }).wrap().max_lines(2))
-            .child(text(if unusable { "the stage on screen".to_owned() } else { detail }).font(theme::SMALL).color(p.faint).wrap());
+            .child(text(if unusable { "Current stage".to_owned() } else { detail }).font(theme::SMALL).color(p.faint).wrap());
         if !unusable {
             line = line.hover_fill(p.surface).cursor(rune::Cursor::Pointer).role("radio").label(title.clone()).checked(on).on_press(move |s: &mut TreeState| {
                 let compare = s.menu == Menu::Compare;
@@ -795,7 +796,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
         };
         head = head.child(
             row().key("tree-compare").h(28.0).px(10.0).center_y().max_w(170.0).shrink().min_w(60.0).radius(theme::R).fill(if v.compare.is_some() { p.accent_dim } else { p.bg }).border(1.0, if s.menu == Menu::Compare { p.accent } else { p.border }).hover_fill(p.raised)
-                .cursor(rune::Cursor::Pointer).role("button").label(label.clone()).help("Mark what this stage adds to and drops from another one")
+                .cursor(rune::Cursor::Pointer).role("button").label(label.clone()).help("Highlight passives added or dropped compared with another stage")
                 .on_press(|s: &mut TreeState| s.menu = if s.menu == Menu::Compare { Menu::None } else { Menu::Compare })
                 .child(text(label).font(theme::SMALL_STRONG).color(if v.compare.is_some() { p.accent } else { p.muted }).truncate()),
         );
@@ -804,7 +805,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
     if !needle.is_empty() {
         let at = s.selected.and_then(|id| matches.iter().position(|i| v.nodes[*i].id == id));
         let label = match (matches.len(), at) {
-            (0, _) => "none found".to_owned(),
+            (0, _) => "No matches".to_owned(),
             (n, Some(i)) => format!("{} of {n}", i + 1),
             (n, None) => format!("{n} found"),
         };
@@ -818,7 +819,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
     head = head.child(
         el().h(28.0).w(200.0).px(9.0).radius(theme::R).fill(p.bg).border(1.0, p.border).center_y().child(
             text_input(&s.find, theme::BODY).key("tree-find").label("Find a passive").single_line().w_full().color(p.text)
-                .placeholder("Find a passive or a stat ( / )", p.faint).on_edit(|s: &mut TreeState| &mut s.find)
+                .placeholder("Find a passive or stat (/)", p.faint).on_edit(|s: &mut TreeState| &mut s.find)
                 .on_input_change(|s: &mut TreeState, _| {
                     s.hit = 0;
                     s.selected = None;
@@ -926,7 +927,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
     stage = stage.child(nav.pin(None, Some(10.0), Some(10.0), None));
 
     let mut foot = row().gap(14.0).center_y().px(10.0).h(26.0).radius(theme::R).fill(p.bg.alpha(0.86)).border(1.0, p.border).child(legend(v));
-    foot = foot.child(text("Drag to pan · scroll to zoom · / finds · Enter next match · arrows pan · Esc closes").font(theme::SMALL).color(p.faint));
+    foot = foot.child(text("Drag or arrows to pan · scroll to zoom · / search · Enter next match · Esc close").font(theme::SMALL).color(p.faint));
     stage = stage.child(foot.pin(Some(10.0), None, None, Some(10.0)));
     // With the lists hidden the first note still has to be seen; the rest are in the lists. It
     // sits above the legend, which takes the whole bottom edge on a narrow window.

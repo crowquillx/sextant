@@ -142,13 +142,13 @@ struct ListSpec {
 
 fn list_spec(l: L) -> ListSpec {
     match l {
-        L::Commands => ListSpec { cols: &[("Name", 190.0), ("/hideout", 0.0), ("both", 54.0)], flag: Some("Send"), add: "Add a chat command", empty: "No chat commands." },
+        L::Commands => ListSpec { cols: &[("Name", 190.0), ("Command (e.g. /hideout)", 0.0), ("Game (both)", 74.0)], flag: Some("Send"), add: "Add a chat command", empty: "No chat commands." },
         L::Replies => ListSpec { cols: &[("Button", 120.0), ("Message to the player", 0.0)], flag: Some("Dismiss"), add: "Add a quick reply", empty: "No quick replies." },
         L::Notes => ListSpec { cols: &[("Name", 150.0), ("Search string", 0.0)], flag: None, add: "Add a search string", empty: "No search strings saved." },
-        L::Rules => ListSpec { cols: &[("Text or /regex/", 0.0), ("warning", 70.0), ("Note shown beside it", 170.0)], flag: None, add: "Add a rule", empty: "No rules of your own." },
-        L::Ignore => ListSpec { cols: &[("Built-in rule id, or text of the modifier", 0.0)], flag: None, add: "Ignore a built-in warning", empty: "Every built-in warning is shown." },
+        L::Rules => ListSpec { cols: &[("Text or /regex/", 0.0), ("Severity", 70.0), ("Note shown beside it", 170.0)], flag: None, add: "Add a rule", empty: "No custom rules." },
+        L::Ignore => ListSpec { cols: &[("Built-in rule ID or modifier text", 0.0)], flag: None, add: "Ignore a built-in warning", empty: "Every built-in warning is shown." },
         L::TradeIgnore => ListSpec { cols: &[("Character name", 0.0)], flag: None, add: "Ignore a player", empty: "Nobody is ignored. The Ignore button on a trade card adds the player here." },
-        L::Windows => ListSpec { cols: &[("poe1 / poe2", 90.0), ("Window class, * for any run of characters", 0.0), ("Window title", 200.0)], flag: None, add: "Add a window rule", empty: "The built-in rules are in use (Steam, standalone, Wine/Proton and GeForce NOW windows)." },
+        L::Windows => ListSpec { cols: &[("poe1 / poe2", 90.0), ("Window class (* matches anything)", 0.0), ("Window title", 200.0)], flag: None, add: "Add a window rule", empty: "The built-in rules are in use (Steam, standalone, Wine or Proton and GeForce NOW windows)." },
     }
 }
 
@@ -284,6 +284,7 @@ fn write_list(cfg: &mut Config, l: L, rows: &[ListRow]) -> Result<(), String> {
                 let game = match game.as_str() {
                     "poe1" | "1" | "poe" => sextant_platform::Game::Poe1,
                     "poe2" | "2" => sextant_platform::Game::Poe2,
+                    "" => return Err("Window rule: specify poe1 or poe2 in the first column".into()),
                     other => return Err(format!("Window rule: “{other}” should be poe1 or poe2")),
                 };
                 fn some(s: &str) -> Option<&str> {
@@ -370,7 +371,7 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
         F::Opacity => {
             let percent = t.trim_end_matches('%').trim();
             if percent != format!("{:.0}", cfg.general.opacity * 100.0) {
-                cfg.general.opacity = num::<f32>(percent, "Opacity")? / 100.0;
+                cfg.general.opacity = num::<f32>(percent, "Overlay opacity")? / 100.0;
             }
         }
         F::UiScale => cfg.general.ui_scale = num(t.trim_end_matches('%').trim(), "Overlay size")?,
@@ -380,9 +381,9 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
         F::PriceCurrency => cfg.price_check.price_currency = t.to_lowercase(),
         F::ExchangeHave => cfg.price_check.exchange_have = t.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
         F::FetchCount => cfg.price_check.fetch_count = num(t, "Listings to load")?,
-        F::MaxVisible => cfg.trade.max_visible = num(t, "Visible notifications")?,
+        F::MaxVisible => cfg.trade.max_visible = num(t, "Visible at once")?,
         F::AutoDismiss => cfg.trade.auto_dismiss_secs = num(t, "Auto-dismiss")?,
-        F::HistoryDays => cfg.trade.history_days = num::<u32>(t, "History days")?.max(1),
+        F::HistoryDays => cfg.trade.history_days = num::<u32>(t, "Keep completed trades for")?.max(1),
         F::Thanks => cfg.trade.msg_thanks = t.to_owned(),
         F::Still => cfg.trade.msg_still_interested = t.to_owned(),
         F::Busy => cfg.trade.msg_busy = t.to_owned(),
@@ -402,7 +403,7 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
         }
         F::Char1 | F::Char2 => {
             if t.chars().any(char::is_whitespace) {
-                return Err(format!("Character: “{t}” has a space in it; write the character's name exactly as in game"));
+                return Err(format!("Your character: “{t}” has a space in it; write the character's name exactly as in game"));
             }
             *(if f == F::Char1 { &mut cfg.general.poe1_character } else { &mut cfg.general.poe2_character }) = opt();
         }
@@ -410,26 +411,26 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
         F::Hideout2 => cfg.trade.poe2_hideout = opt(),
         F::LayoutDir => cfg.hud.layout_dir = opt().map(|p| crate::os::expand_home(&p)),
         F::StashAuto => {
-            let n = if t.is_empty() { 0 } else { num::<u32>(t, "Stash timer")? };
+            let n = if t.is_empty() { 0 } else { num::<u32>(t, "Read the stash every")? };
             if n != 0 && n < 10 {
-                return Err("Stash timer: 10 minutes is the shortest interval (0 turns the timer off); reading a large stash more often runs into the site's rate limit".into());
+                return Err("Read the stash every: 10 minutes is the shortest interval (0 turns the timer off); reading a large stash more often runs into the site's rate limit".into());
             }
             cfg.stash.auto_refresh_minutes = n;
         }
         F::StashOnly => cfg.stash.only_tabs = t.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
-        F::GridX => cfg.stash.grid_offset_x = if t.is_empty() { 0.0 } else { num(t, "Highlight shift right")? },
-        F::GridY => cfg.stash.grid_offset_y = if t.is_empty() { 0.0 } else { num(t, "Highlight shift down")? },
+        F::GridX => cfg.stash.grid_offset_x = if t.is_empty() { 0.0 } else { num(t, "Shift the highlight right")? },
+        F::GridY => cfg.stash.grid_offset_y = if t.is_empty() { 0.0 } else { num(t, "Shift the highlight down")? },
         F::GridScale => {
-            let v = if t.is_empty() { 100.0 } else { num::<f32>(t.trim_end_matches('%').trim(), "Highlight size")? };
+            let v = if t.is_empty() { 100.0 } else { num::<f32>(t.trim_end_matches('%').trim(), "Highlight grid size")? };
             if !(50.0..=200.0).contains(&v) {
-                return Err(format!("Highlight size: {v}% is outside 50–200"));
+                return Err(format!("Highlight grid size: {v}% is outside 50–200%"));
             }
             cfg.stash.grid_scale_percent = v;
         }
         F::SalesPoll => {
-            let n = if t.is_empty() { 0 } else { num::<u32>(t, "Sales timer")? };
+            let n = if t.is_empty() { 0 } else { num::<u32>(t, "Check for sales every")? };
             if n != 0 && n < 15 {
-                return Err("Sales timer: 15 minutes is the shortest interval (0 turns the timer off); the trade site allows only a few readings per hour".into());
+                return Err("Check for sales every: 15 minutes is the shortest interval (0 turns the timer off); the trade site allows only a few readings per hour".into());
             }
             cfg.sales.poll_minutes = n;
         }
@@ -438,9 +439,9 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
             cfg.sales.utc_offset_minutes = if t.is_empty() {
                 None
             } else {
-                let hours = num::<f64>(t.trim_start_matches("UTC").trim(), "Time zone")?;
+                let hours = num::<f64>(t.trim_start_matches("UTC").trim(), "Day starts at UTC")?;
                 if !(-14.0..=14.0).contains(&hours) {
-                    return Err(format!("Time zone: {hours} hours from UTC is outside −14 to +14"));
+                    return Err(format!("Day starts at UTC: {hours} hours from UTC is outside −14 to +14"));
                 }
                 Some((hours * 60.0).round() as i32)
             }
@@ -676,7 +677,7 @@ impl SettingsState {
         }
         // Hotkeys of chat commands added in this very save have no field yet; keep theirs.
         cfg.hotkeys.bindings.retain(|action, _| !self.hotkeys.iter().any(|(id, _, _)| id == action));
-        for (id, _, edit) in &self.hotkeys {
+        for (id, describe, edit) in &self.hotkeys {
             if id.strip_prefix("command:").is_some_and(|c| cfg.command(c).is_none()) {
                 continue;
             }
@@ -687,13 +688,14 @@ impl SettingsState {
             let chord = match sextant_platform::Chord::parse(&typed).and_then(|c| c.validate_hotkey().map(|()| c)) {
                 Ok(chord) => chord,
                 Err(e) => {
-                    self.status = Some((format!("Hotkey “{typed}” for {id}: {e}"), false));
+                    self.status = Some((format!("Hotkey “{typed}” for {describe}: {e}"), false));
                     return;
                 }
             };
             // Compared as keys, not as text: `control+d`, `ctrl + d` and `ctrl+d` are one key.
             if let Some((other, _)) = cfg.hotkeys.bindings.iter().find(|(_, c)| sextant_platform::Chord::parse(c).is_ok_and(|c| c == chord)) {
-                self.status = Some((format!("“{typed}” is bound to both {other} and {id}"), false));
+                let other_label = self.hotkeys.iter().find(|(k, _, _)| k == other).map(|(_, d, _)| d.as_str()).unwrap_or(other.as_str());
+                self.status = Some((format!("“{typed}” is bound to both “{other_label}” and “{describe}”"), false));
                 return;
             }
             // Kept in the one spelling the rest of Sextant writes.
@@ -747,7 +749,7 @@ impl SettingsState {
             return;
         }
         if !sextant_net::secrets::valid_poesessid(&session) {
-            self.account.error = "That is not a POESESSID: it is 32 characters, digits and a–f only.".into();
+            self.account.error = "Invalid POESESSID: it must be 32 characters containing only 0–9 and a–f.".into();
             return;
         }
         self.account.error.clear();
@@ -766,7 +768,7 @@ impl SettingsState {
         match (keys, proxy) {
             (true, true) => Some("Hotkey and proxy changes apply after a restart"),
             (true, false) => Some("Hotkey changes apply after a restart"),
-            (false, true) => Some("The proxy change applies after a restart"),
+            (false, true) => Some("Proxy changes apply after a restart"),
             (false, false) => None,
         }
     }
@@ -774,8 +776,8 @@ impl SettingsState {
     pub fn play(&mut self, sound: Sound) {
         if self.players.is_none() && !self.audio_failed {
             let open = |samples: Vec<f32>| -> Result<AudioClipPlayer, String> {
-                let clip = AudioClip::from_pcm_f32(48_000, 1, samples).map_err(|e| format!("{e:?}"))?;
-                AudioClipPlayer::open(clip).map_err(|e| format!("{e:?}"))
+                let clip = AudioClip::from_pcm_f32(48_000, 1, samples).map_err(|e| e.to_string())?;
+                AudioClipPlayer::open(clip).map_err(|e| e.to_string())
             };
             let all = || -> Result<[AudioClipPlayer; 3], String> {
                 Ok([open(tone(&[(880.0, 0.0), (1318.5, 0.11)], 0.7))?, open(tone(&[(659.3, 0.0)], 0.45))?, open(tone(&[(1046.5, 0.0), (1318.5, 0.09), (1568.0, 0.18)], 0.8))?])
@@ -1103,7 +1105,7 @@ fn general(s: &SettingsState) -> El {
         .child(section_title("General", intro))
         .child(choice_row(
             "Games",
-            "Auto shows only the game you are playing and changes over by itself when you start the other. Both shows the two side by side, with a switch at the top of the panel. PoE 1 or PoE 2 leaves the other game unwatched.",
+            "Auto shows only the game you are playing and switches automatically when you start the other. Both shows the two side by side, with a switch at the top of the panel. PoE 1 or PoE 2 leaves the other game unwatched.",
             segmented("game", &[("auto", "Auto"), ("both", "Both"), ("poe1", "PoE 1"), ("poe2", "PoE 2")], game, |c, v| {
                 c.general.game = match v {
                     "both" => GameChoice::Both,
@@ -1142,7 +1144,7 @@ fn game_page(s: &SettingsState, poe2: bool) -> El {
     if unused {
         page = page.child(text("This game is turned off under General → Games. Its settings are kept.").font(theme::SMALL).color(p.warn).wrap());
     }
-    page = page.child(field_row(s, "League", "Exactly as the trade site names it.", league, 220.0, "Standard"));
+    page = page.child(field_row(s, "League", "Exactly as named on the trade site. Leave empty to follow the current challenge league.", league, 220.0, "Standard"));
     if let Some(chips) = league_chips(s, usize::from(poe2), league) {
         page = page.child(chips);
     }
@@ -1154,9 +1156,9 @@ fn game_page(s: &SettingsState, poe2: bool) -> El {
         "Found automatically",
     ));
     if !facts.log[g].is_empty() {
-        page = page.child(text(format!("Following {}. Settings → System shows what the log is doing.", facts.log[g])).font(theme::SMALL).color(p.faint).wrap());
+        page = page.child(text(format!("Following {}. See Settings → System for log status.", facts.log[g])).font(theme::SMALL).color(p.faint).wrap());
     }
-    page = page.child(text("The log is read in English, German, French, Portuguese, Spanish, Russian, Thai and Korean. With a Japanese or Chinese client only area changes are understood; Settings → System says so when it sees one.").font(theme::SMALL).color(p.faint).wrap());
+    page = page.child(text("The log is read in English, German, French, Portuguese, Spanish, Russian, Thai and Korean. Japanese and Chinese clients support area changes only (shown in Settings → System).").font(theme::SMALL).color(p.faint).wrap());
     page = page.child(theme::divider()).child(field_row(
         s,
         "Your character",
@@ -1204,9 +1206,9 @@ fn game_page(s: &SettingsState, poe2: bool) -> El {
         page = page.child(chips);
     }
     let uses = if poe2 {
-        "Signing in (General page) lets Sextant read your merchant sales here. Path of Exile 2 has no stash API, so there is no stash tracker."
+        "Signing in under General lets Sextant read your merchant sales, live searches and character imports here. Path of Exile 2 has no stash API, so there is no stash tracker."
     } else {
-        "Signing in (General page) lets Sextant read your stash for the stash tracker."
+        "Signing in under General lets Sextant read your stash, merchant sales, live searches and character imports."
     };
     page.child(theme::divider()).child(text(uses).font(theme::SMALL).color(p.muted).wrap())
 }
@@ -1234,7 +1236,7 @@ fn hotkeys(s: &SettingsState) -> El {
                 }
             }),
         ))
-        .child(toggle("Ctrl + wheel switches stash tabs", crate::desktop::STASH_SCROLL_HELP, d, |c| &mut c.hotkeys.stash_scroll))
+        .child(toggle("Ctrl+wheel switches stash tabs", crate::desktop::STASH_SCROLL_HELP, d, |c| &mut c.hotkeys.stash_scroll))
         .children(cfg!(windows).then(|| toggle(crate::desktop::SWALLOW_LABEL, crate::desktop::SWALLOW_HELP, d, |c| &mut c.hotkeys.swallow)))
         .child(theme::divider())
         .child(section_title(
@@ -1247,7 +1249,7 @@ fn hotkeys(s: &SettingsState) -> El {
         .child(
             line()
                 .child(label_col("Use the mouse's thumb buttons", crate::desktop::THUMB_PRESET_HELP))
-                .child(theme::button("Use", Btn::Ghost).key("hotkey-thumb-preset").on_press(|s: &mut SettingsState| s.thumb_preset())),
+                .child(theme::button("Apply", Btn::Ghost).key("hotkey-thumb-preset").on_press(|s: &mut SettingsState| s.thumb_preset())),
         );
     for (i, (id, describe, edit)) in s.hotkeys.iter().enumerate() {
         // Keys for what only the game not shown has: left out, unless one is bound already
@@ -1266,12 +1268,12 @@ fn hotkeys(s: &SettingsState) -> El {
             .single_line()
             .w_full()
             .color(p.text)
-            .placeholder("unbound", p.faint)
+            .placeholder("Unbound", p.faint)
             .on_edit(edit_access(move |s: &mut SettingsState| &mut s.hotkeys[i].2))
             .on_submit(|s: &mut SettingsState, _| s.save());
         let recording = s.recording.as_deref() == Some(id.as_str());
         let slot = if recording {
-            el().w(150.0).h(28.0).px(9.0).radius(theme::R).fill(p.accent_dim).border(1.0, p.accent).center_y().child(text("Press the keys… Esc cancels").font(theme::SMALL).color(p.text).truncate())
+            el().w(150.0).h(28.0).px(9.0).radius(theme::R).fill(p.accent_dim).border(1.0, p.accent).center_y().child(text("Press keys… (Esc cancels)").font(theme::SMALL).color(p.text).truncate())
         } else {
             el().w(150.0).h(28.0).px(9.0).well().center_y().child(field)
         };
@@ -1330,16 +1332,16 @@ fn price(s: &SettingsState) -> El {
         .child(toggle("Search as soon as the panel opens", "Off: review the filters first, then press Search. Easier on the trade site's rate limit.", d, |c| &mut c.price_check.auto_search))
         .child(choice_row(
             "Default filters",
-            "Quick price picks the mods that matter; Exact matches every roll.",
-            segmented("profile", &[("quick", "Quick price"), ("exact", "Exact"), ("broad", "Broad"), ("base", "Crafting base")], profile, |c, v| c.price_check.default_profile = v.into()),
+            "Quick picks the modifiers that matter; Exact matches every roll.",
+            segmented("profile", &[("quick", "Quick"), ("exact", "Exact"), ("broad", "Broad"), ("base", "Base")], profile, |c, v| c.price_check.default_profile = v.into()),
         ))
         .child(theme::caption("Filters by kind of item").pt(4.0))
-        .child(text("An item that is several kinds (a corrupted unique) starts with the first listed here that is not Default. Picking Broad on an open check keeps its ticks and only lowers the numbers.").font(theme::SMALL).color(pal().muted).wrap())
+        .child(text("If an item matches more than one kind (such as a corrupted unique), it uses the first option below that is not Default. Switching to Broad keeps your ticked filters and only lowers their minimums.").font(theme::SMALL).color(pal().muted).wrap())
         .children(sextant_core::CheckKind::ALL.iter().map(|k| kind_profile(*k, d.price_check.kind_profiles.get(k.id()).map(String::as_str).unwrap_or(""))))
         .child(field_row(s, "Minimum roll", "Percent of the item's own roll used as the search minimum.", F::MinRoll, 80.0, "90"))
-        .child(field_row(s, "Broad minimum roll", "The same for the Broad filters, which leave more room below the item's roll.", F::BroadRoll, 80.0, "90"))
+        .child(field_row(s, "Broad minimum roll", "Percent of the item's roll used as the minimum for Broad filters.", F::BroadRoll, 80.0, "75"))
         .child(toggle("Exact filters also set a maximum", "Exact then matches the item's rolls on both sides instead of “at least”.", d, |c| &mut c.price_check.exact_sets_max))
-        .child(field_row(s, "Listings to load", "10–100. Each ten is one request to the trade site, so more is slower.", F::FetchCount, 80.0, "20"))
+        .child(field_row(s, "Listings to load", "10–100. Every 10 listings is one request to the trade site, so higher numbers are slower.", F::FetchCount, 80.0, "20"))
         .child(choice_row(
             "Sellers",
             "Which listings a search starts with. “From the switches” follows the two switches below.",
@@ -1350,26 +1352,26 @@ fn price(s: &SettingsState) -> El {
         .child(choice_row(
             "Listed within",
             "Leave out listings older than this.",
-            segmented("listed", &[("", "Any time"), ("1hour", "1 h"), ("3hours", "3 h"), ("12hours", "12 h"), ("1day", "1 d"), ("3days", "3 d"), ("1week", "1 wk"), ("2weeks", "2 wk"), ("1month", "1 mo"), ("2months", "2 mo")], listed, |c, v| c.price_check.listed_within = v.into()),
+            segmented("listed", &[("", "Any time"), ("1hour", "1h"), ("3hours", "3h"), ("12hours", "12h"), ("1day", "1d"), ("3days", "3d"), ("1week", "1 wk"), ("2weeks", "2 wk"), ("1month", "1 mo"), ("2months", "2 mo")], listed, |c, v| c.price_check.listed_within = v.into()),
         ))
-        .child(field_row(s, "Price currency", "Only listings priced in this currency, by trade id: chaos, divine, exalted, chaos_divine… Empty for any. An id the game's trade site does not offer is ignored.", F::PriceCurrency, 140.0, "any"))
+        .child(field_row(s, "Price currency", "Only listings priced in this currency, by trade ID: chaos, divine, exalted, chaos_divine… Leave empty for any. An ID the game's trade site does not offer is ignored.", F::PriceCurrency, 140.0, "Any"))
         .child(toggle("One listing per seller", "Collapse listings by account, so one seller's many copies do not fill the list.", d, |c| &mut c.price_check.collapse_by_account))
-        .child(field_row(s, "Bulk exchange: pay with", "Currencies offered when buying in bulk, by exchange id, comma separated. Empty uses the game's usual ones.", F::ExchangeHave, 200.0, "chaos, divine"))
+        .child(field_row(s, "Bulk exchange: pay with", "Currencies offered when buying in bulk, by exchange ID, comma-separated. Leave empty to use the game's defaults.", F::ExchangeHave, 200.0, "chaos, divine"))
         .child(toggle("Whisper through the trade site", "When signed in, send whispers through pathofexile.com instead of pasting them into game chat. Works while the game is not focused.", d, |c| &mut c.price_check.direct_whisper))
         .child(toggle("Exclude corrupted items", "", d, |c| &mut c.price_check.exclude_corrupted))
         .child(toggle("Filter by item level", "", d, |c| &mut c.price_check.include_item_level))
         .child(theme::divider())
         .child(section_title("Estimates", ""))
         .child(toggle("poe.ninja", "Market value for uniques, currency, gems, maps and more.", d, |c| &mut c.price_check.ninja))
-        .children(s.games[0].then(|| toggle("poeprices.info", if s.both_games() { "Machine-learned estimate for rare items (Path of Exile 1). Sends the item text to poeprices.info, whose address showed a parked page in December 2026." } else { "Machine-learned estimate for rare items. Sends the item text to poeprices.info, whose address showed a parked page in December 2026." }, d, |c| &mut c.price_check.poeprices)))
+        .children(s.games[0].then(|| toggle("poeprices.info", if s.both_games() { "Automated estimate for rare items (Path of Exile). Sends item text to poeprices.info, whose domain showed a parked page in December 2026." } else { "Automated estimate for rare items. Sends item text to poeprices.info, whose domain showed a parked page in December 2026." }, d, |c| &mut c.price_check.poeprices)))
         .child(theme::divider())
         .child(section_title("Copying the item", ""))
-        .child(toggle("Advanced copy (Ctrl+Alt+C)", "Includes mod tiers and roll ranges.", d, |c| &mut c.price_check.advanced_copy))
+        .child(toggle("Advanced copy (Ctrl+Alt+C)", "Includes modifier tiers and roll ranges.", d, |c| &mut c.price_check.advanced_copy))
         .child(toggle("Restore the clipboard afterwards", if cfg!(windows) { "Puts back the text you had copied. Anything else (an image) is replaced by the item." } else { "Puts back what you had copied, images and copied files included." }, d, |c| &mut c.price_check.restore_clipboard))
         .child(field_row(s, "Clipboard wait", "Milliseconds to wait for the game to copy the item.", F::Timeout, 80.0, "350"))
         .child(choice_row(
             "Panel position",
-            "Automatic sits left of the inventory.",
+            "“Beside inventory” sits to the left of your inventory.",
             segmented("side", &[("auto", "Beside inventory"), ("left", "Left"), ("center", "Centre"), ("right", "Right")], side, |c, v| c.price_check.panel_side = v.into()),
         ))
         .child(toggle("Close the panel when you click the game", "The click still reaches the game.", d, |c| &mut c.price_check.close_on_click))
@@ -1379,7 +1381,7 @@ fn trade(s: &SettingsState) -> El {
     let d = &s.draft;
     let pos = CORNERS.iter().find(|(v, _)| *v == d.trade.position).map(|(v, _)| *v).unwrap_or("top-right");
     col().w_full().gap(4.0)
-        .child(section_title("Trade notifications", "Built from whispers in the game's log, in every language the trade sites write them: English, German, French, Portuguese, Spanish, Russian, Thai and Korean. Japanese and Chinese clients are not supported."))
+        .child(section_title("Trade notifications", "Built from whispers in the game log, in every language the trade sites write them: English, German, French, Portuguese, Spanish, Russian, Thai and Korean. Japanese and Chinese clients are not supported."))
         .child(toggle("Show notifications", "", d, |c| &mut c.trade.notifications))
         .child(toggle("Incoming (people buying from you)", "", d, |c| &mut c.trade.incoming))
         .child(toggle("Outgoing (your own whispers)", "", d, |c| &mut c.trade.outgoing))
@@ -1409,7 +1411,7 @@ fn trade(s: &SettingsState) -> El {
         .child(section_title("History", "Completed trades are listed in Tools → Trades, where they can be copied as CSV."))
         .child(field_row(s, "Keep completed trades for", "Days.", F::HistoryDays, 80.0, "30"))
         .child(theme::divider())
-        .child(section_title("Phone notifications", "New trade requests, and what a live search finds, can be sent to you outside the game."))
+        .child(section_title("External notifications", "Send new trade requests and live search results outside the game."))
         .child(toggle("Only while you are away", "Send them only in AFK mode, or while another window is in front of the game.", d, |c| &mut c.trade.forward_only_away))
         .child(section_title("Telegram", "To a Telegram chat, through your own bot. Leave empty to disable."))
         .child(wide_field(
@@ -1425,11 +1427,11 @@ fn trade(s: &SettingsState) -> El {
             F::TgToken,
             if s.account.telegram_stored { "•••••• stored" } else { "123456:ABC…" },
         ))
-        .child(wide_field(s, "Chat id", "", F::TgChat, ""))
+        .child(wide_field(s, "Chat ID", "Numeric ID of the Telegram chat or user to notify.", F::TgChat, ""))
         .children(s.account.telegram_stored.then(|| {
             row().child(theme::button("Forget the stored token", Btn::Ghost).key("tg-forget").on_press(|s: &mut SettingsState| s.bus.send(Cmd::ForgetTelegram)))
         }))
-        .child(section_title("Discord", "To a channel of your own server: in its settings, Integrations → Webhooks makes the address. Leave empty to disable."))
+        .child(section_title("Discord", "Send notifications to a channel on your server. Create a webhook URL in the channel's settings under Integrations → Webhooks. Leave empty to disable."))
         .child(wide_field(
             s,
             "Webhook",
@@ -1466,7 +1468,7 @@ fn widgets(s: &SettingsState) -> El {
         .child(toggle("Map timer", "The running map with its tier and the time spent in it, side areas included.", d, |c| &mut c.hud.map_timer))
         .child(toggle("Monsters remaining", "The answer to /remaining, until you leave the area.", d, |c| &mut c.hud.monsters))
         .child(toggle("Campaign splits", "Time in the current act and since the first area, while in the campaign.", d, |c| &mut c.hud.splits))
-        .child(toggle("Session totals", "Session time, maps, maps per hour, average map, deaths, levels gained.", d, |c| &mut c.hud.stats))
+        .child(toggle("Session totals", "Session time, maps, maps per hour, average map time, deaths, levels gained.", d, |c| &mut c.hud.stats))
         .child(text("Levelling route").font(theme::BODY_STRONG).color(pal().text).pt(6.0))
         .child(choice_row(
             "Bandits",
@@ -1499,24 +1501,24 @@ fn widgets(s: &SettingsState) -> El {
                 .child(toggle("Include characters", "Also values what the league's characters wear and carry.", d, |c| &mut c.stash.characters))
         }))
         .child(theme::divider())
-        .child(section_title("Merchant sales", if s.both_games() { "What sold through your merchant tabs, in both games. Needs a signed-in account (General)." } else { "What sold through your merchant tabs. Needs a signed-in account (General)." }))
+        .child(section_title("Merchant sales", if s.both_games() { "What sold through your merchant tabs, in both games. Needs a signed-in account (under General)." } else { "What sold through your merchant tabs. Needs a signed-in account (under General)." }))
         .child(field_row(s, "Check for sales every", "Minutes, while the game runs; 0 checks only when the Sales tab is opened. At least 15: the trade site allows few readings.", F::SalesPoll, 80.0, "15"))
-        .child(toggle("Tell me when something sold", "A toast naming the item and the price.", d, |c| &mut c.sales.notify))
+        .child(toggle("Tell me when something sold", "Show a notice naming the item and the price.", d, |c| &mut c.sales.notify))
         .child(toggle("Play a sound when something sold", "", d, |c| &mut c.sales.sound))
-        .child(field_row(s, "Add income up in", "Trade id of a currency: divine, chaos, exalted. Empty is divine.", F::SalesCurrency, 110.0, "divine"))
-        .child(field_row(s, "Day starts at UTC", "Hours east of UTC for the income-per-day chart, such as 2 or -5.5. Empty uses this computer's time zone.", F::SalesOffset, 80.0, "local"))
+        .child(field_row(s, "Add income up in", "Trade ID of a currency: divine, chaos, exalted. Leave empty for divine.", F::SalesCurrency, 110.0, "divine"))
+        .child(field_row(s, "Day starts at UTC", "Hours east of UTC for the income-per-day chart, such as 2 or −5.5. Leave empty to use this computer's time zone.", F::SalesOffset, 80.0, "Local"))
         .child(theme::divider())
         .child(section_title("Builds", "The Build tab and the passive tree viewer."))
-        .child(toggle("Passive icons on the tree", "Downloads the game's passive icon sheets once (a few megabytes per tree version) into Sextant's cache and draws them on the tree. Without them, or while they load, passives are drawn as plain shapes.", d, |c| &mut c.builds.tree_art))
-        .children(s.games[1].then(|| wide_field(s, "In-game build planner folder", "Path of Exile 2 reads .build files from Documents/My Games/Path of Exile 2/BuildPlanner. Sextant looks for it in the usual Steam, Wine and Proton places; set it here if yours is elsewhere.", F::PlannerDir, "Found automatically")))
+        .child(toggle("Passive icons on the tree", "Downloads the game's passive icons once (a few megabytes per tree version) into Sextant's cache and draws them on the tree. Without them, or while they load, passives are drawn as plain shapes.", d, |c| &mut c.builds.tree_art))
+        .children(s.games[1].then(|| wide_field(s, "In-game build planner folder", if cfg!(windows) { "Path of Exile 2 reads .build files from Documents\\My Games\\Path of Exile 2\\BuildPlanner. Set it here if yours is elsewhere." } else { "Path of Exile 2 reads .build files from Documents/My Games/Path of Exile 2/BuildPlanner. Sextant looks for it in the usual Steam, Wine and Proton places; set it here if yours is elsewhere." }, F::PlannerDir, "Found automatically")))
         .child(theme::divider())
-        .child(section_title("Map check", "Dangerous map and waystone mods are flagged on the Inspect tab and marked in the map search builder."))
-        .child(toggle("Warn about dangerous map mods", "", d, |c| &mut c.map_check.enabled))
+        .child(section_title("Map check", "Dangerous map and waystone modifiers are flagged on the Inspect tab and marked in the map search builder."))
+        .child(toggle("Warn about dangerous map modifiers", "", d, |c| &mut c.map_check.enabled))
         .child(text("Your rules").font(theme::BODY_STRONG).color(pal().text).pt(6.0))
         .child(text("Text matches any modifier line that contains it, ignoring case and numbers; write /…/ for a regular expression. Severity is deadly, warning, good (a modifier you want) or info.").font(theme::SMALL).color(pal().faint).wrap())
         .child(list_editor(s, L::Rules))
         .child(text("Built-in warnings to hide").font(theme::BODY_STRONG).color(pal().text).pt(6.0))
-        .child(text("By rule id, as listed under Tools → Map check; a modifier line or a rule's label is turned into its id. A build's map profile (Tools → Map check) can rate each rule for that build alone.").font(theme::SMALL).color(pal().faint).wrap())
+        .child(text("By rule ID, as listed under Tools → Map check; a modifier line or a rule's label is turned into its ID. A build's map profile (Tools → Map check) can rate each rule for that build alone.").font(theme::SMALL).color(pal().faint).wrap())
         .child(list_editor(s, L::Ignore))
         .child(rule_errors(s))
         .child(theme::divider())
@@ -1571,17 +1573,17 @@ fn account(s: &SettingsState) -> El {
     let p = pal();
     let a = &s.account;
     let why = match s.games {
-        [true, true] => "One pathofexile.com account covers both games. Only the Path of Exile stash tracker and the merchant sales of both games need it; everything else works signed out.",
-        [true, false] => "Your pathofexile.com account. Only the stash tracker and merchant sales need it; everything else works signed out.",
-        _ => "Your pathofexile.com account. Only merchant sales need it; everything else works signed out.",
+        [true, true] => "One pathofexile.com account covers both games. Needed for live searches, private leagues, merchant sales, the Path of Exile stash tracker, character imports and trade-site actions (travel and direct whispers); price checks and trade cards work signed out.",
+        [true, false] => "Your pathofexile.com account. Needed for live searches, private leagues, the stash tracker, merchant sales, character imports and trade-site actions; price checks and trade cards work signed out.",
+        _ => "Your pathofexile.com account. Needed for live searches, private leagues, merchant sales, character imports and trade-site actions; price checks and trade cards work signed out.",
     };
     let mut c = col().w_full().gap(8.0).child(section_title("Account", why));
     let (status, color) = if !a.ready {
-        ("Opening the secret store…".to_owned(), p.muted)
+        ("Opening the system keyring…".to_owned(), p.muted)
     } else if a.busy {
         ("Checking with pathofexile.com…".to_owned(), p.muted)
     } else if a.signed_in && a.expired {
-        (format!("The session of {} has expired", a.name), p.bad)
+        (format!("Session expired for {}", a.name), p.bad)
     } else if a.signed_in {
         (format!("Signed in as {}", a.name), p.good)
     } else {
@@ -1606,7 +1608,7 @@ fn account(s: &SettingsState) -> El {
         c = c.child(text(storage).font(theme::SMALL).color(if a.persistent { p.muted } else { p.warn }).wrap());
     }
     if a.expired {
-        c = c.child(text("pathofexile.com no longer accepts the stored session, so the stash tracker and the merchant sales are waiting. Log in on the website again, copy the new POESESSID below and press Replace.").font(theme::SMALL_STRONG).color(p.bad).wrap());
+        c = c.child(text("pathofexile.com no longer accepts your stored session, so signed-in features are paused. Log in on the website again, paste your new POESESSID below and press Replace.").font(theme::SMALL_STRONG).color(p.bad).wrap());
     }
     if !a.error.is_empty() {
         c = c.child(text(a.error.clone()).font(theme::SMALL_STRONG).color(p.bad).wrap());
@@ -1627,7 +1629,7 @@ fn account(s: &SettingsState) -> El {
         "Grinding Gear Games offers proper sign-in (OAuth) only to registered applications, which Sextant is not. Like other community tools it therefore uses your website session cookie.",
         "To find it: log in at pathofexile.com in a browser, open the developer tools (F12), go to Storage or Application → Cookies → www.pathofexile.com, and copy the value of POESESSID.",
         "Treat it like a password: anyone holding it can act as you on the website until it expires. Never paste it into chat or a screenshot.",
-        "Sextant sends it only to https://www.pathofexile.com, only to read your stash tabs, and never follows a redirect elsewhere with it.",
+        "Sextant sends it only to https://www.pathofexile.com for the signed-in features you use, and never follows a redirect elsewhere with it.",
         "Sign out removes it from this computer. To invalidate it everywhere, log out on the website.",
     ] {
         c = c.child(row().w_full().gap(8.0).child(text("•").font(theme::SMALL).color(p.faint)).child(text(line).font(theme::SMALL).color(p.muted).wrap().grow(1.0).shrink()));
@@ -1701,7 +1703,7 @@ fn input_access_line() -> String {
     use sextant_platform::hotkeys::InputAccess;
     match sextant_platform::hotkeys::input_access() {
         InputAccess::Granted { readable, denied: 0 } => format!("Input devices: {readable} readable. Ctrl+wheel stash scrolling and device hotkeys work."),
-        InputAccess::Granted { readable, denied } => format!("Input devices: {readable} readable, {denied} refused."),
+        InputAccess::Granted { readable, denied } => format!("Input devices: {readable} readable, {denied} refused. Some hotkeys or Ctrl+wheel scrolling may not work."),
         InputAccess::Denied { remedy } => format!("Input devices cannot be read, so Ctrl+wheel stash scrolling and device hotkeys are off. {remedy}"),
         InputAccess::NoDevices => crate::desktop::NO_DEVICES.to_owned(),
     }
@@ -1742,7 +1744,7 @@ fn system(s: &SettingsState) -> El {
         c = c.child(
             col().w_full().gap(4.0).padding(12.0).radius(theme::R).fill(pal().accent_dim).border(1.0, pal().accent)
                 .child(text("Sextant is running").font(theme::TITLE).color(pal().text))
-                .child(text("It has no window of its own: it lives in the tray and draws over the game. Below is what works on this desktop and what needs setting up. Pick your league on the game's page, then hover an item in the game and press the price-check hotkey (Hotkeys page).").font(theme::SMALL).color(pal().muted).wrap()),
+                .child(text("Sextant runs in the tray and draws overlays over the game. Below is what works on this desktop and what needs setting up. Pick your league on the game's page, then hover over an item in game and press the price check hotkey (under Hotkeys).").font(theme::SMALL).color(pal().muted).wrap()),
         );
     }
     c = c
@@ -2053,7 +2055,7 @@ mod tests {
         s.cfg.general.proxy = Some("  ".into());
         assert_eq!(s.restart_reason(), None);
         s.cfg.general.proxy = Some("socks5://127.0.0.1:9050".into());
-        assert_eq!(s.restart_reason(), Some("The proxy change applies after a restart"));
+        assert_eq!(s.restart_reason(), Some("Proxy changes apply after a restart"));
         s.cfg.hotkeys.stash_scroll = !s.cfg.hotkeys.stash_scroll;
         assert_eq!(s.restart_reason(), Some("Hotkey and proxy changes apply after a restart"));
     }

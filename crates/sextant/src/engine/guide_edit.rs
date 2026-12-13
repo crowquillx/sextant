@@ -431,22 +431,22 @@ pub fn encode(guide: &CustomGuide) -> String {
 pub fn decode(text: &str, game: Game) -> Result<(String, BTreeMap<String, AreaEdit>), String> {
     let text = text.trim();
     if text.len() > MAX_CODE {
-        return Err("That code is too long to be a guide".into());
+        return Err("That code is too long to be a guide code.".into());
     }
-    let rest = text.get(PREFIX.len()..).filter(|_| is_code(text)).ok_or("That is not a guide code; it would start with “sextant-guide:”")?;
-    let (version, packed) = rest.split_once(':').ok_or("That guide code is cut short")?;
+    let rest = text.get(PREFIX.len()..).filter(|_| is_code(text)).ok_or("That is not a guide code; guide codes start with “sextant-guide:”.")?;
+    let (version, packed) = rest.split_once(':').ok_or("That guide code is incomplete.")?;
     if version != VERSION {
-        return Err("That guide code was made by a newer Sextant".into());
+        return Err("That guide code uses an unsupported format version (it may require a newer version of Sextant).".into());
     }
     let packed: String = packed.chars().filter(|c| !c.is_whitespace()).collect();
-    let bytes = URL_SAFE_NO_PAD.decode(packed.trim_end_matches('=')).map_err(|_| "That guide code is damaged or cut short")?;
-    let shared: Shared = serde_json::from_slice(&bytes).map_err(|_| "That guide code is damaged or cut short")?;
-    let from = Game::ALL.into_iter().find(|g| g.short() == shared.game).ok_or("That guide code is for a game Sextant does not know")?;
+    let bytes = URL_SAFE_NO_PAD.decode(packed.trim_end_matches('=')).map_err(|_| "That guide code is invalid or incomplete.")?;
+    let shared: Shared = serde_json::from_slice(&bytes).map_err(|_| "That guide code is invalid or incomplete.")?;
+    let from = Game::ALL.into_iter().find(|g| g.short() == shared.game).ok_or("That guide code is for an unrecognised game.")?;
     if from != game {
-        return Err(format!("That guide is for {}; switch to it to import the guide", from.label()));
+        return Err(format!("That guide is for {}; switch to {} to import it.", from.label(), from.label()));
     }
     if shared.areas.len() > MAX_AREAS {
-        return Err("That guide code has more areas than any route".into());
+        return Err("That guide code contains too many areas.".into());
     }
     let mut areas = BTreeMap::new();
     // Edits of areas this route does not have are kept, for a route that has them, but no
@@ -455,7 +455,7 @@ pub fn decode(text: &str, game: Game) -> Result<(String, BTreeMap<String, AreaEd
     let mut unknown = 0;
     for (key, edit) in shared.areas {
         if !is_step_key(&key) {
-            return Err("That guide code names an area in a way Sextant does not know".into());
+            return Err("That guide code contains an unrecognised area entry.".into());
         }
         if find_step(game, &key).is_none() {
             unknown += 1;
@@ -464,7 +464,7 @@ pub fn decode(text: &str, game: Game) -> Result<(String, BTreeMap<String, AreaEd
             }
         }
         let rows = match edit.rows {
-            Some(rows) if rows.len() > MAX_ROWS => return Err("That guide code has more objectives in an area than Sextant keeps".into()),
+            Some(rows) if rows.len() > MAX_ROWS => return Err("That guide code has too many objectives in a single area.".into()),
             Some(rows) => {
                 let mut kept: Vec<Row> = Vec::new();
                 for row in rows {
@@ -489,7 +489,7 @@ pub fn decode(text: &str, game: Game) -> Result<(String, BTreeMap<String, AreaEd
         }
     }
     if areas.is_empty() {
-        return Err("There are no edits in that guide code".into());
+        return Err("That guide code contains no edits.".into());
     }
     Ok((clean(&shared.name, MAX_NAME), areas))
 }

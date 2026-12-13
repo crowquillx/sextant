@@ -446,9 +446,11 @@ impl HotkeyListener {
             );
         }
         if denied > 0 {
-            return BackendState::degraded(format!(
-                "{denied} input device(s) cannot be read and are ignored"
-            ));
+            return BackendState::degraded(if denied == 1 {
+                "1 input device cannot be read and is ignored".to_owned()
+            } else {
+                format!("{denied} input devices cannot be read and are ignored")
+            });
         }
         BackendState::Working
     }

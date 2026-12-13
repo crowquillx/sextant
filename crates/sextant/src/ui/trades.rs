@@ -70,7 +70,7 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
         .child(text(c.player.clone()).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(c.player.clone()));
     if c.selected {
         // What the trade hotkeys act on; the border alone cannot say it once the buyer is here.
-        head = head.child(icon(&glyphs::KEYBOARD, 12.0).color(p.accent).help("The trade hotkeys act on this one"));
+        head = head.child(icon(&glyphs::KEYBOARD, 12.0).color(p.accent).help("Trade hotkeys act on this card"));
     }
     if c.joined {
         let since = if c.joined_at.is_empty() { String::new() } else { format!(" since {}", c.joined_at) };
@@ -116,7 +116,7 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
     }
     if c.other_league {
         // A request for another league is the classic wasted invite.
-        body = body.child(text(format!("League: {} (not the one you are set to)", c.league)).font(theme::SMALL_STRONG).color(p.warn).wrap());
+        body = body.child(text(format!("League: {} (different from your active league)", c.league)).font(theme::SMALL_STRONG).color(p.warn).wrap());
     }
     // Follow-ups are shown on every card, compact or not: they are the part that needs an answer.
     for (mine, line) in &c.chat {
@@ -135,6 +135,7 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
             if c.incoming {
                 loc = loc.child(
                     theme::chip("Highlight", c.highlighted.then_some(true)).key(format!("trade-{id}-hl")).h(18.0).px(6.0)
+                        .help("Highlight this item's cell in your stash")
                         .on_press(op(id, TradeOp::Highlight(!c.highlighted))),
                 );
             }
@@ -152,7 +153,7 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
             .child(small_button("Trade", if c.joined { Btn::Primary } else { Btn::Normal }).key(format!("trade-{id}-trade")).on_press(op(id, TradeOp::TradeWith)))
             .child(small_button("Thanks", Btn::Normal).key(format!("trade-{id}-thanks")).help("Say thanks, leave the party, dismiss").on_press(op(id, TradeOp::Thanks)))
             .child(small_button("Still?", Btn::Ghost).key(format!("trade-{id}-still")).help("Ask if still interested").on_press(op(id, TradeOp::StillInterested)))
-            .child(small_button("Busy", Btn::Ghost).key(format!("trade-{id}-busy")).on_press(op(id, TradeOp::Busy)))
+            .child(small_button("Busy", Btn::Ghost).key(format!("trade-{id}-busy")).help("Tell the buyer you are busy").on_press(op(id, TradeOp::Busy)))
             .child(small_button("Sold", Btn::Ghost).key(format!("trade-{id}-sold")).help("Tell the buyer it is sold and dismiss").on_press(op(id, TradeOp::Sold)));
         for (i, label) in s.quick.iter().enumerate() {
             buttons = buttons.child(small_button(label, Btn::Ghost).key(format!("trade-{id}-quick-{i}")).on_press(op(id, TradeOp::Quick(i))));
@@ -165,8 +166,8 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
         buttons = buttons
             .child(small_button("Hideout", if c.joined { Btn::Normal } else { Btn::Primary }).key(format!("trade-{id}-hideout")).help("Travel to the seller's hideout").on_press(op(id, TradeOp::Hideout)))
             .child(small_button("Trade", if c.joined { Btn::Primary } else { Btn::Normal }).key(format!("trade-{id}-trade")).on_press(op(id, TradeOp::TradeWith)))
-            .child(small_button("Thanks", Btn::Normal).key(format!("trade-{id}-thanks")).on_press(op(id, TradeOp::Thanks)))
-            .child(small_button("Whois", Btn::Ghost).key(format!("trade-{id}-whois")).on_press(op(id, TradeOp::Whois)));
+            .child(small_button("Thanks", Btn::Normal).key(format!("trade-{id}-thanks")).help("Say thanks, leave the party, dismiss").on_press(op(id, TradeOp::Thanks)))
+            .child(small_button("Whois", Btn::Ghost).key(format!("trade-{id}-whois")).help("Ask the game who this is; the answer appears as a notice").on_press(op(id, TradeOp::Whois)));
         if c.resend {
             buttons = buttons.child(small_button("Whisper again", Btn::Ghost).key(format!("trade-{id}-repeat")).help("Send the original whisper once more").on_press(op(id, TradeOp::Repeat)));
         }

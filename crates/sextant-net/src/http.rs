@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 /// Default `User-Agent` sent by every client in this crate.
-pub const DEFAULT_USER_AGENT: &str = concat!("sextant-overlay/", env!("CARGO_PKG_VERSION"), " (contact: none)");
+pub const DEFAULT_USER_AGENT: &str = concat!("sextant-overlay/", env!("CARGO_PKG_VERSION"), " (contact: tancodes@proton.me)");
 
 /// HTTP verb used by this crate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

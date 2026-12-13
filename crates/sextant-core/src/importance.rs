@@ -176,7 +176,12 @@ fn top_total(text: &str, cat: &str) -> f64 {
 }
 
 fn join(parts: &[&str]) -> String {
-    parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("; ")
+    let out = parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("; ");
+    let mut chars = out.chars();
+    match chars.next() {
+        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+        None => out,
+    }
 }
 
 /// How good this item's roll of the stat is (0 to 1), and how to say so.

@@ -279,7 +279,8 @@ pub(super) fn query_section(s: &PanelState) -> El {
                 folded += 1;
                 continue;
             }
-            chips = chips.child(theme::chip(&t.label, t.state).key(format!("toggle-{}", t.id)).help("Click to cycle: any, yes, no").on_press(move |s: &mut PanelState| {
+            let toggle_help = if t.id == "collapse" { "Click to toggle on or off" } else { "Click to cycle: any, yes, no" };
+            chips = chips.child(theme::chip(&t.label, t.state).key(format!("toggle-{}", t.id)).help(toggle_help).on_press(move |s: &mut PanelState| {
                 let t = &mut s.query.toggles[i];
                 // "One listing per seller" is on or off; the others are any → yes → no → any.
                 t.state = match (t.id.as_str(), t.state) {
@@ -331,12 +332,12 @@ pub(super) fn query_section(s: &PanelState) -> El {
         let mut links = row().w_full().gap(6.0);
         if folded > 0 || s.show_all_stats {
             let label = if s.show_all_stats { "Show less".to_owned() } else { format!("Show {folded} more") };
-            let hint = if s.show_all_stats { "Only what is ticked, and what the item itself says" } else { "Everything else about this item that can be searched by: totals, item level, quality, sockets, requirements…" };
+            let hint = if s.show_all_stats { "Show only ticked filters and the item's own stats" } else { "Show all searchable properties: totals, item level, quality, sockets, requirements…" };
             links = links.child(link(&label, "query-all".into(), hint).on_press(|s: &mut PanelState| s.show_all_stats = !s.show_all_stats));
         }
         sec = sec.child(
             links.child(
-                link(if s.show_more { "Fewer options" } else { "Add a stat, a group or a filter…" }, "query-more".into(), "Price bounds, seller account, more stats, stat groups and every filter of the trade site")
+                link(if s.show_more { "Fewer options" } else { "Add a stat, a group or a filter…" }, "query-more".into(), "Price bounds, seller account, extra stats, stat groups and all trade site filters")
                     .on_press(|s: &mut PanelState| s.show_more = !s.show_more),
             ),
         );
@@ -350,7 +351,7 @@ pub(super) fn query_section(s: &PanelState) -> El {
 /// What the marks beside the checkboxes mean.
 fn legend() -> El {
     let mut line = row().w_full().h(18.0).px(6.0).gap(4.0).center_y();
-    for (level, says) in [(3, "sets the price"), (2, "adds to it"), (1, "minor")] {
+    for (level, says) in [(3, "sets the price"), (2, "adds to price"), (1, "minor")] {
         line = line.child(theme::pips(level)).child(text(says).font(theme::SMALL).color(pal().faint).mr(8.0));
     }
     line
@@ -390,12 +391,12 @@ fn exchange_options(s: &PanelState, ex: &ExchangeOptions) -> El {
         )
         .child(
             row().w_full().gap(5.0).flex_wrap()
-                .child(theme::chip("Sellers short of stock too", ex.include_unfulfillable.then_some(true)).key("bulk-short").help("Also list sellers who cannot fill one whole lot").on_press(|s: &mut PanelState| {
+                .child(theme::chip("Include low stock", ex.include_unfulfillable.then_some(true)).key("bulk-short").help("Also list sellers who cannot fill a whole lot").on_press(|s: &mut PanelState| {
                     if let Some(x) = s.query.exchange.as_mut() {
                         x.include_unfulfillable = !x.include_unfulfillable;
                     }
                 }))
-                .child(theme::chip("One offer per seller", ex.collapse.then_some(true)).key("bulk-collapse").on_press(|s: &mut PanelState| {
+                .child(theme::chip("One offer per seller", ex.collapse.then_some(true)).key("bulk-collapse").help("Show only the best offer from each seller").on_press(|s: &mut PanelState| {
                     if let Some(x) = s.query.exchange.as_mut() {
                         x.collapse = !x.collapse;
                     }
@@ -417,7 +418,7 @@ fn stat_row(s: &PanelState, i: usize) -> El {
     };
     let mut label = row().grow(1.0).shrink().gap(6.0).center_y();
     label = label.child(theme::checkbox(on, r.searchable)).child(mark(s.value.stats.get(i)));
-    label = label.child(el().w(3.0).h(14.0).radius(1.5).fill(theme::kind_color(&r.kind).alpha(if r.searchable { 0.9 } else { 0.3 })).help(r.kind.clone()));
+    label = label.child(el().w(3.0).h(14.0).radius(1.5).fill(theme::kind_color(&r.kind).alpha(if r.searchable { 0.9 } else { 0.3 })).help(theme::kind_label(&r.kind).to_owned()));
     label = label.child(text(r.text.clone()).font(theme::BODY).color(text_color).truncate().grow(1.0).help_when_truncated(r.text.clone()));
     // The item's own value and the range it could have rolled in.
     if !r.have.is_empty() {
@@ -456,7 +457,7 @@ fn stat_row(s: &PanelState, i: usize) -> El {
             theme::chip(&name, (g > 0).then_some(true)).key(format!("stat-{i}-group")).help("Click to move this stat to the next group").on_press(move |s: &mut PanelState| s.op(QueryOp::StatGroup { stat: i, group: (g + 1) % groups })),
         );
         if s.query.groups[g].weighted {
-            sub = sub.child(text("weight").font(theme::SMALL).color(p.muted)).child(num_field(&s.weight_edits[i], format!("stat-{i}-weight"), "1", !on, edit_access(move |s: &mut PanelState| &mut s.weight_edits[i])));
+            sub = sub.child(text("Weight").font(theme::SMALL).color(p.muted)).child(num_field(&s.weight_edits[i], format!("stat-{i}-weight"), "1", !on, edit_access(move |s: &mut PanelState| &mut s.weight_edits[i])));
         }
         cell = cell.child(sub);
     }
@@ -557,7 +558,7 @@ fn filter_row(s: &PanelState, i: usize) -> El {
             }
             min_max(line)
         }
-        FilterEditor::Input => line.child(field(&e.text, format!("filter-{i}-text"), "text", 150.0, 80, dim, edit_access(move |s: &mut PanelState| &mut s.filter_edits[i].text))),
+        FilterEditor::Input => line.child(field(&e.text, format!("filter-{i}-text"), "value", 150.0, 80, dim, edit_access(move |s: &mut PanelState| &mut s.filter_edits[i].text))),
         FilterEditor::KnownItem => line.child(field(&e.text, format!("filter-{i}-text"), "item name", 150.0, 80, dim, edit_access(move |s: &mut PanelState| &mut s.filter_edits[i].text))),
     };
     line.child(remove_button(format!("filter-{i}-remove"), "Remove this filter").on_press(move |s: &mut PanelState| s.op(QueryOp::RemoveFilter(i))))
@@ -613,7 +614,7 @@ fn hit_row(key: String, label: String, note: String, kind: Option<&str>) -> El {
 
 fn add_stat(s: &PanelState) -> El {
     let p = pal();
-    let mut c = col().w_full().gap(4.0).child(theme::caption("Add a stat")).child(finder(&s.stat_search, "stat-search", "Search the trade site's stats, e.g. maximum life", |s: &mut PanelState| &mut s.stat_search, |s| {
+    let mut c = col().w_full().gap(4.0).child(theme::caption("Add a stat")).child(finder(&s.stat_search, "stat-search", "Search stats, e.g. maximum life", |s: &mut PanelState| &mut s.stat_search, |s| {
         s.stat_enter = false;
         s.bus.send(Cmd::StatSearch { generation: s.generation, text: s.stat_search.text.trim().to_owned() });
     }, PanelState::add_first_stat));
@@ -621,11 +622,11 @@ fn add_stat(s: &PanelState) -> El {
         let mut list = col().w_full().padding(3.0).radius(theme::R).border(1.0, p.border);
         for (n, h) in s.stat_hits.iter().enumerate() {
             let (id, option) = (h.id.clone(), h.option);
-            list = list.child(hit_row(format!("stat-hit-{n}"), h.text.clone(), h.kind.clone(), Some(&h.kind)).on_press(move |s: &mut PanelState| s.op(QueryOp::AddStat(id.clone(), option))));
+            list = list.child(hit_row(format!("stat-hit-{n}"), h.text.clone(), theme::kind_label(&h.kind).to_owned(), Some(&h.kind)).on_press(move |s: &mut PanelState| s.op(QueryOp::AddStat(id.clone(), option))));
         }
         c = c.child(list);
     } else if !s.stat_search.text.trim().is_empty() {
-        c = c.child(text("No stat of the trade site matches that.").font(theme::SMALL).color(p.faint));
+        c = c.child(text("No matching stats found.").font(theme::SMALL).color(p.faint));
     }
     c
 }
@@ -651,9 +652,9 @@ fn add_filter(s: &PanelState) -> El {
     let p = pal();
     let mut c = col().w_full().gap(4.0).child(theme::caption("Add a filter"));
     if s.filter_catalog.is_empty() {
-        return c.child(text("The trade site's filter list has not loaded yet. It is fetched when a price check starts; see Settings → Status if it keeps failing.").font(theme::SMALL).color(p.faint).wrap());
+        return c.child(text("The trade site's filter list has not loaded yet. It is fetched when a price check starts; see Settings → System if it keeps failing.").font(theme::SMALL).color(p.faint).wrap());
     }
-    c = c.child(finder(&s.filter_search, "filter-search", "Search every filter of the trade site, e.g. sockets, heist, armour", |s: &mut PanelState| &mut s.filter_search, |_| {}, |s| {
+    c = c.child(finder(&s.filter_search, "filter-search", "Search trade filters, e.g. sockets, heist, armour", |s: &mut PanelState| &mut s.filter_search, |_| {}, |s| {
         let first = filter_matches(&s.filter_catalog, s.filter_search.text.trim()).first().map(|h| (h.group.clone(), h.id.clone()));
         if let Some((group, id)) = first {
             s.filter_search = TextEdit::new("");
@@ -673,7 +674,7 @@ fn add_filter(s: &PanelState) -> El {
         }
         c = c.child(list);
     } else if !typed.is_empty() {
-        c = c.child(text("No filter of the trade site matches that.").font(theme::SMALL).color(p.faint));
+        c = c.child(text("No matching filters found.").font(theme::SMALL).color(p.faint));
     }
     c
 }
@@ -701,7 +702,7 @@ pub(super) fn results(s: &PanelState, market: bool) -> El {
     }
     if v.can_load_more {
         let loading = v.status == SearchStatus::Loading;
-        let label = if loading { "Loading…".to_owned() } else { format!("Load more ({} not shown)", v.remaining) };
+        let label = if loading { "Loading…".to_owned() } else { format!("Load more ({} remaining)", v.remaining) };
         c = c.child(
             theme::button(&label, Btn::Ghost)
                 .key(if market { "market-load-more" } else { "load-more" })
@@ -716,7 +717,8 @@ pub(super) fn results(s: &PanelState, market: bool) -> El {
         );
     }
     if v.not_returned > 0 {
-        c = c.child(text(format!("{} more match, but the trade site only hands out the first {}. Narrow the search to reach them.", v.not_returned, v.total.saturating_sub(v.not_returned))).font(theme::SMALL).color(p.faint).wrap());
+        let more = if v.not_returned == 1 { "1 more listing matches".to_owned() } else { format!("{} more listings match", v.not_returned) };
+        c = c.child(text(format!("{more}, but the trade site only returns the first {}. Narrow the search to reach them.", v.total.saturating_sub(v.not_returned))).font(theme::SMALL).color(p.faint).wrap());
     }
     c
 }
@@ -769,7 +771,7 @@ fn listing_row(l: &ListingRow, i: usize, market: bool, open: bool) -> El {
         .center_y()
         .cursor(rune::Cursor::Pointer)
         .role("button")
-        .label(if open { "Hide the listing's details" } else { "Show everything the listing says" })
+        .label(if open { "Hide listing details" } else { "Show listing details" })
         .on_press(move |s: &mut PanelState| {
             let slot = &mut s.open_rows[usize::from(market)];
             *slot = if *slot == Some(i) { None } else { Some(i) };
@@ -835,7 +837,7 @@ fn listing_detail(l: &ListingRow, i: usize, market: bool, prefix: &str) -> El {
     for o in &l.offers {
         let stock = o.stock.map(|n| format!(" · stock {n}")).unwrap_or_default();
         let lots = if o.lots == 0 {
-            "stock does not cover one lot".to_owned()
+            "Stock does not cover one lot".to_owned()
         } else {
             format!("{} lot{}: get {} for {} {}", o.lots, if o.lots == 1 { "" } else { "s" }, fmt_amount(o.receive), fmt_amount(o.pay), currency_short(&o.pay_currency))
         };
@@ -856,7 +858,7 @@ fn listing_detail(l: &ListingRow, i: usize, market: bool, prefix: &str) -> El {
             "info" => text(line.clone()).font(theme::SMALL).color(p.faint).wrap(),
             "prop" => text(line.clone()).font(theme::SMALL).color(p.muted).wrap(),
             kind => row().w_full().gap(6.0).items_start()
-                .child(el().w(3.0).h(12.0).radius(1.5).fill(theme::kind_color(kind)).mt(1.0).help(kind.to_owned()))
+                .child(el().w(3.0).h(12.0).radius(1.5).fill(theme::kind_color(kind)).mt(1.0).help(theme::kind_label(kind).to_owned()))
                 .child(text(line.clone()).font(theme::SMALL).color(p.text).wrap().grow(1.0).shrink()),
         });
     }
