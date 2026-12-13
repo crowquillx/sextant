@@ -189,16 +189,11 @@ impl Transport for UreqTransport {
             .iter()
             .map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned()))
             .collect();
-        let body = resp
-            .body_mut()
-            .with_config()
-            .limit(MAX_BODY)
-            .read_to_string()
-            .map_err(|e| match e {
-                ureq::Error::BodyExceedsLimit(_) => NetError::Decode("response body too large".into()),
-                other => map_ureq_error(other),
-            })?;
-        Ok(HttpResponse { status, headers, body })
+        let bytes = resp.body_mut().with_config().limit(MAX_BODY).read_to_vec().map_err(|e| match e {
+            ureq::Error::BodyExceedsLimit(_) => NetError::Decode("response body too large".into()),
+            other => map_ureq_error(other),
+        })?;
+        Ok(HttpResponse { status, headers, body: body_text(bytes) })
     }
 
     fn execute_bytes(&self, req: &HttpRequest, max_bytes: u64) -> Result<HttpBytes, NetError> {
@@ -215,6 +210,12 @@ impl Transport for UreqTransport {
         })?;
         Ok(HttpBytes { status, headers, body })
     }
+}
+
+/// A body as text. One that is not UTF-8 (a page in Latin-1, a stray byte) is read with
+/// replacement characters rather than failing the request as if the network were down.
+fn body_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
 fn map_ureq_error(e: ureq::Error) -> NetError {
@@ -285,6 +286,12 @@ mod tests {
         assert!(!s.contains("secretvalue"));
         assert!(s.contains("<redacted>"));
         assert!(s.contains("ua"));
+    }
+
+    #[test]
+    fn a_body_that_is_not_utf8_is_still_text() {
+        assert_eq!(body_text(b"Caf\xe9 {}".to_vec()), "Caf\u{FFFD} {}");
+        assert_eq!(body_text("Kingsmarch ✓".as_bytes().to_vec()), "Kingsmarch ✓");
     }
 
     #[test]

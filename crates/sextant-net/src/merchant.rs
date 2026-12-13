@@ -653,7 +653,9 @@ impl SaleLog {
     /// Adds the sales that are not in the log yet and returns how many were new.
     ///
     /// Sales are recognised by [`Sale::id`]. A known sale that so far lacked its item
-    /// is updated when the new copy has it; that does not count as new. Sales that
+    /// is updated when the new copy has it; that does not count as new. Without a
+    /// top-level item id the id of a sale changes once its item is attached, so a sale
+    /// with its item also fills in a pending one of the same time and price. Sales that
     /// fall off the end of the cap straight away are not counted either.
     pub fn merge(&mut self, new: Vec<Sale>) -> usize {
         let mut index: HashMap<String, usize> = self.sales.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
@@ -669,9 +671,27 @@ impl SaleLog {
                     }
                 }
                 None => {
-                    index.insert(sale.id.clone(), self.sales.len());
-                    added.push(sale.id.clone());
-                    self.sales.push(sale);
+                    let same = |s: &Sale| s.sold_at == sale.sold_at && s.price_amount == sale.price_amount && s.price_currency == sale.price_currency;
+                    // An incomplete copy of a sale already filled in under its new id.
+                    if !sale.has_item && sale.item_id.is_none() && self.sales.iter().any(|s| s.has_item && same(s)) {
+                        continue;
+                    }
+                    let pending = if sale.has_item { self.sales.iter().position(|s| !s.has_item && s.item_id.is_none() && same(s)) } else { None };
+                    match pending {
+                        Some(i) => {
+                            let old = std::mem::replace(&mut self.sales[i], sale);
+                            index.remove(&old.id);
+                            index.insert(self.sales[i].id.clone(), i);
+                            if let Some(a) = added.iter_mut().find(|a| **a == old.id) {
+                                a.clone_from(&self.sales[i].id);
+                            }
+                        }
+                        None => {
+                            index.insert(sale.id.clone(), self.sales.len());
+                            added.push(sale.id.clone());
+                            self.sales.push(sale);
+                        }
+                    }
                 }
             }
         }
@@ -1065,6 +1085,25 @@ mod tests {
         assert!(matches!(l.config().mode, LimitMode::Refuse));
         assert!(l.snapshot().iter().any(|p| p.policy == MERCHANT_ASSUMED_POLICY && p.windows.len() == 3));
         assert!(Arc::ptr_eq(&l, &merchant_limiter()));
+    }
+
+    #[test]
+    fn an_item_attached_later_does_not_make_a_second_sale() {
+        let without = r#"{"entries":[{"time":1796000000,"item":null,"price":{"amount":3,"currency":"divine"}}]}"#;
+        let with = r#"{"entries":[{"time":1796000000,"item":{"id":"abc","name":"Doom Spiral","typeLine":"Sapphire Ring"},"price":{"amount":3,"currency":"divine"}}]}"#;
+        let mut log = SaleLog::new();
+        assert_eq!(log.merge(parse_history(without).unwrap()), 1);
+        assert_eq!(log.merge(parse_history(with).unwrap()), 0, "the same sale, now with its item");
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.sales()[0].item_name, "Doom Spiral");
+        assert_eq!(log.merge(parse_history(without).unwrap()), 0, "an incomplete copy again");
+        assert_eq!(log.len(), 1);
+        // Both in one answer still count once.
+        let mut log = SaleLog::new();
+        let mut both = parse_history(without).unwrap();
+        both.extend(parse_history(with).unwrap());
+        assert_eq!(log.merge(both), 1);
+        assert_eq!(log.len(), 1);
     }
 
     #[test]

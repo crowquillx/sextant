@@ -54,6 +54,11 @@ pub const STASH_ORIGIN: &str = "https://www.pathofexile.com";
 /// Rate-limiter endpoint key of the stash endpoint.
 pub const STASH_ENDPOINT: &str = "stash";
 
+/// Rate-limiter endpoint key of the character endpoints (list, items, passives). Kept apart from
+/// the stash's: each answer names its own policy, and one key holds one policy at a time, so a
+/// shared key would count stash requests against whichever endpoint answered last.
+pub const CHARACTER_ENDPOINT: &str = "character";
+
 const ACCOUNT_ENDPOINT: &str = "account-page";
 
 /// `frameType` of normal-rarity items (also fragments and scarabs).
@@ -100,13 +105,12 @@ pub fn stash_limiter() -> Arc<RateLimiter> {
         .clone()
 }
 
-/// Registers the stash endpoint's default policy on a limiter.
+/// Registers the default policies of the stash and character endpoints on a limiter, used
+/// until the site's own headers say otherwise. Both start as strict as the stash's.
 pub fn seed_stash_defaults(limiter: &RateLimiter) {
-    limiter.set_default_policy(
-        STASH_ENDPOINT,
-        "backend-item-request-limit",
-        &[RateRule::new("Ip", 30, 60, 120), RateRule::new("Ip", 90, 1800, 600), RateRule::new("Ip", 180, 7200, 3600)],
-    );
+    let rules = [RateRule::new("Ip", 30, 60, 120), RateRule::new("Ip", 90, 1800, 600), RateRule::new("Ip", 180, 7200, 3600)];
+    limiter.set_default_policy(STASH_ENDPOINT, "backend-item-request-limit", &rules);
+    limiter.set_default_policy(CHARACTER_ENDPOINT, "backend-character-request-limit", &rules);
 }
 
 /// One stash tab.
@@ -828,7 +832,7 @@ impl StashClient {
     /// The account's characters (every league).
     pub fn characters(&self) -> Result<Vec<Character>, NetError> {
         let path = format!("/character-window/get-characters?realm={}", url_encode(&self.realm));
-        let resp = self.send(STASH_ENDPOINT, &path, "application/json")?;
+        let resp = self.send(CHARACTER_ENDPOINT, &path, "application/json")?;
         parse_characters(&resp.body)
     }
 
@@ -844,7 +848,7 @@ impl StashClient {
             url_encode(character),
             url_encode(&self.realm)
         );
-        let resp = self.send(STASH_ENDPOINT, &path, "application/json")?;
+        let resp = self.send(CHARACTER_ENDPOINT, &path, "application/json")?;
         parse_character_items(&resp.body, character)
     }
 
@@ -1372,6 +1376,23 @@ mod tests {
             l.set_default_policy(STASH_ENDPOINT, "backend-item-request-limit", rules);
         }
         (Arc::new(l), clock)
+    }
+
+    #[test]
+    fn character_answers_do_not_spend_or_free_the_stash_budget() {
+        let clock = Arc::new(FakeClock::default());
+        let l = RateLimiter::with_clock(LimiterConfig { mode: LimitMode::Refuse, hit_margin: 2, time_margin: Duration::ZERO }, clock);
+        seed_stash_defaults(&l);
+        for _ in 0..28 {
+            l.acquire(STASH_ENDPOINT).unwrap();
+        }
+        assert!(l.acquire(STASH_ENDPOINT).is_err(), "30 a minute, less the margin of 2");
+        let headers = [("X-Rate-Limit-Policy", "backend-character-request-limit"), ("X-Rate-Limit-Rules", "Ip"), ("X-Rate-Limit-Ip", "30:60:120"), ("X-Rate-Limit-Ip-State", "1:60:0")];
+        let resp = HttpResponse { status: 200, headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), body: String::new() };
+        l.acquire(CHARACTER_ENDPOINT).unwrap();
+        l.update(CHARACTER_ENDPOINT, &resp);
+        assert!(l.acquire(STASH_ENDPOINT).is_err(), "the stash's budget is still spent");
+        assert!(l.acquire(CHARACTER_ENDPOINT).is_ok(), "the characters have their own");
     }
 
     fn client(mock: &Arc<MockTransport>, limiter: Arc<RateLimiter>) -> StashClient {

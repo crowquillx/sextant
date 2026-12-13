@@ -55,7 +55,7 @@ pub use ratelimit::{Clock, FakeClock, LimitMode, LimiterConfig, PolicySnapshot, 
 pub use repoe::{CachedModTable, DEFAULT_REPOE_MAX_AGE, REPOE_ORIGIN, RepoeClient, RepoeFiles};
 pub use secrets::{POESESSID_KEY, SECRET_APPLICATION, Secret, SecretBackend, SecretStore, valid_poesessid};
 pub use stash::{
-    CHARACTER_TAB, Character, CharacterInventory, LayoutSlot, STASH_ENDPOINT, STASH_ORIGIN, SnapshotChange, StashClient, StashFetch, StashItem,
+    CHARACTER_ENDPOINT, CHARACTER_TAB, Character, CharacterInventory, LayoutSlot, STASH_ENDPOINT, STASH_ORIGIN, SnapshotChange, StashClient, StashFetch, StashItem,
     StashPage, StashProgress, StashSnapshot, StashStop, StashTab, TabLayout, UNREADABLE_TAB_KINDS, UnvaluedItem, Valuation, ValuedItem,
     cap_history_per_series, comparable_snapshots, normalize_account_name, parse_account_name, parse_character_items, parse_characters, parse_stash_page, seed_stash_defaults,
     stash_limiter, tab_subtotals, value_items,

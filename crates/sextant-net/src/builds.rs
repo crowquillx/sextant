@@ -18,7 +18,7 @@ use crate::trade::ClientConfig;
 use serde::{Deserialize, Serialize};
 use crate::ratelimit::RateLimiter;
 use crate::secrets::{Secret, valid_poesessid};
-use crate::stash::{STASH_ENDPOINT, STASH_ORIGIN, stash_limiter};
+use crate::stash::{CHARACTER_ENDPOINT, STASH_ORIGIN, stash_limiter};
 use sextant_core::build::{
     Build, BuildError, BuildFileExport, BuildInput, CharacterEntry, NINJA_VERSION_PLACEHOLDER, RemoteBuild, RemoteFormat, classify, ninja_snapshot_version, parse_build_file,
     parse_character, parse_character_list, parse_pob_code, parse_pob_xml, parse_remote, to_build_file_with,
@@ -250,9 +250,9 @@ impl CharacterImporter {
             .header("User-Agent", self.user_agent.clone())
             .header("Accept", "application/json")
             .header("Cookie", format!("POESESSID={}", self.session.expose()));
-        self.limiter.acquire(STASH_ENDPOINT)?;
+        self.limiter.acquire(CHARACTER_ENDPOINT)?;
         let resp = self.transport.execute(&req)?;
-        let blocked = self.limiter.update(STASH_ENDPOINT, &resp);
+        let blocked = self.limiter.update(CHARACTER_ENDPOINT, &resp);
         match resp.status {
             429 => Err(NetError::RateLimited { retry_after: blocked.unwrap_or(Duration::from_secs(60)), policy: resp.header("x-rate-limit-policy").map(str::to_string), local: false }),
             // A redirect here means "go to the login page".
