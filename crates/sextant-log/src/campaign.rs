@@ -7,12 +7,12 @@
 //!   by HeartofPhos: the route in all its variants (league start or twinked rerun, each of
 //!   the four bandit choices), quest and vendor rewards per class, the gem table, crafting
 //!   recipes.
-//! * Path of Exile 2, Acts 1–4: the default act-tracker guide of
+//! * Path of Exile 2, Acts 1–6: the default act-tracker guide of
 //!   [Exile UI](https://github.com/Lailloken/Exile-UI) by Lailloken, league-start and
 //!   twink-run variants, with its recommended levels and the file names of its zone-layout
 //!   and hint pictures (the pictures themselves are Exile UI's and are not shipped here).
-//!   Acts 5 and 6, new in 1.0, have no source yet: their zones in the order the game's area
-//!   table connects them, without quests, every step marked uncertain.
+//!   Zones carry the game's own names from the area table. Exile UI's first pass at Acts 5
+//!   and 6 (new in 1.0) has no recommended levels yet.
 //!
 //! A step is one visit to a zone: everything to do between entering it and leaving it. Zones
 //! that are visited several times appear as several steps. Steps the sources do not fully pin
@@ -133,7 +133,7 @@ pub struct CampaignAct {
 }
 
 /// The campaign route of a game with the steps of **all** variants (PoE1: Acts 1–10; PoE2:
-/// Acts 1–6, ending in the endgame town; Acts 5 and 6 list zones only). Use [`steps_for`] for
+/// Acts 1–6, ending in the endgame town). Use [`steps_for`] for
 /// the steps of one variant.
 pub fn route(game: Game) -> &'static [CampaignAct] {
     match game {
@@ -813,18 +813,21 @@ mod tests {
 
         let poe2 = route(Game::Poe2);
         assert_eq!(poe2.len(), 6);
-        // Acts 5 and 6 come from the area table: every zone once, in an order that the table
-        // connects, all marked unverified, ending in the endgame town.
-        let later: Vec<&CampaignStep> = poe2[4..].iter().flat_map(|a| a.steps).collect();
-        assert!(later.iter().all(|s| s.uncertain && s.level.is_some() && s.variants == 0xFF));
-        assert_eq!(later.last().unwrap().area_id, "g_endgame_town");
-        for pair in later.windows(2) {
-            let (a, b) = (crate::area::area_info(Game::Poe2, pair[0].area_id).unwrap(), crate::area::area_info(Game::Poe2, pair[1].area_id).unwrap());
-            assert!(a.connections.iter().any(|c| c.eq_ignore_ascii_case(pair[1].area_id)) || b.connections.iter().any(|c| c.eq_ignore_ascii_case(pair[0].area_id)), "{} → {}", pair[0].zone, pair[1].zone);
-        }
         assert_eq!(poe2[3].steps.last().unwrap().area_id, "g4_town");
-        let all: Vec<&CampaignStep> = poe2[..4].iter().flat_map(|a| a.steps).collect();
+        assert_eq!(poe2[4].steps.first().unwrap().area_id, "g5_1");
+        assert_eq!(poe2[5].steps.last().unwrap().area_id, "g_endgame_town");
+        let all: Vec<&CampaignStep> = poe2.iter().flat_map(|a| a.steps).collect();
         assert!(all.iter().filter(|s| s.uncertain).count() * 10 < all.len(), "uncertain steps are the minority");
+        // Every zone carries the name the game logs, so following the route by name works.
+        for s in &all {
+            if let Some(info) = crate::area::area_info(Game::Poe2, s.area_id) {
+                assert_eq!(s.zone, info.name, "{}", s.area_id);
+            }
+        }
+        // Every Act 5 and 6 zone of the main path is on the route.
+        for id in ["g5_1", "g5_town", "g5_2", "g5_3_1", "g5_4", "g5_5", "g5_6", "g5_7", "g5_8_1", "g5_8_2", "g5_9", "g5_10", "g5_11", "g5_12", "g5_13", "g5_14", "g5_15", "g5_16", "g6_town", "g6_1", "g6_5", "g6_6_1", "g6_6_2"] {
+            assert!(all.iter().any(|s| s.area_id == id), "{id} is not on the route");
+        }
     }
 
     #[test]

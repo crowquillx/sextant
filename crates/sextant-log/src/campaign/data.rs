@@ -1259,11 +1259,11 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "Find & kill Executioner (checkpoint)", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Talk to Leitis; Portal to Clearfell Encampment", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Clearfell Encampment", area_id: "g1_town", level: Some(15), recommended: None, variants: 0x0F, objective: "Talk to Leitis: skill gem; Talk to Renly: rune + salvage bench; Waypoint to Manor Ramparts", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Clearfell Encampment", area_id: "g1_town", level: Some(15), recommended: None, variants: 0x0F, objective: "Talk to Leitis: skill gem; Talk to Renly: rune + salvage bench; Waypoint to The Manor Ramparts", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Talk to Leitis: skill gem", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Talk to Renly: rune + salvage bench", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Check vendors", optional: true, hints: &[], images: &[] },
-            CampaignTask { text: "Waypoint to Manor Ramparts", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Waypoint to The Manor Ramparts", optional: false, hints: &[], images: &[] },
         ] },
         CampaignStep { zone: "Clearfell Encampment", area_id: "g1_town", level: Some(15), recommended: None, variants: 0xF0, objective: "Talk to Una: book; Waypoint to Freythorn", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Talk to Una: book", optional: false, hints: &[], images: &[] },
@@ -1274,12 +1274,12 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "Clear boss ritual (checkpoint) (skull)", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Waypoint to Ogham Village", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Ogham Village", area_id: "g1_13_2", level: Some(13), recommended: Some(("10", "11")), variants: 0xF0, objective: "Find & kill Executioner; Talk to Leitis; Enter Manor Ramparts", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Ogham Village", area_id: "g1_13_2", level: Some(13), recommended: Some(("10", "11")), variants: 0xF0, objective: "Find & kill Executioner; Talk to Leitis; Enter The Manor Ramparts", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "B-rune Artificer's Orb: follow road to shop (checkpoint)", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Find & kill Executioner (checkpoint)", optional: false, hints: &[], images: &[] },
-            CampaignTask { text: "Talk to Leitis; Enter Manor Ramparts", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Talk to Leitis; Enter The Manor Ramparts", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Manor Ramparts", area_id: "g1_14", level: Some(14), recommended: Some(("11", "12")), variants: 0xFF, objective: "Reach Ogham Manor", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Manor Ramparts", area_id: "g1_14", level: Some(14), recommended: Some(("11", "12")), variants: 0xFF, objective: "Reach Ogham Manor", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Support gem in gallows (checkpoint) (edge)", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Reach Ogham Manor", optional: false, hints: &[], images: &[] },
         ] },
@@ -1385,7 +1385,7 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "Reach Buried Shrines (checkpoint)", optional: false, hints: &["1st corridor shows direction", "Find v-shaped bridge (checkpoint) (edge)"], images: &["hints 2/1st_corridor.jpg", "hints 2/v-shape.jpg"] },
         ] },
         CampaignStep { zone: "Buried Shrines", area_id: "g2_4_3", level: Some(23), recommended: Some(("21", "22")), variants: 0xFF, objective: "Find heart of keth: kill Azarian; Talk to Halani: cinder; Talk to Halani: essence; Portal to The Ardura Caravan", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Support gem in sarcopha... (checkpoint)", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Support gem in sarcophagus (checkpoint)", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Resist rune + ring in elem. offering (checkpoint)", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Find heart of keth: kill Azarian", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Talk to Halani: cinder; Talk to Halani: essence", optional: false, hints: &[], images: &[] },
@@ -1442,28 +1442,28 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "2 tasks: activate & kill", optional: false, hints: &["Sisters statue (checkpoint): g-pattern", "Tor gul (checkpoint): far end of zone"], images: &["hints 2/g-pattern.jpg"] },
             CampaignTask { text: "Portal to The Ardura Caravan", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Ardura Caravan", area_id: "g2_town", level: Some(32), recommended: None, variants: 0x0F, objective: "Book: give letter to shambrin; Ascend late?: talk to zarka; Desert map: The Dreadnought", town: true, optional: false, waypoint: false, trial: true, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &["Trial of the Sekhemas"], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Ardura Caravan", area_id: "g2_town", level: Some(32), recommended: None, variants: 0x0F, objective: "Book: give letter to shambrin; Ascend late?: talk to zarka; Desert map: Dreadnought", town: true, optional: false, waypoint: false, trial: true, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &["Trial of the Sekhemas"], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Book: give letter to shambrin", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Ascend late?: talk to zarka", optional: false, hints: &["Desert map: Trial of the Sekhemas"], images: &[] },
-            CampaignTask { text: "Desert map: The Dreadnought", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Desert map: Dreadnought", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Check vendors", optional: true, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Ardura Caravan", area_id: "g2_town", level: Some(32), recommended: None, variants: 0xF0, objective: "Book: give letter to shambrin; Ascend late?: talk to zarka; Desert map: The Dreadnought", town: true, optional: false, waypoint: false, trial: true, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &["Trial of the Sekhemas"], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Ardura Caravan", area_id: "g2_town", level: Some(32), recommended: None, variants: 0xF0, objective: "Book: give letter to shambrin; Ascend late?: talk to zarka; Desert map: Dreadnought", town: true, optional: false, waypoint: false, trial: true, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &["Trial of the Sekhemas"], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Book: give letter to shambrin", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Ascend late?: talk to zarka", optional: false, hints: &["Desert map: Trial of the Sekhemas"], images: &[] },
-            CampaignTask { text: "Desert map: The Dreadnought", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Desert map: Dreadnought", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Dreadnought", area_id: "g2_12", level: Some(31), recommended: Some(("26", "28.5")), variants: 0xFF, objective: "Kill Jamanra; Talk to Asala; Portal to The Ardura Caravan", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Dreadnought", area_id: "g2_12", level: Some(31), recommended: Some(("26", "28.5")), variants: 0xFF, objective: "Kill Jamanra; Talk to Asala; Portal to The Ardura Caravan", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Kill Jamanra; Talk to Asala", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Portal to The Ardura Caravan", optional: false, hints: &[], images: &[] },
         ] },
         CampaignStep { zone: "The Ardura Caravan", area_id: "g2_town", level: Some(32), recommended: None, variants: 0x0F, objective: "Go north-west: talk to hooded one; Talk to Asala: Sandswept Marsh", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Go north-west: talk to hooded one", optional: false, hints: &["Wait for quest: \"talk to asala...\"", "Opt. walk skip: esc: char selection"], images: &[] },
+            CampaignTask { text: "Go north-west: talk to hooded one", optional: false, hints: &["Wait for quest: \"talk to Asala...\"", "Opt. walk skip: esc: char selection"], images: &[] },
             CampaignTask { text: "Check vendors", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Talk to Asala: Sandswept Marsh", optional: false, hints: &[], images: &[] },
         ] },
         CampaignStep { zone: "The Ardura Caravan", area_id: "g2_town", level: Some(32), recommended: None, variants: 0xF0, objective: "Go north-west: talk to hooded one; Talk to Asala: Sandswept Marsh", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Go north-west: talk to hooded one", optional: false, hints: &["Wait for quest: \"talk to asala...\"", "Opt. walk skip: esc: char selection"], images: &[] },
+            CampaignTask { text: "Go north-west: talk to hooded one", optional: false, hints: &["Wait for quest: \"talk to Asala...\"", "Opt. walk skip: esc: char selection"], images: &[] },
             CampaignTask { text: "Talk to Asala: Sandswept Marsh", optional: false, hints: &[], images: &[] },
         ] },
     ] },
@@ -1481,14 +1481,14 @@ pub(super) const POE2: &[CampaignAct] = &[
         CampaignStep { zone: "Ziggurat Encampment", area_id: "g3_town", level: Some(44), recommended: None, variants: 0xF0, objective: "Enter Jungle Ruins", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Enter Jungle Ruins", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Jungle Ruins", area_id: "g3_3", level: Some(34), recommended: Some(("29", "29+")), variants: 0xFF, objective: "Follow waterway edge: get waypoint; Follow snakes: get checkpoint to crypts; Book: kill Silverfist (center); Enter Venom Crypts", town: false, optional: false, waypoint: true, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Jungle Ruins", area_id: "g3_3", level: Some(34), recommended: Some(("29", "29+")), variants: 0xFF, objective: "Follow waterway edge: get waypoint; Follow snakes: get checkpoint to crypts; Book: kill Silverfist (center); Enter The Venom Crypts", town: false, optional: false, waypoint: true, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Glove: camp (checkpoint)", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Follow waterway edge: get waypoint", optional: false, hints: &[], images: &["hints 2/waterway_edge.jpg"] },
             CampaignTask { text: "Follow snakes: get checkpoint to crypts", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Book: kill Silverfist (checkpoint) (center)", optional: false, hints: &[], images: &[] },
-            CampaignTask { text: "Enter Venom Crypts (checkpoint)", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Enter The Venom Crypts (checkpoint)", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Venom Crypts", area_id: "g3_4", level: Some(35), recommended: Some(("29+", "30")), variants: 0xFF, objective: "Find corpse for venom; Use exit to Jungle Ruins", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Venom Crypts", area_id: "g3_4", level: Some(35), recommended: Some(("29+", "30")), variants: 0xFF, objective: "Find corpse for venom; Use exit to Jungle Ruins", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Collar: abyss; Support gem in priest... (checkpoint)", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Find corpse (checkpoint) for venom", optional: false, hints: &["Follow humanoid enemies"], images: &[] },
             CampaignTask { text: "Use exit to Jungle Ruins", optional: false, hints: &[], images: &[] },
@@ -1514,9 +1514,9 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "Talk to Servi: perma buff + Artificer's Orb", optional: false, hints: &["Cannot be changed later"], images: &[] },
             CampaignTask { text: "Enter the portal to Chimeral Wetlands", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Chimeral Wetlands", area_id: "g3_5", level: Some(36), recommended: Some(("31", "32")), variants: 0xFF, objective: "2 tasks along the edge: Dip into Temple of Chaos: waypoint / Kill Chimera (trial key); Enter Jiquani's Machinarium", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &["Temple of Chaos"], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Chimeral Wetlands", area_id: "g3_5", level: Some(36), recommended: Some(("31", "32")), variants: 0xFF, objective: "2 tasks along the edge: Dip into The Temple of Chaos: waypoint / Kill Chimera (trial key); Enter Jiquani's Machinarium", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &["The Temple of Chaos"], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Helm: camp (checkpoint)", optional: true, hints: &[], images: &[] },
-            CampaignTask { text: "2 tasks along the edge:", optional: false, hints: &["Dip into Temple of Chaos: waypoint", "Kill Chimera (checkpoint) (trial key)"], images: &[] },
+            CampaignTask { text: "2 tasks along the edge:", optional: false, hints: &["Dip into The Temple of Chaos: waypoint", "Kill Chimera (checkpoint) (trial key)"], images: &[] },
             CampaignTask { text: "Enter Jiquani's Machinarium", optional: false, hints: &[], images: &[] },
         ] },
         CampaignStep { zone: "Jiquani's Machinarium", area_id: "g3_6_1", level: Some(37), recommended: Some(("32", "32")), variants: 0xFF, objective: "Get core for altar; 2 cores for: Blackjaw: room on side edge / Locked exit: follow red line; Enter Jiquani's Sanctum", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
@@ -1532,28 +1532,28 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "Activate stone altar", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Enter The Matlan Waterways", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Matlan Waterways", area_id: "g3_2_2", level: Some(39), recommended: Some(("33", "34")), variants: 0xFF, objective: "Find waypoint; Reach mechanism (end); Checkpoint-travel to waypoint; Enter Azak Bog", town: false, optional: false, waypoint: true, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Matlan Waterways", area_id: "g3_2_2", level: Some(39), recommended: Some(("33", "34")), variants: 0xFF, objective: "Find waypoint; Reach mechanism (end); Checkpoint-travel to waypoint; Enter The Azak Bog", town: false, optional: false, waypoint: true, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Spell weap: hut (checkpoint); Belt: grave (checkpoint)", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Find waypoint; Reach mechanism (end)", optional: false, hints: &[], images: &[] },
-            CampaignTask { text: "Checkpoint-travel to waypoint; Enter Azak Bog", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Checkpoint-travel to waypoint; Enter The Azak Bog", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Azak Bog", area_id: "g3_7", level: Some(40), recommended: Some(("34", "35+")), variants: 0xFF, objective: "Kill Ignagduk (skull); Portal to Ziggurat Encampment", town: false, optional: false, waypoint: true, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Azak Bog", area_id: "g3_7", level: Some(40), recommended: Some(("34", "35+")), variants: 0xFF, objective: "Kill Ignagduk (skull); Portal to Ziggurat Encampment", town: false, optional: false, waypoint: true, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Kill Ignagduk (checkpoint) (skull)", optional: false, hints: &["+ waypoint roughly point there", "Flame ritual points there"], images: &[] },
             CampaignTask { text: "Portal to Ziggurat Encampment", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Ziggurat Encampment", area_id: "g3_town", level: Some(44), recommended: None, variants: 0x0F, objective: "Talk to Servi: ailment charm; Ascension: waypoint to Temple of Chaos; Go south-east: talk to alva, enter The Drowned City", town: true, optional: false, waypoint: false, trial: true, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &["Temple of Chaos"], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Ziggurat Encampment", area_id: "g3_town", level: Some(44), recommended: None, variants: 0x0F, objective: "Talk to Servi: ailment charm; Ascension: waypoint to The Temple of Chaos; Go south-east: talk to alva, enter The Drowned City", town: true, optional: false, waypoint: false, trial: true, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &["The Temple of Chaos"], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Talk to Servi: ailment charm", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Check vendors", optional: true, hints: &[], images: &[] },
-            CampaignTask { text: "Ascension: waypoint to Temple of Chaos", optional: false, hints: &["Build-dependent: can be done later"], images: &[] },
+            CampaignTask { text: "Ascension: waypoint to The Temple of Chaos", optional: false, hints: &["Build-dependent: can be done later"], images: &[] },
             CampaignTask { text: "Go south-east: talk to alva, enter The Drowned City", optional: false, hints: &[], images: &[] },
         ] },
         CampaignStep { zone: "The Drowned City", area_id: "g3_8", level: Some(40), recommended: Some(("35+", "36")), variants: 0x0F, objective: "Dip into The Molten Vault: waypoint; Reach Apex of Filth", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &["The Molten Vault"], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Dip into The Molten Vault: waypoint", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Reach Apex of Filth (checkpoint)", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Ziggurat Encampment", area_id: "g3_town", level: Some(44), recommended: None, variants: 0xF0, objective: "Talk to Servi: ailment charm; Ascension: waypoint to Temple of Chaos; Go south-east: talk to alva, enter The Drowned City", town: true, optional: false, waypoint: false, trial: true, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &["Temple of Chaos"], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Ziggurat Encampment", area_id: "g3_town", level: Some(44), recommended: None, variants: 0xF0, objective: "Talk to Servi: ailment charm; Ascension: waypoint to The Temple of Chaos; Go south-east: talk to alva, enter The Drowned City", town: true, optional: false, waypoint: false, trial: true, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &["The Temple of Chaos"], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Talk to Servi: ailment charm", optional: false, hints: &[], images: &[] },
-            CampaignTask { text: "Ascension: waypoint to Temple of Chaos", optional: false, hints: &["Build-dependent: can be done later"], images: &[] },
+            CampaignTask { text: "Ascension: waypoint to The Temple of Chaos", optional: false, hints: &["Build-dependent: can be done later"], images: &[] },
             CampaignTask { text: "Go south-east: talk to alva, enter The Drowned City", optional: false, hints: &[], images: &[] },
         ] },
         CampaignStep { zone: "The Drowned City", area_id: "g3_8", level: Some(40), recommended: Some(("35+", "36")), variants: 0xF0, objective: "Reach Apex of Filth", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
@@ -1749,83 +1749,173 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "Abyssal depths", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Reach Heart of the Tribe", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Heart of the Tribe", area_id: "g4_11_2", level: Some(53), recommended: Some(("48", "48+")), variants: 0xFF, objective: "Find & defeat Tavakai; Talk to Tavakai; Portal to Kingsmarch", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Heart of the Tribe", area_id: "g4_11_2", level: Some(53), recommended: Some(("48", "48")), variants: 0xFF, objective: "Find & defeat Tavakai; Talk to Tavakai; Portal to Kingsmarch", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Find & defeat Tavakai", optional: false, hints: &["Side-paths with lead (checkpoint) to", "Optional areas (dead ends)"], images: &[] },
             CampaignTask { text: "Talk to Tavakai; Portal to Kingsmarch", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Kingsmarch", area_id: "g4_town", level: Some(53), recommended: None, variants: 0xFF, objective: "Enter Oriath Harbour", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Enter Oriath Harbour", optional: false, hints: &["Acts 5 and 6 are new in 1.0: this guide has their zones in the order they connect, not their quests", "The quest log says what to do in each zone"], images: &[] },
+        CampaignStep { zone: "Kingsmarch", area_id: "g4_town", level: Some(53), recommended: None, variants: 0xFF, objective: "Talk to Hooded One; Talk to Makoru: Oriath Harbour", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Talk to Hooded One", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Talk to Makoru: Oriath Harbour", optional: false, hints: &[], images: &[] },
         ] },
     ] },
     CampaignAct { number: 5, title: "The Hideaway", steps: &[
-        CampaignStep { zone: "Oriath Harbour", area_id: "g5_1", level: Some(54), recommended: None, variants: 0xFF, objective: "Enter The Hideaway", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Oriath Harbour", area_id: "g5_1", level: Some(54), recommended: None, variants: 0xFF, objective: "Free stranded man; Follow water edge: kill Odyg; Enter The Hideaway", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Free stranded man", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Jewels: get key in boatshed (checkpoint)", optional: true, hints: &["Then unlock trunk on ship (checkpoint)"], images: &[] },
+            CampaignTask { text: "Follow water edge: kill Odyg", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Enter The Hideaway", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Hideaway", area_id: "g5_town", level: Some(60), recommended: None, variants: 0xFF, objective: "Enter Slums of Theopolis", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Hideaway", area_id: "g5_town", level: Some(60), recommended: None, variants: 0x0F, objective: "Enter Slums of Theopolis", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Check vendors", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Enter Slums of Theopolis", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Slums of Theopolis", area_id: "g5_2", level: Some(54), recommended: None, variants: 0xFF, objective: "Enter The Cisterns", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: false, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Enter The Cisterns", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "Slums of Theopolis", area_id: "g5_2", level: Some(54), recommended: None, variants: 0x0F, objective: "Find orphanage (edge); Enter The Cisterns nearby", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: false, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Find orphanage (checkpoint) (edge)", optional: false, hints: &["Then kill Ursea: greater Jeweller's Orb"], images: &[] },
+            CampaignTask { text: "Enter The Cisterns nearby", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Cisterns", area_id: "g5_3_1", level: Some(55), recommended: None, variants: 0xFF, objective: "Enter Plaza of Patrons", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Hideaway", area_id: "g5_town", level: Some(60), recommended: None, variants: 0xF0, objective: "Enter Slums of Theopolis", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Enter Slums of Theopolis", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "Slums of Theopolis", area_id: "g5_2", level: Some(54), recommended: None, variants: 0xF0, objective: "Reach The Cisterns (edge)", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: false, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Reach The Cisterns (edge)", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Greater Jeweller's Orb: kill Ursea", optional: true, hints: &["In orphanage on the way"], images: &[] },
+        ] },
+        CampaignStep { zone: "The Cisterns", area_id: "g5_3_1", level: Some(55), recommended: None, variants: 0xFF, objective: "2 tasks: find + wipe/kill; Enter Plaza of Patrons", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "2 tasks: find + wipe/kill", optional: false, hints: &["Nests on wheel (checkpoint) (center)", "Vermin lord (far end, exit)"], images: &[] },
             CampaignTask { text: "Enter Plaza of Patrons", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Plaza of Patrons", area_id: "g5_5", level: Some(55), recommended: None, variants: 0xFF, objective: "The Grand Arena leads off here (a dead end with a boss); Enter Eternal Pantheon", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &["The Grand Arena"], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "The Grand Arena leads off here (a dead end with a boss)", optional: false, hints: &[], images: &[] },
-            CampaignTask { text: "Enter Eternal Pantheon", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "Plaza of Patrons", area_id: "g5_5", level: Some(55), recommended: None, variants: 0x0F, objective: "Waypoint to The Hideaway", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Waypoint to The Hideaway", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Eternal Pantheon", area_id: "g5_7", level: Some(56), recommended: None, variants: 0xFF, objective: "Enter The Hallowed Tombs", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Hideaway", area_id: "g5_town", level: Some(60), recommended: None, variants: 0x0F, objective: "Talk to Elwynian: vial (+max hp); Waypoint to Plaza of Patrons", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Talk to Elwynian: vial (+max hp)", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Check vendors", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Waypoint to Plaza of Patrons", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "Plaza of Patrons", area_id: "g5_5", level: Some(55), recommended: None, variants: 0xFF, objective: "Reach plaza with statues; Reach Eternal Pantheon", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &["The Grand Arena"], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Reach plaza (checkpoint) with statues", optional: false, hints: &["Follow the statues", "Dip into The Grand Arena for waypoint"], images: &["hints 2/plaza_with_statues.jpg"] },
+            CampaignTask { text: "Reach Eternal Pantheon", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "Eternal Pantheon", area_id: "g5_7", level: Some(56), recommended: None, variants: 0xFF, objective: "Find temple gate (edge); Free Innocence; Enter The Hallowed Tombs", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Jewelry in statue puzzle", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Find temple gate (edge)", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Free Innocence", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Enter The Hallowed Tombs", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Hallowed Tombs", area_id: "g5_8_1", level: Some(56), recommended: None, variants: 0xFF, objective: "Blighted Crypt leads off here (a dead end with a boss); Enter Gardens of Cecilia", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &["Blighted Crypt"], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Blighted Crypt leads off here (a dead end with a boss)", optional: false, hints: &[], images: &[] },
-            CampaignTask { text: "Enter Gardens of Cecilia", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "The Hallowed Tombs", area_id: "g5_8_1", level: Some(56), recommended: None, variants: 0xFF, objective: "Find 2 side-areas; Waypoint to The Grand Arena", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Find 2 side-areas", optional: false, hints: &["Dip into side-area 1 for waypoint", "Enter side-area 2"], images: &[] },
+            CampaignTask { text: "Waypoint to The Grand Arena", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Gardens of Cecilia", area_id: "g5_9", level: Some(57), recommended: None, variants: 0xFF, objective: "Enter Fallen Estates", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Enter Fallen Estates", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "The Grand Arena", area_id: "g5_6", level: Some(56), recommended: None, variants: 0xFF, objective: "Kill Thrax for Veronica; Portal to The Hideaway", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Skill gem in caged beasts (checkpoint)", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "1 full gear-set: Cassius (checkpoint)", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Kill Thrax for Veronica", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Portal to The Hideaway", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Fallen Estates", area_id: "g5_10", level: Some(57), recommended: None, variants: 0xFF, objective: "Den of Pleasure leads off here (also joins The Undercroft); Enter Estate of the High Templar", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: true, has_waypoint: true, side_zones: &["Den of Pleasure"], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Den of Pleasure leads off here (also joins The Undercroft)", optional: false, hints: &[], images: &[] },
-            CampaignTask { text: "Enter Estate of the High Templar", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "The Hideaway", area_id: "g5_town", level: Some(60), recommended: None, variants: 0x0F, objective: "Talk to Cedrus: book; Waypoint to Gardens of Cecilia", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Talk to Cedrus: book", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Check vendors", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Waypoint to Gardens of Cecilia", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Estate of the High Templar", area_id: "g5_11", level: Some(58), recommended: None, variants: 0xFF, objective: "Enter The Undercroft", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Enter The Undercroft", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "The Hideaway", area_id: "g5_town", level: Some(60), recommended: None, variants: 0xF0, objective: "Talk to Elwynian: vial (+max hp); Talk to Cedrus: book; Waypoint to Gardens of Cecilia", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Talk to Elwynian: vial (+max hp)", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Talk to Cedrus: book", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Waypoint to Gardens of Cecilia", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Undercroft", area_id: "g5_12", level: Some(58), recommended: None, variants: 0xFF, objective: "Den of Pleasure leads off here (also joins Fallen Estates); Enter Cradle of the Nine", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: true, has_waypoint: true, side_zones: &["Den of Pleasure"], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Den of Pleasure leads off here (also joins Fallen Estates)", optional: false, hints: &[], images: &[] },
-            CampaignTask { text: "Enter Cradle of the Nine", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "Gardens of Cecilia", area_id: "g5_9", level: Some(57), recommended: None, variants: 0xFF, objective: "Reach Fallen Estates (edge)", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "2 rune in chess board (checkpoint)", optional: true, hints: &["Greater body + mind"], images: &[] },
+            CampaignTask { text: "Rare ring from paintress (checkpoint)", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Reach Fallen Estates (edge)", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Cradle of the Nine", area_id: "g5_13", level: Some(59), recommended: None, variants: 0xFF, objective: "Enter The Procession Hall", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Fallen Estates", area_id: "g5_10", level: Some(57), recommended: None, variants: 0xFF, objective: "Reach gate: talk to Cedrus; Reach Estate of the High Templar", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &["Den of Pleasure"], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Reach gate (checkpoint): talk to Cedrus", optional: false, hints: &["Skip Den of Pleasure if", "You find it along the way"], images: &[] },
+            CampaignTask { text: "Reach Estate of the High Templar", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "Estate of the High Templar", area_id: "g5_11", level: Some(58), recommended: None, variants: 0xFF, objective: "Waypoint to Blighted Crypt", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Waypoint to Blighted Crypt", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "Blighted Crypt", area_id: "g5_8_2", level: Some(58), recommended: None, variants: 0xFF, objective: "Find plagued core (edge); Get skull; Portal to The Hideaway", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Support gem in luminous nest (checkpoint)", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Find plagued core (checkpoint) (edge)", optional: false, hints: &["Then kill Blight Swarms"], images: &[] },
+            CampaignTask { text: "Get skull; Portal to The Hideaway", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "The Hideaway", area_id: "g5_town", level: Some(60), recommended: None, variants: 0x0F, objective: "Talk to Elwynian: skill gem; Waypoint to Estate of the High Templar", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Talk to Elwynian: skill gem", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Check vendors", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Waypoint to Estate of the High Templar", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "The Hideaway", area_id: "g5_town", level: Some(60), recommended: None, variants: 0xF0, objective: "Talk to Elwynian: skill gem; Waypoint to Estate of the High Templar", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Talk to Elwynian: skill gem", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Waypoint to Estate of the High Templar", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "Estate of the High Templar", area_id: "g5_11", level: Some(58), recommended: None, variants: 0xFF, objective: "Find 2 busts on each floor; Use busts in dining hall; Kill Siro: The Undercroft", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Find 2 busts on each floor", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "1st floor: Gemcutter's Prism in gemcut... (checkpoint)", optional: true, hints: &["Regal Orb Exalted Orb Orb of Alchemy in flaunt. wealth (checkpoint)"], images: &[] },
+            CampaignTask { text: "Use busts in dining hall (checkpoint)", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Kill Siro: The Undercroft", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "The Undercroft", area_id: "g5_12", level: Some(58), recommended: None, variants: 0xFF, objective: "Find + open nearby panel; Enter Den of Pleasure", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Find + open nearby panel (checkpoint)", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Enter Den of Pleasure", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "Den of Pleasure", area_id: "g5_4", level: Some(59), recommended: None, variants: 0xFF, objective: "Book: kill Armando (edge); Return to The Undercroft", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Book: kill Armando (edge)", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Return to The Undercroft", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "The Undercroft", area_id: "g5_12", level: Some(58), recommended: None, variants: 0xFF, objective: "Reach Cradle of the Nine", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &["The Cisterns"], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Support gem in shuddering (checkpoint) pit", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Spirit gem in makeshift prison (checkpoint)", optional: true, hints: &["Npc reveals the gem's", "Location in The Cisterns"], images: &[] },
+            CampaignTask { text: "Reach Cradle of the Nine", optional: false, hints: &[], images: &[] },
+        ] },
+        CampaignStep { zone: "Cradle of the Nine", area_id: "g5_13", level: Some(59), recommended: None, variants: 0xFF, objective: "Follow voice: ceremony; Find the arena, then kill Paulius; Interact with the sarcophagus; Talk to Innocence; Enter The Procession Hall", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Follow voice: ceremony (checkpoint)", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Find the arena, then kill Paulius", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Interact with the sarcophagus; Talk to Innocence", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Enter The Procession Hall", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Procession Hall", area_id: "g5_14", level: Some(59), recommended: None, variants: 0xFF, objective: "Enter Noble Terraces", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Enter Noble Terraces", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "The Procession Hall", area_id: "g5_14", level: Some(59), recommended: None, variants: 0xFF, objective: "Kill Nero; Reach Noble Terraces", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Currency: orn. reserves (checkpoint)", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Kill Nero", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Reach Noble Terraces", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Noble Terraces", area_id: "g5_15", level: Some(60), recommended: None, variants: 0xFF, objective: "Enter Square of the Saviour", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Noble Terraces", area_id: "g5_15", level: Some(60), recommended: None, variants: 0xFF, objective: "Kill Magnus; Use lever; Enter Square of the Saviour", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "3 bells (checkpoint) with currencies", optional: true, hints: &["Chance, Orb of Alchemy, greater Regal Orb"], images: &[] },
+            CampaignTask { text: "Kill Magnus; Use lever", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Enter Square of the Saviour", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Square of the Saviour", area_id: "g5_16", level: Some(60), recommended: None, variants: 0xFF, objective: "Enter All That Remains", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Square of the Saviour", area_id: "g5_16", level: Some(60), recommended: None, variants: 0xFF, objective: "Reach end: kill Lumerius; Enter All That Remains", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "3 doors with loot", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Reach end: kill Lumerius", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Enter All That Remains", optional: false, hints: &[], images: &[] },
         ] },
     ] },
     CampaignAct { number: 6, title: "All That Remains", steps: &[
-        CampaignStep { zone: "All That Remains", area_id: "g6_town", level: Some(64), recommended: None, variants: 0xFF, objective: "Enter Corrupted Expanse", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "All That Remains", area_id: "g6_town", level: Some(64), recommended: None, variants: 0xFF, objective: "Take Lumerius's loot; Enter Corrupted Expanse", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Take Lumerius's loot", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Enter Corrupted Expanse", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Corrupted Expanse", area_id: "g6_1", level: Some(61), recommended: None, variants: 0xFF, objective: "Asala's Dream, Doryani's Dream and Tavakai's Dream lead off here (dead ends with a boss each); Enter Oriana's Dream", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: true, has_waypoint: true, side_zones: &["Asala's Dream", "Doryani's Dream", "Tavakai's Dream"], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Asala's Dream, Doryani's Dream and Tavakai's Dream lead off here (dead ends with a boss each)", optional: false, hints: &[], images: &[] },
-            CampaignTask { text: "Enter Oriana's Dream", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "Corrupted Expanse", area_id: "g6_1", level: Some(61), recommended: None, variants: 0xFF, objective: "Enter & clear 3 dreams; Talk to Hooded One: Oriana's Dream", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &["Asala's Dream", "Doryani's Dream", "Tavakai's Dream"], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Enter & clear 3 dreams", optional: false, hints: &["Save Asala, Doryani, Tavakai"], images: &[] },
+            CampaignTask { text: "Item vendor in Asala's Dream", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Talk to Hooded One: Oriana's Dream", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Oriana's Dream", area_id: "g6_5", level: Some(63), recommended: None, variants: 0xFF, objective: "Enter Domain of the Beast", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Oriana's Dream", area_id: "g6_5", level: Some(63), recommended: None, variants: 0xFF, objective: "Book: kill Oriana (end); Enter Domain of the Beast", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Book: kill Oriana (end)", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Enter Domain of the Beast", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Domain of the Beast", area_id: "g6_6_1", level: Some(64), recommended: None, variants: 0xFF, objective: "Enter Nexus of Nightmare", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Enter Nexus of Nightmare", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "Domain of the Beast", area_id: "g6_6_1", level: Some(64), recommended: None, variants: 0xFF, objective: "Reach Nexus of Nightmare", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "2 essences (checkpoint)", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Reach Nexus of Nightmare", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Nexus of Nightmare", area_id: "g6_6_2", level: Some(64), recommended: None, variants: 0xFF, objective: "Enter The Ziggurat Refuge", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Enter The Ziggurat Refuge", optional: false, hints: &[], images: &[] },
+        CampaignStep { zone: "Nexus of Nightmare", area_id: "g6_6_2", level: Some(64), recommended: None, variants: 0xFF, objective: "Reach end: kill the Beast; Take the Beast's loot; Talk to Doryani; Go to The Ziggurat Refuge", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "2 strongboxes (checkpoint)", optional: true, hints: &["In parts 2+3 of the zone"], images: &[] },
+            CampaignTask { text: "Reach end: kill the Beast", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Take the Beast's loot; Talk to Doryani", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Go to The Ziggurat Refuge", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "The Ziggurat Refuge", area_id: "g_endgame_town", level: Some(65), recommended: None, variants: 0xFF, objective: "The campaign is done: the map device here starts the endgame", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: true, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "The Ziggurat Refuge", area_id: "g_endgame_town", level: Some(65), recommended: None, variants: 0xFF, objective: "Talk to Doryani; Talk to Doryani: book; The campaign is done: the map device here starts the endgame", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+            CampaignTask { text: "Talk to Doryani", optional: false, hints: &[], images: &[] },
+            CampaignTask { text: "Talk to Doryani: book", optional: false, hints: &["Check quest-log for", "Additional interactions"], images: &[] },
             CampaignTask { text: "The campaign is done: the map device here starts the endgame", optional: false, hints: &[], images: &[] },
         ] },
     ] },

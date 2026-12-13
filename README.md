@@ -135,7 +135,7 @@ under **Settings → General**.
 - The log reader supports English, German, French, Portuguese, Spanish, Russian, Thai
   and Korean. Japanese and Chinese logs support area changes only.
 - PoE 2 has no stash API. poe.ninja doesn't provide PoE 2 skill gem prices.
-- The PoE 2 guide covers Acts 1–4. Acts 5–6 have unverified zone routes without quests.
+- The PoE 2 guide for Acts 5–6 is a first pass and has no recommended levels yet.
   To add zone layout images, choose your own folder under **Settings → Widgets**.
 - Importing poe.ninja character pages is unavailable. The tree shows timeless jewel
   sockets without recalculating affected passives and omits blight-ravaged cluster layouts.

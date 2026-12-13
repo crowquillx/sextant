@@ -10,8 +10,7 @@ Sources (both MIT, see NOTICE.md in this crate):
 * PoE1: github.com/HeartofPhos/exile-leveling
   `common/data/routes/act-*.txt`, `common/data/json/areas.json`, `common/data/json/quests.json`
 * PoE2: github.com/Lailloken/Exile-UI
-  `data/english/[leveltracker] default guide 2.json` (Acts 1 to 4); Acts 5 and 6 are the zones of
-  this crate's own area table `src/area/poe2_areas.tsv` in the order of `LATER_ACTS`
+  `data/english/[leveltracker] default guide 2.json` (Acts 1 to 6)
 
 Every variant the sources offer is evaluated and the results are merged into one list of steps,
 each carrying a bit mask of the variants it belongs to (`CampaignStep::variants`):
@@ -264,6 +263,18 @@ IMG = {
     "quest_2": "",
 }
 SMALL = {"of", "the", "and", "&", "or"}
+# Names the guide writes in lower case outside a kill or talk line.
+NPCS = r"\b(asala|doryani|tavakai|innocence|cedrus|cassius|veronica)\b"
+
+
+def interact(what):
+    """The text for the guide's interact marker: people are talked to, loot and objects are not."""
+    if what.endswith(" loot"):
+        owner = title(what[: -len(" loot")])
+        return "Take " + re.sub(r"^The ", "the ", owner) + " loot"
+    if re.fullmatch(r"sarcopha?\.\.\.", what):
+        return "Interact with the sarcophagus"
+    return "Talk to " + title(what)
 
 
 def title(text):
@@ -273,13 +284,19 @@ def title(text):
     return " ".join(out)
 
 
+# Side zones a page means without naming them: `{area id: [side zone ids]}`.
+EXTRA_SIDE = {
+    # "enter & clear 3 dreams", naming Asala's only.
+    "g6_1": ["g6_3", "g6_4"],
+}
+
+
 def poe2(root, twink, table):
     guide = json.loads((root / "data/english/[leveltracker] default guide 2.json").read_text(encoding="utf-8"))
     # Path of Exile 2 1.0 (11 December 2026) removed the interludes and added Acts 5 and 6. The
-    # source covers Acts 1 to 4 and ends in Kingsmarch; `later_acts` adds the rest.
-    assert len(guide) == 4 and guide[3][-1] == ["<the_act-tracker_ends_here>"], "the source changed: look at Acts 5 and 6"
-    assert "areaidg4_town" in guide[3][-2][-1], "the source changed: look at Acts 5 and 6"
-    guide = guide[:3] + [guide[3][:-1]]
+    # source covers all six acts and ends in the endgame town.
+    assert len(guide) == 6 and guide[5][-1][-1] == "<the_act-tracker_ends_here>", "the source changed: look at its acts"
+    assert "areaidg_endgame_town" in guide[5][-2][-1], "the source changed: look at its last act"
     hint_dir = root / "img/GUI/leveling tracker/hints 2"
     # Exile UI shows `<key>.jpg` when a guide line contains the key (underscores for spaces).
     hint_keys = sorted(p.stem for p in hint_dir.glob("*.jpg"))
@@ -320,6 +337,11 @@ def poe2(root, twink, table):
                 recommended[a["id"]] = (lo, hi)
             # This list abbreviates most names (drops articles); only used for zones the guide never names.
             names.setdefault(a["id"], title(a["name"]))
+    # The guide's labels drop articles and use US spellings ("oriath harbor"); the tracker matches
+    # zones by the names the game logs, so the game's own name wins wherever the area table has one.
+    for area_id in names:
+        if area_id in table:
+            names[area_id] = table[area_id]["name"]
 
     def classify(line):
         """Returns (kind, optional, body) with kind in task/hint/drop."""
@@ -351,20 +373,23 @@ def poe2(root, twink, table):
         seg = seg.strip()
         ph = []
 
+        placeholders_areas = set()
+
         def area(m):
             ph.append(names[m.group(1)])
+            placeholders_areas.add(str(len(ph) - 1))
             return f"\x00{len(ph) - 1}\x00"
 
         seg = re.sub(r"areaid([a-z0-9_]+)", area, seg)
         # Interactable / NPC marker.
         m = re.match(r"\(img:quest_2\) (?!\()([^:;,]*)(:?)", seg)
         if m and (m.group(2) or len(m.group(1).split()) <= 3) and "\x00" not in m.group(1):
-            ph.append("Talk to " + title(m.group(1).replace("_", " ").strip()))
+            ph.append(interact(m.group(1).replace("_", " ").strip()))
             seg = f"\x00{len(ph) - 1}\x00" + seg[m.end(1) :]
         seg = re.sub(r":\s*\(img:quest_2\) (?=[a-z])", ": talk to ", seg)
         seg = seg.replace("(img:quest_2)", "")
         seg = re.sub(r"\(color:[^)]*\)", "", seg)
-        seg = re.sub(r"\(quest:(\(?[^()]*\)?)\)", r"\1", seg)
+        seg = re.sub(r"\(quest:((?:[^()]|\([^()]*\))*)\)", r"\1", seg)
         seg = re.sub(r"\(img:([0-7])\)", lambda m: DIRS[int(m.group(1))], seg)
         seg = re.sub(r"\(img:checkpoint\)\s*-travel", "checkpoint-travel", seg)
 
@@ -379,6 +404,7 @@ def poe2(root, twink, table):
         seg = re.sub(r"\(img:in-out2\)\s*", "dip into ", seg)
         seg = re.sub(r"enter \(img:portal\)\s*(?=\x00)", "enter the portal to ", seg)
         seg = re.sub(r"\(img:(portal|waypoint)\)\s*(?:to\s+)?(?=\x00)", r"\1 to ", seg)
+        seg = re.sub(r"\(img:arena\) arena:\s*", "the arena, then ", seg)
         seg = re.sub(r"\(img:([^)]*)\)", lambda m: IMG[m.group(1)], seg)
         seg = re.sub(r"<([^<>]*)>", r"\1", seg)
         seg = seg.replace("arena:", "").replace("_", " ")
@@ -394,7 +420,12 @@ def poe2(root, twink, table):
             return m.group(1) + " " + " ".join(out)
 
         seg = re.sub(r"\b(kill|defeat) ([^;\x00(]*)", kill, seg)
+        seg = re.sub(r"\bsarcopha?\.\.\.", "sarcophagus", seg)
+        seg = re.sub(NPCS, lambda m: cap(m.group(0)), seg)
         seg = cap(tidy(seg))
+        # A line that is only a zone name: the way on.
+        if re.fullmatch(r"\x00\d+\x00", seg) and seg[1:-1] in placeholders_areas:
+            seg = "Go to " + seg
         return re.sub(r"\x00(\d+)\x00", lambda m: ph[int(m.group(1))], seg)
 
     def render(body):
@@ -460,82 +491,14 @@ def poe2(root, twink, table):
         if step["town"]:
             step["flags"] -= {"waypoint", "boss"}
         nxt = dest or dest_optional or zone
+        mentioned += EXTRA_SIDE.get(zone, [])
         for area_id in mentioned:
             # Zones the page sends you into and straight back out of (waypoint grabs, side bosses).
             if area_id not in (zone, nxt) and names[area_id] not in step["side"]:
                 step["side"].append(names[area_id])
         zone = nxt
-    return steps + later_acts(zone, table)
-
-
-# Acts 5 and 6 of Path of Exile 2 1.0, which no source has a route for yet: every zone of the main
-# path in the order the game's area table connects them (`src/area/poe2_areas.tsv`), with the zones
-# that lead off it as side zones. `(act, area id, side zones)`; the first entry is the town the
-# source ends in. The quests are not known, so every step is marked uncertain.
-LATER_ACTS = [
-    (4, "g4_town", []),
-    (5, "g5_1", []),
-    (5, "g5_town", []),
-    (5, "g5_2", []),
-    (5, "g5_3_1", []),
-    (5, "g5_5", ["g5_6"]),
-    (5, "g5_7", []),
-    (5, "g5_8_1", ["g5_8_2"]),
-    (5, "g5_9", []),
-    (5, "g5_10", ["g5_4"]),
-    (5, "g5_11", []),
-    (5, "g5_12", ["g5_4"]),
-    (5, "g5_13", []),
-    (5, "g5_14", []),
-    (5, "g5_15", []),
-    (5, "g5_16", []),
-    (6, "g6_town", []),
-    (6, "g6_1", ["g6_2", "g6_3", "g6_4"]),
-    (6, "g6_5", []),
-    (6, "g6_6_1", []),
-    (6, "g6_6_2", []),
-    (6, "g_endgame_town", []),
-]
-
-
-def later_acts(start, table):
-    def linked(a, b):
-        return b in table[a]["links"] or a in table[b]["links"]
-
-    assert LATER_ACTS[0][1] == start, (start, LATER_ACTS[0])
-    steps = []
-    for i, (act, area_id, side) in enumerate(LATER_ACTS):
-        row = table[area_id]
-        town = "t" in row["flags"]
-        step = new_step(act, area_id, row["name"], town, row["level"], False)
-        step["has_waypoint"] = "w" in row["flags"]
-        step["uncertain"] = True
-        if "b" in row["flags"] and not town:
-            step["flags"].add("boss")
-        # Side zones alike (dead ends with a boss, say) are named together.
-        kinds = defaultdict(list)
-        for z in side:
-            assert linked(area_id, z), (area_id, z)
-            others = [table[o]["name"] for o in table[z]["links"] if o != area_id]
-            boss = " with a boss" if "b" in table[z]["flags"] else ""
-            kinds[f"also joins {others[0]}" if others else f"a dead end{boss}"].append(table[z]["name"])
-            step["side"].append(table[z]["name"])
-        for where, zones in kinds.items():
-            if len(zones) == 1:
-                add_task(step, f"{zones[0]} leads off here ({where})")
-            else:
-                add_task(step, f"{', '.join(zones[:-1])} and {zones[-1]} lead off here ({where.replace('a dead end', 'dead ends')} each)")
-        if i + 1 < len(LATER_ACTS):
-            nxt = LATER_ACTS[i + 1][1]
-            assert linked(area_id, nxt), (area_id, nxt)
-            add_task(step, f"Enter {table[nxt]['name']}")
-        else:
-            assert town, area_id
-            add_task(step, "The campaign is done: the map device here starts the endgame")
-        if i == 0:
-            add_hint(step, "Acts 5 and 6 are new in 1.0: this guide has their zones in the order they connect, not their quests")
-            add_hint(step, "The quest log says what to do in each zone")
-        steps.append(step)
+    assert zone == "g_endgame_town" and steps[-1]["id"] == zone, zone
+    add_task(steps[-1], "The campaign is done: the map device here starts the endgame")
     return steps
 
 
