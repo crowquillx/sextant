@@ -142,8 +142,8 @@ impl Engine {
         let ctx = self.g(game);
         let now = self.log_now(game);
         let sum = ctx.session.summary(now);
-        // Time that has passed since the last line and is being counted.
-        let live = if sum.paused || sum.afk { 0 } else { sum.secs_since_last_event.unwrap_or(0) };
+        // Time since the clock last moved that the totals count (held at the stale limit).
+        let live = sum.live_secs;
         view.timer = self.stopwatch.view();
         view.paused = sum.paused && sum.started.is_some();
         if hud.area
@@ -167,15 +167,10 @@ impl Engine {
                 view.away.push(Tag::new("Do Not Disturb", Tone::Bad));
             }
         }
-        if hud.map_timer
-            && let Some(area) = sum.current_area.as_ref().filter(|a| matches!(a.kind, AreaKind::Map | AreaKind::SideArea))
-        {
-            let runs = ctx.session.map_runs();
-            let run = match (area.kind, &area.area_id, area.seed) {
-                (AreaKind::Map, Some(id), Some(seed)) => runs.iter().rev().find(|r| r.area_id.eq_ignore_ascii_case(id) && r.seed == seed),
-                _ => runs.last(),
-            };
-            if let Some(run) = run {
+        if hud.map_timer && sum.current_area.as_ref().is_some_and(|a| matches!(a.kind, AreaKind::Map | AreaKind::SideArea)) {
+            // The run the clock counts for: a map entered again or a side area is not
+            // necessarily the newest run.
+            if let Some(run) = ctx.session.current_run_index().map(|i| &ctx.session.map_runs()[i]) {
                 view.map = Some((map_label(run), fmt_clock(run.secs + live)));
             }
         }
@@ -243,7 +238,7 @@ impl Engine {
         let now = self.log_now(game);
         let sum = ctx.session.summary(now);
         let book = &ctx.log.book;
-        let live = if sum.paused || sum.afk { 0 } else { sum.secs_since_last_event.unwrap_or(0) };
+        let live = sum.live_secs;
         let pinned = self.configured_character(game);
         let followed = ctx.session.character().map(|c| c.name.clone());
         let mut view = SessionPanelView { pinned: pinned.is_some(), paused: sum.paused, ..SessionPanelView::default() };
@@ -384,8 +379,8 @@ impl Engine {
 
         // Maps, newest first; the running one keeps counting.
         let runs = ctx.session.map_runs();
-        let in_map = sum.current_area.as_ref().is_some_and(|a| matches!(a.kind, AreaKind::Map | AreaKind::SideArea));
-        view.maps = runs.iter().enumerate().rev().map(|(i, r)| map_row(r, if in_map && i + 1 == runs.len() { live } else { 0 })).collect();
+        let running = ctx.session.current_run_index();
+        view.maps = runs.iter().enumerate().rev().map(|(i, r)| map_row(r, if running == Some(i) { live } else { 0 })).collect();
         view.maps_csv = maps_csv(runs);
 
         view.splits = split_rows(game, &ctx.splits, now);
@@ -509,8 +504,11 @@ impl Engine {
         let ctx = self.g_mut(game);
         let here = ctx.session.current_area().cloned();
         let afk = ctx.session.summary(None).afk;
-        let mut fresh = SessionTracker::new(game);
-        fresh.set_character(character.or_else(|| ctx.session.character().map(|c| c.name.clone())));
+        // What is known about the character carries over; a guess stays a guess, so a new
+        // character after the reset is still followed.
+        let mut fresh = ctx.session.clone();
+        fresh.new_session();
+        fresh.set_character(character);
         // The character is still standing where it was.
         if let (Some(now), Some(area)) = (now.or(ctx.last_log), here) {
             if let (Some(id), Some(seed)) = (area.area_id.clone(), area.seed) {
@@ -566,9 +564,9 @@ impl Engine {
     }
 }
 
-/// Starts a paused session clock at `now` without counting anything.
+/// Starts a paused session clock at `now`, counting nothing of the pause.
 pub fn resume(session: &mut SessionTracker, now: LogTime) {
-    session.feed(&LogEvent { time: now, game: session.game(), kind: EventKind::Chat { channel: sextant_log::ChatChannel::Local, player: String::new(), guild: None, text: String::new() } });
+    session.resume(now);
 }
 
 #[cfg(test)]
@@ -611,6 +609,18 @@ mod tests {
         assert_eq!(after.deaths, 1);
         assert_eq!(after.maps_entered, 1);
         assert_eq!(after.current_area.as_ref().map(|a| a.name.as_str()), Some("Mesa"), "resuming does not move the character");
+    }
+
+    #[test]
+    fn a_resume_after_a_quiet_spell_keeps_what_the_clock_showed() {
+        let mut s = mapping();
+        let t = |h, m, sec| LogTime::new(2026, 12, 7, h, m, sec);
+        // Quiet since 10:03; the live clock stopped at the stale limit (10:13).
+        let shown = s.summary(Some(t(10, 40, 0))).secs_in_maps;
+        assert_eq!(shown, 120 + 600);
+        resume(&mut s, t(10, 40, 0));
+        assert_eq!(s.summary(Some(t(10, 40, 0))).secs_in_maps, shown, "resuming neither adds the break nor takes back what was shown");
+        assert_eq!(s.summary(Some(t(10, 41, 0))).secs_in_maps, shown + 60);
     }
 
     #[test]

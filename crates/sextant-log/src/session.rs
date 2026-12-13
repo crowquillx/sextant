@@ -176,6 +176,11 @@ pub struct SessionSummary {
     /// Seconds since the last log event at the time of the snapshot.
     #[serde(default)]
     pub secs_since_last_event: Option<i64>,
+    /// Seconds of the silence since the clock last moved that the totals count as play in the
+    /// current area: all of it while short, then no more than the stale limit. Add it to a
+    /// [`MapRun`]'s `secs` for the running map's time.
+    #[serde(default)]
+    pub live_secs: i64,
 }
 
 /// Which part of a list of events a session is rebuilt from ([`SessionTracker::replay`]).
@@ -217,6 +222,22 @@ impl ReplayScope {
 pub const DEFAULT_IDLE_GAP_SECS: i64 = 3600;
 /// [`SessionTracker::summary`] stops extending the open area after this long without events.
 pub const DEFAULT_STALE_SECS: i64 = 600;
+
+/// The part of `delta` seconds of silence that counts as play. When a log line ends it, all of
+/// it up to `idle` and none of a longer one (a new sitting). When nothing confirms the player
+/// was there (`held`: the live clock, a pause, a resume), no more than `stale`: the live clock
+/// stops there, and what it showed is what a pause or a resume keeps, so it never goes back.
+pub(crate) fn countable_gap(delta: i64, stale: i64, idle: i64, held: bool) -> i64 {
+    if delta <= 0 {
+        0
+    } else if held {
+        delta.min(stale)
+    } else if delta > idle {
+        0
+    } else {
+        delta
+    }
+}
 
 /// Pure state machine tracking areas, time and character progress. Feed it every
 /// [`LogEvent`]. Serialisable, so a session survives a restart; [`SessionTracker::replay`]
@@ -342,16 +363,32 @@ impl SessionTracker {
     }
 
     /// Stops the clock at `at`: the game window is gone or the game was closed without
-    /// writing an exit line. The next event starts it again.
+    /// writing an exit line. The next event starts it again. Of the silence before `at`, no
+    /// more is counted than the live clock showed.
     pub fn pause(&mut self, at: LogTime) {
-        self.advance(at);
+        self.advance_by(at, true);
         self.clock = None;
         self.exited = true;
+    }
+
+    /// Starts the clock again at `at` (the player said they are back), counting of the silence
+    /// before it only what the live clock showed, and nothing of a pause.
+    pub fn resume(&mut self, at: LogTime) {
+        self.advance_by(at, true);
+        self.clock = Some(at);
+        self.last = Some(at);
+        self.exited = false;
     }
 
     /// Map instances of this session, oldest first.
     pub fn map_runs(&self) -> &[MapRun] {
         &self.runs
+    }
+
+    /// Index in [`SessionTracker::map_runs`] of the run the clock counts for now: the map the
+    /// character is in, or the one a side area was entered from.
+    pub fn current_run_index(&self) -> Option<usize> {
+        self.current_run.filter(|i| *i < self.runs.len())
     }
 
     /// Level-ups of the player's character during the session, oldest first.
@@ -369,17 +406,21 @@ impl SessionTracker {
         self.last
     }
 
-    /// Books the time since the last checkpoint up to `until`.
+    /// Books the time since the last checkpoint up to `until`, as a log line there confirms it.
     fn advance(&mut self, until: LogTime) {
+        self.advance_by(until, false);
+    }
+
+    /// Books the time since the last checkpoint up to `until`; `held`: nothing at `until`
+    /// says the player was there ([`countable_gap`]).
+    fn advance_by(&mut self, until: LogTime, held: bool) {
         let Some(from) = self.clock else { return };
-        let delta = until.secs_since(from);
-        if delta <= 0 {
+        let gap = until.secs_since(from);
+        if gap <= 0 {
             return;
         }
         self.clock = Some(until);
-        if delta > self.idle_gap_secs {
-            return; // nobody was playing
-        }
+        let delta = countable_gap(gap, self.stale_secs, self.idle_gap_secs, held);
         let Some(cur) = &mut self.current else { return };
         if self.afk {
             self.afk_secs += delta;
@@ -475,9 +516,18 @@ impl SessionTracker {
         self.started.get_or_insert(ev.time);
         let login = matches!(ev.kind, EventKind::Connecting { server: ServerKind::Login, .. });
         if login {
-            // Client (re)started: the time since the last line was not play time.
+            // Back at character select, or the client (re)started. Without an exit line before
+            // it, a logout moments later had the character in its area until now: counted as
+            // the live clock showed it. A start hours later follows a client closed unseen.
+            if self.clock.is_some_and(|c| ev.time.secs_since(c) <= self.idle_gap_secs) {
+                self.advance_by(ev.time, true);
+            }
             self.clock = None;
             self.afk = false;
+            // Another character may be played next: a guessed one's level goes with the guess.
+            if self.identity.configured().is_none() {
+                self.level = None;
+            }
         } else {
             self.advance(ev.time);
         }
@@ -573,10 +623,13 @@ impl SessionTracker {
             _ => None,
         };
         let stale = since_last.is_some_and(|s| s > self.stale_secs);
-        if let Some(now) = now
-            && !stale
-        {
-            snapshot.advance(now);
+        // Silence beyond the stale limit holds the clock there rather than taking it back.
+        let live_secs = match (now, self.clock) {
+            (Some(now), Some(clock)) if self.current.is_some() && !self.afk => countable_gap(now.secs_since(clock), self.stale_secs, self.idle_gap_secs, true),
+            _ => 0,
+        };
+        if let Some(now) = now {
+            snapshot.advance_by(now, true);
         }
         let get = |k: AreaKind| snapshot.secs.get(&k).copied().unwrap_or(0);
         let duration_secs: i64 = snapshot.secs.values().sum();
@@ -618,6 +671,7 @@ impl SessionTracker {
             monsters_remaining: snapshot.monsters_remaining,
             paused: snapshot.exited || stale || (snapshot.clock.is_none() && snapshot.last.is_some()),
             secs_since_last_event: since_last,
+            live_secs,
         }
     }
 }
@@ -729,6 +783,42 @@ mod tests {
         assert_eq!(s.secs_in_hideout, 300 + 60);
         assert_eq!(s.afk_secs, 300);
         assert!(!s.afk);
+    }
+
+    #[test]
+    fn the_running_map_is_the_one_entered_again_and_its_clock_holds_when_quiet() {
+        let mut t = SessionTracker::new(Game::Poe1);
+        enter(&mut t, "10:00:00", 83, "MapWorldsBeach", 111, "Beach");
+        enter(&mut t, "10:02:00", 60, "HideoutCelestial", 1, "Celestial Hideout");
+        enter(&mut t, "10:03:00", 83, "MapWorldsMesa", 222, "Mesa");
+        enter(&mut t, "10:04:00", 60, "HideoutCelestial", 1, "Celestial Hideout");
+        assert_eq!(t.current_run_index(), None, "the hideout is not a map");
+        // Back through an older portal: the clock counts for the first run, not the newest.
+        enter(&mut t, "10:05:00", 83, "MapWorldsBeach", 111, "Beach");
+        assert_eq!(t.current_run_index(), Some(0));
+        let at = |h, m| Some(LogTime::new(2024, 12, 7, h, m, 0));
+        assert_eq!(t.summary(at(10, 6)).live_secs, 60);
+        // Quiet for half an hour: the live clock stops at the stale limit and stays there.
+        let quiet = t.summary(at(10, 35));
+        assert_eq!((quiet.live_secs, quiet.paused), (DEFAULT_STALE_SECS, true));
+        assert_eq!(quiet.secs_in_maps, 120 + 60 + DEFAULT_STALE_SECS);
+        t.pause(LogTime::new(2024, 12, 7, 10, 35, 0));
+        assert_eq!(t.summary(at(10, 50)).live_secs, 0);
+        assert_eq!(t.map_runs()[0].secs, 120 + DEFAULT_STALE_SECS, "a pause keeps what the clock showed");
+    }
+
+    #[test]
+    fn a_guessed_characters_level_goes_at_character_select() {
+        let mut t = SessionTracker::new(Game::Poe1);
+        feed(&mut t, "10:00:00", ": Alt (Witch) is now level 12");
+        assert_eq!(t.summary(None).character_level, Some(12));
+        feed(&mut t, "10:05:00", "Async connecting to fra.login.pathofexile.com:20481");
+        assert_eq!(t.summary(None).character_level, None, "the next character may be another");
+        let mut pinned = SessionTracker::new(Game::Poe1);
+        pinned.set_character(Some("Main".into()));
+        feed(&mut pinned, "10:00:00", ": Main (Witch) is now level 90");
+        feed(&mut pinned, "10:05:00", "Async connecting to fra.login.pathofexile.com:20481");
+        assert_eq!(pinned.summary(None).character_level, Some(90));
     }
 
     #[test]

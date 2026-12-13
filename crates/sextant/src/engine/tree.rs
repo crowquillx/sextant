@@ -594,6 +594,11 @@ pub fn decode_dds_array(dds: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     if width == 0 || width != height || width > 1024 || layers > 16384 {
         return Err(format!("the texture holds {layers} images of {width}×{height} pixels, which is not an icon array"));
     }
+    // A square of `width` halves down to one pixel in 1 + log2(width) steps; a header claiming
+    // more would have the sizes below shift past the word.
+    if mips > 1 + width.ilog2() as usize {
+        return Err(format!("the texture claims {mips} sizes of a {width}-pixel image"));
+    }
     let mip_bytes = |level: usize| (width >> level).max(1).div_ceil(4) * (height >> level).max(1).div_ceil(4) * 8;
     let layer_bytes: usize = (0..mips).map(mip_bytes).sum();
     if dds.len() < data_at + layers * layer_bytes {
@@ -1192,6 +1197,12 @@ mod tests {
         let mut other = dds_array(64, &[0xF800]);
         other[128..132].copy_from_slice(&98u32.to_le_bytes());
         assert!(decode_dds_array(&other).unwrap_err().contains("only BC1"));
+        // A mip count past a one-pixel image, up to one that would take hours to add up.
+        for mips in [8u32, u32::MAX] {
+            let mut many = dds_array(64, &[0xF800]);
+            many[28..32].copy_from_slice(&mips.to_le_bytes());
+            assert!(decode_dds_array(&many).unwrap_err().contains("sizes of a 64-pixel image"), "{mips}");
+        }
         assert!(decode_texture_array(b"plainly not zstd").is_err());
         assert!(decode_sheet(b"plainly not an image").unwrap_err().contains("not an image"));
     }

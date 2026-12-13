@@ -202,12 +202,16 @@ fn session_time_is_play_time() {
     // Live: the open area runs up to "now"…
     let live = s.summary(Some(t("13:05:30")));
     assert_eq!((live.secs_in_hideout, live.paused, live.current_area.as_ref().unwrap().secs), (420, false, 300));
-    // …unless the log has been silent for longer than the stale limit (game crashed, PC asleep).
+    // …unless the log has been silent for longer than the stale limit (game crashed, PC asleep):
+    // then it holds at the limit, and never goes back.
     let stale = s.summary(Some(t("13:40:30")));
-    assert_eq!((stale.secs_in_hideout, stale.paused, stale.secs_since_last_event), (120, true, Some(2400)));
+    assert_eq!((stale.secs_in_hideout, stale.paused, stale.secs_since_last_event), (120 + 600, true, Some(2400)));
+    assert_eq!(s.summary(Some(t("14:40:30"))).secs_in_hideout, 120 + 600);
     s.set_stale_secs(3600);
     assert_eq!(s.summary(Some(t("13:40:30"))).secs_in_hideout, 120 + 2400);
-    // A silent gap longer than the idle limit between two lines is not play either.
+    s.set_stale_secs(600);
+    // A silent gap longer than the idle limit between two lines is not play either: a new
+    // sitting starts.
     events.push(p1("15:00:30", ": Trade accepted."));
     events.push(p1("15:01:30", ": Trade cancelled."));
     s.feed(&events[15]);

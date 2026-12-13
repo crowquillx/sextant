@@ -428,14 +428,22 @@ impl LevelTracker {
 
     /// Seconds between `last` and `until` that count as played.
     fn countable(&self, until: LogTime) -> i64 {
+        self.countable_as(until, false)
+    }
+
+    /// `held`: nothing at `until` says the player was there (the live clock, a logout without
+    /// an exit line), so no more than the live clock shows ([`crate::session::countable_gap`]).
+    fn countable_as(&self, until: LogTime, held: bool) -> i64 {
         let Some(last) = self.last else { return 0 };
-        let delta = until.secs_since(last);
-        if delta <= 0 || self.afk || self.closed || delta > self.idle_gap_secs { 0 } else { delta }
+        if self.afk || self.closed {
+            return 0;
+        }
+        crate::session::countable_gap(until.secs_since(last), crate::session::DEFAULT_STALE_SECS, self.idle_gap_secs, held)
     }
 
     fn played_at(&self, now: Option<LogTime>) -> i64 {
         match now {
-            Some(now) => self.played + self.countable(now),
+            Some(now) => self.played + self.countable_as(now, true),
             None => self.played,
         }
     }
@@ -492,6 +500,10 @@ impl LevelTracker {
         let restarted = matches!(ev.kind, EventKind::Connecting { server: ServerKind::Login, .. });
         if !restarted {
             self.played += self.countable(ev.time);
+        } else if self.last.is_some_and(|last| ev.time.secs_since(last) <= self.idle_gap_secs) {
+            // Back at character select without an exit line: the character was in its area
+            // until now, as far as the live clock showed it.
+            self.played += self.countable_as(ev.time, true);
         }
         self.last = Some(ev.time);
         self.closed = false;
@@ -812,6 +824,9 @@ pub struct Splits {
     /// Play time at the end of the campaign.
     #[serde(default)]
     finished_played: Option<i64>,
+    /// No area was made since character select: the next one is where a character starts.
+    #[serde(default)]
+    at_select: bool,
 }
 
 /// Whether `next` can come after `current` in a campaign: the acts are walked in order.
@@ -860,7 +875,7 @@ impl AreaActs {
 impl Splits {
     /// An empty run for a game.
     pub fn new(game: Game) -> Self {
-        Self { game, started: None, splits: Vec::new(), finished: None, played: 0, last: None, finished_played: None }
+        Self { game, started: None, splits: Vec::new(), finished: None, played: 0, last: None, finished_played: None, at_select: false }
     }
 
     /// Game of the run.
@@ -879,17 +894,15 @@ impl Splits {
         self.splits.iter().any(|s| s.played.is_none())
     }
 
-    /// Counts the time up to `at` as play, unless the gap is too long to be play.
-    fn tick(&mut self, at: LogTime) {
+    /// Counts the time up to `at` as play, unless the gap is too long to be play; `held`: no
+    /// line at `at` says the player was there ([`crate::session::countable_gap`]).
+    fn tick_as(&mut self, at: LogTime, held: bool) {
         if self.started.is_none() || self.finished.is_some() {
             return;
         }
         match self.last {
             Some(last) => {
-                let gap = at.secs_since(last);
-                if gap > 0 && gap <= crate::session::DEFAULT_IDLE_GAP_SECS {
-                    self.played += gap;
-                }
+                self.played += crate::session::countable_gap(at.secs_since(last), crate::session::DEFAULT_STALE_SECS, crate::session::DEFAULT_IDLE_GAP_SECS, held);
                 // Also when the clock went back (the end of summer time): what follows counts
                 // from here, rather than not at all until the clock passes `last` again.
                 self.last = Some(at);
@@ -898,10 +911,15 @@ impl Splits {
         }
     }
 
-    /// Play time up to `now`, counting the time since the last line while it is short.
+    fn tick(&mut self, at: LogTime) {
+        self.tick_as(at, false);
+    }
+
+    /// Play time up to `now`, counting of the time since the last line what the session's live
+    /// clock counts: all of it while short, then no more than the stale limit.
     fn played_at(&self, now: LogTime) -> i64 {
-        let since = self.last.map(|last| now.secs_since(last)).filter(|gap| *gap > 0 && *gap <= crate::session::DEFAULT_IDLE_GAP_SECS);
-        self.played + since.unwrap_or(0)
+        let since = self.last.map_or(0, |last| crate::session::countable_gap(now.secs_since(last), crate::session::DEFAULT_STALE_SECS, crate::session::DEFAULT_IDLE_GAP_SECS, true));
+        self.played + since
     }
 
     /// When the run started: the first act reached, unless [`Splits::start`] set it.
@@ -992,7 +1010,13 @@ impl Splits {
         match ev.kind {
             // The client was started: the time since its last line was not play.
             EventKind::Connecting { server: ServerKind::Login, .. } => {
+                self.at_select = true;
                 if self.started.is_some() && self.finished.is_none() {
+                    // Without an exit line before it, a logout moments after the last line:
+                    // counted as the live clock showed it. Hours later, the client was closed.
+                    if self.last.is_some_and(|last| ev.time.secs_since(last) <= crate::session::DEFAULT_IDLE_GAP_SECS) {
+                        self.tick_as(ev.time, true);
+                    }
                     self.last = Some(ev.time);
                 }
             }
@@ -1003,6 +1027,7 @@ impl Splits {
             _ => self.tick(ev.time),
         }
         let EventKind::AreaGenerated { area_id, .. } = &ev.kind else { return false };
+        let from_select = std::mem::take(&mut self.at_select);
         let id = crate::area::normalize_area_id(area_id);
         let lower = id.to_ascii_lowercase();
         let areas = AreaActs::get(self.game);
@@ -1012,8 +1037,9 @@ impl Splits {
             let last_act = self.act_of_area(id);
             return last_act.is_none_or(|last| self.current_act().is_some_and(|act| act >= last)) && self.finish(ev.time);
         }
-        // The first area again, after the run got past act 1: another character's campaign.
-        if areas.first_area.as_deref() == Some(lower.as_str()) && (self.finished.is_some() || self.current_act().is_some_and(|act| act > 1)) {
+        // The first area again, after the run got past act 1, as the first area after character
+        // select: another character's campaign. Walked back into from act 1's town, the same.
+        if from_select && areas.first_area.as_deref() == Some(lower.as_str()) && (self.finished.is_some() || self.current_act().is_some_and(|act| act > 1)) {
             self.reset();
         }
         match self.act_of_area(id) {
@@ -1285,6 +1311,27 @@ mod tests {
     }
 
     #[test]
+    fn a_logout_counts_what_the_clock_showed_and_the_clock_holds_when_quiet() {
+        let g = Game::Poe1;
+        let mut tr = LevelTracker::new(g);
+        tr.set_character(Some("MyWitch".into()));
+        tr.feed(&ev(g, "10:00:00", ": MyWitch (Witch) is now level 2"));
+        // Quiet for 25 minutes: the live clock stops at the stale limit and stays there.
+        assert_eq!(tr.secs_at_current_level(Some(t("10:05:00"))), Some(300));
+        assert_eq!(tr.secs_at_current_level(Some(t("10:25:00"))), Some(crate::session::DEFAULT_STALE_SECS));
+        // Back at character select without an exit line: what the clock showed is kept, and
+        // the five minutes after it.
+        tr.feed(&ev(g, "10:25:00", "Async connecting to login.pathofexile.com:20481"));
+        tr.feed(&ev(g, "10:30:00", ": MyWitch (Witch) is now level 3"));
+        assert_eq!(tr.secs_at_level(2), Some(crate::session::DEFAULT_STALE_SECS + 300));
+        // ...but not after a closed client.
+        tr.feed(&ev(g, "10:31:00", "Closing game"));
+        tr.feed(&ev(g, "10:40:00", "Async connecting to login.pathofexile.com:20481"));
+        tr.feed(&ev(g, "10:41:00", ": MyWitch (Witch) is now level 4"));
+        assert_eq!(tr.secs_at_level(3), Some(120));
+    }
+
+    #[test]
     fn follows_the_first_character_until_the_login_screen() {
         let g = Game::Poe1;
         let mut tr = LevelTracker::new(g);
@@ -1445,11 +1492,31 @@ mod tests {
         assert!(s.feed(&ev_on(g, "2026/02/02", "21:20:00", &area("1_3_1"))));
         assert_eq!(s.act_secs(2, None), Some(10 * 60));
         assert_eq!(s.total_secs(Some(LogTime::parse("2026/02/02 21:25:00").unwrap())), Some(70 * 60 + 10 * 60 + 5 * 60));
+        // Walking back to the Twilight Strand from Lioneye's Watch is the same run.
+        s.feed(&ev_on(g, "2026/02/02", "21:30:00", &area("1_1_town")));
+        assert!(!s.feed(&ev_on(g, "2026/02/02", "21:31:00", &area("1_1_1"))));
+        assert_eq!(s.splits().iter().map(|x| x.act).collect::<Vec<_>>(), vec![1, 2, 3]);
         // Nine months later a new character walks onto the Twilight Strand: a new run.
+        s.feed(&ev_on(g, "2026/11/21", "17:58:00", "Async connecting to login.pathofexile.com:20481"));
         assert!(s.feed(&ev_on(g, "2026/11/21", "18:00:00", &area("1_1_1"))));
         assert_eq!(s.splits().iter().map(|x| x.act).collect::<Vec<_>>(), vec![1]);
         assert_eq!(s.started(), LogTime::parse("2026/11/21 18:00:00"));
         assert_eq!(s.total_secs(Some(LogTime::parse("2026/11/21 18:10:00").unwrap())), Some(600));
+    }
+
+    #[test]
+    fn splits_keep_the_time_before_a_logout() {
+        let g = Game::Poe1;
+        let area = |id: &str| format!("Generating level 1 area \"{id}\" with seed 1");
+        let mut s = Splits::new(g);
+        assert!(s.feed(&ev_on(g, "2026/02/01", "20:00:00", &area("1_1_1"))));
+        s.feed(&ev_on(g, "2026/02/01", "20:10:00", ": You have entered The Coast."));
+        // Five quiet minutes, then character select: the five minutes were play.
+        s.feed(&ev_on(g, "2026/02/01", "20:15:00", "Async connecting to login.pathofexile.com:20481"));
+        assert_eq!(s.total_secs(Some(LogTime::parse("2026/02/01 20:15:00").unwrap())), Some(15 * 60));
+        // The live clock holds at the stale limit rather than dropping back.
+        let quiet = LogTime::parse("2026/02/01 20:45:00").unwrap();
+        assert_eq!(s.total_secs(Some(quiet)), Some(15 * 60 + crate::session::DEFAULT_STALE_SECS));
     }
 
     #[test]
