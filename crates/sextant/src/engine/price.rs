@@ -182,6 +182,75 @@ pub struct PriceState {
     /// Why prices could not be loaded, per game.
     price_error: [Option<String>; 2],
     footer_tick: u32,
+    /// Items checked lately.
+    recent: RecentList,
+}
+
+/// Items kept in the Recent list, per game.
+const RECENT_MAX: usize = 12;
+
+/// An item checked lately, kept as the text it was copied as.
+struct Recent {
+    id: u64,
+    /// The check that showed it last.
+    generation: u64,
+    text: String,
+    name: String,
+    rarity: Rarity,
+    ninja: String,
+    trade: String,
+}
+
+/// Items checked lately, per game, newest first; in memory only.
+#[derive(Default)]
+pub(super) struct RecentList {
+    lists: [Vec<Recent>; 2],
+    serial: u64,
+}
+
+impl RecentList {
+    /// Puts a checked item on top (once: checking it again moves it up), with poe.ninja's
+    /// headline if there was one.
+    pub(super) fn remember(&mut self, item: &ParsedItem, generation: u64, ninja: String) {
+        if item.raw.trim().is_empty() {
+            return;
+        }
+        let list = &mut self.lists[item.game as usize];
+        let old = list.iter().position(|r| r.text == item.raw).map(|i| list.remove(i));
+        self.serial += 1;
+        let id = old.as_ref().map_or(self.serial, |o| o.id);
+        list.insert(0, Recent { id, generation, text: item.raw.clone(), name: item.display_name().to_owned(), rarity: item.rarity.clone(), ninja, trade: String::new() });
+        list.truncate(RECENT_MAX);
+    }
+
+    /// Records the trade estimate of a check (none: the last search found nothing to go by).
+    /// Whether that changed anything.
+    pub(super) fn note_trade(&mut self, game: Game, generation: u64, value: Option<String>) -> bool {
+        let Some(r) = self.lists[game as usize].iter_mut().find(|r| r.generation == generation) else { return false };
+        let value = value.unwrap_or_default();
+        let changed = r.trade != value;
+        r.trade = value;
+        changed
+    }
+
+    /// The list of a game as the panel shows it; `current` is the generation of the check shown.
+    pub(super) fn view(&self, game: Game, current: Option<u64>) -> Vec<RecentCheck> {
+        self.lists[game as usize]
+            .iter()
+            .map(|r| RecentCheck {
+                id: r.id,
+                name: r.name.clone(),
+                rarity: translate::rarity(&r.rarity),
+                worth: if r.trade.is_empty() { r.ninja.clone() } else { r.trade.clone() },
+                current: current == Some(r.generation),
+            })
+            .collect()
+    }
+
+    /// The copied text of an item on a game's list.
+    pub(super) fn text(&self, game: Game, id: u64) -> Option<&str> {
+        self.lists[game as usize].iter().find(|r| r.id == id).map(|r| r.text.as_str())
+    }
 }
 
 impl PriceState {
@@ -195,6 +264,7 @@ impl PriceState {
             league_pick: [false; 2],
             price_error: [None, None],
             footer_tick: 0,
+            recent: RecentList::default(),
         }
     }
 }
@@ -303,6 +373,11 @@ fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) ->
 const TRADE: &str = "Trade";
 
 /// The stash price note that asks `m`: buyout, in the trade site's currency id.
+/// The headline of the first estimate, for the Recent list.
+fn estimates_value(estimates: &[Estimate]) -> String {
+    estimates.first().map(|e| e.value.clone()).unwrap_or_default()
+}
+
 pub(super) fn price_note(m: &Money) -> String {
     format!("~b/o {} {}", fmt_amount(m.amount), m.currency)
 }
@@ -944,6 +1019,26 @@ impl Engine {
         self.push_value();
     }
 
+    /// Sends the active game's Recent list to the panel.
+    pub(super) fn push_recent(&self) {
+        let list = self.px.recent.view(self.active, self.check.as_ref().map(|c| c.generation));
+        self.ui.update_panel(move |s| s.recent = list);
+    }
+
+    /// Checks an item from the Recent list again, as it was copied.
+    pub(super) fn recheck(&mut self, id: u64) {
+        let game = self.active;
+        let Some(text) = self.px.recent.text(game, id).map(str::to_owned) else { return };
+        let Some(data) = self.g(game).data.clone() else {
+            self.ensure_data(game);
+            return self.toast(format!("Still loading {} trade data, try again in a moment", game.label()), Tone::Warn, 4);
+        };
+        match parse_item(&text, game, &data) {
+            Ok(item) => self.open_check(item, Tab::Price),
+            Err(e) => self.notice(format!("That item can no longer be read ({e})."), Tone::Warn),
+        }
+    }
+
     /// Shows a one-line message in the panel instead of an item.
     fn notice(&mut self, text: String, tone: Tone) {
         self.generation += 1;
@@ -953,6 +1048,7 @@ impl Engine {
             s.set_notice(generation, text, tone);
             s.tab = Tab::Price;
         });
+        self.push_recent();
         self.show_panel(false);
     }
 
@@ -1031,6 +1127,7 @@ impl Engine {
         let footer = self.price_note(game);
         // A map with deadly mods is what Inspect is for; open there even on a price check.
         let tab = if tab == Tab::Price && item.map.is_some() && item_view.warnings.iter().any(|w| w.tone == Tone::Bad) { Tab::Inspect } else { tab };
+        let estimates_for_recent: Vec<Estimate> = estimates.clone();
         {
             let (view, league) = (view.clone(), league.clone());
             self.ui.update_panel(move |s| {
@@ -1057,7 +1154,9 @@ impl Engine {
                 bus.post(Msg::Done(Done::Estimate { generation, result }));
             });
         }
+        self.px.recent.remember(&item, generation, estimates_value(&estimates_for_recent));
         self.check = Some(Check { generation, game, league, item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None, serial: 0 });
+        self.push_recent();
         self.push_value();
         self.refresh_modref();
         self.show_panel(false);
@@ -1249,6 +1348,12 @@ impl Engine {
         let Some(r) = self.results_mut(market, generation) else { return };
         let (mut view, summary) = results_view(r, prices.as_ref().map(|p| &p.rates), direct);
         let estimate = summary.map(|s| trade_estimate(&s, r.total, if r.bulk { stack } else { None }, r.bulk));
+        if !market
+            && let Some(c) = self.check.as_ref().filter(|c| c.generation == generation)
+            && self.px.recent.note_trade(c.game, generation, estimate.as_ref().map(|e| e.value.clone()))
+        {
+            self.push_recent();
+        }
         if let Some(wait) = wait {
             self.retry[usize::from(market)] = Some(Instant::now() + wait);
             view.status = SearchStatus::RateLimited(wait.as_secs().max(1) as u32);

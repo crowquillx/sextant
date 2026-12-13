@@ -466,6 +466,18 @@ pub struct Estimate {
     pub note: String,
 }
 
+/// An item checked lately, to go back to without copying it again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecentCheck {
+    pub id: u64,
+    pub name: String,
+    pub rarity: Rarity,
+    /// What it was worth: the trade estimate when one came, else poe.ninja's (`≈ 1.2 div`).
+    pub worth: String,
+    /// The item the panel is showing.
+    pub current: bool,
+}
+
 /// How much one row of the search matters to the price.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mark {

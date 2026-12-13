@@ -125,7 +125,7 @@ pub fn profile_names() -> Vec<String> {
     vec!["Quick".into(), "Exact".into(), "Broad".into(), "Base".into()]
 }
 
-fn rarity(r: &CoreRarity) -> Rarity {
+pub(super) fn rarity(r: &CoreRarity) -> Rarity {
     match r {
         CoreRarity::Normal => Rarity::Normal,
         CoreRarity::Magic => Rarity::Magic,

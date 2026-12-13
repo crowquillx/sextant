@@ -144,6 +144,8 @@ pub enum Cmd {
     ConfigChanged(Box<crate::config::Config>),
     /// Price check this text as if it had just been copied in game (`sextant check`).
     CheckText(String),
+    /// Check again an item from the Recent list, by its id.
+    Recheck(u64),
     /// Campaign guide step navigation.
     Guide(i32),
     /// Guide: start at the first step of an act.

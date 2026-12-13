@@ -61,6 +61,9 @@ pub struct PanelState {
     pub value: ValueView,
     /// "Why this price?" is unfolded. Stays as it is from one item to the next.
     pub value_open: bool,
+    /// Items checked lately, newest first, and whether the list is unfolded.
+    pub recent: Vec<RecentCheck>,
+    pub recent_open: bool,
     /// What the price sources said instead of a price: key, text, tone.
     pub est_notes: Vec<(String, String, Tone)>,
     /// Where the prices come from and how old they are.
@@ -152,6 +155,8 @@ impl PanelState {
             candidates: Vec::new(),
             value: ValueView::default(),
             value_open: false,
+            recent: Vec::new(),
+            recent_open: false,
             est_notes: Vec::new(),
             price_footer: (String::new(), Tone::Neutral),
             open_rows: [None, None],
@@ -536,19 +541,14 @@ fn header(s: &PanelState) -> El {
             titles = titles.child(text("Sextant").key("panel-title").font(theme::TITLE).color(p.text));
         }
     }
-    let mut head = col().w_full().px(14.0).pt(12.0).pb(8.0).gap(8.0).child(
-        row()
-            .key("panel-head-titles")
-            .w_full()
-            .gap(8.0)
-            .items_start()
-            .child(titles)
-            .child(
-                theme::icon_button(&glyphs::CLOSE, "Close (Esc)")
-                    .key("panel-close")
-                    .on_press(|s: &mut PanelState| s.bus.send(Cmd::PanelClosed)),
-            ),
-    );
+    let mut buttons = row().gap(2.0);
+    // Items checked before, to go back to; with no item shown they are listed anyway.
+    if s.tab == Tab::Price && s.item.is_some() && has_recent(s) {
+        let help = if s.recent_open { "Hide the items checked lately" } else { "Items checked lately: check one again" };
+        buttons = buttons.child(theme::icon_button(&glyphs::CLOCK, help).key("panel-recent").checked(s.recent_open).on_press(|s: &mut PanelState| s.recent_open = !s.recent_open));
+    }
+    buttons = buttons.child(theme::icon_button(&glyphs::CLOSE, "Close (Esc)").key("panel-close").on_press(|s: &mut PanelState| s.bus.send(Cmd::PanelClosed)));
+    let mut head = col().w_full().px(14.0).pt(12.0).pb(8.0).gap(8.0).child(row().key("panel-head-titles").w_full().gap(8.0).items_start().child(titles).child(buttons));
     if let (Some(item), Tab::Price | Tab::Inspect) = (&s.item, s.tab)
         && !item.tags.is_empty()
     {
@@ -647,7 +647,13 @@ fn price_tab(s: &PanelState) -> El {
         if s.notice.is_none() {
             body = body.child(empty_hint(&["No item yet", "Hover an item in game and press the price check hotkey."]).key("price-empty"));
         }
+        if !s.recent.is_empty() {
+            body = body.child(col().w_full().gap(1.0).child(theme::caption("Checked lately")).child(recent_rows(s)).key("price-recent"));
+        }
         return body;
+    }
+    if s.recent_open && has_recent(s) {
+        body = body.child(col().w_full().gap(1.0).padding(6.0).well().child(theme::caption("Checked lately")).child(recent_rows(s)).key("price-recent"));
     }
     if !s.estimates.is_empty() {
         body = body.child(estimates(s).key("price-estimates"));
@@ -683,6 +689,31 @@ fn price_tab(s: &PanelState) -> El {
         body = body.child(text(note.clone()).key("price-footer").font(theme::SMALL).color(if *tone == Tone::Warn { p.warn } else { p.faint }).wrap());
     }
     body
+}
+
+/// Whether there are items checked before the one shown, for the header's Recent button.
+fn has_recent(s: &PanelState) -> bool {
+    s.recent.iter().any(|r| !r.current || s.item.is_none())
+}
+
+/// One line per item checked lately (but the one shown): its name and what it was worth. A press
+/// checks it again, as it was copied.
+fn recent_rows(s: &PanelState) -> El {
+    let p = pal();
+    let mut list = col().w_full().gap(1.0);
+    for r in s.recent.iter().filter(|r| !r.current || s.item.is_none()) {
+        let id = r.id;
+        list = list.child(
+            row().key(format!("recent-{id}")).w_full().h(26.0).px(6.0).gap(8.0).center_y().radius(theme::R).hover_fill(p.surface).cursor(rune::Cursor::Pointer).role("button").label(r.name.clone()).help("Check this item again")
+                .on_press(move |s: &mut PanelState| {
+                    s.recent_open = false;
+                    s.bus.send(Cmd::Recheck(id));
+                })
+                .child(text(r.name.clone()).font(theme::BODY).color(theme::rarity_color(r.rarity)).truncate().grow(1.0).shrink().a11y_hidden())
+                .child(text(r.worth.clone()).font(theme::BODY).color(p.muted).a11y_hidden()),
+        );
+    }
+    list
 }
 
 /// A source's remark with the source in front, unless the remark already opens with it.

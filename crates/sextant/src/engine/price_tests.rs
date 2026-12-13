@@ -755,3 +755,36 @@ fn only_the_answer_to_the_latest_search_is_shown() {
     assert!(c.wants(1, 2));
     assert!(!c.wants(2, 2), "another item's answer never is");
 }
+
+#[test]
+fn recent_checks_keep_each_item_once_newest_first() {
+    let data = data(Game::Poe1);
+    let jack = item(&data, "bodyarmour_carcass_jack.txt");
+    let ward = item(&data, "helmet_havoc_ward.txt");
+    let mut list = RecentList::default();
+    list.remember(&jack, 1, "≈ 2 div".into());
+    list.remember(&ward, 2, String::new());
+    let names = |l: &RecentList, current| l.view(Game::Poe1, current).into_iter().map(|r| (r.name, r.current)).collect::<Vec<_>>();
+    assert_eq!(names(&list, Some(2)), [(ward.display_name().to_owned(), true), (jack.display_name().to_owned(), false)]);
+    // Checking an item again moves it up under the same id, and the other game's list is apart.
+    let id = list.view(Game::Poe1, None)[1].id;
+    list.remember(&jack, 3, "≈ 2 div".into());
+    assert_eq!(list.view(Game::Poe1, Some(3))[0].id, id);
+    assert_eq!(list.view(Game::Poe1, None).len(), 2);
+    assert!(list.view(Game::Poe2, None).is_empty());
+    assert_eq!(list.text(Game::Poe1, id), Some(jack.raw.as_str()));
+    assert_eq!(list.text(Game::Poe2, id), None);
+    // The trade estimate, once it comes, is what the item was worth.
+    assert!(list.note_trade(Game::Poe1, 3, Some("≈ 120 chaos".into())));
+    assert!(!list.note_trade(Game::Poe1, 3, Some("≈ 120 chaos".into())));
+    assert_eq!(list.view(Game::Poe1, None)[0].worth, "≈ 120 chaos");
+    assert!(list.note_trade(Game::Poe1, 3, None));
+    assert_eq!(list.view(Game::Poe1, None)[0].worth, "≈ 2 div");
+    // The list stays short.
+    for (i, name) in ["accessory_atziris_foible.txt", "accessory_honour_leash.txt", "accessory_kalandra_touch.txt"].iter().cycle().take(40).enumerate() {
+        let mut it = item(&data, name);
+        it.raw.push_str(&format!("\n--------\nNote: ~b/o {i} chaos\n"));
+        list.remember(&it, 10 + i as u64, String::new());
+    }
+    assert_eq!(list.view(Game::Poe1, None).len(), RECENT_MAX);
+}

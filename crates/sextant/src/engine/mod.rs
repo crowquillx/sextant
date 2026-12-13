@@ -593,6 +593,7 @@ impl Engine {
             Cmd::StatSearch { generation, text } => self.stat_search(generation, text),
             Cmd::Listing { generation, row, offer, act } => self.listing_act(generation, row, offer, act),
             Cmd::CheckText(text) => self.check_text(text),
+            Cmd::Recheck(id) => self.recheck(id),
             Cmd::PanelKeys(on) => self.ui.set_panel_keys(on),
             Cmd::PanelClosed => self.close_panel(),
             Cmd::Trade { id, op } => self.trade_op(self.active, id, op),
@@ -890,6 +891,7 @@ impl Engine {
             self.recheck_league(game);
         }
         self.active = game;
+        self.push_recent();
         self.ensure_data(game);
         self.refresh_prices(game);
         self.refresh_trades();

@@ -87,6 +87,8 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("saved", |s| { s.tab = Tab::Market; s.saved = mock_saved(); s.saved_open = Some(4); }),
                     ("saved-none", |s| s.tab = Tab::Market),
                     ("empty", |s| { *s = PanelState::new(Bus::dead()); s.game = "PoE 2".into(); s.league = "Standard".into(); }),
+                    ("recent", |s| { s.recent = mock_recent(); s.recent[0].current = true; s.recent_open = true; }),
+                    ("recent-empty", |s| { *s = PanelState::new(Bus::dead()); s.game = "PoE 1".into(); s.league = "Covens".into(); s.recent = mock_recent(); }),
                     ("notice", |s| s.set_notice(3, "Nothing was copied. Hover an item in the game and press the hotkey again.", Tone::Warn)),
                     ("loading", |s| { s.search = SearchView { status: SearchStatus::Loading, ..Default::default() }; }),
                     ("editor", |s| *s = mock_panel_editor()),
@@ -226,6 +228,14 @@ fn base_panel() -> PanelState {
     s.league = "Covens".into();
     s.leagues = ["Covens".into(), "Runes of Aldur".into()];
     s
+}
+
+fn mock_recent() -> Vec<RecentCheck> {
+    [("Doom Loop", Rarity::Rare, "≈ 40 chaos"), ("Headhunter", Rarity::Unique, "≈ 75 div"), ("Divine Orb", Rarity::Currency, "≈ 210 chaos"), ("Vaal Regalia", Rarity::Normal, ""), ("Awakened Multistrike Support", Rarity::Gem, "≈ 3.4 div")]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, rarity, worth))| RecentCheck { id: i as u64 + 1, name: name.into(), rarity, worth: worth.into(), current: false })
+        .collect()
 }
 
 pub fn mock_search() -> SearchView {
