@@ -70,10 +70,10 @@ fn skin() -> Skin {
     })
 }
 
-/// The colour that stands for a game, taken from its logo: gold for Path of Exile, crimson for
-/// Path of Exile 2.
+/// The colour that stands for a game, taken from its logo: gold for Path of Exile, a dark blood
+/// red for Path of Exile 2.
 pub fn game_color(poe2: bool) -> Color {
-    hex(if poe2 { "#de3f4a" } else { "#d9b25f" })
+    hex(if poe2 { "#b35a4c" } else { "#d9b25f" })
 }
 
 struct Skinned {
@@ -153,16 +153,17 @@ fn build(k: Skinned) -> Pal {
 }
 
 /// Every overlay is cut the way the games cut their windows, in the colour of the game's logo:
-/// gold on warm black for Path of Exile, crimson on red-black for Path of Exile 2, so a glance
-/// says which game it is speaking for. Settings belong to neither and are gold on stone.
+/// gold on warm black for Path of Exile; for Path of Exile 2, as its own menus are, bone lettering
+/// on near-black stone with iron edges and the logo's blood red kept to the accents. A glance says
+/// which game it is speaking for. Settings belong to neither and are gold on stone.
 pub fn pal() -> &'static Pal {
     static PALS: OnceLock<[Pal; 6]> = OnceLock::new();
     let pals = PALS.get_or_init(|| {
         let base = [
             build(Skinned { bg: "#141311", surface: "#1d1b18", raised: "#29261f", border: "#3a342a", border_strong: "#6a5a3e", accent: "#d2ae6a", on_accent: "#1a1308", bad: "#ef6a5e" }),
             build(Skinned { bg: "#100d09", surface: "#1a1610", raised: "#272017", border: "#3b3122", border_strong: "#6b5634", accent: "#cfa75e", on_accent: "#1a1308", bad: "#ef6a5e" }),
-            // Errors are a pale coral here so they are not mistaken for the crimson chrome.
-            build(Skinned { bg: "#120c0d", surface: "#1d1416", raised: "#2a1c1f", border: "#3d2a2d", border_strong: "#6b4247", accent: "#de3f4a", on_accent: "#fff3f0", bad: "#ff9d8c" }),
+            // Errors are a pale coral here so they are not mistaken for the red accents.
+            build(Skinned { bg: "#0f0e0e", surface: "#191716", raised: "#24201f", border: "#36302d", border_strong: "#5c4b44", accent: "#b35a4c", on_accent: "#f7ecdd", bad: "#f59584" }),
         ];
         let [a, b, c] = base.clone();
         let [d, e, f] = base.map(color_blind);
@@ -204,7 +205,8 @@ pub const BIG_NUM: TextStyle = TextStyle::new(20.0, 700.0).lh(24.0).features("tn
 /// Menu lettering: the accent a step brighter, as it has to be read against a dark plate.
 pub fn lettering() -> Color {
     match skin() {
-        Skin::Poe2 => hex("#ff8580"),
+        // The bone of the game's own menu lettering, not a lighter red.
+        Skin::Poe2 => hex("#e4cfa6"),
         _ => pal().accent.brightness(1.12),
     }
 }
