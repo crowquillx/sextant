@@ -729,6 +729,31 @@ pub fn scrub(text: &str) -> String {
     out
 }
 
+/// Checks a session before it is kept and settles the account name: the one typed, confirmed
+/// against the account page, or, when none was typed, the one the page shows. The second part
+/// of the answer is a note for the user when the account could not be confirmed.
+fn check_sign_in(client: &StashClient, account: &str, league: &str) -> Result<(String, Option<String>), String> {
+    let typed = normalize_account_name(account);
+    // The account page says whether the session is good without naming a league
+    // or a game, so an account that only plays Path of Exile 2 can sign in.
+    match client.validate_session() {
+        Err(NetError::SessionExpired) => Err("pathofexile.com refused that POESESSID. Copy it again from a browser that is logged in.".to_owned()),
+        // No name typed: the account page names it, or the user has to.
+        Ok(Some(name)) if typed.is_empty() => Ok((normalize_account_name(&name), None)),
+        Ok(None) if typed.is_empty() => Err("The session works, but pathofexile.com did not show the account name. Enter it (Name#1234) and sign in again.".to_owned()),
+        Err(e) if typed.is_empty() => Err(format!("Could not check the session ({}). Try again, or enter the account name (Name#1234) as well.", net_text(&e))),
+        Ok(Some(name)) if !same_account(&name, &typed) => Err(format!("That session belongs to the account {name}, not {typed}. Enter {name} as the account name.")),
+        Ok(Some(name)) => Ok((normalize_account_name(&name), None)),
+        // The page loaded without a recognisable name, or could not be loaded:
+        // reading one stash tab proves both the session and the account name.
+        Ok(None) | Err(_) => match client.tab_page(&typed, league, 0, true) {
+            Ok(_) => Ok((typed, None)),
+            Err(NetError::SessionExpired) => Err(net_text(&NetError::SessionExpired)),
+            Err(e) => Ok((typed, Some(format!("Signed in, but the account could not be confirmed ({}). If the stash or sales stay empty, check the account name, including #1234.", net_text(&e))))),
+        },
+    }
+}
+
 fn same_account(a: &str, b: &str) -> bool {
     normalize_account_name(a).eq_ignore_ascii_case(&normalize_account_name(b))
 }
@@ -1081,21 +1106,7 @@ impl Engine {
         spawn("sign-in", move || {
             let check = || -> Result<(String, Option<String>), String> {
                 let client = StashClient::new(&cfg, session.clone()).map_err(|e| net_text(&e))?;
-                let typed = normalize_account_name(&account);
-                // The account page says whether the session is good without naming a league
-                // or a game, so an account that only plays Path of Exile 2 can sign in.
-                match client.validate_session() {
-                    Err(NetError::SessionExpired) => Err("pathofexile.com refused that POESESSID. Copy it again from a browser that is logged in.".to_owned()),
-                    Ok(Some(name)) if !same_account(&name, &typed) => Err(format!("That session belongs to the account {name}, not {typed}. Enter {name} as the account name.")),
-                    Ok(Some(name)) => Ok((normalize_account_name(&name), None)),
-                    // The page loaded without a recognisable name, or could not be loaded:
-                    // reading one stash tab proves both the session and the account name.
-                    Ok(None) | Err(_) => match client.tab_page(&typed, &league, 0, true) {
-                        Ok(_) => Ok((typed, None)),
-                        Err(NetError::SessionExpired) => Err(net_text(&NetError::SessionExpired)),
-                        Err(e) => Ok((typed, Some(format!("Signed in, but the account could not be confirmed ({}). If the stash or sales stay empty, check the account name, including #1234.", net_text(&e))))),
-                    },
-                }
+                check_sign_in(&client, &account, &league)
             };
             let result = check().map(|(account, note)| {
                 let store_error = store.set(POESESSID_KEY, session.expose()).err();
@@ -1681,6 +1692,25 @@ mod tests {
         assert!(e.text.contains("Settings"), "{}", e.text);
         assert!(!e.text.contains(SESSION));
         assert_eq!(site.seen.lock().unwrap().len(), 1, "nothing else is requested with a refused session");
+    }
+
+    #[test]
+    fn signing_in_without_a_name_takes_the_one_the_account_page_shows() {
+        let site = Arc::new(Site::plain());
+        assert_eq!(check_sign_in(&client(&site), "  ", "Standard"), Ok((page_account(), None)));
+        // Typed, it is still checked against the page.
+        let e = check_sign_in(&client(&site), "SomebodyElse#0001", "Standard").unwrap_err();
+        assert!(e.contains(&page_account()), "{e}");
+    }
+
+    #[test]
+    fn signing_in_without_a_name_asks_for_one_when_the_page_shows_none() {
+        let site = Arc::new(Site { account_page: (200, "<html>no profile link</html>".into()), ..Site::plain() });
+        let e = check_sign_in(&client(&site), "", "Standard").unwrap_err();
+        assert!(e.contains("Name#1234"), "{e}");
+        assert_eq!(site.seen.lock().unwrap().len(), 1, "no stash tab is read for an empty name");
+        let refused = Arc::new(Site { account_page: (401, String::new()), ..Site::plain() });
+        assert!(check_sign_in(&client(&refused), "", "Standard").unwrap_err().contains("refused"));
     }
 
     #[test]

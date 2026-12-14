@@ -741,20 +741,34 @@ impl SettingsState {
     }
 
     fn sign_in(&mut self) {
+        // Empty is fine: the engine then takes the name the account page shows.
         let name = self.acct_name.text.trim().to_owned();
-        let session = self.acct_session.text.trim().to_owned();
+        let session = sextant_net::secrets::extract_poesessid(&self.acct_session.text);
+        let typed = !self.acct_session.text.trim().is_empty();
         wipe(&mut self.acct_session);
-        if name.is_empty() {
-            self.account.error = "Enter your account name, as shown on your pathofexile.com profile.".into();
+        let Some(session) = session else {
+            self.account.error = if typed {
+                "No POESESSID found in what you entered: it is 32 characters of 0–9 and a–f.".into()
+            } else {
+                "Enter your POESESSID, or copy it and press Paste from clipboard.".into()
+            };
             return;
-        }
-        if !sextant_net::secrets::valid_poesessid(&session) {
-            self.account.error = "Invalid POESESSID: it must be 32 characters containing only 0–9 and a–f.".into();
-            return;
-        }
+        };
         self.account.error.clear();
         self.account.busy = true;
         self.bus.send(Cmd::SignIn { account: name, session: Some(session.into()) });
+    }
+
+    /// Signs in with the POESESSID found in the clipboard's text. What was copied is never
+    /// shown or kept: only the extracted value goes on, through the same path as typing it.
+    fn sign_in_from_clipboard(&mut self, clipboard: &str) {
+        let Some(session) = sextant_net::secrets::extract_poesessid(clipboard) else {
+            self.account.error = "No POESESSID on the clipboard. Copy its value from the browser's cookie list first.".into();
+            return;
+        };
+        wipe(&mut self.acct_session);
+        self.acct_session = TextEdit::new(session);
+        self.sign_in();
     }
 
     fn needs_restart(&self) -> bool {
@@ -1555,6 +1569,9 @@ fn wipe(edit: &mut TextEdit) {
     old.text.extend(std::iter::repeat_n('\0', len));
 }
 
+/// Where "Open pathofexile.com" goes: the login page, which shows the account once logged in.
+const LOGIN_URL: &str = "https://www.pathofexile.com/login";
+
 fn plain_input(key: &'static str, edit: &TextEdit, placeholder: &'static str, secure: bool, access: fn(&mut SettingsState) -> &mut TextEdit) -> El {
     let p = pal();
     let field = text_input(edit, theme::BODY)
@@ -1616,19 +1633,41 @@ fn account(s: &SettingsState) -> El {
     }
     c = c
         .child(theme::divider())
-        .child(col().w_full().gap(4.0).child(text("Account name").font(theme::BODY).color(p.text)).child(row().w_full().child(plain_input("acct-name", &s.acct_name, "Name#1234", false, |s| &mut s.acct_name))))
+        .child(
+            col().w_full().gap(4.0)
+                .child(text("Account name").font(theme::BODY).color(p.text))
+                .child(row().w_full().child(plain_input("acct-name", &s.acct_name, "Name#1234 (optional)", false, |s| &mut s.acct_name)))
+                .child(text("Leave it empty and Sextant reads it from pathofexile.com.").font(theme::SMALL).color(p.faint).wrap()),
+        )
         .child(
             col().w_full().gap(4.0)
                 .child(text("POESESSID").font(theme::BODY).color(p.text))
                 .child(row().w_full().gap(8.0).child(plain_input("acct-session", &s.acct_session, "32 characters", true, |s| &mut s.acct_session)).child(
                     theme::button(if a.signed_in { "Replace" } else { "Sign in" }, Btn::Primary).key("sign-in").on_press(|s: &mut SettingsState| s.sign_in()),
-                )),
+                ))
+                .child(
+                    row().w_full().gap(8.0)
+                        .child(theme::button("Paste from clipboard", Btn::Normal).key("sign-in-paste").help("Finds the POESESSID in what you copied and signs in").on_press_tx(|_: &mut SettingsState, tx: &mut Tx| {
+                            tx.read_clipboard(|s: &mut SettingsState, content: &rune::ClipboardContent, _: &mut Tx| s.sign_in_from_clipboard(content.text()));
+                        }))
+                        .child(theme::button("Open pathofexile.com", Btn::Normal).key("sign-in-site").help("Log in there first, then copy the cookie").on_press(|s: &mut SettingsState| s.bus.send(Cmd::OpenUrl(LOGIN_URL.into())))),
+                ),
         )
-        .child(theme::divider())
-        .child(section_title("What this is, plainly", ""));
+        .child(section_title("Getting your POESESSID", "Log in at pathofexile.com in your browser, then:"));
+    for (n, line) in [
+        "Press F12 to open the developer tools.",
+        "Chrome, Edge, Brave or Opera: open the Application tab, then Storage → Cookies → https://www.pathofexile.com. Firefox: open the Storage tab, then Cookies → https://www.pathofexile.com.",
+        "Find the POESESSID row, double-click its Value and copy it (Ctrl+C).",
+        "Come back here and press Paste from clipboard. Copying the whole row or a Cookie header works too: Sextant picks the value out.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        c = c.child(row().w_full().gap(8.0).child(text(format!("{}.", n + 1)).font(theme::SMALL).color(p.faint)).child(text(line).font(theme::SMALL).color(p.muted).wrap().grow(1.0).shrink()));
+    }
+    c = c.child(theme::divider()).child(section_title("What this is, plainly", ""));
     for line in [
         "Grinding Gear Games offers proper sign-in (OAuth) only to registered applications, which Sextant is not. Like other community tools it therefore uses your website session cookie.",
-        "To find it: log in at pathofexile.com in a browser, open the developer tools (F12), go to Storage or Application → Cookies → www.pathofexile.com, and copy the value of POESESSID.",
         "Treat it like a password: anyone holding it can act as you on the website until it expires. Never paste it into chat or a screenshot.",
         "Sextant sends it only to https://www.pathofexile.com for the signed-in features you use, and never follows a redirect elsewhere with it.",
         "Sign out removes it from this computer. To invalidate it everywhere, log out on the website.",
@@ -2047,6 +2086,51 @@ mod tests {
         s.save();
         assert!(!matches!(&s.status, Some((_, false))), "{:?}", s.status);
         assert_eq!(s.cfg.hotkeys.bindings.get(&s.hotkeys[0].0).map(String::as_str), Some("ctrl+alt+x"));
+    }
+
+    /// Settings whose bus can be read back, and the receiving end.
+    fn listening() -> (SettingsState, std::sync::mpsc::Receiver<crate::bus::Msg>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (SettingsState::new(Bus(tx), Config::default()), rx)
+    }
+
+    fn sign_ins(rx: &std::sync::mpsc::Receiver<crate::bus::Msg>) -> Vec<(String, String)> {
+        rx.try_iter()
+            .filter_map(|m| match m {
+                crate::bus::Msg::Cmd(Cmd::SignIn { account, session }) => Some((account, session.map(|s| s.expose().to_owned()).unwrap_or_default())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn signing_in_picks_the_session_out_of_what_was_pasted_and_needs_no_name() {
+        let v = "00112233445566778899aabbccddeeff";
+        let (mut s, rx) = listening();
+        s.acct_session = TextEdit::new(format!("Cookie: a=b; POESESSID={v}; c=d"));
+        s.sign_in();
+        assert_eq!(sign_ins(&rx), vec![(String::new(), v.to_owned())]);
+        assert!(s.acct_session.text.is_empty() && s.account.error.is_empty());
+
+        s.acct_session = TextEdit::new("not a session");
+        s.sign_in();
+        assert!(sign_ins(&rx).is_empty());
+        assert!(s.account.error.contains("No POESESSID") && !s.account.error.contains("not a session"), "{}", s.account.error);
+        assert!(s.acct_session.text.is_empty(), "a rejected entry is wiped too");
+    }
+
+    #[test]
+    fn signing_in_from_the_clipboard_sends_only_the_value() {
+        let v = "00112233445566778899aabbccddeeff";
+        let (mut s, rx) = listening();
+        s.acct_name = TextEdit::new(" Exile#1234 ");
+        s.sign_in_from_clipboard(&format!("POESESSID\t{v}\t.pathofexile.com\t/"));
+        assert_eq!(sign_ins(&rx), vec![("Exile#1234".to_owned(), v.to_owned())]);
+        assert!(s.acct_session.text.is_empty());
+
+        s.sign_in_from_clipboard("my grocery list");
+        assert!(sign_ins(&rx).is_empty());
+        assert!(s.account.error.contains("clipboard") && !s.account.error.contains("grocery"), "{}", s.account.error);
     }
 
     #[test]

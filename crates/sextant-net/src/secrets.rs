@@ -73,6 +73,42 @@ pub fn valid_poesessid(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Finds the `POESESSID` value in whatever the user copied from a browser: the bare value,
+/// `POESESSID=…`, a whole `Cookie:` header, a row of the developer tools' cookie table, or
+/// a "Copy as cURL" command.
+///
+/// A value named `POESESSID` wins. Without the name, the text must hold exactly one
+/// stand-alone run of 32 hexadecimal characters, so that a stray hash is not mistaken for
+/// the session. `None` when nothing fits; the input is never echoed anywhere.
+pub fn extract_poesessid(text: &str) -> Option<String> {
+    const NAME: &[u8] = b"poesessid";
+    let bytes = text.as_bytes();
+    // A run of exactly 32 hex characters starting at `at`, not glued to more word characters.
+    let token_at = |at: usize| -> Option<&str> {
+        let end = at.checked_add(32)?;
+        let run = bytes.get(at..end)?;
+        let glued = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+        (run.iter().all(u8::is_ascii_hexdigit) && !glued(bytes.get(end)) && !(at > 0 && glued(bytes.get(at - 1)))).then(|| &text[at..end])
+    };
+    let mut i = 0;
+    while let Some(off) = bytes[i..].windows(NAME.len()).position(|w| w.eq_ignore_ascii_case(NAME)) {
+        let mut at = i + off + NAME.len();
+        // `=`, `:`, tabs, spaces and quotes separate the name from the value in every format above.
+        while bytes.get(at).is_some_and(|b| matches!(b, b'=' | b':' | b' ' | b'\t' | b'"' | b'\'')) {
+            at += 1;
+        }
+        if let Some(value) = token_at(at) {
+            return Some(value.to_owned());
+        }
+        i += off + NAME.len();
+    }
+    let mut found = (0..bytes.len()).filter_map(token_at);
+    match (found.next(), found.next()) {
+        (Some(value), None) => Some(value.to_owned()),
+        _ => None,
+    }
+}
+
 /// Where a [`SecretStore`] keeps its secrets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SecretBackend {
@@ -413,6 +449,40 @@ mod tests {
 
     // Not a real session id.
     const FAKE: &str = "0123456789abcdef0123456789ABCDEF";
+
+    #[test]
+    fn poesessid_is_found_in_what_browsers_copy() {
+        let v = "00112233445566778899aabbccddeeff";
+        let found = |s: &str| extract_poesessid(s);
+        for pasted in [
+            v.to_owned(),
+            format!("  {v}\n"),
+            format!("POESESSID={v}"),
+            format!("poesessid = \"{v}\""),
+            // A Cookie header with other cookies around it.
+            format!("Cookie: cf_clearance=abc; POESESSID={v}; other=1"),
+            // A row of Chrome's cookie table (tab separated).
+            format!("POESESSID\t{v}\t.pathofexile.com\t/\t2027-01-01T00:00:00.000Z\t41\t✓\t✓\tLax"),
+            // Firefox's storage sidebar.
+            format!("POESESSID:\"{v}\""),
+            // "Copy as cURL": another 32-hex value comes first, the named one still wins.
+            format!("curl 'https://www.pathofexile.com/my-account' -H 'If-None-Match: \"ffeeddccbbaa99887766554433221100\"' -b 'POESESSID={v}; x=y'"),
+        ] {
+            assert_eq!(found(&pasted).as_deref(), Some(v), "{pasted:?}");
+        }
+        assert_eq!(found(FAKE).as_deref(), Some(FAKE));
+        // Nothing, too short, too long, or two candidates without a name.
+        assert_eq!(found(""), None);
+        assert_eq!(found(&v[1..]), None);
+        assert_eq!(found(&format!("{v}0")), None);
+        assert_eq!(found(&format!("POESESSID={}", &v[1..])), None);
+        assert_eq!(found(&format!("{v} ffeeddccbbaa99887766554433221100")), None);
+        assert_eq!(found(&format!("x{v}")), None);
+        // A non-ASCII neighbour does not split a character.
+        assert_eq!(found(&format!("é{v}é")).as_deref(), Some(v));
+        assert_eq!(found("POESESSID"), None);
+        assert_eq!(found("POESESSIDé"), None);
+    }
 
     #[test]
     fn secret_is_redacted_everywhere() {

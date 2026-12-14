@@ -123,8 +123,10 @@ leagues, sales, stash tracking, character import and trade-site actions such as 
 and whispering require a website session.
 
 **Treat `POESESSID` like a password.** Sextant uses this session cookie because it
-isn't registered for Grinding Gear Games OAuth. If you choose to sign in, enter it
-under **Settings → General**.
+isn't registered for Grinding Gear Games OAuth. If you choose to sign in, copy it from
+your browser's developer tools (the steps are in **Settings → General**) and press
+**Paste from clipboard**. Sextant picks the value out of a copied cookie row or `Cookie`
+header, and reads your account name from the site if you leave it empty.
 
 - Sextant sends the cookie only to `https://www.pathofexile.com` and refuses redirects.
   It checks the session before saving it and stops using it if the site rejects it.
