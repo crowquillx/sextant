@@ -23,6 +23,7 @@ impl HudState {
 }
 
 pub fn view(s: &HudState, cx: &mut Cx<HudState>) -> El {
+    theme::apply_motion(cx);
     cx.zoom(theme::scale());
     theme::with_skin(if s.view.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx))
 }
@@ -193,6 +194,7 @@ pub struct ToastState {
 }
 
 pub fn toast_view(s: &ToastState, cx: &mut Cx<ToastState>) -> El {
+    theme::apply_motion(cx);
     cx.zoom(theme::scale());
     let p = pal();
     let c = theme::tone_color(s.tone);

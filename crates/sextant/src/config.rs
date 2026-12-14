@@ -63,6 +63,9 @@ pub struct General {
     pub proxy: Option<String>,
     /// Colours that do not rely on telling red from green (blue / yellow / vermilion).
     pub color_blind: bool,
+    /// Turn off animations in every overlay and the settings window: things jump into place
+    /// instead of sliding, and colours change with only a very short fade.
+    pub reduce_motion: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -449,6 +452,7 @@ impl Default for General {
             window_rules: Vec::new(),
             proxy: None,
             color_blind: false,
+            reduce_motion: false,
         }
     }
 }

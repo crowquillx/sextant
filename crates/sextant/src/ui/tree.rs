@@ -645,6 +645,7 @@ fn legend(v: &TreeView) -> El {
 }
 
 pub fn view(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
+    theme::apply_motion(cx);
     theme::with_skin(if s.view.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx))
 }
 
@@ -832,6 +833,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
     );
     head = head
         .child(theme::button(if side { "Hide lists" } else { "Lists" }, Btn::Normal).key("tree-lists").help("Keystones, notables, jewels, changes and what to take next (L)").on_press(|s: &mut TreeState| s.side = !s.side))
+        .child(theme::icon_button(&theme::ICON_GEAR, "Settings").key("tree-settings").on_press(|s: &mut TreeState| s.bus.send(Cmd::Action(crate::action::Action::Settings))))
         .child(theme::button("Close", Btn::Ghost).key("tree-close").on_press(|s: &mut TreeState| s.bus.send(Cmd::TreeClose)));
 
     // The drawing itself. The closure owns a snapshot, so panning repaints without a rebuild.

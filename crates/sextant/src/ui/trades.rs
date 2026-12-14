@@ -31,6 +31,7 @@ impl TradesState {
 }
 
 pub fn view(s: &TradesState, cx: &mut Cx<TradesState>) -> El {
+    theme::apply_motion(cx);
     cx.zoom(theme::scale());
     let p = pal();
     let mut stack = col().w(TRADES_WIDTH).gap(8.0);

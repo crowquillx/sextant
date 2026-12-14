@@ -106,6 +106,21 @@ pub fn set_color_blind(on: bool) {
     COLOR_BLIND.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether the views turn off their animations (General → Turn off animations).
+static REDUCE_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Called at the top of every view. Only ever turns reduced motion on: left alone, Rune follows
+/// the system's own reduce-motion preference, which the setting being off must not override.
+pub fn apply_motion<S>(cx: &mut rune::Cx<S>) {
+    if REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed) {
+        cx.reduced_motion(true);
+    }
+}
+
 /// The Okabe–Ito colours, which stay distinct under every common colour-vision deficiency:
 /// blue for good, yellow for caution, vermilion for bad.
 fn color_blind(mut p: Pal) -> Pal {
@@ -543,6 +558,12 @@ pub static ICON_HOME: Icon = Icon {
     name: "sx-home",
     view: 16.0,
     body: r#"<path d="M2.5 7.5L8 2.5L13.5 7.5M4 6.5V13H12V6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+pub static ICON_GEAR: Icon = Icon {
+    name: "sx-gear",
+    view: 16.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M6.57 3.00L6.66 1.13L9.34 1.13L9.43 3.00L10.52 3.45L11.91 2.20L13.80 4.09L12.55 5.48L13.00 6.57L14.87 6.66L14.87 9.34L13.00 9.43L12.55 10.52L13.80 11.91L11.91 13.80L10.52 12.55L9.43 13.00L9.34 14.87L6.66 14.87L6.57 13.00L5.48 12.55L4.09 13.80L2.20 11.91L3.45 10.52L3.00 9.43L1.13 9.34L1.13 6.66L3.00 6.57L3.45 5.48L2.20 4.09L4.09 2.20L5.48 3.45Z"/><circle cx="8" cy="8" r="2.2"/></g>"#,
 };
 
 pub static ICON_SWAP: Icon = Icon {

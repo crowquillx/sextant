@@ -1119,6 +1119,7 @@ fn general(s: &SettingsState) -> El {
         .child(field_row(s, "Overlay opacity", "Percent, 30–100, for the HUD and trade cards. The panel is always opaque.", F::Opacity, 80.0, "96"))
         .child(field_row(s, "Overlay size", "Percent, 60–200, for the panel, trade cards, HUD and notices.", F::UiScale, 80.0, "100"))
         .child(toggle("Colour-blind palette", "Blue, yellow and vermilion instead of green, amber and red, in every overlay.", d, |c| &mut c.general.color_blind))
+        .child(toggle("Turn off animations", "Things jump into place instead of sliding or growing. Colours still change with a very short fade.", d, |c| &mut c.general.reduce_motion))
         .child(theme::divider())
         .child(wide_field(s, "HTTP proxy", "Optional, for example http://127.0.0.1:8080.", F::Proxy, "None"))
         .child(theme::divider())
@@ -1776,6 +1777,7 @@ log      {}", Config::path().display(), Config::cache_dir().display(), Config::s
 }
 
 pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
+    theme::apply_motion(cx);
     theme::with_skin(theme::Skin::Neutral, || view_in(s, cx))
 }
 

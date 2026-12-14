@@ -1174,6 +1174,7 @@ impl Engine {
     /// Pushes the look-and-feel settings into every view.
     fn apply_config(&mut self) {
         crate::ui::theme::set_color_blind(self.cfg.general.color_blind);
+        crate::ui::theme::set_reduce_motion(self.cfg.general.reduce_motion);
         self.matcher = GameMatcher::new(self.cfg.general.window_rules.clone());
         // The views read the size as they run, which the updates below make them do.
         crate::ui::theme::set_scale(self.cfg.general.ui_scale);

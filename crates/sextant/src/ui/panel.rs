@@ -531,6 +531,7 @@ pub fn on_key(s: &mut PanelState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn view(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
+    theme::apply_motion(cx);
     theme::with_skin(if s.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx))
 }
 
@@ -610,6 +611,7 @@ fn header(s: &PanelState) -> El {
         let help = if s.recent_open { "Hide recent checks" } else { "Show recent checks" };
         buttons = buttons.child(theme::icon_button(&glyphs::CLOCK, help).key("panel-recent").checked(s.recent_open).on_press(|s: &mut PanelState| s.recent_open = !s.recent_open));
     }
+    buttons = buttons.child(theme::icon_button(&theme::ICON_GEAR, "Settings").key("panel-settings").on_press(|s: &mut PanelState| s.bus.send(Cmd::Action(crate::action::Action::Settings))));
     buttons = buttons.child(theme::icon_button(&glyphs::CLOSE, "Close (Esc)").key("panel-close").on_press(|s: &mut PanelState| s.bus.send(Cmd::PanelClosed)));
     let mut head = col().w_full().px(14.0).pt(12.0).pb(8.0).gap(8.0).child(row().key("panel-head-titles").w_full().gap(8.0).items_start().child(titles).child(buttons));
     if let (Some(item), Tab::Price | Tab::Inspect) = (&s.item, s.tab)

@@ -50,6 +50,7 @@ pub fn frame(v: &GridView, [ox, oy, side]: [f32; 3]) -> Option<[f32; 4]> {
 }
 
 pub fn view(s: &GridState, cx: &mut Cx<GridState>) -> El {
+    theme::apply_motion(cx);
     let v = &s.view;
     let mut root = el().w_full().h_full();
     if v.cells == 0 {
