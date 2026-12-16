@@ -13,16 +13,17 @@
 //! * Path of Exile 1: <https://www.poewiki.net/wiki/Experience#Experience_penalties>
 //!   (read December 2026; the page carries a notice that parts of it may be outdated).
 //! * Path of Exile 2: <https://www.poe2wiki.net/wiki/Experience#Level_adjustment>
-//!   (revision of 30 November 2026).
+//!   (revision of 30 November 2026, before 1.0: the percentages are shown as approximate).
 //!
 //! Only the formulas and the small constant tables are used.
 
 use crate::area::{AreaKind, AreaTracker, AreaUpdate};
 use crate::campaign::route;
+use crate::character::same_name;
 use crate::event::{EventKind, LogEvent, LogTime, ServerKind};
 use serde::{Deserialize, Serialize};
 use sextant_core::game::Game;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -50,18 +51,55 @@ pub fn safe_zone(game: Game, char_level: u32) -> u32 {
     }
 }
 
-/// The `(lowest, highest)` monster level that gives a character of `char_level` full
-/// experience as far as the level difference goes.
-///
-/// Path of Exile 1: `level ± safe_zone`. Areas above level 70 count as lower than they
-/// are (see [`effective_monster_level`]), so for a high-level character the upper end
-/// can be out of reach; use [`level_difference_multiplier`] for an actual area.
-/// Path of Exile 2: `level ..= level + safe_zone`.
-pub fn safe_level_range(game: Game, char_level: u32) -> (u32, u32) {
-    let zone = safe_zone(game, char_level);
+/// The highest area level a character can count on finding: Tier 17 maps in Path of
+/// Exile 1, citadels and the highest map tier in Path of Exile 2. A few areas and map
+/// modifiers go further.
+const fn highest_area_level(game: Game) -> u32 {
     match game {
-        Game::Poe1 => (char_level.saturating_sub(zone).max(1), char_level + zone),
-        Game::Poe2 => (char_level.max(1), char_level + zone),
+        Game::Poe1 => 84,
+        Game::Poe2 => 80,
+    }
+}
+
+/// The areas in which a character gets the most experience from a monster, as
+/// [`best_areas`] finds them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BestAreas {
+    /// The lowest area level of them.
+    pub lowest: u32,
+    /// The highest one; `None` when no area is too high for the character.
+    pub highest: Option<u32>,
+    /// The share of the experience kept there, in whole percent. Below 100 no area gives
+    /// the character everything.
+    pub percent: u32,
+}
+
+/// The area levels that give a character of `char_level` the most experience, by
+/// [`xp_multiplier`] in whole percent, which is how the app shows it.
+///
+/// This is not simply `level ± safe_zone`: Path of Exile 1 counts areas above level 70 as
+/// lower than they are, so that a character of level 87 or higher gets full experience
+/// nowhere, and in Path of Exile 2 nobody above level 65 does.
+pub fn best_areas(game: Game, char_level: u32) -> BestAreas {
+    let percent = |area| (xp_multiplier(game, char_level, area) * 100.0).round() as u32;
+    let top = highest_area_level(game);
+    let best = (1..=top).map(percent).max().unwrap_or(0);
+    let lowest = (1..=top).find(|a| percent(*a) == best).unwrap_or(1);
+    let highest = (lowest..=top).rev().find(|a| percent(*a) == best).unwrap_or(top);
+    BestAreas { lowest, highest: (highest < top).then_some(highest), percent: best }
+}
+
+impl std::fmt::Display for BestAreas {
+    /// `area levels 54–66`, `area level 78 and up`, `60% at area level 84 and up`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.percent < 100 {
+            write!(f, "{}% at ", self.percent)?;
+        }
+        match self.highest {
+            None => write!(f, "area level {} and up", self.lowest),
+            Some(h) if h == self.lowest => write!(f, "area level {h}"),
+            Some(h) => write!(f, "area levels {}–{h}", self.lowest),
+        }
     }
 }
 
@@ -125,20 +163,26 @@ pub fn level_difference_multiplier(game: Game, char_level: u32, area_level: u32)
     (base / (base + excess.powf(2.5))).powf(exponent).max(0.01)
 }
 
-/// The Path of Exile 1 divisor introduced in 3.1 for levels 95–99.
-const POE1_LEVEL_95_DIVISOR: [f64; 5] = [1.065, 1.115, 1.187, 1.2825, 1.4];
+/// The further Path of Exile 1 factor introduced in 3.1 for levels 95–99.
+///
+/// GGG never gave the numbers. Path of Building (the tooltip of the character level) and
+/// Exile-UI both take 6.5%, 11.5%, 18.7%, 28.25% and 40% away; the wiki lists the same
+/// figures as divisors (1.065 … 1.4), which is a little more generous. In whole percent
+/// the two differ by one at most.
+const POE1_LEVEL_95_FACTOR: [f64; 5] = [0.935, 0.885, 0.813, 0.7175, 0.6];
 
 /// Share of experience kept at high character levels regardless of the area.
 ///
-/// Path of Exile 1, level 95 and above: `1 / (1 + 0.1 × (level − 94))` divided by a
-/// further factor of 1.065, 1.115, 1.187, 1.2825, 1.4 for levels 95 to 99 (level 100
-/// gains no experience; it is given level 99's value).
+/// Path of Exile 1, level 95 and above: `1 / (1 + 0.1 × (level − 94))` times a further
+/// factor of 0.935, 0.885, 0.813, 0.7175, 0.6 for levels 95 to 99 (level 100 gains no
+/// experience; it is given level 99's value).
 ///
 /// Path of Exile 2, level 66 and above:
 /// `0.985^max(level−65, 0) × 0.925^max(level−90, 0) × 0.530^max(level−95, 0)`, rounded to
 /// four decimals.
 ///
-/// Sources: poewiki.net "Experience" (Experience penalties), poe2wiki.net "Experience"
+/// Sources: poewiki.net "Experience" (Experience penalties), Path of Building
+/// (`src/Modules/Build.lua`, the factors for levels 95 to 99), poe2wiki.net "Experience"
 /// (Level adjustment).
 pub fn high_level_multiplier(game: Game, char_level: u32) -> f64 {
     match game {
@@ -147,7 +191,7 @@ pub fn high_level_multiplier(game: Game, char_level: u32) -> f64 {
                 return 1.0;
             }
             let level = char_level.min(99);
-            1.0 / (1.0 + 0.1 * f64::from(level - 94)) / POE1_LEVEL_95_DIVISOR[(level - 95) as usize]
+            1.0 / (1.0 + 0.1 * f64::from(level - 94)) * POE1_LEVEL_95_FACTOR[(level - 95) as usize]
         }
         Game::Poe2 => {
             let over = |n: u32| char_level.saturating_sub(n) as i32;
@@ -179,6 +223,7 @@ fn levels(n: f64) -> String {
 /// One line describing the experience a character gets in an area, for example
 /// `Area level 45, you are 38: full experience` or
 /// `Area level 52, you are 38: 43% experience (area is 9 levels above your safe range)`.
+/// With a `≈` in Path of Exile 2, whose penalty nobody has measured again since 1.0.
 pub fn xp_note(game: Game, char_level: u32, area_level: u32) -> String {
     let excess = level_excess(game, char_level, area_level);
     let high = high_level_multiplier(game, char_level);
@@ -193,7 +238,7 @@ pub fn xp_note(game: Game, char_level: u32, area_level: u32) -> String {
         (true, true) => format!("area is {} {side} your safe range, plus the high-level penalty", levels(excess.abs())),
         _ => "high-level penalty".to_string(),
     };
-    format!("{head}: {percent:.0}% experience ({why})")
+    format!("{head}: {}{percent:.0}% experience ({why})", if game == Game::Poe2 { "≈ " } else { "" })
 }
 
 // ---------------------------------------------------------------------------------------
@@ -289,6 +334,10 @@ pub struct LevelTracker {
     idle_gap_secs: i64,
     #[serde(default)]
     deaths: u32,
+    /// Deaths since the last login of names not known to be ours yet. A death alone proves
+    /// nothing; once a level-up names the character, its earlier deaths count.
+    #[serde(default)]
+    earlier_deaths: BTreeMap<String, u32>,
     #[serde(default)]
     league: Option<String>,
 }
@@ -316,6 +365,7 @@ impl LevelTracker {
             closed: false,
             idle_gap_secs: default_idle_gap(),
             deaths: 0,
+            earlier_deaths: BTreeMap::new(),
             league: None,
         }
     }
@@ -341,12 +391,13 @@ impl LevelTracker {
     /// A different character than the one tracked so far clears the level history.
     pub fn set_character(&mut self, name: Option<String>) {
         if let (Some(wanted), Some(current)) = (&name, &self.character)
-            && *wanted != current.name
+            && !same_name(wanted, &current.name)
         {
             self.forget_character();
         }
         if let Some(name) = &name {
-            self.others.remove(name);
+            self.others.retain(|o| !same_name(o, name));
+            self.credit_earlier_deaths(name);
         }
         self.wanted = name;
     }
@@ -365,11 +416,21 @@ impl LevelTracker {
     /// Tells the tracker the character's level when no level-up has been seen yet
     /// (for example from the character list), without counting it as a level gained.
     pub fn set_known_level(&mut self, name: &str, class: &str, level: u32) {
-        if self.character.as_ref().is_some_and(|c| c.name != name) {
+        if self.character.as_ref().is_some_and(|c| !same_name(&c.name, name)) {
             self.forget_character();
         }
+        self.credit_earlier_deaths(name);
         self.character = Some(CharacterInfo { name: name.to_string(), class: class.to_string(), level });
         self.level_started_at = None;
+    }
+
+    /// `name` turned out to be the player's character: the deaths seen before count.
+    fn credit_earlier_deaths(&mut self, name: &str) {
+        self.earlier_deaths.retain(|who, n| {
+            let ours = same_name(who, name);
+            self.deaths += if ours { *n } else { 0 };
+            !ours
+        });
     }
 
     fn forget_character(&mut self) {
@@ -481,11 +542,16 @@ impl LevelTracker {
 
     fn follows(&self, name: &str) -> bool {
         match (&self.wanted, &self.character) {
-            (Some(wanted), _) => wanted == name,
+            (Some(wanted), _) => same_name(wanted, name),
             (None, _) if self.others.contains(name) => false,
             (None, Some(current)) => current.name == name,
             (None, None) => true,
         }
+    }
+
+    /// Whether `name` is the configured character or the one a level-up showed.
+    fn known(&self, name: &str) -> bool {
+        self.wanted.as_deref().is_some_and(|w| same_name(w, name)) || self.character.as_ref().is_some_and(|c| same_name(&c.name, name))
     }
 
     fn sync_area(&mut self) {
@@ -514,6 +580,7 @@ impl LevelTracker {
             EventKind::Connecting { server: ServerKind::Login, .. } => {
                 self.afk = false;
                 self.others.clear();
+                self.earlier_deaths.clear();
                 // Back at character selection: another character may be played next.
                 if self.wanted.is_none() {
                     self.forget_character();
@@ -530,8 +597,9 @@ impl LevelTracker {
                 false
             }
             EventKind::PlayerJoined { player } | EventKind::PlayerLeft { player } => {
-                if self.wanted.as_deref() != Some(player.as_str()) {
+                if !self.wanted.as_deref().is_some_and(|w| same_name(w, player)) {
                     self.others.insert(player.clone());
+                    self.earlier_deaths.remove(player);
                     // The character followed so far turns out to be a party member.
                     if self.character.as_ref().is_some_and(|c| &c.name == player) {
                         self.forget_character();
@@ -540,17 +608,18 @@ impl LevelTracker {
                 false
             }
             EventKind::Death { character } | EventKind::Suicide { character } => {
-                // Only a character already known as ours: a death alone proves nothing.
-                if self.wanted.as_deref() == Some(character.as_str()) || self.character.as_ref().is_some_and(|c| &c.name == character) {
+                // A death alone proves nothing: it counts once the character is known.
+                if self.known(character) {
                     self.deaths += 1;
+                } else if self.wanted.is_none() && !self.others.contains(character) {
+                    *self.earlier_deaths.entry(character.clone()).or_default() += 1;
                 }
                 false
             }
             // The reply to `/whois` gives the level without waiting for a level-up. It is
             // only taken for a name already known to be ours: anyone can be asked about.
             EventKind::Whois { character, level, class, league, .. } => {
-                let ours = self.wanted.as_deref() == Some(character.as_str()) || self.character.as_ref().is_some_and(|c| &c.name == character);
-                if ours {
+                if self.known(character) {
                     self.league = Some(league.clone());
                     if self.character.as_ref().map(|c| c.level) != Some(*level) {
                         self.level_started_at = None;
@@ -566,6 +635,7 @@ impl LevelTracker {
                     (Some(p), Some(start)) if p + 1 == *level => Some(self.played - start),
                     _ => None,
                 };
+                self.credit_earlier_deaths(character);
                 self.history.push(LevelRecord { level: *level, reached: ev.time, secs_at_previous });
                 self.levels_gained += 1;
                 self.level_started_at = Some(self.played);
@@ -1141,9 +1211,8 @@ mod tests {
         for (level, zone) in [(1, 3), (15, 3), (16, 4), (24, 4), (31, 4), (32, 5), (48, 6), (64, 7), (79, 7), (80, 8), (95, 8), (96, 9), (100, 9)] {
             assert_eq!(safe_zone(Game::Poe1, level), zone, "level {level}");
         }
-        assert_eq!(safe_level_range(Game::Poe1, 24), (20, 28));
-        assert_eq!(safe_level_range(Game::Poe1, 2), (1, 5));
-        assert_eq!(safe_level_range(Game::Poe1, 90), (82, 98));
+        assert_eq!(best_areas(Game::Poe1, 24).to_string(), "area levels 20–28");
+        assert_eq!(best_areas(Game::Poe1, 2).to_string(), "area levels 1–5");
     }
 
     #[test]
@@ -1185,9 +1254,10 @@ mod tests {
     #[test]
     fn poe1_level_95_penalty() {
         assert_eq!(high_level_multiplier(Game::Poe1, 94), 1.0);
-        assert!(close(high_level_multiplier(Game::Poe1, 95), 1.0 / 1.1 / 1.065, 1e-12));
-        assert!(close(high_level_multiplier(Game::Poe1, 96), 1.0 / 1.2 / 1.115, 1e-12));
-        assert!(close(high_level_multiplier(Game::Poe1, 99), 1.0 / 1.5 / 1.4, 1e-12));
+        // Path of Building and Exile-UI: 0.850, 0.738, 0.625, 0.513, 0.400.
+        for (level, share) in [(95, 0.935 / 1.1), (96, 0.885 / 1.2), (97, 0.813 / 1.3), (98, 0.7175 / 1.4), (99, 0.6 / 1.5)] {
+            assert!(close(high_level_multiplier(Game::Poe1, level), share, 1e-12), "level {level}");
+        }
         assert_eq!(high_level_multiplier(Game::Poe1, 100), high_level_multiplier(Game::Poe1, 99));
         // Both penalties multiply.
         let both = level_difference_multiplier(Game::Poe1, 96, 83) * high_level_multiplier(Game::Poe1, 96);
@@ -1197,12 +1267,39 @@ mod tests {
     }
 
     #[test]
+    fn the_best_areas_agree_with_the_percentage_shown() {
+        for game in [Game::Poe1, Game::Poe2] {
+            for level in 1..=MAX_LEVEL {
+                let best = best_areas(game, level);
+                let shown = |area: u32| (xp_multiplier(game, level, area) * 100.0).round() as u32;
+                let range = best.lowest..=best.highest.unwrap_or(highest_area_level(game));
+                for area in 1..=highest_area_level(game) {
+                    if range.contains(&area) {
+                        assert_eq!(shown(area), best.percent, "{game:?} level {level}, area {area}");
+                    } else {
+                        assert!(shown(area) < best.percent, "{game:?} level {level}, area {area}");
+                    }
+                }
+            }
+        }
+        // The level 90 character of the report was told "area levels 82–98" next to 58%.
+        assert_eq!(best_areas(Game::Poe1, 90).to_string(), "60% at area level 84 and up");
+        assert_eq!(best_areas(Game::Poe1, 60).to_string(), "area levels 54–66");
+        assert_eq!(best_areas(Game::Poe1, 84), BestAreas { lowest: 78, highest: None, percent: 100 });
+        // Nobody gets everything any more from these levels on.
+        assert!(best_areas(Game::Poe1, 86).percent == 100 && best_areas(Game::Poe1, 87).percent < 100);
+        assert!(best_areas(Game::Poe2, 65).percent == 100 && best_areas(Game::Poe2, 66).percent < 100);
+        assert_eq!(best_areas(Game::Poe2, 70).to_string(), "93% at area levels 70–77");
+        assert_eq!(BestAreas { lowest: 9, highest: Some(9), percent: 100 }.to_string(), "area level 9");
+    }
+
+    #[test]
     fn poe2_range_is_one_sided_and_capped() {
         // Wiki table: 1–15 → +3, 16–31 → +4, 32–47 → +5, 48–63 → +6, 64+ → +7.
         for (level, zone) in [(1, 3), (15, 3), (16, 4), (31, 4), (32, 5), (47, 5), (48, 6), (63, 6), (64, 7), (80, 7), (100, 7)] {
             assert_eq!(safe_zone(Game::Poe2, level), zone, "level {level}");
         }
-        assert_eq!(safe_level_range(Game::Poe2, 32), (32, 37));
+        assert_eq!(best_areas(Game::Poe2, 32).to_string(), "area levels 32–37");
         // "a level 32 player fighting a level 30 monster has an effective difference of 2";
         // "a level 32 player fights a level 40 monster … the effective difference is 3".
         assert_eq!(level_excess(Game::Poe2, 32, 30), -2.0);
@@ -1244,12 +1341,12 @@ mod tests {
         assert_eq!(xp_note(Game::Poe2, 38, 43), "Area level 43, you are 38: full experience");
         assert_eq!(xp_note(Game::Poe1, 38, 52), "Area level 52, you are 38: 6% experience (area is 9 levels above your safe range)");
         assert_eq!(xp_note(Game::Poe1, 24, 19), "Area level 19, you are 24: 95% experience (area is 1 level below your safe range)");
-        assert_eq!(xp_note(Game::Poe2, 32, 30), "Area level 30, you are 32: 83% experience (area is 2 levels below your safe range)");
+        assert_eq!(xp_note(Game::Poe2, 32, 30), "Area level 30, you are 32: ≈ 83% experience (area is 2 levels below your safe range)");
         assert_eq!(xp_note(Game::Poe1, 90, 83), "Area level 83, you are 90: 58% experience (area is 4.5 levels below your safe range)");
-        assert_eq!(xp_note(Game::Poe2, 70, 72), "Area level 72, you are 70: 93% experience (high-level penalty)");
+        assert_eq!(xp_note(Game::Poe2, 70, 72), "Area level 72, you are 70: ≈ 93% experience (high-level penalty)");
         assert_eq!(
             xp_note(Game::Poe2, 92, 82),
-            "Area level 82, you are 92: 9% experience (area is 10 levels below your safe range, plus the high-level penalty)"
+            "Area level 82, you are 92: ≈ 9% experience (area is 10 levels below your safe range, plus the high-level penalty)"
         );
     }
 
@@ -1292,6 +1389,53 @@ mod tests {
         // Events of the other game are ignored.
         assert!(!tr.feed(&ev(Game::Poe2, "10:23:00", ": MyWitch (Witch) is now level 50")));
         assert_eq!((tr.level(), tr.game()), (Some(4), g));
+    }
+
+    #[test]
+    fn deaths_before_the_first_level_up_count_once_the_character_is_known() {
+        let g = Game::Poe2;
+        let log = [
+            ev(g, "10:00:00", "Generating level 4 area \"G1_4\" with seed 2913"),
+            ev(g, "10:01:00", ": Me has been slain."),
+            ev(g, "10:02:00", ": Friend has joined the area."),
+            ev(g, "10:03:00", ": Friend has been slain."),
+            ev(g, "10:04:00", ": Passer has been slain."),
+            ev(g, "10:05:00", ": Me (Druid) is now level 5"),
+            ev(g, "10:06:00", ": Me has been slain."),
+        ];
+        let mut tr = LevelTracker::new(g);
+        let mut session = crate::session::SessionTracker::new(g);
+        for (i, e) in log.iter().enumerate() {
+            tr.feed(e);
+            session.feed(e);
+            if i < 5 {
+                assert_eq!(tr.deaths(), 0, "a death alone proves nothing");
+            }
+        }
+        assert_eq!(tr.deaths(), 2);
+        assert_eq!(session.summary(None).deaths, tr.deaths(), "the Session tab shows both counts");
+        // The same with the name configured, in whatever case it was typed.
+        for name in ["Me", "me"] {
+            let mut tr = LevelTracker::new(g);
+            tr.set_character(Some(name.into()));
+            log.iter().for_each(|e| _ = tr.feed(e));
+            assert_eq!((tr.deaths(), tr.level(), tr.history().len()), (2, Some(5), 1), "{name}");
+            let mut session = crate::session::SessionTracker::new(g);
+            session.set_character(Some(name.into()));
+            log.iter().for_each(|e| session.feed(e));
+            assert_eq!((session.summary(None).deaths, session.level_history().len()), (2, 1), "{name}");
+        }
+        // Named only afterwards: the deaths seen so far are its own.
+        let mut tr = LevelTracker::new(g);
+        log[..5].iter().for_each(|e| _ = tr.feed(e));
+        tr.set_character(Some("me".into()));
+        assert_eq!(tr.deaths(), 1);
+        // Back at character selection another character may follow.
+        let mut tr = LevelTracker::new(g);
+        log[..2].iter().for_each(|e| _ = tr.feed(e));
+        tr.feed(&ev(g, "10:04:30", "Async connecting to fra.login.pathofexile.com:20481"));
+        tr.feed(&log[5]);
+        assert_eq!(tr.deaths(), 0);
     }
 
     #[test]

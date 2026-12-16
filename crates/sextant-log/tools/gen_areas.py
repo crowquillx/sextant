@@ -3,24 +3,25 @@
 
 Usage (run with `python3 -I`; the clones are untrusted data and are only read):
 
-    python3 -I tools/gen_areas.py <poe-log-events clone> <repoe poe2 dir> <out dir>
+    python3 -I tools/gen_areas.py <repoe poe1 dir> <repoe poe2 dir> <out dir>
 
-Pass `-` for a source to leave its table as it is.
+Pass `-` for a source to leave its table as it is. Run it for every new game version.
 
-Sources (both MIT code; the game data in them belongs to Grinding Gear Games; see NOTICE.md in
-this crate):
-
-* PoE1: github.com/moepmoep12/poe-log-events `src/resources/worldAreas/WorldAreas_en.json`
-  (an export of the game's WorldAreas table, 2022).
-* PoE2: RePoE's PoE 2 export (github.com/repoe-fork/repoe), a directory holding
-  https://repoe-fork.github.io/poe2/world_areas.min.json and
-  https://repoe-fork.github.io/poe2/version.txt (the game version, written into the table).
-  Read the way exile-toolbelt-2's `source/tools/update-area-data.mjs` reads it: a boss arena is
-  an area with bosses, connections lose duplicates and self-links.
+Source (MIT code; the game data in it belongs to Grinding Gear Games; see NOTICE.md in this
+crate): RePoE (github.com/repoe-fork/repoe), for each game a directory holding its
+`world_areas.min.json` and `version.txt` (the game version, written into the table), from
+https://repoe-fork.github.io/ for PoE1 and https://repoe-fork.github.io/poe2/ for PoE2. Read the
+way exile-toolbelt-2's `source/tools/update-area-data.mjs` reads the latter: a boss arena is an
+area with bosses, connections lose duplicates and self-links.
 
 Columns, tab separated: id, name, act, monster level, flags, connections (comma separated ids).
 Flags: t town, w waypoint, m map area, u unique map area, h hideout, v Vaal side area,
 l labyrinth, b boss arena. Test and placeholder rows of the game table are dropped.
+
+RePoE leaves out the PoE1 flags m, u, h, v, l and b. They are carried over from the table as it
+is, which had them from an export of the game's WorldAreas table of 2022
+(github.com/moepmoep12/poe-log-events, `src/resources/worldAreas/WorldAreas_en.json`); of the
+areas added since, only hideouts are flagged.
 """
 
 import json
@@ -34,29 +35,32 @@ def clean(text):
     return " ".join(str(text).replace("\t", " ").split())
 
 
-def poe1(root):
-    rows = json.loads((root / "src/resources/worldAreas/WorldAreas_en.json").read_text(encoding="utf-8"))
-    by_rid = {r["_rid"]: r["Id"] for r in rows}
-    for r in rows:
-        name = clean(r["Name"])
-        if r["Id"].startswith(JUNK) or not name or "UNUSED" in name or "TEST" in name:
-            continue
-        flags = "".join(f for f, k in (("t", "IsTown"), ("w", "HasWaypoint"), ("m", "IsMapArea"), ("u", "IsUniqueMapArea"), ("h", "IsHideout"), ("v", "IsVaalArea"), ("l", "IsLabyrinthArea"), ("b", "IsLabyrinthBossArea")) if r[k])
-        links = ",".join(by_rid[k] for k in r["Connections_WorldAreasKeys"] if k in by_rid)
-        yield r["Id"], name, r["Act"], r["AreaLevel"], flags, links
+def carried():
+    """The flags of the PoE1 table as it is that RePoE does not have, by area id."""
+    out = {}
+    for line in (Path(__file__).resolve().parent.parent / "src/area/poe1_areas.tsv").read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            cols = line.split("\t")
+            out[cols[0]] = "".join(f for f in cols[4] if f in "muhvlb")
+    return out
 
 
-def poe2(root):
+def rows(root, game):
     data = json.loads((root / "world_areas.min.json").read_text(encoding="utf-8"))
     version = (root / "version.txt").read_text(encoding="utf-8").strip()
+    known = carried() if game == 1 else {}
     for a in data.values():
         area_id, name = a.get("id"), clean(a.get("name") or "")
-        if not area_id or area_id.startswith(JUNK) or not name or "UNUSED" in name:
+        if not area_id or area_id.startswith(JUNK) or not name or "UNUSED" in name or (game == 1 and "[DNT]" in name):
             continue
-        flags = "".join(f for f, on in (("t", a.get("is_town")), ("w", a.get("has_waypoint")), ("b", a.get("bosses"))) if on)
+        flags = "".join(f for f, on in (("t", a.get("is_town")), ("w", a.get("has_waypoint")), ("b", game == 2 and a.get("bosses"))) if on)
+        if game == 1:
+            # An area cleared to claim a hideout bears the hideout's name.
+            added = "h" if (name.endswith("Hideout") and "claim" not in area_id.lower()) or area_id.startswith("PlayerAtlasHideout") else ""
+            flags += known.get(area_id, added)
         links = ",".join(dict.fromkeys(c for c in a.get("connections") or [] if c != area_id))
         yield area_id, name, a["act"], a["area_level"], flags, links
-    yield "#source", f"repoe-fork/repoe PoE 2 {version}", "", "", "", ""
+    yield "#source", f"repoe-fork/repoe PoE {game} {version}", "", "", "", ""
 
 
 def write(path, header, rows):
@@ -71,10 +75,11 @@ def write(path, header, rows):
 
 def main():
     out = Path(sys.argv[3])
-    if sys.argv[1] != "-":
-        write(out / "poe1_areas.tsv", "# @generated by tools/gen_areas.py from poe-log-events (MIT, Copyright (c) 2022 Andreas Schmidt). id\\tname\\tact\\tlevel\\tflags\\tconnections", poe1(Path(sys.argv[1])))
-    if sys.argv[2] != "-":
-        write(out / "poe2_areas.tsv", "# @generated by tools/gen_areas.py from RePoE (MIT, Copyright (c) 2016 brather1ng). id\\tname\\tact\\tlevel\\tflags\\tconnections", poe2(Path(sys.argv[2])))
+    header = "# @generated by tools/gen_areas.py from RePoE (MIT, Copyright (c) 2016 brather1ng). id\\tname\\tact\\tlevel\\tflags\\tconnections"
+    for game in (1, 2):
+        if sys.argv[game] != "-":
+            # Read whole before the table it carries flags over from is replaced.
+            write(out / f"poe{game}_areas.tsv", header, list(rows(Path(sys.argv[game]), game)))
 
 
 if __name__ == "__main__":

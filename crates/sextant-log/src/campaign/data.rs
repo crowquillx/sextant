@@ -1506,12 +1506,12 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "Portal to Ziggurat Encampment", optional: false, hints: &["Portal = less town-walking"], images: &[] },
         ] },
         CampaignStep { zone: "Ziggurat Encampment", area_id: "g3_town", level: Some(44), recommended: None, variants: 0x0F, objective: "Talk to Servi: perma buff + Artificer's Orb; Enter the portal to Chimeral Wetlands", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Talk to Servi: perma buff + Artificer's Orb", optional: false, hints: &["Cannot be changed later"], images: &[] },
+            CampaignTask { text: "Talk to Servi: perma buff + Artificer's Orb", optional: false, hints: &["Can be changed later on the Passive Skill screen"], images: &[] },
             CampaignTask { text: "Check vendors", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Enter the portal to Chimeral Wetlands", optional: false, hints: &[], images: &[] },
         ] },
         CampaignStep { zone: "Ziggurat Encampment", area_id: "g3_town", level: Some(44), recommended: None, variants: 0xF0, objective: "Talk to Servi: perma buff + Artificer's Orb; Enter the portal to Chimeral Wetlands", town: true, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
-            CampaignTask { text: "Talk to Servi: perma buff + Artificer's Orb", optional: false, hints: &["Cannot be changed later"], images: &[] },
+            CampaignTask { text: "Talk to Servi: perma buff + Artificer's Orb", optional: false, hints: &["Can be changed later on the Passive Skill screen"], images: &[] },
             CampaignTask { text: "Enter the portal to Chimeral Wetlands", optional: false, hints: &[], images: &[] },
         ] },
         CampaignStep { zone: "Chimeral Wetlands", area_id: "g3_5", level: Some(36), recommended: Some(("31", "32")), variants: 0xFF, objective: "2 tasks along the edge: Dip into The Temple of Chaos: waypoint / Kill Chimera (trial key); Enter Jiquani's Machinarium", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &["The Temple of Chaos"], quests: &[], recipes: &[], tasks: &[
@@ -1604,9 +1604,9 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "Check (extra) vendors:", optional: true, hints: &["Arastas: jewelry/caster", "Ngakanu: atk weapons"], images: &[] },
             CampaignTask { text: "Talk to Makoru (ship): Isle of Kin", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Isle of Kin", area_id: "g4_1_1", level: Some(46), recommended: Some(("40+", "41")), variants: 0x0F, objective: "Find map-piece in boat; Reach Volcanic Warrens", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Isle of Kin", area_id: "g4_1_1", level: Some(46), recommended: Some(("40+", "41")), variants: 0x0F, objective: "Kill the Blind Beast: potion for +10% Lightning Resistance; Find map-piece in boat; Reach Volcanic Warrens", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Jeweller's Orb in site (checkpoint); Skill gem support gem in pen (checkpoint)", optional: true, hints: &[], images: &[] },
-            CampaignTask { text: "T3 b-rune from blind beast (checkpoint)", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Kill the Blind Beast (checkpoint): potion for +10% Lightning Resistance", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Find map-piece in boat (checkpoint)", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Reach Volcanic Warrens", optional: false, hints: &[], images: &[] },
         ] },
@@ -1614,9 +1614,9 @@ pub(super) const POE2: &[CampaignAct] = &[
             CampaignTask { text: "Talk to Doryani; Talk to Alva: charter", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Talk to Makoru (ship): Isle of Kin", optional: false, hints: &[], images: &[] },
         ] },
-        CampaignStep { zone: "Isle of Kin", area_id: "g4_1_1", level: Some(46), recommended: Some(("40+", "41")), variants: 0xF0, objective: "Reach Volcanic Warrens", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
+        CampaignStep { zone: "Isle of Kin", area_id: "g4_1_1", level: Some(46), recommended: Some(("40+", "41")), variants: 0xF0, objective: "Kill the Blind Beast: potion for +10% Lightning Resistance; Reach Volcanic Warrens", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: true, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Jeweller's Orb in site (checkpoint); Map in boat (checkpoint)", optional: true, hints: &[], images: &[] },
-            CampaignTask { text: "T3 b-rune from blind beast (checkpoint)", optional: true, hints: &[], images: &[] },
+            CampaignTask { text: "Kill the Blind Beast (checkpoint): potion for +10% Lightning Resistance", optional: false, hints: &[], images: &[] },
             CampaignTask { text: "Reach Volcanic Warrens", optional: false, hints: &[], images: &[] },
         ] },
         CampaignStep { zone: "Volcanic Warrens", area_id: "g4_1_2", level: Some(47), recommended: Some(("41", "41")), variants: 0xFF, objective: "Follow lava upstream: Kill Krutog & Free matiki?; Makoru (ship): Kedge Bay", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: true, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
@@ -1675,7 +1675,7 @@ pub(super) const POE2: &[CampaignAct] = &[
         ] },
         CampaignStep { zone: "Ngakanu", area_id: "g4_11_1a", level: Some(53), recommended: None, variants: 0xFF, objective: "Give shark fin to kaimana; Makoru (ship): Abandoned Prison", town: false, optional: false, waypoint: false, trial: false, lab: false, quest_reward: false, boss: false, uncertain: false, has_waypoint: true, side_zones: &[], quests: &[], recipes: &[], tasks: &[
             CampaignTask { text: "Talk to Ruhaki (vendor): atk weapons", optional: true, hints: &[], images: &[] },
-            CampaignTask { text: "Give shark fin to kaimana", optional: false, hints: &["Buff cannot be changed later"], images: &[] },
+            CampaignTask { text: "Give shark fin to kaimana", optional: false, hints: &["Buff can be changed later on the Passive Skill screen"], images: &[] },
             CampaignTask { text: "Talk to Kaimana (vendor): jewelry", optional: true, hints: &[], images: &[] },
             CampaignTask { text: "Makoru (ship): Abandoned Prison", optional: false, hints: &[], images: &[] },
         ] },
@@ -1952,6 +1952,7 @@ pub(super) const GEMS: &[Gem] = &[
     Gem { id: "Gems/SkillGemAnimateWeapon", name: "Animate Weapon", attribute: GemAttribute::Dexterity, required_level: 4, support: false },
     Gem { id: "Gems/SkillGemArc", name: "Arc", attribute: GemAttribute::Intelligence, required_level: 12, support: false },
     Gem { id: "Gems/SkillGemArcaneCloak", name: "Arcane Cloak", attribute: GemAttribute::Intelligence, required_level: 16, support: false },
+    Gem { id: "Gems/SkillGemArcaneLink", name: "Arcane Link", attribute: GemAttribute::Intelligence, required_level: 34, support: false },
     Gem { id: "Gems/SkillGemArcanistBrand", name: "Arcanist Brand", attribute: GemAttribute::Intelligence, required_level: 38, support: false },
     Gem { id: "Gems/SkillGemArcticArmour", name: "Arctic Armour", attribute: GemAttribute::Dexterity, required_level: 16, support: false },
     Gem { id: "Gems/SkillGemArcticBreath", name: "Creeping Frost", attribute: GemAttribute::Intelligence, required_level: 12, support: false },
@@ -4136,9 +4137,10 @@ pub(super) const QUESTS: &[Quest] = &[
             Reward { item: "Gems/SkillGemSoulLink", name: Some("Soul Link"), classes: 0x40, npc: "Oyun" },
             Reward { item: "Gems/SkillGemFlameLink", name: Some("Flame Link"), classes: 0x40, npc: "Oyun" },
             Reward { item: "Gems/SkillGemIntuitiveLink", name: Some("Intuitive Link"), classes: 0x40, npc: "Oyun" },
+            Reward { item: "Gems/SkillGemArcaneLink", name: Some("Arcane Link"), classes: 0x40, npc: "Oyun" },
         ], vendor: &[
             Reward { item: "Gems/SkillGemAmbush", name: Some("Ambush"), classes: 0x6A, npc: "Petarus and Vanja" },
-            Reward { item: "Gems/SkillGemArcaneLink", name: None, classes: 0x59, npc: "Petarus and Vanja" },
+            Reward { item: "Gems/SkillGemArcaneLink", name: Some("Arcane Link"), classes: 0x59, npc: "Petarus and Vanja" },
             Reward { item: "Gems/SkillGemBerserk", name: Some("Berserk"), classes: 0x59, npc: "Petarus and Vanja" },
             Reward { item: "Gems/SkillGemDestructiveLink", name: Some("Destructive Link"), classes: 0x64, npc: "Petarus and Vanja" },
             Reward { item: "Gems/SkillGemFlameLink", name: Some("Flame Link"), classes: 0x59, npc: "Petarus and Vanja" },
@@ -4296,7 +4298,7 @@ pub(super) const QUESTS: &[Quest] = &[
             Reward { item: "Gems/SkillGemAnimateWeapon", name: Some("Animate Weapon"), classes: 0x7F, npc: "Lilly Roth" },
             Reward { item: "Gems/SkillGemArc", name: Some("Arc"), classes: 0x7F, npc: "Lilly Roth" },
             Reward { item: "Gems/SkillGemArcaneCloak", name: Some("Arcane Cloak"), classes: 0x7F, npc: "Lilly Roth" },
-            Reward { item: "Gems/SkillGemArcaneLink", name: None, classes: 0x7F, npc: "Lilly Roth" },
+            Reward { item: "Gems/SkillGemArcaneLink", name: Some("Arcane Link"), classes: 0x7F, npc: "Lilly Roth" },
             Reward { item: "Gems/SkillGemArcanistBrand", name: Some("Arcanist Brand"), classes: 0x7F, npc: "Lilly Roth" },
             Reward { item: "Gems/SupportGemArchmage", name: Some("Archmage Support"), classes: 0x7F, npc: "Lilly Roth" },
             Reward { item: "Gems/SkillGemArcticArmour", name: Some("Arctic Armour"), classes: 0x7F, npc: "Lilly Roth" },

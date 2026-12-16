@@ -354,9 +354,11 @@ impl Engine {
             level.push(("Levels since tracking".into(), ctx.level.levels_gained().to_string()));
             level.push(("Deaths since tracking".into(), ctx.level.deaths().to_string()));
             if let (Some(area), Some(m)) = (ctx.level.area_level(), ctx.level.xp_multiplier()) {
-                level.push(("Experience here".into(), format!("{:.0}% at area level {area}", m * 100.0)));
-                let (lo, hi) = sextant_log::progress::safe_level_range(game, c.level);
-                level.push(("Full experience".into(), format!("area levels {lo}–{hi}")));
+                // Nobody has measured Path of Exile 2's penalty again since 1.0.
+                let about = if game == Game::Poe2 && m < 0.995 { "≈ " } else { "" };
+                level.push(("Experience here".into(), format!("{about}{:.0}% at area level {area}", m * 100.0)));
+                let best = sextant_log::progress::best_areas(game, c.level);
+                level.push((if best.percent >= 100 { "Full experience" } else { "Most experience" }.into(), best.to_string()));
             }
             if let Some(note) = ctx.level.xp_note() {
                 view.xp_note = note;

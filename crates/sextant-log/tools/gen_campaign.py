@@ -284,6 +284,22 @@ def title(text):
     return " ".join(out)
 
 
+# What Exile UI's guide has wrong or outdated, by zone and the text `poe2` makes of it. Only what
+# is named here changes; an entry that fits no task any more is an error, so that it gets dropped.
+CORRECTIONS = {
+    # Listed as optional loot. The quest of The Blind Beast gives a Sulphite Potion, "+10% to
+    # Lightning Resistance" for good (https://poe2db.tw/us/Quest, 1.0).
+    ("g4_1_1", "T3 b-rune from blind beast (checkpoint)"): {
+        "text": "Kill the Blind Beast (checkpoint): potion for +10% Lightning Resistance",
+        "optional": False,
+        "flags": {"boss", "quest_reward"},
+    },
+    # "Cannot be changed later": since 1.0 the Passive Skill screen changes these choices
+    # (GGG, https://x.com/pathofexile/status/2131236238787223975).
+    ("g3_town", "Talk to Servi: perma buff + Artificer's Orb"): {"hints": ["Can be changed later on the Passive Skill screen"]},
+    ("g4_11_1a", "Give shark fin to kaimana"): {"hints": ["Buff can be changed later on the Passive Skill screen"]},
+}
+
 # Side zones a page means without naming them: `{area id: [side zone ids]}`.
 EXTRA_SIDE = {
     # "enter & clear 3 dreams", naming Asala's only.
@@ -498,6 +514,15 @@ def poe2(root, twink, table):
                 step["side"].append(names[area_id])
         zone = nxt
     assert zone == "g_endgame_town" and steps[-1]["id"] == zone, zone
+    used = set()
+    for step in steps:
+        for task in step["tasks"]:
+            fix = CORRECTIONS.get((step["id"], task["text"]))
+            if fix:
+                used.add((step["id"], task["text"]))
+                step["flags"] |= fix.get("flags", set())
+                task.update({k: v for k, v in fix.items() if k != "flags"})
+    assert used == set(CORRECTIONS), f"the source changed: {set(CORRECTIONS) - used}"
     add_task(steps[-1], "The campaign is done: the map device here starts the endgame")
     return steps
 
@@ -587,6 +612,20 @@ def emit(name, steps, titles, out):
 
 CLASSES = ["Marauder", "Ranger", "Witch", "Duelist", "Templar", "Shadow", "Scion"]
 
+# New in 3.30 and not yet in exile-leveling's gems.json; its vendor lists name the item already.
+# "It is offered to the Scion for completing Breaking the Seal, and can be purchased from Petarus
+# and Vanja by the Marauder, Duelist and Templar" (3.30.0 patch notes). Attribute and level are the
+# game data's.
+ARCANE_LINK = {"id": "Metadata/Items/Gems/SkillGemArcaneLink", "name": "Arcane Link", "primary_attribute": "intelligence", "required_level": 34, "is_support": False}
+
+
+def complete(quests, gems):
+    """Adds what the source files lack. Fails once they have it, so that this gets dropped."""
+    gem, offer = ARCANE_LINK["id"], quests["a4q2"]["reward_offers"]["a4q2"]
+    assert gem not in gems and gem not in offer["quest"] and gem in offer["vendor"], "exile-leveling changed: look at Arcane Link"
+    gems[gem] = ARCANE_LINK
+    offer["quest"][gem] = {"classes": ["Scion"]}
+
 
 def emit_tables(leveling, exile_ui, out):
     data = leveling / "common/data/json"
@@ -595,6 +634,7 @@ def emit_tables(leveling, exile_ui, out):
     areas = json.loads((data / "areas.json").read_text(encoding="utf-8"))
     chars = json.loads((data / "characters.json").read_text(encoding="utf-8"))
     kills = json.loads((data / "kill-waypoints.json").read_text(encoding="utf-8"))
+    complete(quests, gems)
 
     def item(full):
         assert full.startswith("Metadata/Items/"), full

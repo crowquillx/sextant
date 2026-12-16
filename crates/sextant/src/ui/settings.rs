@@ -1173,7 +1173,7 @@ fn game_page(s: &SettingsState, poe2: bool) -> El {
     if !facts.log[g].is_empty() {
         page = page.child(text(format!("Following {}. See Settings → System for log status.", facts.log[g])).font(theme::SMALL).color(p.faint).wrap());
     }
-    page = page.child(text("The log is read in English, German, French, Portuguese, Spanish, Russian, Thai and Korean. Japanese and Chinese clients support area changes only (shown in Settings → System).").font(theme::SMALL).color(p.faint).wrap());
+    page = page.child(text("The log is read in English, German, French, Portuguese, Spanish, Russian, Thai and Korean. Japanese, Chinese and Turkish clients support area changes only (shown in Settings → System).").font(theme::SMALL).color(p.faint).wrap());
     page = page.child(theme::divider()).child(field_row(
         s,
         "Your character",
@@ -1396,7 +1396,7 @@ fn trade(s: &SettingsState) -> El {
     let d = &s.draft;
     let pos = CORNERS.iter().find(|(v, _)| *v == d.trade.position).map(|(v, _)| *v).unwrap_or("top-right");
     col().w_full().gap(4.0)
-        .child(section_title("Trade notifications", "Built from whispers in the game log, in every language the trade sites write them: English, German, French, Portuguese, Spanish, Russian, Thai and Korean. Japanese and Chinese clients are not supported."))
+        .child(section_title("Trade notifications", "Built from whispers in the game log, in every language the trade sites write them: English, German, French, Portuguese, Spanish, Russian, Thai and Korean. Japanese, Chinese and Turkish clients are not supported."))
         .child(toggle("Show notifications", "", d, |c| &mut c.trade.notifications))
         .child(toggle("Incoming (people buying from you)", "", d, |c| &mut c.trade.incoming))
         .child(toggle("Outgoing (your own whispers)", "", d, |c| &mut c.trade.outgoing))

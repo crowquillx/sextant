@@ -16,6 +16,12 @@ use crate::event::{EventKind, LogEvent, ServerKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// Whether two spellings name the same character. A name typed into the settings may have the
+/// wrong case, and nobody plays two characters that differ in nothing else.
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
+}
+
 /// What is known about the player's character.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownCharacter {
@@ -53,12 +59,12 @@ impl CharacterIdentity {
     pub fn set_character(&mut self, name: Option<String>) {
         // Un-configuring keeps the character as a guess; another name replaces it.
         if let Some(name) = &name
-            && self.current.as_ref().is_some_and(|c| &c.name != name)
+            && self.current.as_ref().is_some_and(|c| !same_name(&c.name, name))
         {
             self.current = None;
         }
         if let Some(name) = &name {
-            self.others.remove(name);
+            self.others.retain(|o| !same_name(o, name));
             self.mine.insert(name.clone());
             if self.current.is_none() {
                 self.current = Some(KnownCharacter { name: name.clone(), class: None, level: None, league: None, configured: true });
@@ -94,7 +100,7 @@ impl CharacterIdentity {
     /// (`true`) only while nothing is configured or guessed.
     pub fn is_me(&self, name: &str) -> bool {
         match (&self.configured, &self.current) {
-            (Some(c), _) => c == name,
+            (Some(c), _) => same_name(c, name),
             (None, _) if self.others.contains(name) => false,
             (None, Some(cur)) => cur.name == name,
             (None, None) => true,
@@ -106,7 +112,7 @@ impl CharacterIdentity {
     pub fn feed(&mut self, ev: &LogEvent) -> bool {
         match &ev.kind {
             EventKind::PlayerJoined { player } | EventKind::PlayerLeft { player } => {
-                if self.configured.as_deref() != Some(player.as_str()) {
+                if !self.configured.as_deref().is_some_and(|c| same_name(c, player)) {
                     self.others.insert(player.clone());
                     self.mine.remove(player);
                     if self.current.as_ref().is_some_and(|c| &c.name == player) {
@@ -138,7 +144,7 @@ impl CharacterIdentity {
             EventKind::Whois { character, level, class, league, .. } => {
                 // A reply about a stranger must not create a guess; only a known name counts.
                 match &mut self.current {
-                    Some(cur) if &cur.name == character => {
+                    Some(cur) if same_name(&cur.name, character) => {
                         cur.class = Some(class.clone());
                         cur.level = Some(*level);
                         cur.league = Some(league.clone());
@@ -211,5 +217,18 @@ mod tests {
         assert!(id.feed(&ev(": PETE_CAMPAIGN_PRAC (Sorceress) is now level 2")));
         id.set_character(None);
         assert!(id.configured().is_none() && !id.character().unwrap().configured);
+    }
+
+    #[test]
+    fn a_name_typed_in_the_wrong_case_is_the_same_character() {
+        let mut id = CharacterIdentity::new();
+        id.set_character(Some("pete_campaign_prac".into()));
+        assert!(id.feed(&ev(": PETE_CAMPAIGN_PRAC (Sorceress) is now level 2")));
+        assert!(id.feed(&ev(": PETE_CAMPAIGN_PRAC has been slain.")));
+        // The game's own line about joining cannot make the configured character a stranger.
+        id.feed(&ev(": PETE_CAMPAIGN_PRAC has joined the area."));
+        assert!(id.is_me("PETE_CAMPAIGN_PRAC") && !id.is_me("PETE_CAMPAIGN_PRAC2") && id.others().next().is_none());
+        assert_eq!(id.character().unwrap().level, Some(2));
+        assert!(same_name("ÉLODIE", "élodie") && !same_name("Elodie", "Élodie"));
     }
 }

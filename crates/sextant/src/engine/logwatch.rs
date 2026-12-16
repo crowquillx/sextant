@@ -722,9 +722,10 @@ pub fn guide_book_path() -> PathBuf {
 // ------------------------------------------------------------------------------------------
 
 /// The client language Sextant cannot read, when the raw log lines show one: system messages
-/// (`… ] : text`) written in Japanese or Chinese. Korean, which is supported, is not reported.
+/// (`… ] : text`) written in Japanese, Chinese or Turkish (in Path of Exile 2 since 1.0).
+/// Korean, which is supported, is not reported.
 pub fn unsupported_language<'a>(lines: impl IntoIterator<Item = &'a str>, game: Game) -> Option<&'static str> {
-    let (mut kana, mut han) = (0u32, 0u32);
+    let (mut kana, mut han, mut turkish) = (0u32, 0u32, 0u32);
     for line in lines {
         let Some(payload) = line.split_once("] ").map(|(_, p)| p) else { continue };
         // Chat from other players starts with a name or a channel sign, system text with ": ".
@@ -739,12 +740,18 @@ pub fn unsupported_language<'a>(lines: impl IntoIterator<Item = &'a str>, game: 
             kana += 1;
         } else if has(0x4E00, 0x9FFF) {
             han += 1;
+        } else if payload.contains(['ğ', 'Ğ', 'ı', 'İ', 'ş', 'Ş']) {
+            // Letters no other client language has. One line more than above: a player's name
+            // can have them too.
+            turkish += 1;
         }
     }
     if kana >= 2 {
         Some("Japanese")
     } else if han >= 2 {
         Some("Chinese")
+    } else if turkish >= 3 {
+        Some("Turkish")
     } else {
         None
     }
@@ -793,11 +800,45 @@ pub struct LogState {
     pub start: String,
     /// Events applied since start-up.
     pub applied: u64,
+    reread: Option<Reread>,
 }
+
+/// The newest event applied before the log was replaced, for telling the lines a shortened log
+/// still holds from new ones.
+struct Reread {
+    mark: LogTime,
+    /// Events at that second still to be passed over.
+    left: u32,
+    since: Instant,
+}
+
+/// How long after the log was replaced lines older than the last one applied are passed over.
+/// The whole file is read at once; later, an older time is the clock going back.
+const REREAD_WINDOW: Duration = Duration::from_secs(60);
 
 impl LogState {
     pub fn touch(&mut self) {
         self.dirty = true;
+    }
+
+    /// The log was emptied, shortened or replaced, and is now read from its start.
+    fn replaced(&mut self, now: Instant) {
+        self.reread = self.book.marker.map(|(mark, left)| Reread { mark, left, since: now });
+    }
+
+    /// Whether an event at `time` was applied before the log was replaced: a tool that trims the
+    /// log keeps its newest lines, which must not count as news a second time.
+    fn read_before(&mut self, time: LogTime, now: Instant) -> bool {
+        let Some(r) = &mut self.reread else { return false };
+        if now.saturating_duration_since(r.since) > REREAD_WINDOW {
+            self.reread = None;
+            return false;
+        }
+        if time == r.mark && r.left > 0 {
+            r.left -= 1;
+            return true;
+        }
+        time < r.mark
     }
 }
 
@@ -988,7 +1029,8 @@ impl Engine {
                 }
             }
             LogMsg::Event { game, epoch, event } => {
-                if self.g(game).log.epoch == epoch {
+                let log = &mut self.g_mut(game).log;
+                if log.epoch == epoch && !log.read_before(event.time, Instant::now()) {
                     self.on_log(event);
                 }
             }
@@ -1000,6 +1042,7 @@ impl Engine {
             }
             LogMsg::Rotated { game, epoch } => {
                 if self.g(game).log.epoch == epoch {
+                    self.g_mut(game).log.replaced(Instant::now());
                     if let Some(now) = self.g(game).last_log {
                         self.g_mut(game).log.book.say(now, "The log file was replaced; reading it from its start", Tone::Neutral);
                     }
@@ -1450,6 +1493,33 @@ impl Engine {
 mod tests {
     use super::*;
     use sextant_log::{parse_line, read_events};
+
+    #[test]
+    fn a_shortened_log_is_not_news() {
+        let at = |minute: u8, second: u8| LogTime::new(2026, 12, 15, 20, minute, second);
+        let now = Instant::now();
+        let mut log = LogState::default();
+        // Nothing was replaced: everything is news.
+        log.book.marker = Some((at(10, 5), 2));
+        assert!(!log.read_before(at(9, 0), now));
+        // Trimmed to its last lines: the older ones and the two at the last second are passed
+        // over, what was written since is not.
+        log.replaced(now);
+        let news = |log: &mut LogState, times: &[LogTime]| times.iter().filter(|t| !log.read_before(**t, now)).count();
+        assert_eq!(news(&mut log, &[at(9, 58), at(10, 4), at(10, 5), at(10, 5)]), 0);
+        assert_eq!(news(&mut log, &[at(10, 5), at(10, 5), at(10, 6), at(11, 0)]), 4);
+        // Emptied: the first lines of the new file are later than any before.
+        log.replaced(now);
+        assert_eq!(news(&mut log, &[at(10, 6), at(10, 6), at(12, 0)]), 3);
+        // Later on an older time is the clock going back, not an old line.
+        log.replaced(now);
+        assert!(!log.read_before(at(9, 30), now + REREAD_WINDOW + Duration::from_secs(1)));
+        assert!(!log.read_before(at(9, 31), now));
+        // A log nothing was read from has nothing to pass over.
+        let mut fresh = LogState::default();
+        fresh.replaced(now);
+        assert!(!fresh.read_before(at(9, 30), now));
+    }
 
     const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/log/sample_poe1_client.txt");
     const LOCALES: &str = include_str!("../../../../testdata/log/poe1_locales.tsv");
@@ -1998,7 +2068,7 @@ mod tests {
     }
 
     #[test]
-    fn japanese_and_chinese_clients_are_recognised_and_supported_ones_are_not() {
+    fn clients_in_other_languages_are_recognised_and_supported_ones_are_not() {
         // No real Japanese or Chinese line is available (see testdata/log/README.md); these two
         // are written for the test in the shape of the client's system messages.
         let head = "2026/12/07 10:00:00 1 abc [INFO Client 1] ";
@@ -2006,9 +2076,15 @@ mod tests {
         assert_eq!(unsupported_language(japanese.iter().map(String::as_str), Game::Poe1), Some("Japanese"));
         let chinese = [format!("{head}: 你已進入：獅眼守望。"), format!("{head}: 交易完成。")];
         assert_eq!(unsupported_language(chinese.iter().map(String::as_str), Game::Poe1), Some("Chinese"));
+        // Made up as well: the wording of the Turkish client, new in 1.0, is not known here.
+        let turkish = [format!("{head}: Foo (Druid) artık 12. seviye."), format!("{head}: Takas kabul edildi. Teşekkürler."), format!("{head}: Bölgeye giriş yaptınız.")];
+        assert_eq!(unsupported_language(turkish.iter().map(String::as_str), Game::Poe2), Some("Turkish"));
         // A player chatting in Japanese on an English client is not a Japanese client.
         let chat = [format!("{head}#SomePlayer: こんにちは"), format!("{head}@From Other: ありがとう"), format!("{head}: You have entered The Coast.")];
         assert_eq!(unsupported_language(chat.iter().map(String::as_str), Game::Poe1), None);
+        // Nor is an English client a Turkish one because a Turkish player passes by.
+        let names = ["Işık has joined the area.", "Işık has been slain.", "Işık has left the area.", "Işık (Witch) is now level 9"].map(|t| format!("{head}: {t}"));
+        assert_eq!(unsupported_language(names.iter().map(String::as_str), Game::Poe2), None);
         // Every real line of the eight supported languages, Korean included.
         let real: Vec<&str> = LOCALES.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.splitn(3, '\t').nth(2)).collect();
         assert_eq!(unsupported_language(real.iter().copied(), Game::Poe1), None);

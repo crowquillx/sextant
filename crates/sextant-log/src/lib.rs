@@ -61,8 +61,8 @@ pub use locate::{
     most_recent_log, parse_app_manifest_installdir, parse_epic_manifest, parse_library_folders, pick_log, steam_app_id, windows_hints,
 };
 pub use progress::{
-    CharacterInfo, Countdown, LevelRecord, LevelTracker, ManualClock, MonotonicClock, Split, Splits, Stopwatch, TimeSource, TrackedArea,
-    effective_monster_level, format_duration, high_level_multiplier, level_difference_multiplier, level_excess, safe_level_range, safe_zone, xp_multiplier,
+    BestAreas, CharacterInfo, Countdown, LevelRecord, LevelTracker, ManualClock, MonotonicClock, Split, Splits, Stopwatch, TimeSource, TrackedArea,
+    best_areas, effective_monster_level, format_duration, high_level_multiplier, level_difference_multiplier, level_excess, safe_zone, xp_multiplier,
     xp_note,
 };
 pub use area::{AreaInfo, AreaKind, AreaTracker, AreaUpdate, AreaVisit, all_areas, area_info, area_name, classify_area, is_campaign_area, normalize_area_id};

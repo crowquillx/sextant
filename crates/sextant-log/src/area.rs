@@ -46,7 +46,8 @@ pub enum AreaKind {
     Boss,
     /// Other league content with its own instance: Incursion temple, Expedition logbooks,
     /// Domain of Timeless Conflict, Abyssal Depths, Syndicate safehouses, Sacred Grove,
-    /// Ultimatum / Trial of Chaos, Simulacrum, Synthesis, the Lake of Kalandra, …
+    /// Ultimatum / Trial of Chaos, Simulacrum, Synthesis, the Lake of Kalandra, the deep
+    /// water of 3.30, the battlefields and castles of Conquerors of Wraeclast, …
     League,
     /// PvP arenas.
     Pvp,
@@ -85,7 +86,22 @@ impl AreaKind {
 }
 
 /// Hubs whose ids do not follow the `*_town` convention (lower case).
-const TOWN_IDS: &[&str] = &["heisthub", "heisthubendless", "kalguuransettlersleague", "delve_hub", "menagerie_hub", "metamorphosis_hub", "pvptown", "abyss_hub"];
+const TOWN_IDS: &[&str] = &[
+    "heisthub",
+    "heisthubendless",
+    "kalguuransettlersleague",
+    "delve_hub",
+    "menagerie_hub",
+    "metamorphosis_hub",
+    "pvptown",
+    "abyss_hub",
+    // The Sovereign, the ship of 3.30's deep water.
+    "deepwaterhub",
+    // The towns of 1.0's Conquerors of Wraeclast; the game data has no monsters in them.
+    "conquerors_townmapezomyte",
+    "conquerors_townmapmaraketh",
+    "conquerors_townmapkarui",
+];
 
 /// Id prefixes (lower case) of boss arenas that are instances of their own.
 const BOSS_PREFIXES: &[&str] = &[
@@ -103,6 +119,13 @@ const BOSS_PREFIXES: &[&str] = &[
     "3_prophecyboss",
     "3_talismanboss",
     "mapuberboss",
+    // The King in the Mists, the Black Knight and the other Kalguurans, Beyond's demon lords.
+    "azmerileagueboss",
+    "settlersboss",
+    "beyondrealm",
+    "chayulaleaguetowerboss",
+    "faridunleagueboss",
+    "auguryleagueboss",
 ];
 
 /// Id prefixes (lower case) of league content with its own instance.
@@ -130,6 +153,11 @@ const LEAGUE_PREFIXES: &[&str] = &[
     "necropolis",
     "crucible",
     "ancestor",
+    "deepwater",
+    "azmerileague",
+    "hallsofthedead",
+    "conquerors_",
+    "endgamedoodad",
 ];
 
 const PVP_PREFIXES: &[&str] = &["pvp", "ctf", "ffa", "exileroyale"];
@@ -176,11 +204,20 @@ pub fn classify_area(area_id: &str, game: Game) -> AreaKind {
     if id.starts_with("sanctum") {
         return AreaKind::Sanctum;
     }
+    // Neither a boss nor a map: treasuries opened with a key (`UberNeglectVault`) and the
+    // encounters that turn up on the Atlas (`MapAtlasEncounter_ReflectingMist`).
+    if id.starts_with("mapatlasencounter") || (id.starts_with("uber") && id.contains("vault")) {
+        return AreaKind::League;
+    }
     if has(BOSS_PREFIXES) {
         return AreaKind::Boss;
     }
     if id.starts_with("map") {
         return AreaKind::Map;
+    }
+    // `Conquerors_Castle_EzomytePvP`: the castles players fight each other in.
+    if id.starts_with("conquerors_") && id.ends_with("pvp") {
+        return AreaKind::Pvp;
     }
     if has(LEAGUE_PREFIXES) {
         return AreaKind::League;
@@ -201,7 +238,8 @@ pub fn classify_area(area_id: &str, game: Game) -> AreaKind {
     if campaign { AreaKind::Campaign } else { AreaKind::Other }
 }
 
-/// One row of the game's world-area table.
+/// One row of the game's world-area table. The flags of the PoE1 table only are known for the
+/// areas the game had in 2022 and, of those added since, for hideouts (see `tools/gen_areas.py`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AreaInfo {
     /// Internal id as the game data spells it.
@@ -526,6 +564,19 @@ mod tests {
             ("ExpeditionLogBook_Tundra", Game::Poe2, League),
             ("Delirium_Act1Town", Game::Poe2, League),
             ("Abyss_Hub", Game::Poe2, Town),
+            ("DeepwaterHub", Game::Poe1, Town),
+            ("DeepwaterCoralReef", Game::Poe1, League),
+            ("Conquerors_TownMapKarui", Game::Poe2, Town),
+            ("Conquerors_Village_Offense_Endgame", Game::Poe2, League),
+            ("Conquerors_Castle_Ezomyte", Game::Poe2, League),
+            ("Conquerors_Castle_EzomytePvP", Game::Poe2, Pvp),
+            ("AzmeriLeagueArea", Game::Poe1, League),
+            ("AzmeriLeagueBoss", Game::Poe1, Boss),
+            ("SettlersBossFallenStar", Game::Poe1, Boss),
+            ("AuguryLeagueBoss", Game::Poe1, Boss),
+            ("UberNeglectVault", Game::Poe1, League),
+            ("MapAtlasEncounter_ReflectingMist", Game::Poe1, League),
+            ("MapWorldsMemoryBoss1_Uber", Game::Poe1, Map),
         ] {
             assert_eq!(classify_area(id, game), kind, "{id}");
         }
@@ -545,7 +596,7 @@ mod tests {
                 assert_eq!(kind, AreaKind::SideArea, "{}", a.id);
             } else if a.labyrinth {
                 assert_eq!(kind, AreaKind::Labyrinth, "{}", a.id);
-            } else if a.id.starts_with("MapWorlds") || a.id.starts_with("MapAtlas") {
+            } else if (a.id.starts_with("MapWorlds") || a.id.starts_with("MapAtlas")) && !a.id.starts_with("MapAtlasEncounter") {
                 assert_eq!(kind, AreaKind::Map, "{}", a.id);
             } else {
                 assert!(!matches!(kind, AreaKind::Hideout | AreaKind::SideArea), "{} is {kind:?}", a.id);
@@ -562,11 +613,35 @@ mod tests {
         }
     }
 
+    /// A new league's areas must not fall through to "elsewhere" unnoticed: whatever the
+    /// classifier does not place is on this list.
+    #[test]
+    fn every_area_of_the_game_data_has_a_kind() {
+        const ELSEWHERE: &[&str] = &[
+            // Old events and master missions.
+            "descent", "endlessledge", "master_", "brig",
+            // Scenes that are no place to play in.
+            "g_login", "tn_worldmap", "domesfilming", "gallowsloginfilming",
+        ];
+        let mut unplaced = Vec::new();
+        for game in Game::ALL {
+            for a in all_areas(game).filter(|a| classify_area(a.id, game) == AreaKind::Other) {
+                let id = a.id.to_ascii_lowercase();
+                if !ELSEWHERE.iter().any(|p| id.starts_with(p)) && !id.starts_with("hideout") {
+                    unplaced.push(format!("{game:?} {} ({})", a.id, a.name));
+                }
+            }
+        }
+        assert!(unplaced.is_empty(), "{unplaced:#?}");
+    }
+
     #[test]
     fn names_come_from_the_tables_or_the_id() {
         assert_eq!(area_name(Game::Poe1, "2_10_town"), ("Oriath Docks".into(), true));
         assert_eq!(area_name(Game::Poe1, "mapworldsdunes"), ("Dunes".into(), true));
         assert_eq!(area_name(Game::Poe1, "HeistHub"), ("The Rogue Harbour".into(), true));
+        assert_eq!(area_name(Game::Poe1, "KalguuranSettlersLeague"), ("Kingsmarch".into(), true));
+        assert_eq!(area_name(Game::Poe1, "DeepwaterCoralReef"), ("Coral Reef".into(), true));
         assert_eq!(area_name(Game::Poe2, "G1_1"), ("The Riverbank".into(), true));
         assert_eq!(area_name(Game::Poe2, "C_G1_town"), ("Clearfell Encampment".into(), true));
         assert!(area_name(Game::Poe2, "MapSinkhole").1);

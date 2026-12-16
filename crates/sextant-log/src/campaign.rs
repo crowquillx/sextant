@@ -145,7 +145,7 @@ pub fn route(game: Game) -> &'static [CampaignAct] {
 /// Whom to help in PoE1's "Deal with the Bandits" (no effect on the PoE2 route).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Bandit {
-    /// Kill all three (two passive points).
+    /// Kill all three (one passive point since 3.25).
     #[default]
     KillAll,
     /// Help Alira.
@@ -767,6 +767,76 @@ mod tests {
         let by_id = p.feed(&line(game, &format!("Generating level 1 area \"{id}\" with seed 1")));
         let by_name = p.feed(&line(game, &format!(": You have entered {name}.")));
         by_id || by_name
+    }
+
+    /// Every row of the "Permanent bonuses from the campaign" sheet is something the guide
+    /// tells the player to do, in a task that is not optional, on both kinds of run.
+    #[test]
+    fn the_guide_leads_to_every_permanent_bonus() {
+        // (the sheet's area, a word of the sheet's row, area id of the step, what its task says)
+        const BONUSES: &[(&str, &str, &str, &str)] = &[
+            ("Clearfell", "Beira", "g1_2", "Beira"),
+            ("Hunting Grounds", "Crowbell", "g1_11", "Crowbell"),
+            ("Freythorn", "King in the Mists", "g1_12", "boss ritual"),
+            ("Ogham Farmlands", "Una's Lute", "g1_13_1", "lute"),
+            ("Ogham Manor", "Candlemass", "g1_15", "Candlemass"),
+            ("Keth", "Kabala", "g2_4_1", "kabala"),
+            ("Valley of the Titans", "Clan Relic", "g2_6", "relics"),
+            ("Deshar", "Final Letter", "g2_town", "letter"),
+            ("The Spires of Deshar", "Garukhan", "g2_9_2", "Sisters statue"),
+            ("Jungle Ruins", "Silverfist", "g3_3", "Silverfist"),
+            ("The Venom Crypts", "Venom", "g3_4", "venom"),
+            ("Jiquani's Machinarium", "Blackjaw", "g3_6_1", "Blackjaw"),
+            ("The Azak Bog", "Ignagduk", "g3_7", "Ignagduk"),
+            ("Aggorat", "Blood Sacrifice", "g3_16", "blood sacr"),
+            ("Isle of Kin", "Blind Beast", "g4_1_1", "+10% Lightning Resistance"),
+            ("Journey's End", "Omniphobia", "g4_2_2", "Omniphobia"),
+            ("Whakapanu Island", "Great White", "g4_3_1", "Shark"),
+            ("Eye of Hinekora", "Navali", "g4_4_1", "Mana buff"),
+            ("Halls of the Dead", "Tawhoa", "g4_4_2", "3 tests"),
+            ("Halls of the Dead", "Tasalio", "g4_4_2", "3 tests"),
+            ("Halls of the Dead", "Ngamahu", "g4_4_2", "3 tests"),
+            ("Halls of the Dead", "Yama", "g4_4_2", "Yama"),
+            ("Abandoned Prison", "Goddess of Justice", "g4_5_1", "flask recovery"),
+            ("The Cisterns", "Elwynian", "g5_town", "vial"),
+            ("The Grand Arena", "Thrax", "g5_6", "Thrax"),
+            ("Blighted Crypt", "Gemcrust", "g5_8_2", "skull"),
+            ("Den of Pleasure", "Armando", "g5_4", "Armando"),
+            ("Oriana's Dream", "Oriana", "g6_5", "Oriana"),
+            ("Nexus of Nightmare", "The Beast", "g6_6_2", "the Beast"),
+        ];
+        let sheet = sextant_core::sheets::sheet(Game::Poe2, "permanent-bonuses").unwrap();
+        assert_eq!(sheet.rows.len(), BONUSES.len());
+        for row in &sheet.rows {
+            let how = &row.cells[1];
+            let Some((_, _, area, says)) = BONUSES.iter().find(|(label, word, _, _)| *label == row.label && how.contains(word)) else { panic!("not on the list: {} ({how})", row.label) };
+            for league_start in [true, false] {
+                let steps = steps_for(Game::Poe2, RouteOptions { bandit: Bandit::KillAll, league_start });
+                let told = steps.iter().filter(|s| s.step.area_id == *area && !s.step.optional).flat_map(|s| s.step.tasks).any(|t| !t.optional && (t.text.contains(says) || t.hints.iter().any(|h| h.contains(says))));
+                assert!(told, "{} is not in the guide (league start: {league_start})", row.label);
+            }
+        }
+        // Since 1.0 the choices are not for good; no hint says so any more.
+        for task in route(Game::Poe2).iter().flat_map(|a| a.steps).flat_map(|s| s.tasks) {
+            assert!(!task.hints.iter().any(|h| h.to_lowercase().contains("cannot be changed")), "{task:?}");
+        }
+    }
+
+    /// Arcane Link came with 3.30; every gem a quest or vendor offers has a name.
+    #[test]
+    fn every_offered_gem_is_in_the_gem_table() {
+        for offer in quests().iter().flat_map(|q| q.offers) {
+            for reward in offer.quest.iter().chain(offer.vendor).filter(|r| r.item.starts_with("Gems/")) {
+                assert!(reward.name.is_some() && gem(reward.item).is_some(), "{} from {}", reward.item, offer.id);
+            }
+        }
+        let link = gems().iter().find(|g| g.name == "Arcane Link").unwrap();
+        assert_eq!((link.required_level, link.attribute, link.support), (34, GemAttribute::Intelligence, false));
+        let oyun = quest("a4q2").unwrap().offers.iter().find(|o| o.id == "a4q2").unwrap();
+        let classes = |r: &[Reward]| r.iter().find(|r| r.item == link.id).map(|r| r.classes);
+        // Bit 6 is the Scion (see `CLASSES` in the generator); the vendors also serve the
+        // Marauder, Duelist and Templar.
+        assert_eq!((classes(oyun.quest), classes(oyun.vendor)), (Some(0x40), Some(0x59)));
     }
 
     #[test]

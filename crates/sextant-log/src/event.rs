@@ -763,7 +763,13 @@ fn parse_system(msg: &str, l: &LogLocale) -> Option<EventKind> {
     if let Some(ev) = parse_level_up(msg, l) {
         return Some(ev);
     }
-    if let Some(n) = framed(msg, l.deaths)
+    // "You have died 1 time": the wording for exactly one, in the languages that have another.
+    let once = match l.deaths.1 {
+        " times" => " time",
+        " vezes" | " veces" => " vez",
+        other => other,
+    };
+    if let Some(n) = framed(msg, l.deaths).or_else(|| framed(msg, (l.deaths.0, once)))
         && let Some(deaths) = count(n)
     {
         return Some(EventKind::DeathCount { deaths });
@@ -1007,6 +1013,8 @@ mod tests {
             Some(EventKind::LevelUp { character: "Stormy".into(), class: "Blood Mage".into(), level: 90 })
         );
         assert_eq!(p(": MyWitch has been slain."), Some(EventKind::Death { character: "MyWitch".into() }));
+        assert_eq!(p(": You have died 263 times."), Some(EventKind::DeathCount { deaths: 263 }));
+        assert_eq!(p(": You have died 1 time."), Some(EventKind::DeathCount { deaths: 1 }));
     }
 
     #[test]

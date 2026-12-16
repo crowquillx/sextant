@@ -147,8 +147,9 @@ header, and reads your account name from the site if you leave it empty.
 - **Signed-in features haven't been tested with a real account.** Live search was tested
   with a stand-in server. Discord forwarding hasn't been tested with a real webhook.
 - The log reader supports English, German, French, Portuguese, Spanish, Russian, Thai
-  and Korean. Japanese and Chinese logs support area changes only.
+  and Korean. Japanese, Chinese and Turkish logs support area changes only.
 - PoE 2 has no stash API. poe.ninja doesn't provide PoE 2 skill gem prices.
+- PoE 2's experience penalty follows formulas from before 1.0, so its percentages are approximate.
 - The PoE 2 guide for Acts 5–6 is a first pass and has no recommended levels yet.
   To add zone layout images, choose your own folder under **Settings → Widgets**.
 - Importing poe.ninja character pages is unavailable. The tree shows timeless jewel
