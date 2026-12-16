@@ -1517,8 +1517,12 @@ fn family(f: &ModFamily, key: String, open: bool) -> El {
         .child(text(f.text.clone()).font(theme::SMALL).color(if !reachable { p.faint } else if f.have { p.text } else { p.text.alpha(0.85) }).wrap().grow(1.0).shrink());
     if let Some(t) = best {
         let mut facts = Vec::new();
-        if let Some(have) = f.have_tier.and_then(|i| f.tiers.get(i)) {
-            facts.push(format!("has {}", have.0));
+        if let Some((from, to)) = f.have_tiers.and_then(|(from, to)| Some((f.tiers.get(from)?, f.tiers.get(to)?))) {
+            facts.push(match f.have_tiers {
+                Some((a, b)) if a == b => format!("has {}", from.0),
+                Some((a, b)) if b == a + 1 => format!("has {} or {}", from.0, to.0),
+                _ => format!("has one of {} to {}", from.0, to.0),
+            });
         }
         facts.push(format!("{} tier{}", f.tiers.len(), if f.tiers.len() == 1 { "" } else { "s" }));
         facts.push(format!("ilvl {}", t.1));
@@ -1530,7 +1534,7 @@ fn family(f: &ModFamily, key: String, open: bool) -> El {
     let mut c = col().key(key).w_full().child(head);
     if open {
         for (n, (tier, ilvl, line, ok)) in f.tiers.iter().enumerate() {
-            let mine = f.have_tier == Some(n);
+            let mine = f.have_tiers.is_some_and(|(from, to)| (from..=to).contains(&n));
             c = c.child(
                 row().w_full().px(8.0).pl(22.0).py(2.0).gap(8.0).fill(if mine { p.good.alpha(0.10) } else { rune::Color::TRANSPARENT })
                     .child(text(tier.clone()).font(theme::SMALL_STRONG).color(if mine { p.good } else if *ok { p.accent } else { p.faint }).w(26.0))
@@ -1554,14 +1558,25 @@ pub fn modref(s: &PanelState) -> Option<El> {
             theme::button(if s.modref_open { "Hide tiers" } else { "Show tiers" }, Btn::Ghost).key("modref-tiers").on_press(|s: &mut PanelState| s.modref_open = !s.modref_open),
         ),
     );
-    for (title, list, prefix) in [("Prefixes", &v.prefixes, true), ("Suffixes", &v.suffixes, false)] {
+    for (title, list, have, prefix) in [("Prefixes", &v.prefixes, v.have.0, true), ("Suffixes", &v.suffixes, v.have.1, false)] {
         if list.is_empty() {
             continue;
         }
-        let have = list.iter().filter(|f| f.have).count();
         let mut b = list_box().child(row().w_full().px(8.0).py(4.0).fill(p.surface).child(text(format!("{title} · {have} on this item")).font(theme::SMALL_STRONG).color(p.muted)));
         for (i, f) in list.iter().enumerate() {
             b = b.child(family(f, format!("modref-{}-{i}", if prefix { "p" } else { "s" }), s.modref_open));
+        }
+        body = body.child(b);
+    }
+    if !v.others.is_empty() {
+        let mut b = list_box().child(row().w_full().px(8.0).py(4.0).fill(p.surface).child(text("Also on this item, but not rolled by its base").font(theme::SMALL_STRONG).color(p.muted)));
+        for (line, what) in &v.others {
+            b = b.child(
+                row().w_full().min_h(24.0).px(8.0).py(3.0).gap(8.0).center_y()
+                    .child(el().size(6.0, 6.0).radius(3.0).fill(p.good).border(1.0, p.good))
+                    .child(text(line.clone()).font(theme::SMALL).color(p.text).wrap().grow(1.0).shrink())
+                    .child(text(what.clone()).font(theme::SMALL).color(p.good)),
+            );
         }
         body = body.child(b);
     }

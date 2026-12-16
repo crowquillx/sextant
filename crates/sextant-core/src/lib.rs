@@ -67,8 +67,8 @@ pub use mapregex::{
     search_limit, search_matches, wanted_mods,
 };
 pub use modref::{
-    BaseEntry, BaseMods, Coverage, ExistingMod, ItemModLine, ModEntry, ModFamily, ModRefError, ModStat, ModTable, ModTableBuilder, ModTier,
-    StatTranslations, TextSource, Translation, influence_tags, item_mod_lines, strip_markup, text_template,
+    BaseEntry, BaseMods, Coverage, ExistingMod, ItemMarks, ItemModLine, ModEntry, ModFamily, ModRefError, ModStat, ModTable, ModTableBuilder, ModTier, OtherMod,
+    StatTranslations, TextSource, Translation, influence_tags, item_mod_lines, rune_tags, strip_markup, text_template,
 };
 pub use item::{SanctumInfo, SocketColours, TempleRoom, UltimatumInfo, parse_fraction};
 pub use pseudo::{PseudoKind, PseudoStat, compute_item_pseudos, compute_pseudos, is_supported_pseudo, supported_pseudo_ids};

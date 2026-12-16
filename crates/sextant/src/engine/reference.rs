@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use sextant_core::item::Affix;
 use sextant_core::mapregex::{MapMod, RegexResult, at_least_term, build_regex_full, dangerous_mods_at_least, map_background, map_mods, map_numbers, mod_ratings, search_limit};
-use sextant_core::modref::{BaseMods, ModTable, defence_tag, influence_tags, text_template};
+use sextant_core::modref::{BaseMods, ModTable, defence_tag, influence_tags, item_mod_lines, rune_tags, text_template};
 use sextant_core::{Game, ParsedItem, Rarity, Severity};
-use sextant_net::repoe::RepoeClient;
+use sextant_net::repoe::{CachedModTable, RepoeClient};
 
 use super::price::{Done, spawn};
 use super::{Engine, Msg};
@@ -63,6 +63,15 @@ struct BuiltFrom {
     limit: usize,
 }
 
+impl Reference {
+    fn new(cached: CachedModTable) -> Self {
+        let stale_days = cached.stale.then_some(cached.age.as_secs() / 86_400);
+        let table = cached.table;
+        let (maps, background) = maps_and_background(&table);
+        Self { table, maps, background, stale_days, loaded: Instant::now() }
+    }
+}
+
 impl BuiltFrom {
     fn same(&self, other: &BuiltFrom) -> bool {
         Arc::ptr_eq(&self.table, &other.table) && self.avoid == other.avoid && self.want == other.want && self.required == other.required && self.limit == other.limit
@@ -110,7 +119,7 @@ fn families(list: &[sextant_core::modref::ModFamily], total: u64, weighted: bool
             ModFamily {
                 text: best.map(|t| t.text.clone()).unwrap_or_else(|| f.template.clone()),
                 have: f.present,
-                have_tier: f.present_tier,
+                have_tiers: f.present_between.or(f.present_tier.map(|t| (t, t))),
                 chance,
                 tiers: f.tiers.iter().map(|t| (format!("T{}", t.tier), t.required_level, t.text.clone(), t.allowed)).collect(),
             }
@@ -143,8 +152,8 @@ fn map_tier_tag(tier: u32) -> &'static str {
     }
 }
 
-/// What can roll on the item's base, with the tags its influences, map tier or cluster enchantment
-/// add; and for a cluster jewel, what its small passives grant, when that was recognised.
+/// What can roll on the item's base, with the tags its influences, runes, map tier or cluster
+/// enchantment add; and for a cluster jewel, what its small passives grant, when that was recognised.
 pub(super) fn item_base_mods(table: &ModTable, item: &ParsedItem) -> Option<(BaseMods, Option<&'static str>)> {
     // A PoE1 map's modifiers depend on its tier: today's maps are bases of their own
     // (`Map (Tier 16)`); older named maps carry the tier as a tag.
@@ -157,6 +166,7 @@ pub(super) fn item_base_mods(table: &ModTable, item: &ParsedItem) -> Option<(Bas
     // class line of the copied text (`Body Armours`).
     let class = table.base(base).map(|b| b.item_class.as_str()).or(item.item_class.as_deref()).unwrap_or_default();
     let mut tags = influence_tags(class, &item.influences);
+    tags.extend(rune_tags(item));
     if let Some(tier) = map_tier.filter(|_| tiered.is_none()) {
         tags.push(map_tier_tag(tier).to_owned());
     }
@@ -173,8 +183,14 @@ pub(super) fn item_base_mods(table: &ModTable, item: &ParsedItem) -> Option<(Bas
 
 /// The Inspect tab's "what can roll here" for one item.
 pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
-    let (mut mods, cluster) = item_base_mods(table, item)?;
-    mods.mark_item(item);
+    let version = table.game_version().map(|v| format!(" of version {v}")).unwrap_or_default();
+    let Some((mut mods, cluster)) = item_base_mods(table, item) else {
+        // Says so rather than nothing, where there is something to miss: not of a captured beast.
+        let kind = item.category.as_deref().and_then(|c| c.split('.').next()).unwrap_or_default();
+        let rolls = matches!(kind, "weapon" | "armour" | "accessory" | "jewel" | "flask" | "tincture" | "map");
+        return rolls.then(|| ModRefView { note: format!("The game data{version} from RePoE does not know the base “{}”, so what can roll on it is not shown.", item.base_type), ..ModRefView::default() });
+    };
+    let marks = mods.mark_item(item);
     // Path of Exile 2's export gives every modifier the same weight, so odds would be invented.
     let weighted = table.game() == Game::Poe1;
     let prefixes = families(&mods.prefixes, mods.total_weight(Affix::Prefix), weighted);
@@ -182,7 +198,7 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
     if prefixes.is_empty() && suffixes.is_empty() {
         return None;
     }
-    let mut note = "Game data from RePoE.".to_owned();
+    let mut note = format!("Game data{version} from RePoE.");
     match item.item_level {
         Some(l) => note.push_str(&format!(" Greyed-out tiers need a higher item level than this item's {l}.")),
         None => note.push_str(" The item's level is unknown, so every tier is shown as reachable."),
@@ -190,13 +206,28 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
     if weighted {
         note.push_str(" Percentages are each modifier's share of the prefix or suffix pool on this base.");
     }
+    let lines = item_mod_lines(item);
+    if !lines.is_empty() && lines.iter().all(|l| l.affix.is_none()) {
+        note.push_str(" This copy has no modifier details, so what the item has is read off its text: where a prefix and a suffix say the same, it can be the other one.");
+    }
+    for opened in rune_tags(item) {
+        note.push_str(&format!(" The {opened} modifiers a rune lets this item roll are among these."));
+    }
     if table.game() == Game::Poe1 && item.base_type.ends_with("Cluster Jewel") {
         match cluster {
             Some(kind) => note.push_str(&format!(" The notables are those a jewel whose small passives grant {kind} can roll.")),
             None => note.push_str(" This cluster jewel's enchantment was not recognised, so the notables it can roll are not listed, and the counts and percentages leave them out."),
         }
     }
-    Some(ModRefView { prefixes, suffixes, note })
+    let others = marks
+        .others
+        .into_iter()
+        .map(|o| {
+            let side = o.affix.map(|a| if a == Affix::Prefix { "prefix" } else { "suffix" });
+            (o.text, side.into_iter().chain(o.origin).collect::<Vec<_>>().join(" · "))
+        })
+        .collect();
+    Some(ModRefView { prefixes, suffixes, have: (marks.prefixes, marks.suffixes), others, note })
 }
 
 impl Engine {
@@ -221,16 +252,19 @@ impl Engine {
         self.reference.loading[game as usize] = true;
         let (cfg, cache, bus) = (self.net_config(), self.cache.clone(), self.bus.clone());
         spawn("reference", move || {
-            let result = RepoeClient::new(game, &cfg)
-                .and_then(|c| c.mod_table(&cache))
-                .map(|cached| {
-                    let stale_days = cached.stale.then_some(cached.age.as_secs() / 86_400);
-                    let table = cached.table;
-                    let (maps, background) = maps_and_background(&table);
-                    Arc::new(Reference { table, maps, background, stale_days, loaded: Instant::now() })
-                })
-                .map_err(|e| e.to_string());
-            bus.post(Msg::Done(Done::Reference { game, result }));
+            let post = |result: Result<Arc<Reference>, String>| bus.post(Msg::Done(Done::Reference { game, result }));
+            let found = RepoeClient::new(game, &cfg).and_then(|client| Ok((client.mod_table(&cache)?, client)));
+            let (kept, client) = match found {
+                Ok(found) => found,
+                Err(e) => return post(Err(e.to_string())),
+            };
+            let current = !kept.from_cache || kept.stale;
+            let kept = Arc::new(Reference::new(kept));
+            post(Ok(kept.clone()));
+            // The copy is good for a week, but a patch may have come out since: it serves meanwhile.
+            if !current && let Some(new) = client.update(&cache, &kept.table) {
+                post(Ok(Arc::new(Reference::new(new))));
+            }
         });
     }
 
@@ -513,7 +547,7 @@ mod tests {
         let table = table();
         let views: Vec<ModRefView> = items().iter().filter(|i| has_affixes(i)).filter_map(|i| modref_view(&table, i)).collect();
         assert!(!views.is_empty(), "some real rare item is covered by the fixture table");
-        let v = views.iter().find(|v| v.prefixes.iter().chain(&v.suffixes).any(|f| f.have_tier.is_some())).expect("an item whose own modifiers are recognised");
+        let v = views.iter().find(|v| v.prefixes.iter().chain(&v.suffixes).any(|f| f.have_tiers.is_some())).expect("an item whose own modifiers are recognised");
         // What the item has leads each list.
         assert!(v.prefixes.windows(2).all(|w| w[0].have || !w[1].have));
         assert!(v.prefixes.iter().chain(&v.suffixes).any(|f| !f.chance.is_empty()));
@@ -532,6 +566,46 @@ mod tests {
         };
         assert!(ring("--------\nShaper Item\n"), "the shaper's critical strike suffix is in the pool");
         assert!(!ring(""), "and not without the influence");
+    }
+
+    fn poe2_item(text: &str) -> ParsedItem {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade2_data_{what}.json"))).unwrap();
+        let data = sextant_core::GameData::from_json(Game::Poe2, &api("stats"), &api("items"), &api("static")).unwrap();
+        sextant_core::parse_item(text, Game::Poe2, &data).unwrap()
+    }
+
+    /// A belt with three prefixes must not read as if two were free.
+    #[test]
+    fn what_the_base_does_not_roll_is_counted_and_named() {
+        let table = ModTable::from_repoe(Game::Poe2, &fixture("poe2_base_items.json"), &fixture("poe2_mods.json"), &[]).unwrap();
+        let belt = poe2_item(&fixture("../items/poe2/accessory_gloom_lash.txt"));
+        let v = modref_view(&table, &belt).unwrap();
+        assert_eq!(v.have, (3, 3));
+        assert_eq!(v.prefixes.iter().filter(|f| f.have).count(), 1);
+        assert_eq!(
+            v.others,
+            [("Gain 9% of Maximum Mana as Armour", "prefix · desecrated"), ("22% increased Explicit Resistance Modifier magnitudes", "prefix · crafted")].map(|(a, b)| (a.to_owned(), b.to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_rune_opens_its_modifiers_and_an_unknown_base_is_said() {
+        let bases = r#"{"G":{"name":"Stitched Gloves","domain":"item","item_class":"Gloves","tags":["gloves","armour","default"],"drop_level":16,"release_state":"released"}}"#;
+        let mods = r#"{
+            "L":{"domain":"item","generation_type":"prefix","groups":["IncreasedLife"],"name":"Hale","required_level":1,"type":"IncreasedLife","text":"+(10-19) to maximum Life","spawn_weights":[{"tag":"gloves","weight":1}],"stats":[]},
+            "M":{"domain":"item","generation_type":"prefix","groups":["ProjectileDamage"],"name":"Kolr's","required_level":65,"type":"ProjectileDamage","text":"(21-30)% increased Projectile Damage","spawn_weights":[{"tag":"marksman","weight":1}],"stats":[]}
+        }"#;
+        let table = ModTable::from_repoe(Game::Poe2, bases, mods, &[]).unwrap().of_version(Some("1.0.0.4.3".into()));
+        let gloves = |base: &str, rune: &str| poe2_item(&format!("Item Class: Gloves\nRarity: Rare\nDoom Grip\n{base}\n--------\nItem Level: 80\n--------\n{rune}25% increased Projectile Damage"));
+        let opened = modref_view(&table, &gloves("Stitched Gloves", "Can roll Marksman modifiers (rune)\n--------\n")).unwrap();
+        assert_eq!((opened.prefixes.len(), opened.have), (2, (1, 0)));
+        assert!(opened.note.starts_with("Game data of version 1.0.0.4.3 from RePoE.") && opened.note.contains("marksman modifiers a rune"), "{}", opened.note);
+        assert_eq!(modref_view(&table, &gloves("Stitched Gloves", "")).unwrap().prefixes.len(), 1);
+        let unknown = modref_view(&table, &gloves("Vaal Gloves", "")).unwrap();
+        assert!(unknown.prefixes.is_empty() && unknown.note.contains("does not know the base “Vaal Gloves”"), "{}", unknown.note);
+        let beast = ParsedItem { category: Some("monster.beast".into()), ..gloves("Vivid Vulture", "") };
+        assert!(modref_view(&table, &beast).is_none());
     }
 
     /// Today's PoE1 maps are bases of their own per tier; named maps carry the tier as a tag.

@@ -1435,11 +1435,13 @@ fn entry_family(m: &ModEntry) -> ModFamily {
         groups: m.groups.clone(),
         mod_type: m.mod_type.clone(),
         template: String::new(),
+        other_wordings: Vec::new(),
         tags: m.tags.clone(),
         adds: m.adds.clone(),
         tiers: vec![tier],
         present: false,
         present_tier: None,
+        present_between: None,
     }
 }
 

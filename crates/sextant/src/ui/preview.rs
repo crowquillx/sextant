@@ -827,14 +827,16 @@ pub fn mock_sales() -> SalesView {
 }
 
 pub fn mock_modref() -> ModRefView {
-    let fam = |text: &str, have: bool, tiers: &[(&str, u32, &str, bool)]| ModFamily { text: text.into(), have, have_tier: have.then_some(1), chance: "4.2%".into(), tiers: tiers.iter().map(|t| (t.0.to_owned(), t.1, t.2.to_owned(), t.3)).collect() };
+    let fam = |text: &str, have: bool, tiers: &[(&str, u32, &str, bool)]| ModFamily { text: text.into(), have, have_tiers: have.then_some((1, 1)), chance: "4.2%".into(), tiers: tiers.iter().map(|t| (t.0.to_owned(), t.1, t.2.to_owned(), t.3)).collect() };
     ModRefView {
         prefixes: vec![
             fam("+(100-109) to maximum Life", true, &[("T1", 86, "+(100-109) to maximum Life", false), ("T2", 81, "+(90-99) to maximum Life", true), ("T3", 73, "+(80-89) to maximum Life", true)]),
             fam("(92-100)% increased Evasion Rating", false, &[("T1", 84, "(92-100)% increased Evasion Rating", false), ("T2", 72, "(80-91)% increased Evasion Rating", true)]),
         ],
         suffixes: vec![fam("+(46-48)% to Cold Resistance", true, &[("T1", 84, "+(46-48)% to Cold Resistance", false), ("T2", 72, "+(42-45)% to Cold Resistance", true)])],
-        note: "Game data from RePoE · tiers greyed out need a higher item level than this item's 82".into(),
+        have: (2, 1),
+        others: vec![("Gain 9% of Maximum Mana as Armour".into(), "prefix · desecrated".into())],
+        note: "Game data of version 1.0.0.4 from RePoE. Greyed-out tiers need a higher item level than this item's 82.".into(),
     }
 }
 

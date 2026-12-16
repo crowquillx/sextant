@@ -1458,8 +1458,8 @@ pub struct ModFamily {
     /// The best tier's text.
     pub text: String,
     pub have: bool,
-    /// Which of `tiers` the item has, when that could be told.
-    pub have_tier: Option<usize>,
+    /// Which of `tiers` the item has, when that could be told: the best and the worst it can be.
+    pub have_tiers: Option<(usize, usize)>,
     /// The family's share of its pool on this base; empty when the data has no weights.
     pub chance: String,
     /// Tier label, required item level, text, reachable at this item level.
@@ -1471,6 +1471,11 @@ pub struct ModFamily {
 pub struct ModRefView {
     pub prefixes: Vec<ModFamily>,
     pub suffixes: Vec<ModFamily>,
+    /// How many prefixes and suffixes the item has, `others` included.
+    pub have: (usize, usize),
+    /// The item's modifiers that its base does not roll by itself: text, and what is known of it
+    /// (`prefix · desecrated`).
+    pub others: Vec<(String, String)>,
     /// Loading, unavailable, or the data's version.
     pub note: String,
 }
