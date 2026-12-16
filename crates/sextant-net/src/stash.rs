@@ -313,6 +313,8 @@ impl StashItem {
                 map_tier: self.map_tier,
                 item_level: self.ilvl,
                 relic: None,
+                // The API's name has the word in it.
+                foulborn: false,
                 mod_lines: self.mod_lines(),
             },
         }

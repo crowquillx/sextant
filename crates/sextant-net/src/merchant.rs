@@ -95,6 +95,18 @@ pub fn seed_merchant_defaults(limiter: &RateLimiter) {
     );
 }
 
+/// How far in time exchange rates may lie from a sale to stand for those it was made at.
+const RATES_WITHIN: u64 = 86_400;
+
+/// Exchange rates kept with a sale; see [`SaleLog::keep_rates`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RatesThen {
+    /// When these rates were read (Unix seconds).
+    pub at: u64,
+    /// The rates of the sale's currency and of those a total is likely to be wanted in.
+    pub rates: Rates,
+}
+
 /// One sale through a merchant tab.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -139,6 +151,9 @@ pub struct Sale {
     pub item: Option<Box<ListedItem>>,
     /// Entry fields this struct has no name for, exactly as sent.
     pub extra: BTreeMap<String, Value>,
+    /// Exchange rates from around the time of the sale, when they were known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rates_then: Option<RatesThen>,
 }
 
 impl Sale {
@@ -173,9 +188,18 @@ impl Sale {
         self.item.as_ref().map(|i| i.socket_string()).unwrap_or_default()
     }
 
-    /// The price in another currency (trade ids), when `rates` can convert it.
+    /// The price in another currency (trade ids) at the rates kept from the time of the sale.
+    pub fn price_then(&self, currency: &str) -> Option<f64> {
+        if self.price_currency == currency {
+            return Some(self.price_amount);
+        }
+        self.rates_then.as_ref()?.rates.convert(self.price_amount, &self.price_currency, currency)
+    }
+
+    /// The price in another currency (trade ids): at the rates of the time of the sale, or at
+    /// `rates` when those are not known.
     pub fn price_in(&self, rates: &Rates, currency: &str) -> Option<f64> {
-        rates.convert(self.price_amount, &self.price_currency, currency)
+        self.price_then(currency).or_else(|| rates.convert(self.price_amount, &self.price_currency, currency))
     }
 }
 
@@ -188,6 +212,9 @@ pub struct ConvertedIncome {
     pub total: f64,
     /// Number of sales in `total`.
     pub sales: usize,
+    /// How many of those were converted at the rates passed in, for want of the rates of their
+    /// own time. Say so next to the total: currencies move a lot over a league.
+    pub at_current: usize,
     /// What could not be converted, as `(currency, amount, number of sales)` ordered by
     /// currency id. Show it next to the total: it is income the total leaves out.
     pub unconverted: Vec<(String, f64, usize)>,
@@ -399,6 +426,7 @@ fn parse_sale(entry: &Value) -> Option<Sale> {
         game: None,
         item: item.map(|i| Box::new(parse_listed_item(i))),
         extra,
+        rates_then: None,
     })
 }
 
@@ -676,7 +704,8 @@ impl SaleLog {
             match index.get(&sale.id) {
                 Some(&i) => {
                     if sale.has_item && !self.sales[i].has_item {
-                        self.sales[i] = sale;
+                        let then = self.sales[i].rates_then.take();
+                        self.sales[i] = Sale { rates_then: then.or(sale.rates_then), ..sale };
                     }
                 }
                 None => {
@@ -688,7 +717,8 @@ impl SaleLog {
                     let pending = if sale.has_item { self.sales.iter().position(|s| !s.has_item && s.item_id.is_none() && same(s)) } else { None };
                     match pending {
                         Some(i) => {
-                            let old = std::mem::replace(&mut self.sales[i], sale);
+                            let then = self.sales[i].rates_then.take();
+                            let old = std::mem::replace(&mut self.sales[i], Sale { rates_then: then.or(sale.rates_then), ..sale });
                             index.remove(&old.id);
                             index.insert(self.sales[i].id.clone(), i);
                             if let Some(a) = added.iter_mut().find(|a| **a == old.id) {
@@ -711,6 +741,23 @@ impl SaleLog {
             added.retain(|id| kept.contains(id.as_str()));
         }
         added
+    }
+
+    /// Keeps exchange rates read at `at` with every sale made within a day of it, unless the sale
+    /// has some from nearer its own time. `currency` is the one totals are wanted in. Returns how
+    /// many sales changed: save the log when any did.
+    pub fn keep_rates(&mut self, rates: &Rates, at: u64, currency: &str) -> usize {
+        let mut changed = 0;
+        for s in &mut self.sales {
+            let apart = s.sold_at.abs_diff(at);
+            if apart > RATES_WITHIN || !rates.knows(&s.price_currency) || s.rates_then.as_ref().is_some_and(|t| s.sold_at.abs_diff(t.at) <= apart) {
+                continue;
+            }
+            let per_primary = [s.price_currency.as_str(), currency, "divine", "chaos", "exalted"].into_iter().filter_map(|c| Some((c.to_string(), *rates.per_primary.get(c)?))).collect();
+            s.rates_then = Some(RatesThen { at, rates: Rates { primary: rates.primary.clone(), per_primary } });
+            changed += 1;
+        }
+        changed
     }
 
     /// Sales with `since <= sold_at <= until` (Unix seconds), newest first.
@@ -745,7 +792,8 @@ impl SaleLog {
         self.sales.iter().filter(move |s| s.game.is_none_or(|g| g == game) && s.league.as_deref().is_none_or(|l| l == league))
     }
 
-    /// Income for `since <= sold_at <= until` converted into `currency` with `rates`
+    /// Income for `since <= sold_at <= until` converted into `currency`, each sale at the
+    /// rates kept from its own time ([`keep_rates`](Self::keep_rates)) or else with `rates`
     /// (the price index's [`Rates`] of the same game and league). Sales in a currency
     /// the rates do not know are not dropped silently: they are listed in
     /// [`ConvertedIncome::unconverted`].
@@ -766,6 +814,7 @@ impl SaleLog {
                 Some(v) => {
                     out.total += v;
                     out.sales += 1;
+                    out.at_current += usize::from(s.price_then(currency).is_none());
                 }
                 None => {
                     let e = left.entry(&s.price_currency).or_default();
@@ -1303,6 +1352,42 @@ mod tests {
         assert_eq!(shifted[1].income.unconverted.len(), 1);
         assert_eq!(shifted[1].day_start, day6 - 3600);
         assert!(SaleLog::new().daily_income(&rates, "chaos", |_| 0).is_empty());
+    }
+
+    #[test]
+    fn a_sale_is_worth_what_it_was_when_it_sold() {
+        // What 100 exalted came to as the league aged: 2.9 divine on the first day, 0.5 five days on.
+        let per_divine = |n: f64| Rates { primary: "divine".into(), per_primary: [("exalted".to_string(), n), ("chaos".to_string(), 40.0), ("annulment".to_string(), 7.0)].into() };
+        let start = 1_797_206_400;
+        let sale = |id: &str, at: u64, amount: f64, currency: &str| Sale { id: id.into(), sold_at: at, price_amount: amount, price_currency: currency.into(), ..Sale::default() };
+        let mut log = SaleLog::new();
+        log.merge(vec![sale("first", start, 100.0, "exalted"), sale("div", start, 1.0, "divine"), sale("odd", start, 3.0, "odd-coin")]);
+        assert_eq!(log.keep_rates(&per_divine(34.5), start + 7200, "divine"), 2, "the odd coin has no rate to keep");
+        // A reading further from the sale changes nothing, a nearer one does.
+        assert_eq!(log.keep_rates(&per_divine(50.0), start + 9000, "divine"), 0);
+        assert_eq!(log.keep_rates(&per_divine(34.0), start + 60, "divine"), 2);
+        let today = per_divine(200.0);
+        log.merge(vec![sale("late", start + 5 * 86_400, 100.0, "exalted")]);
+        // Five days on, only the new sale is near enough.
+        assert_eq!(log.keep_rates(&today, start + 5 * 86_400 + 600, "divine"), 1);
+        let inc = log.converted_total(&today, "divine");
+        assert!((inc.total - (100.0 / 34.0 + 1.0 + 0.5)).abs() < 1e-9, "{}", inc.total);
+        assert_eq!((inc.sales, inc.at_current, inc.unconverted.len()), (3, 0, 1));
+        let days = log.daily_income(&today, "divine", |_| 0);
+        assert!((days[0].income.total - (100.0 / 34.0 + 1.0)).abs() < 1e-9 && (days[1].income.total - 0.5).abs() < 1e-9);
+        // Only what matters is kept, and it survives the file.
+        let kept = log.sales().iter().find(|s| s.id == "first").unwrap().rates_then.clone().unwrap();
+        assert_eq!((kept.at, kept.rates.per_primary.len()), (start + 60, 2));
+        assert_eq!(SaleLog::from_json(&log.to_json().unwrap()).unwrap(), log);
+        // A currency the kept rates do not have, and a sale nobody read in time, take today's.
+        let inc = log.converted_total(&today, "annulment");
+        assert_eq!((inc.sales, inc.at_current), (3, 3));
+        log.merge(vec![sale("missed", start + 86_400, 10.0, "exalted")]);
+        assert_eq!(log.converted_total(&today, "divine").at_current, 1);
+        // The details that arrive later do not cost the sale its rates.
+        log.merge(vec![Sale { has_item: true, item_name: "Orb".into(), ..sale("first", start, 100.0, "exalted") }]);
+        let first = log.sales().iter().find(|s| s.id == "first").unwrap();
+        assert_eq!((first.item_name.as_str(), first.rates_then.as_ref()), ("Orb", Some(&kept)));
     }
 
     #[test]

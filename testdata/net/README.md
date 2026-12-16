@@ -27,7 +27,6 @@ files); no value inside a kept line was changed.
 | `ninja_poe1_item_invitation.json` | stash `Invitation` | 4 |
 | `ninja_poe1_item_incursiontemple.json` | stash `IncursionTemple` | 5 |
 | `ninja_poe1_item_incubator_empty.json` | stash `Incubator` | 0 (the type was empty in this league) |
-| `ninja_poe1_index_state_covens.json` | `/poe1/api/data/index-state` | whole document |
 | `ninja_poe2_exchange_verisium.json` | PoE2 exchange `Verisium` | 8 |
 
 Official trade API (public, no session):
@@ -54,10 +53,20 @@ Found by the recording run and relied on by the code:
 | --- | --- | --- |
 | `ninja_poe2_item_uniqueweapons.json` | PoE2 stash `UniqueWeapons`, league Forbidden Rites | 8 (Brain Rattler, Hoghunt, Redbeak on each of their bases) |
 
+## Real recordings (15 December 2026, unauthenticated GET)
+
+| File | Type | Lines kept |
+| --- | --- | --- |
+| `ninja_poe1_item_skillgem_transfigured.json` | stash `SkillGem`, league Covens | 62 (some transfigured gems beside their plain and Vaal versions) |
+| `ninja_poe1_item_uniquearmour_foulborn.json` | stash `UniqueArmour`, league Covens | 8 (Foulborn and ordinary versions) |
+| `ninja_poe2_exchange_forgemarks.json` | PoE2 exchange `Forgemarks`, league Conquerors of Wraeclast | 17 |
+| `ninja_poe2_exchange_currency_conquerors.json` | PoE2 exchange `Currency`, same league | 53 (all) |
+| `ninja_poe1_leagues.json` | the economy API's list of leagues, as its documentation gives it | whole document |
+
 ## Present before this change
 
 `ninja_poe1_exchange_currency.json`, `ninja_poe1_item_uniquearmour.json`,
-`ninja_poe1_item_skillgem.json`, `ninja_poe1_index_state.json`,
+`ninja_poe1_item_skillgem.json`,
 `ninja_poe2_exchange_currency.json`, `ninja_poe2_index_state.json`, `poe1_search.json`,
 `poe1_fetch.json`, `poe1_exchange.json`, `poe2_search.json`, `poe2_fetch.json`,
 `poe2_exchange.json`, `headers_*.txt`. They were not re-recorded here; their shapes

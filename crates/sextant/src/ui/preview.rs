@@ -817,9 +817,10 @@ pub fn mock_sales() -> SalesView {
         count: 4,
         updated: "Read 2m ago".into(),
         converted: Some(Money { amount: 15.3, currency: "divine".into() }),
-        converted_note: "Not in that figure, for want of an exchange rate: 2 mirror-shard (1 sale).".into(),
+        converted_note: "1 of these sales is converted at today's exchange rates, as Sextant did not see the rates at the time. Excluded from this total (no exchange rate): 2 mirror-shard (1 sale).".into(),
         days: vec![("2026-11-28".into(), 1.2, 2), ("2026-11-29".into(), 0.0, 1), ("2026-11-30".into(), 6.4, 5), ("2026-12-01".into(), 12.0, 1), ("2026-12-02".into(), 3.3, 2)],
         days_currency: "divine".into(),
+        days_note: "partly at today's rates".into(),
         poll: "Checks itself every 15 min · next in 9m".into(),
         more: 0,
         ..Default::default()
@@ -925,7 +926,7 @@ pub fn mock_trends() -> TrendsView {
             row("Exalted Orb", 14.5, "chaos", 0.2, ""),
             row("Orb of Annulment", 6.2, "chaos", 4.0, ""),
         ],
-        note: "poe.ninja · Standard · 7-day change · sorted by worth in chaos · updated 4 min ago".into(),
+        note: "poe.ninja · Standard · change over 7 days, or since the league began, in the currency shown · sorted by worth in chaos · updated 4 min ago".into(),
     }
 }
 

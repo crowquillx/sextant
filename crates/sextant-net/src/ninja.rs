@@ -7,7 +7,10 @@
 //!   `https://poe.ninja/{poe1|poe2}/api/economy/exchange/current/overview?league={name}&type={Type}`
 //! * both games, stash-listed items (uniques; in PoE1 also gems, maps, …):
 //!   `https://poe.ninja/{poe1|poe2}/api/economy/stash/current/item/overview?league={name}&type={Type}`
-//! * league list: `https://poe.ninja/{poe1|poe2}/api/data/index-state`
+//! * league list: `https://poe.ninja/{poe1|poe2}/api/economy/leagues`
+//!
+//! Only these, the endpoints poe.ninja documents for other programs
+//! (<https://poe.ninja/docs/api>), are used here.
 //!
 //! Which type lives on which endpoint was established by asking both endpoints for
 //! every type poe.ninja names in its dense overview (`…/economy/current/dense/overviews`,
@@ -116,7 +119,8 @@ pub const POE2_ITEM_TYPES: &[&str] = &[
     "UniqueTablets",
     "PrecursorTablets",
 ];
-/// Exchange overview types fetched by default for PoE2 (every type found to exist).
+/// Exchange overview types fetched by default for PoE2: the fifteen poe.ninja documents
+/// (<https://poe.ninja/docs/api>, December 2026).
 pub const POE2_EXCHANGE_TYPES: &[&str] = &[
     "Currency",
     "Fragments",
@@ -129,6 +133,7 @@ pub const POE2_EXCHANGE_TYPES: &[&str] = &[
     "Abyss",
     "Expedition",
     "Verisium",
+    "Forgemarks",
     "SoulCores",
     "Idols",
     "LineageSupportGems",
@@ -207,10 +212,16 @@ pub struct PriceEntry {
     pub trade_id: Option<String>,
     /// Price of one unit.
     pub value: PriceValue,
-    /// Total price change over the last 7 days, in percent.
+    /// Total price change over the last 7 days, in percent, measured in
+    /// [`PriceEntry::trend_currency`]: show [`PriceIndex::trend_in`] instead.
     pub change_7d: Option<f64>,
-    /// Daily change series (percent relative to the first day; gaps are `None`).
+    /// Daily change series (percent relative to the day before the first sample, or to the
+    /// first sample when the series starts later than that; gaps are `None`), in the same
+    /// currency.
     pub sparkline: Vec<Option<f64>>,
+    /// Trade id of the currency the change and its series are measured in: the one an exchange
+    /// good is traded for most, the league's reference currency for a listed item.
+    pub trend_currency: String,
     /// Number of listings behind the price, when reported.
     pub listing_count: Option<u32>,
     /// Trust level derived from listing count / data density.
@@ -243,9 +254,16 @@ pub struct PriceEntry {
     pub max_volume_rate: Option<f64>,
     /// Stat filters that define the variant on the trade site.
     pub trade_stats: Vec<TradeStat>,
-    /// Modifier templates of a variant entry (explicit and mutated modifiers, roll
-    /// ranges as `(min-max)`), used to recognise which variant an item is.
+    /// Modifier templates of a variant entry (its explicit modifiers, roll ranges as
+    /// `(min-max)`), used to recognise which variant an item is.
     pub mod_lines: Vec<String>,
+    /// The same for the mutated modifiers of a Foulborn unique, which are what its variants
+    /// are named after.
+    pub mutated_lines: Vec<String>,
+    /// The modifiers of this unique differ from copy to copy (a Watcher's Eye, The Dark
+    /// Monarch), and this one line is the price of all of them together, which is that of the
+    /// least wanted ones.
+    pub mods_vary: bool,
     /// Extra facts as text pairs (`gemKind` = `transfigured`; for Forbidden jewels
     /// `baseClass`, `ascendancy`, `passiveName`).
     pub metadata: std::collections::BTreeMap<String, String>,
@@ -256,6 +274,27 @@ impl PriceEntry {
     pub fn is_relic(&self) -> bool {
         matches!(self.item_class, Some(9 | 10))
     }
+}
+
+/// How a price moved over the days poe.ninja reports, in one currency; see
+/// [`PriceIndex::trend_in`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Trend {
+    /// Change from the start to the last day, in percent.
+    pub change: f64,
+    /// The change of each day against the start, in percent, oldest first, without gaps.
+    pub points: Vec<f64>,
+}
+
+/// A change series as factors: `-44` percent is 0.56 times the price at the start.
+fn factors(series: &[Option<f64>]) -> Vec<Option<f64>> {
+    series.iter().map(|p| p.map(|p| 1.0 + p / 100.0).filter(|f| *f > 0.0)).collect()
+}
+
+/// Two series of the same days combined, day by day from the latest one back.
+fn combine(a: &[Option<f64>], b: &[Option<f64>], f: impl Fn(f64, f64) -> f64) -> Vec<Option<f64>> {
+    let n = a.len().min(b.len());
+    a[a.len() - n..].iter().zip(&b[b.len() - n..]).map(|(a, b)| Some(f((*a)?, (*b)?))).collect()
 }
 
 /// Outcome of converting a list of prices; see [`Rates::convert_all`].
@@ -382,6 +421,9 @@ pub struct LookupHints {
     pub item_level: Option<u32>,
     /// Whether the item is a relic / foil unique (frame type 9 or 10).
     pub relic: Option<bool>,
+    /// Whether the item is a Foulborn unique whose name was given without the word:
+    /// poe.ninja lists `Foulborn Headhunter` and `Headhunter` as two uniques.
+    pub foulborn: bool,
     /// The item's modifier lines (any kind, markup stripped). Entries of uniques that
     /// exist in several variants are told apart by which of their modifier templates
     /// appear here.
@@ -428,6 +470,8 @@ pub enum Unpriced {
     RareGear,
     /// Magic gear, same reason.
     MagicGear,
+    /// A magic or rare PoE2 tablet: poe.ninja lists them, but all rolls at one price.
+    RolledTablet,
     /// Normal-rarity gear that poe.ninja has no base price for in this index.
     NormalGear,
     /// A unique poe.ninja has no entry for in this league (or its type is missing).
@@ -449,6 +493,7 @@ impl Unpriced {
             Unpriced::UnidentifiedUnique => "unidentified uniques",
             Unpriced::RareGear => "rare items (priced by their modifiers; not on poe.ninja)",
             Unpriced::MagicGear => "magic items (not on poe.ninja)",
+            Unpriced::RolledTablet => "magic and rare tablets (poe.ninja has one price for all rolls)",
             Unpriced::NormalGear => "normal items without a base price",
             Unpriced::UnknownUnique => "uniques poe.ninja has no price for",
             Unpriced::UnknownGem => "gems poe.ninja has no price for",
@@ -730,6 +775,7 @@ impl PriceIndex {
                 value: PriceValue { chaos: in_cur("chaos"), divine: in_cur("divine"), exalted: in_cur("exalted") },
                 change_7d: Some(spark.total_change),
                 sparkline: spark.data,
+                trend_currency: l.max_volume_currency.clone().unwrap_or_default(),
                 confidence,
                 icon: item.image.clone(),
                 details_id: item.details_id.clone(),
@@ -784,12 +830,14 @@ impl PriceIndex {
             // PoE2 lines carry no data-point count; the number of listings says the same.
             let count = l.count.or(l.listing_count.filter(|_| l.primary_value.is_some())).unwrap_or(0);
             let map_tier = l.map_tier.filter(|t| *t > 0).or_else(|| if category.contains("Map") { crate::trade::tier_in_name(&l.name).or_else(|| l.base_type.as_deref().and_then(crate::trade::tier_in_name)) } else { None });
-            let mut mod_lines = Vec::new();
-            if l.variant.is_some() {
-                for m in l.explicit_modifiers.iter().chain(l.mutated_modifiers.iter()) {
-                    mod_lines.extend(m.text.split('\n').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
-                }
-            }
+            // The line about vendors marks an old version of a unique; it says nothing of its worth.
+            let varying = l.explicit_modifiers.iter().filter(|m| m.optional && m.text != "Item sells for much more to vendors").count();
+            let templates = |mods: &[ModifierText]| -> Vec<String> {
+                // Not the optional ones: that an item lacks one of those says nothing.
+                let mods = mods.iter().filter(|m| l.variant.is_some() && !m.optional);
+                mods.flat_map(|m| m.text.split('\n')).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+            };
+            let (mod_lines, mutated_lines) = (templates(&l.explicit_modifiers), templates(&l.mutated_modifiers));
             let metadata = l
                 .metadata
                 .into_iter()
@@ -808,6 +856,8 @@ impl PriceIndex {
                 count: l.count,
                 trade_stats: l.trade_info.into_iter().map(|t| TradeStat { id: t.stat, min: t.min, max: t.max, option: t.option.map(option_text) }).collect(),
                 mod_lines,
+                mutated_lines,
+                mods_vary: varying > 1,
                 metadata,
                 group: None,
                 volume: None,
@@ -825,6 +875,8 @@ impl PriceIndex {
                 value,
                 change_7d: Some(spark.total_change),
                 sparkline: spark.data,
+                // PoE1 documents name no primary currency: their values are in chaos.
+                trend_currency: if doc.core.primary.is_empty() { "chaos".into() } else { doc.core.primary.clone() },
                 listing_count: l.listing_count,
                 confidence: match count {
                     10.. => Confidence::High,
@@ -836,6 +888,57 @@ impl PriceIndex {
         }
         self.reindex();
         Ok(added)
+    }
+
+    /// How the price of `e` moved, measured in the currency `to` (a trade id). `None` when
+    /// poe.ninja gives no samples, or none that lead to `to`.
+    ///
+    /// poe.ninja measures each series in a currency of its own choice
+    /// ([`PriceEntry::trend_currency`]). Currencies move against each other, most of all in the
+    /// first days of a league: a Chaos Orb that went from 2 to 6 exalted fell by 44% in divines
+    /// over the same days. So the series is combined with that of the currency it is measured in.
+    pub fn trend_in(&self, e: &PriceEntry, to: &str) -> Option<Trend> {
+        // A currency does not move against itself (its own rounded rates would say by a percent).
+        if e.trade_id.as_deref() == Some(to) {
+            return Some(Trend { change: 0.0, points: e.sparkline.iter().flatten().map(|_| 0.0).collect() });
+        }
+        let days = e.sparkline.len();
+        let series = match e.trade_id.as_deref().filter(|_| e.category == "Currency") {
+            Some(id) => self.currency_history(id, to, days, 3)?,
+            None => combine(&factors(&e.sparkline), &self.currency_history(&e.trend_currency, to, days, 3)?, |a, b| a * b),
+        };
+        // A full week is measured against the day before it; a series that starts later,
+        // because the league or the trade in this item did, against its first day.
+        let whole = series.first().is_some_and(Option::is_some);
+        let values: Vec<f64> = series.into_iter().flatten().collect();
+        let start = if whole { 1.0 } else { *values.first()? };
+        let points: Vec<f64> = values.iter().map(|v| (v / start - 1.0) * 100.0).collect();
+        Some(Trend { change: *points.last()?, points })
+    }
+
+    /// What one `from` was worth in `to`, day by day, as factors of the worth at the start.
+    /// `steps` limits how many currencies may lie between the two.
+    fn currency_history(&self, from: &str, to: &str, days: usize, steps: u8) -> Option<Vec<Option<f64>>> {
+        if from == to {
+            return Some(vec![Some(1.0); days]);
+        }
+        let line = |id: &str| self.entries.iter().find(|e| e.category == "Currency" && e.trade_id.as_deref() == Some(id) && !e.trend_currency.is_empty());
+        let (a, b) = (line(from), line(to));
+        if let Some(e) = a.filter(|e| e.trend_currency == to) {
+            return Some(factors(&e.sparkline));
+        }
+        if let Some(e) = b.filter(|e| e.trend_currency == from) {
+            return Some(factors(&e.sparkline).into_iter().map(|f| f.map(|f| 1.0 / f)).collect());
+        }
+        let steps = steps.checked_sub(1)?;
+        if let Some(e) = a
+            && let Some(rest) = self.currency_history(&e.trend_currency, to, days, steps)
+        {
+            return Some(combine(&factors(&e.sparkline), &rest, |a, b| a * b));
+        }
+        let e = b?;
+        let rest = self.currency_history(from, &e.trend_currency, days, steps)?;
+        Some(combine(&rest, &factors(&e.sparkline), |a, b| a / b))
     }
 
     /// Every entry with this exact name (case-insensitive).
@@ -909,15 +1012,19 @@ impl PriceIndex {
         // evidence for the variant; one that is absent speaks against it, strongly
         // enough that a variant poe.ninja gives no templates for (score 0) wins over
         // a variant the item visibly is not.
-        if !hints.mod_lines.is_empty() {
-            for template in &e.mod_lines {
-                if hints.mod_lines.iter().flat_map(|l| l.split('\n')).any(|l| template_matches(template, l)) {
-                    score += 4;
-                    evidence = true;
-                } else {
-                    score -= 30;
-                    contradicted = true;
-                }
+        if !hints.mod_lines.is_empty() && !(e.mod_lines.is_empty() && e.mutated_lines.is_empty()) {
+            let count = |templates: &[String]| templates.iter().filter(|t| hints.mod_lines.iter().flat_map(|l| l.split('\n')).any(|l| template_matches(t, l))).count();
+            // A mutated modifier takes the place of an ordinary one, so an item with two fits
+            // the variant with one just as well: they count double.
+            let (found, mutated) = (count(&e.mod_lines), count(&e.mutated_lines));
+            let absent = e.mod_lines.len() + e.mutated_lines.len() - found - mutated;
+            score += 4 * found as i64 + 8 * mutated as i64 - 30 * absent as i64;
+            evidence |= found + mutated > 0;
+            contradicted = absent > 0;
+            // With every one of its modifiers on the item it is no guess to prefer the variant
+            // over the plain version, were it only one (Grand Spectrum).
+            if !contradicted && hints.variant.is_none() {
+                score += 5;
             }
         }
         Some(Fit { score, bracket, evidence, contradicted })
@@ -975,9 +1082,11 @@ impl PriceIndex {
     /// * uniques (also relic / foil): by name and base type, the variant chosen from
     ///   links, corruption and the item's modifier lines; Forbidden Flame / Flesh by
     ///   the passive they allocate;
-    /// * gems: by level, quality and corruption (closest entry);
+    /// * gems: by full name (a transfigured gem is not its base), then level, quality and
+    ///   corruption (closest entry);
     /// * cluster jewels: by enchantment, passive count and item-level bracket;
-    /// * maps: by tier, including blighted and blight-ravaged ones;
+    /// * maps: by tier, including blighted and blight-ravaged ones and those held by a
+    ///   conqueror or an Elder guardian;
     /// * currency, fragments, cards and every other stackable: by name;
     /// * rare and magic gear is not priced by poe.ninja at all → [`Unpriced`].
     pub fn price_item(&self, item: &PricedItem<'_>) -> Result<PriceMatch<'_>, Unpriced> {
@@ -1007,7 +1116,9 @@ impl PriceIndex {
                     .map(|entry| PriceMatch { entry, ambiguous: false })
                     .ok_or(Unpriced::UnknownUnique);
             }
-            let candidates: Vec<&PriceEntry> = self.lookup_all(item.name).into_iter().filter(|e| !e.category.contains("Gem") && e.trade_id.is_none()).collect();
+            let foulborn = hints.foulborn && !item.name.starts_with("Foulborn ");
+            let name = if foulborn { format!("Foulborn {}", item.name) } else { item.name.to_string() };
+            let candidates: Vec<&PriceEntry> = self.lookup_all(&name).into_iter().filter(|e| !e.category.contains("Gem") && e.trade_id.is_none()).collect();
             let base_hint = if base.is_empty() { None } else { Some(base) };
             // A unique map's base on poe.ninja is `Map (Tier N)`; do not let an old-style
             // base name (`Vaal Temple Map`) count against the only entry there is.
@@ -1015,8 +1126,18 @@ impl PriceIndex {
             return Self::pick(candidates, base_hint, &hints).ok_or(Unpriced::UnknownUnique);
         }
         if item.frame_type == 4 {
-            let name = if base.is_empty() { item.name } else { base };
-            let candidates: Vec<&PriceEntry> = self.lookup_all(name).into_iter().filter(|e| e.category.contains("Gem")).collect();
+            // A transfigured gem, and one "of Trarthus", is a gem of its own: the base type of
+            // `Kinetic Blast of Clustering` is `Kinetic Blast`, which costs something else. The
+            // Vaal version of one is listed as `Vaal Ice Nova (Ice Nova of Frostbolts)`. A gem
+            // that is not listed under its own name has no price, never that of its base.
+            let full = [item.type_line, item.name].into_iter().find(|n| !n.is_empty()).unwrap_or(base);
+            let full = full.strip_prefix("Superior ").unwrap_or(full);
+            let name = match base.strip_prefix("Vaal ") {
+                Some(plain) if full == plain => base.to_string(),
+                Some(_) if !full.starts_with("Vaal ") => format!("{base} ({full})"),
+                _ => full.to_string(),
+            };
+            let candidates: Vec<&PriceEntry> = self.lookup_all(&name).into_iter().filter(|e| e.category.contains("Gem")).collect();
             return Self::pick(candidates, None, hints).map(|m| PriceMatch { ambiguous: false, ..m }).ok_or(Unpriced::UnknownGem);
         }
         if base.ends_with("Cluster Jewel") {
@@ -1053,6 +1174,12 @@ impl PriceIndex {
         let tier = hints.map_tier.or_else(|| crate::trade::tier_in_name(base)).or_else(|| crate::trade::tier_in_name(item.type_line));
         let is_map_category = |e: &&PriceEntry| matches!(e.category.as_str(), "Map" | "BlightedMap" | "BlightRavagedMap" | "ScourgedMap");
         if tier.is_some() && (base.contains("Map") || item.type_line.contains("Map")) {
+            // A map held by a conqueror or an Elder guardian is worth many plain ones and has
+            // a line of its own: `Drox Map (Tier 16)`, `The Enslaver Map (Tier 16)`.
+            let holder = hints.mod_lines.iter().flat_map(|l| l.split('\n')).find_map(|l| {
+                let l = l.trim();
+                l.strip_prefix("Map contains ").and_then(|r| Some(r.split_once("'s Citadel")?.0)).or_else(|| l.strip_prefix("Map is occupied by "))
+            });
             let mut h = hints.clone();
             h.map_tier = tier;
             h.mod_lines.clear();
@@ -1066,7 +1193,8 @@ impl PriceIndex {
             } else {
                 format!("Map (Tier {t})")
             };
-            for key in [base.to_string(), item.type_line.to_string(), generic] {
+            let keys = [base.to_string(), item.type_line.to_string(), generic].map(|k| holder.map_or(k.clone(), |h| format!("{h} {k}")));
+            for key in keys {
                 let candidates: Vec<&PriceEntry> = self.lookup_all(&key).into_iter().filter(is_map_category).filter(|e| e.map_tier.is_none() || e.map_tier == tier).collect();
                 // poe.ninja keeps one line per map generation (`Gen-24`); they are the
                 // same item at the same tier, so the most listed one is not a guess.
@@ -1108,6 +1236,7 @@ impl PriceIndex {
             }
         }
         Err(match item.frame_type {
+            1 | 2 if self.lookup_all(base).iter().any(|e| e.category == "PrecursorTablets") => Unpriced::RolledTablet,
             2 => Unpriced::RareGear,
             1 => Unpriced::MagicGear,
             0 if item.hints.item_level.is_some() => Unpriced::NormalGear,
@@ -1264,6 +1393,9 @@ struct ItemLine {
 struct ModifierText {
     #[serde(default)]
     text: String,
+    /// Not every copy of the item has it.
+    #[serde(default)]
+    optional: bool,
 }
 
 #[derive(Deserialize)]
@@ -1296,17 +1428,12 @@ struct ItemOverview {
 /// An economy league known to poe.ninja.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct NinjaLeague {
-    /// League name as used in the `league=` parameter and by the trade API.
+    /// League as the `league=` parameter and the trade API call it.
+    #[serde(rename = "id")]
     pub name: String,
-    /// URL slug on the website.
-    #[serde(default)]
-    pub url: String,
-    /// Display name.
-    #[serde(default, rename = "displayName")]
+    /// Name to show.
+    #[serde(default, rename = "name")]
     pub display_name: String,
-    /// Whether poe.ninja marks the league as private.
-    #[serde(default, rename = "isPrivate")]
-    pub is_private: bool,
 }
 
 /// Which overview types to download when building an index.
@@ -1320,7 +1447,7 @@ pub struct NinjaTypes {
 
 impl NinjaTypes {
     /// The default set for a game: everything poe.ninja prices except the two very
-    /// large PoE1 documents (one request per type: 50 for PoE1, 23 for PoE2).
+    /// large PoE1 documents (one request per type: 50 for PoE1, 24 for PoE2).
     pub fn defaults(game: Game) -> Self {
         let own = |s: &[&str]| s.iter().map(|t| t.to_string()).collect();
         match game {
@@ -1416,21 +1543,16 @@ impl NinjaClient {
         Ok(resp.body)
     }
 
-    /// Economy leagues poe.ninja currently tracks for a game.
+    /// Economy leagues poe.ninja currently tracks for a game, the current challenge league first.
     pub fn leagues(&self, game: Game) -> Result<Vec<NinjaLeague>, NetError> {
-        #[derive(Deserialize)]
-        struct State {
-            #[serde(default, rename = "economyLeagues")]
-            economy_leagues: Vec<NinjaLeague>,
-        }
-        let body = self.get(format!("{}/{}/api/data/index-state", self.base_url, game_segment(game)))?;
-        Ok(serde_json::from_str::<State>(&body)?.economy_leagues)
+        let body = self.get(format!("{}/{}/api/economy/leagues", self.base_url, game_segment(game)))?;
+        Ok(serde_json::from_str(&body)?)
     }
 
     /// The league a fresh install should use according to poe.ninja: its first economy
     /// league (the current softcore challenge league), or `None` when it lists none.
     pub fn default_league(&self, game: Game) -> Result<Option<NinjaLeague>, NetError> {
-        Ok(self.leagues(game)?.into_iter().find(|l| !l.is_private))
+        Ok(self.leagues(game)?.into_iter().next())
     }
 
     /// Raw exchange overview JSON.
@@ -1557,7 +1679,7 @@ mod tests {
     const POE2_CURRENCY: &str = include_str!("../../../testdata/net/ninja_poe2_exchange_currency.json");
     const POE1_ARMOUR: &str = include_str!("../../../testdata/net/ninja_poe1_item_uniquearmour.json");
     const POE1_GEMS: &str = include_str!("../../../testdata/net/ninja_poe1_item_skillgem.json");
-    const POE1_LEAGUES: &str = include_str!("../../../testdata/net/ninja_poe1_index_state.json");
+    const POE1_LEAGUES: &str = include_str!("../../../testdata/net/ninja_poe1_leagues.json");
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() <= 1e-6 * a.abs().max(b.abs()).max(1.0)
@@ -1734,10 +1856,16 @@ mod tests {
         t.push(200, &[], POE1_LEAGUES);
         let c = NinjaClient::with_transport(t.clone(), "");
         let leagues = c.leagues(Game::Poe1).unwrap();
-        assert_eq!(leagues[0].name, "Covens");
-        assert!(leagues.iter().any(|l| l.name == "Standard" && l.url == "standard"));
-        assert_eq!(t.sent()[0].url, "https://poe.ninja/poe1/api/data/index-state");
+        assert_eq!(leagues.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Covens", "Hardcore Covens", "Standard", "Hardcore"]);
+        assert_eq!(leagues[1].display_name, "Hardcore Covens");
+        assert_eq!(t.sent()[0].url, "https://poe.ninja/poe1/api/economy/leagues");
+        // The current challenge league comes first.
+        t.push(200, &[], POE1_LEAGUES);
+        assert_eq!(c.default_league(Game::Poe1).unwrap().unwrap().name, "Covens");
+        t.push(200, &[], "[]");
+        assert_eq!(c.default_league(Game::Poe2).unwrap(), None);
     }
+
     // ---- Real recordings, league Covens, 7 December 2026 (see testdata/net/README.md) ----
     const COVENS_CURRENCY: &str = include_str!("../../../testdata/net/ninja_poe1_exchange_currency_covens.json");
     const COVENS_FOSSIL: &str = include_str!("../../../testdata/net/ninja_poe1_exchange_fossil.json");
@@ -1756,7 +1884,11 @@ mod tests {
     const COVENS_RELIC: &str = include_str!("../../../testdata/net/ninja_poe1_item_uniquerelic.json");
     const COVENS_TEMPLE: &str = include_str!("../../../testdata/net/ninja_poe1_item_incursiontemple.json");
     const COVENS_INCUBATOR_EMPTY: &str = include_str!("../../../testdata/net/ninja_poe1_item_incubator_empty.json");
-    const COVENS_LEAGUES: &str = include_str!("../../../testdata/net/ninja_poe1_index_state_covens.json");
+    // ---- Real recordings, 15 December 2026 ----
+    const GEMS_TRANSFIGURED: &str = include_str!("../../../testdata/net/ninja_poe1_item_skillgem_transfigured.json");
+    const ARMOUR_FOULBORN: &str = include_str!("../../../testdata/net/ninja_poe1_item_uniquearmour_foulborn.json");
+    const POE2_FORGEMARKS: &str = include_str!("../../../testdata/net/ninja_poe2_exchange_forgemarks.json");
+    const CONQUERORS_CURRENCY: &str = include_str!("../../../testdata/net/ninja_poe2_exchange_currency_conquerors.json");
     const POE2_UNIQUES: &str = include_str!("../../../testdata/net/ninja_poe2_item_uniqueweapons.json");
     const POE2_VERISIUM: &str = include_str!("../../../testdata/net/ninja_poe2_exchange_verisium.json");
 
@@ -1796,7 +1928,7 @@ mod tests {
     fn type_lists_cover_every_category_poe_ninja_serves() {
         assert_eq!(POE1_EXCHANGE_TYPES.len(), 19);
         assert_eq!(POE1_ITEM_TYPES.len(), 31);
-        assert_eq!(POE2_EXCHANGE_TYPES.len(), 14);
+        assert_eq!(POE2_EXCHANGE_TYPES.len(), 15);
         for t in ["Resonator", "Artifact", "Runegraft", "AllflameEmber", "Scarab"] {
             assert!(POE1_EXCHANGE_TYPES.contains(&t), "{t}");
         }
@@ -2234,7 +2366,10 @@ mod tests {
         let plain = idx.price_item(&tablet(0)).unwrap();
         assert!(close(plain.entry.value.exalted.unwrap(), 90.0) && !plain.ambiguous);
         // The price of the worst rare tablet is not the price of this one.
-        assert_eq!(idx.price_item(&tablet(2)).unwrap_err(), Unpriced::RareGear);
+        assert_eq!(idx.price_item(&tablet(2)).unwrap_err(), Unpriced::RolledTablet);
+        assert_eq!(idx.price_item(&tablet(1)).unwrap_err(), Unpriced::RolledTablet);
+        let robe = PricedItem { name: "Dread Shell", type_line: "Simple Robe", base_type: "Simple Robe", frame_type: 2, identified: true, ..Default::default() };
+        assert_eq!(idx.price_item(&robe).unwrap_err(), Unpriced::RareGear);
     }
 
     #[test]
@@ -2268,14 +2403,126 @@ mod tests {
     }
 
     #[test]
-    fn default_league_is_the_current_challenge_league() {
-        let t = Arc::new(MockTransport::default());
-        t.push(200, &[], COVENS_LEAGUES);
-        let c = NinjaClient::with_transport(t.clone(), "");
-        let l = c.default_league(Game::Poe1).unwrap().unwrap();
-        assert_eq!(l.name, "Covens");
-        assert!(!l.is_private);
-        t.push(200, &[], r#"{"economyLeagues":[]}"#);
-        assert_eq!(c.default_league(Game::Poe2).unwrap(), None);
+    fn a_transfigured_gem_is_not_priced_as_its_base() {
+        let mut idx = PriceIndex::new(Game::Poe1, "Covens");
+        idx.add_item_overview("SkillGem", GEMS_TRANSFIGURED).unwrap();
+        let gem = |full: &str, base: &str, level: u32, quality: u32, corrupted: bool| {
+            let hints = LookupHints { gem_level: Some(level), gem_quality: Some(quality), corrupted: Some(corrupted), ..Default::default() };
+            let it = PricedItem { name: "", type_line: full, base_type: base, frame_type: 4, identified: true, hints };
+            idx.price_item(&it).map(|m| (m.entry.name.clone(), m.entry.value.chaos.unwrap()))
+        };
+        assert_eq!(gem("Kinetic Blast of Clustering", "Kinetic Blast", 1, 0, false), Ok(("Kinetic Blast of Clustering".into(), 400.0)));
+        assert_eq!(gem("Kinetic Blast", "Kinetic Blast", 1, 0, false), Ok(("Kinetic Blast".into(), 0.93)));
+        assert_eq!(gem("Spectral Throw of Trarthus", "Spectral Throw", 20, 20, true).unwrap().1, 45.0);
+        // A Vaal gem is called by its plain name in an item text; its transfigured version has
+        // both names on poe.ninja.
+        assert_eq!(gem("Vaal Ice Nova", "Vaal Ice Nova", 1, 0, true).unwrap(), ("Vaal Ice Nova".into(), 1.0));
+        assert_eq!(gem("Ice Nova", "Vaal Ice Nova", 1, 0, true).unwrap(), ("Vaal Ice Nova".into(), 1.0));
+        assert_eq!(gem("Ice Nova of Frostbolts", "Vaal Ice Nova", 20, 20, true).unwrap(), ("Vaal Ice Nova (Ice Nova of Frostbolts)".into(), 300.0));
+        // One that is not listed has no price; that of the ordinary gem would be a wrong one.
+        assert_eq!(gem("Kinetic Blast of Nowhere", "Kinetic Blast", 1, 0, false), Err(Unpriced::UnknownGem));
+        // Without quality it is the line without quality, however many more of the other there are.
+        assert_eq!(gem("Melee Physical Damage Support", "Melee Physical Damage Support", 21, 0, true).unwrap().1, 10.0);
+        assert_eq!(gem("Melee Physical Damage Support", "Melee Physical Damage Support", 21, 20, true).unwrap().1, 1755.0);
+    }
+
+    #[test]
+    fn foulborn_uniques_and_uniques_that_differ_in_one_modifier() {
+        let mut idx = covens_index();
+        idx.add_item_overview("UniqueArmour", ARMOUR_FOULBORN).unwrap();
+        let (level, free) = ("+1 to Level of Socketed Gems", "Ignore Attribute Requirements of Socketed Gems");
+        let squire = |foulborn: bool, mods: &[&str]| {
+            let mut it = item("The Squire", "Elegant Round Shield", 3);
+            it.hints.foulborn = foulborn;
+            it.hints.mod_lines = lines(mods);
+            idx.price_item(&it).map(|m| (m.entry.variant.clone(), m.entry.value.chaos.unwrap()))
+        };
+        assert_eq!(squire(false, &["Has 3 Sockets"]), Ok((None, 1254.0)));
+        assert_eq!(squire(true, &["Has 3 Sockets", level, free]), Ok((Some("Gem Level, No Requirements".into()), 331_770.0)));
+        assert_eq!(squire(true, &["Has 3 Sockets", level]), Ok((Some("Gem Level".into()), 105_093.0)));
+        assert_eq!(squire(true, &["Has 3 Sockets", free]), Ok((Some("No Requirements".into()), 40_112.0)));
+
+        // Grand Spectrum: one modifier is all that tells the variants apart.
+        let spectrum = |base: &'static str, line: &str| {
+            let mut it = item("Grand Spectrum", base, 3);
+            it.hints.mod_lines = lines(&[line]);
+            idx.price_item(&it).map(|m| (m.entry.variant.clone(), m.entry.value.chaos.unwrap(), m.entry.mods_vary))
+        };
+        assert_eq!(spectrum("Cobalt Jewel", "+1 to Minimum Power Charges per Grand Spectrum"), Ok((Some("Power".into()), 9263.0, false)));
+        assert_eq!(spectrum("Viridian Jewel", "12% chance to Avoid Elemental Ailments per Grand Spectrum"), Ok((Some("Avoid Elemental Ailments".into()), 20.0, false)));
+        // Only a foil one is listed with this modifier: what comes back is the line for any
+        // Crimson one, and it says that its modifiers differ.
+        assert_eq!(spectrum("Crimson Jewel", "+1 to Minimum Endurance Charges per Grand Spectrum"), Ok((None, 155.1, true)));
+        // So do uniques that have one line for every mix of modifiers; an old version of a
+        // unique that "sells for much more to vendors" is not one of those.
+        let vary = |name: &str| idx.lookup_all(name).iter().all(|e| e.mods_vary);
+        assert!(vary("The Dark Monarch") && vary("Watcher's Eye"));
+        assert!(!idx.lookup_all("Shavronne's Wrappings").iter().any(|e| e.mods_vary) && !vary("Mageblood"));
+    }
+
+    #[test]
+    fn a_map_held_by_a_conqueror_or_guardian_has_its_own_price() {
+        let idx = covens_index();
+        let map = |base: &'static str, tier: u32, line: &str| {
+            let mut it = item("Blood Bearings", base, 2);
+            it.hints.map_tier = Some(tier);
+            it.hints.mod_lines = lines(&[line, "41% more Monster Life"]);
+            idx.price_item(&it).map(|m| (m.entry.name.clone(), m.entry.value.chaos.unwrap()))
+        };
+        assert_eq!(map("Map", 16, "23% increased number of Rare Monsters"), Ok(("Map (Tier 16)".into(), 3.0)));
+        for who in ["Baran", "Veritania", "Al-Hezmin", "Drox"] {
+            assert_eq!(map("Map", 16, &format!("Map contains {who}'s Citadel")), Ok((format!("{who} Map (Tier 16)"), 30.0)));
+        }
+        for who in ["The Enslaver", "The Eradicator", "The Constrictor", "The Purifier"] {
+            assert_eq!(map("Map", 16, &format!("Map is occupied by {who}")), Ok((format!("{who} Map (Tier 16)"), 8.0)));
+        }
+        // Not listed at this tier: no price, rather than that of a plain map.
+        assert_eq!(map("Map", 14, "Map contains Drox's Citadel"), Err(Unpriced::UnknownMap));
+    }
+
+    #[test]
+    fn changes_are_converted_into_the_currency_they_are_shown_in() {
+        let mut idx = PriceIndex::new(Game::Poe2, "Conquerors of Wraeclast");
+        idx.add_exchange_overview("Currency", CONQUERORS_CURRENCY).unwrap();
+        let change = |id: &str, to: &str| {
+            let e = idx.category("Currency").find(|e| e.trade_id.as_deref() == Some(id)).unwrap();
+            idx.trend_in(e, to).map(|t| t.change.round())
+        };
+        // Measured in divines, both fell; but exalted fell far more than chaos did.
+        assert_eq!((change("exalted", "divine"), change("chaos", "divine")), (Some(-83.0), Some(-44.0)));
+        assert_eq!(change("chaos", "exalted"), Some(224.0), "0.5617 / 0.1732");
+        // Traded for chaos: through chaos and divine to exalted.
+        assert_eq!((change("perfect-regal-orb", "chaos"), change("perfect-regal-orb", "exalted")), (Some(-10.0), Some(191.0)));
+        assert_eq!((change("exalted", "exalted"), change("divine", "divine")), (Some(0.0), Some(0.0)), "a currency does not move against itself");
+        // A series that starts later than the league is compared with the other currency's
+        // price on that day, not with its price on the first.
+        let mirror = idx.category("Currency").find(|e| e.trade_id.as_deref() == Some("mirror")).unwrap();
+        assert_eq!(mirror.sparkline.iter().flatten().count(), 4);
+        let t = idx.trend_in(mirror, "exalted").unwrap();
+        assert_eq!(t.points.len(), 4);
+        assert!(t.points[0] == 0.0 && close(t.change, (5.54 * 0.5067 / 0.1732 - 1.0) * 100.0), "{t:?}");
+        assert_eq!(idx.trend_in(mirror, "no-such-coin"), None);
+
+        // PoE1: whole weeks, measured against the day before them.
+        let idx = covens_index();
+        let divine = idx.lookup("Divine Orb", None, &LookupHints::default()).unwrap();
+        assert!(close(idx.trend_in(divine, "chaos").unwrap().change, divine.change_7d.unwrap()));
+        // Items are measured in chaos there.
+        let belt = idx.lookup("Headhunter", None, &LookupHints::default()).unwrap();
+        assert_eq!(belt.trend_currency, "chaos");
+        assert!(close(idx.trend_in(belt, "chaos").unwrap().change, belt.change_7d.unwrap()));
+        let (b, d) = (1.0 + belt.change_7d.unwrap() / 100.0, 1.0 + divine.change_7d.unwrap() / 100.0);
+        assert!((1.0 + idx.trend_in(belt, "divine").unwrap().change / 100.0 - b / d).abs() < 1e-3);
+    }
+
+    #[test]
+    fn every_documented_poe2_exchange_type_is_requested() {
+        // https://poe.ninja/docs/api, read on 15 December 2026.
+        for t in ["Currency", "Fragments", "Abyss", "UncutGems", "LineageSupportGems", "Essences", "SoulCores", "Idols", "Runes", "Ritual", "Expedition", "Delirium", "Breach", "Verisium", "Forgemarks"] {
+            assert!(POE2_EXCHANGE_TYPES.contains(&t), "{t}");
+        }
+        let mut idx = PriceIndex::new(Game::Poe2, "Conquerors of Wraeclast");
+        assert_eq!(idx.add_exchange_overview("Forgemarks", POE2_FORGEMARKS).unwrap(), 17);
+        assert!(idx.price_item(&item("", "Bloodvial of Komaki", 5)).is_ok());
     }
 }

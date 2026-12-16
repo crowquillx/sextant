@@ -1621,6 +1621,8 @@ pub struct SalesView {
     /// Income per day, oldest first: date, amount in `days_currency`, sales.
     pub days: Vec<(String, f32, usize)>,
     pub days_currency: String,
+    /// Said of the days' figures when some were not converted at the rates of their own time.
+    pub days_note: String,
     /// Where the last export went, or why it failed.
     pub export_note: String,
     pub export_failed: bool,
@@ -1663,7 +1665,7 @@ pub fn fmt_amount(v: f64) -> String {
     } else if a >= 99.95 || (a >= 1.0 && (v - v.round()).abs() < 0.005) {
         format!("{}", v.round() as i64)
     } else if a >= 10.0 {
-        format!("{v:.1}")
+        trimmed(format!("{v:.1}"))
     } else if a >= 0.995 {
         trimmed(format!("{v:.2}"))
     } else {
@@ -1744,6 +1746,7 @@ mod tests {
         assert_eq!(fmt_amount(1.5), "1.5");
         assert_eq!(fmt_amount(0.25), "0.25");
         assert_eq!(fmt_amount(12.34), "12.3");
+        assert_eq!((fmt_amount(10.04), fmt_amount(-25.02)), ("10".into(), "-25".into()));
         assert_eq!(fmt_amount(1234.5), "1235");
         assert_eq!(fmt_amount(0.333333), "0.33");
         assert_eq!(fmt_amount(0.004), "0.004");

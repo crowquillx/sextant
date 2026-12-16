@@ -237,7 +237,8 @@ pub fn item_view(item: &ParsedItem, rules: &[DangerRule]) -> ItemView {
     }
 
     if let Some(dust) = sextant_core::dust_value(item) {
-        tags.push(Tag::new(if dust >= 10_000 { format!("{}k dust", dust / 1000) } else { format!("{dust} dust") }, Tone::Neutral));
+        let amount = if dust.amount >= 10_000 { format!("{}k", dust.amount / 1000) } else { dust.amount.to_string() };
+        tags.push(Tag::new(format!("{}{amount} dust", if dust.exact { "" } else { "≈ " }), Tone::Neutral));
     }
 
     let mut props: Vec<(String, String)> = Vec::new();

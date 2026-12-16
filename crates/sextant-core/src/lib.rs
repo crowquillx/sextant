@@ -55,7 +55,7 @@ pub use item::{
     ModInfo, ModKind, Modifier, ParseError, ParsedItem, PriceNote, Property, Rarity, Requirements, RollRange, Sockets, StackSize, WeaponStats,
     parse_item,
 };
-pub use dust::dust_value;
+pub use dust::{Dust, dust_value};
 pub use links::{TradeLink, TradeLinkError, craft_of_exile_url, parse_trade_link, poedb_url, trade_exchange_path, trade_exchange_url, trade_search_path, trade_site_url, wiki_url};
 pub use map_danger::{
     DangerRule, MapCheck, MapModRule, MapModWarning, MapProfile, ModGroup, ProfileReason, ProfileSuggestion, RuleError, RuleSet, Severity, analyze_map_mods, check_map,

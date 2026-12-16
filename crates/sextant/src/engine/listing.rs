@@ -558,7 +558,7 @@ pub fn summarize_asks(asks: &[Ask], rates: Option<&Rates>) -> Option<Summary> {
     let fresh: Vec<&Ask> = one_each.iter().copied().filter(|a| !stale(a)).collect();
     let (kept, old) = if fresh.len() >= 5 { (&fresh, one_each.len() - fresh.len()) } else { (&one_each, 0) };
     let prices: Vec<Money> = kept.iter().map(|a| a.money.clone()).collect();
-    let mut s = summarize(&prices, rates)?;
+    let mut s = summarize_from(&prices, |i| kept[i].instant, rates)?;
     let mut dropped = Vec::new();
     if repeats > 0 {
         dropped.push(if repeats == 1 { "1 more by a seller already counted".to_owned() } else { format!("{repeats} more by sellers already counted") });
@@ -629,6 +629,11 @@ fn price_bars(prices: &[f64], unit: &str) -> Vec<PriceBar> {
 /// most common currency of the set; without them only prices already in it count. What had to
 /// be left out is said in [`Summary::note`].
 pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
+    summarize_from(prices, |_| true, rates)
+}
+
+/// [`summarize`], knowing which of the prices can be paid at once, without the seller (by index).
+fn summarize_from(prices: &[Money], instant: impl Fn(usize) -> bool, rates: Option<&Rates>) -> Option<Summary> {
     if prices.is_empty() {
         return None;
     }
@@ -641,8 +646,8 @@ pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
             None => counts.push((&p.currency, 1)),
         }
     }
-    let unit = counts.iter().max_by_key(|(_, n)| *n)?.0.to_owned();
-    let mut values: Vec<f64> = prices.iter().filter(|p| p.currency == unit).map(|p| p.amount).collect();
+    // Of two that come up as often, the one the rest can be converted into, then the cheaper.
+    let unit = counts.iter().rev().max_by_key(|(c, n)| (*n, rates.is_none_or(|r| r.knows(c))))?.0.to_owned();
     let others = prices.iter().filter(|p| p.currency != unit).map(|p| (p.amount, p.currency.as_str()));
     let converted = match rates {
         Some(r) => r.convert_all(others, &unit),
@@ -656,18 +661,24 @@ pub fn summarize(prices: &[Money], rates: Option<&Rates>) -> Option<Summary> {
     };
     let note = converted.note();
     let from_others = converted.values.len();
-    values.extend(converted.values);
-    values.retain(|v| v.is_finite() && *v > 0.0);
-    if values.is_empty() {
+    let value = |p: &Money| if p.currency == unit { Some(p.amount) } else { rates?.convert(p.amount, &p.currency, &unit) };
+    let mut marked: Vec<(f64, bool)> = prices.iter().enumerate().filter_map(|(i, p)| Some((value(p)?, instant(i)))).filter(|(v, _)| v.is_finite() && *v > 0.0).collect();
+    if marked.is_empty() {
         return None;
     }
-    values.sort_by(|a, b| a.total_cmp(b));
+    marked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let values: Vec<f64> = marked.iter().map(|(v, _)| *v).collect();
     // Price fixers sit alone far below everyone else: a listing well under both the next one
     // and the one three places up is dropped. Real cheap listings come in clusters and survive.
     let mut start = 0;
     while values.len() - start >= 5 && start < (values.len() / 5).max(1) && values[start] < values[start + 1] * 0.6 && values[start] < values[start + 3] * 0.4 {
         start += 1;
     }
+    // They also come in small groups. Those only go when every one of them needs the seller:
+    // an offer anyone can take at once, at a fraction of what the rest ask, would be gone if
+    // the item were worth what the rest ask.
+    let group = (2..=values.len().div_ceil(3)).rev().find(|n| values.len() - n >= 5 && values[*n] > values[n - 1] * 4.0 && marked[..*n].iter().all(|(_, instant)| !instant));
+    let start = start.max(group.unwrap_or(0));
     // The same at the other end: a lone listing over three times the price three places down
     // is someone's joke, not the market.
     let mut end = values.len();
@@ -823,6 +834,18 @@ mod tests {
     }
 
     #[test]
+    fn a_tie_goes_to_the_currency_with_a_rate() {
+        let rates = Rates { primary: "divine".into(), per_primary: [("divine".to_owned(), 1.0), ("chaos".to_owned(), 250.0)].into_iter().collect() };
+        for first in [["chaos", "odd-coin"], ["odd-coin", "chaos"]] {
+            let prices = [m(3.0, first[0]), m(5.0, first[1]), m(6.0, "chaos"), m(7.0, "chaos")];
+            let s = summarize(&prices, Some(&rates)).unwrap();
+            assert_eq!(s.median.currency, "chaos", "{first:?}");
+        }
+        // Without rates, the currency of the cheapest.
+        assert_eq!(summarize(&[m(3.0, "chaos"), m(1.0, "divine")], None).unwrap().median.currency, "chaos");
+    }
+
+    #[test]
     fn summary_of_nothing() {
         assert!(summarize(&[], None).is_none());
     }
@@ -841,6 +864,34 @@ mod tests {
         assert_eq!(s.prices, vec![5.0, 9.0, 10.0, 10.0, 10.0]);
         assert_eq!(s.dropped, vec!["2 more by sellers already counted", "1 listed over two weeks ago and never sold"]);
         assert_eq!((s.cheap, s.sample), (5, 5));
+    }
+
+    #[test]
+    fn a_group_of_price_fixers_does_not_set_the_price() {
+        let asks = |prices: &[f64], instant: bool| -> Vec<Ask> { prices.iter().enumerate().map(|(i, v)| ask(*v, &format!("seller {i}"), 0, instant)).collect() };
+        let fixed = [1.0, 1.0, 2.0, 50.0, 55.0, 60.0, 60.0, 70.0, 75.0, 80.0];
+        let s = summarize_asks(&asks(&fixed, false), None).unwrap();
+        assert_eq!((s.median.amount, s.low, s.sample), (60.0, 50.0, 7));
+        assert_eq!(s.dropped, vec!["3 far below the rest, likely bait"]);
+        // Three offers anyone can take at 1 or 2 chaos, and nobody does: that is the price.
+        let s = summarize_asks(&asks(&fixed, true), None).unwrap();
+        assert_eq!((s.median.amount, s.sample), (2.0, 10));
+        // One of them is enough to say so.
+        let mut mixed = asks(&fixed, false);
+        mixed[1].instant = true;
+        assert_eq!(summarize_asks(&mixed, None).unwrap().sample, 10);
+        // Cheap listings that lead up to the rest are the market, as is a half at a low price.
+        for market in [&[3.0, 5.0, 7.0, 8.0, 10.0, 12.0, 15.0, 20.0, 30.0, 30.0][..], &[1.0, 1.0, 1.0, 1.0, 1.0, 10.0, 10.0, 10.0, 10.0, 10.0]] {
+            assert_eq!(summarize_asks(&asks(market, false), None).unwrap().sample, 10, "{market:?}");
+        }
+        // Too few are left to tell who is right.
+        assert_eq!(summarize_asks(&asks(&[1.0, 1.0, 50.0, 55.0, 60.0, 65.0], false), None).unwrap().sample, 6);
+        // Bait in small change, the item in divines.
+        let rates = Rates { primary: "divine".into(), per_primary: [("divine".to_owned(), 1.0), ("chaos".to_owned(), 250.0), ("alch".to_owned(), 1000.0), ("alt".to_owned(), 4000.0)].into_iter().collect() };
+        let mut odd: Vec<Ask> = ["alt", "alch", "chaos"].map(|c| Ask { money: m(1.0, c), seller: c.into(), age: None, instant: false }).into();
+        odd.extend([2.0, 2.0, 2.5, 3.0, 3.0, 3.0, 4.0].iter().enumerate().map(|(i, v)| Ask { money: m(*v, "divine"), seller: i.to_string(), age: None, instant: false }));
+        let s = summarize_asks(&odd, Some(&rates)).unwrap();
+        assert_eq!((s.median.amount, s.median.currency.as_str(), s.converted), (2.5, "divine", 3));
     }
 
     #[test]

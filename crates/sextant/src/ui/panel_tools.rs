@@ -1377,7 +1377,11 @@ fn income_chart(v: &SalesView) -> El {
                 .child(text(format!("{sales} sold")).font(theme::SMALL).color(p.faint).w(50.0)),
         );
     }
-    col().key("sales-days").w_full().gap(6.0).child(theme::caption(&format!("Income per day · {}", v.days_currency))).child(list)
+    let mut title = format!("Income per day · {}", v.days_currency);
+    if !v.days_note.is_empty() {
+        title = format!("{title} · {}", v.days_note);
+    }
+    col().key("sales-days").w_full().gap(6.0).child(theme::caption(&title)).child(list)
 }
 
 pub fn sales_tab(s: &PanelState) -> El {

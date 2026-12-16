@@ -370,14 +370,20 @@ fn site_url(r: &Results) -> String {
     if r.bulk { sextant_core::trade_exchange_url(r.game, &r.league, &r.id) } else { sextant_core::trade_site_url(r.game, &r.league, &r.id) }
 }
 
+/// What the sellers of a bulk search ask for one: those whose stock is short of a single lot
+/// sell nothing at that price, so they only count when there is nobody else.
+fn bulk_prices(rows: &[ListingRow]) -> Vec<Money> {
+    let of = |sells: bool| -> Vec<Money> { rows.iter().filter(|r| !sells || r.offers.first().is_none_or(|o| o.lots > 0)).filter_map(|r| r.price.clone()).collect() };
+    Some(of(true)).filter(|prices| !prices.is_empty()).unwrap_or_else(|| of(false))
+}
+
 /// Rows, notes, the price summary and the "more" state for a result set.
 fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) -> (SearchView, Option<Summary>) {
     let now = unix_now();
     let opts = RowOpts { direct_whisper, confirm: r.confirm.as_deref(), league: &r.league };
     let (rows, summary): (Vec<ListingRow>, Option<Summary>) = if r.bulk {
         let rows = exchange_rows(&r.exchange, now, r.wanted, opts);
-        let prices: Vec<Money> = rows.iter().filter_map(|row| row.price.clone()).collect();
-        let summary = summarize(&prices, rates);
+        let summary = summarize(&bulk_prices(&rows), rates);
         (rows, summary)
     } else {
         let (rows, index) = listing_rows(&r.listings, now, opts);
@@ -477,12 +483,16 @@ fn priced_item(item: &ParsedItem) -> PricedItem<'_> {
         hints: LookupHints {
             links: item.sockets.as_ref().map(|s| s.links).filter(|l| *l >= 5).map(|l| l as u8),
             variant: None,
-            gem_level: item.gem.as_ref().and_then(|g| g.level),
-            gem_quality: item.gem.as_ref().and(item.quality).map(|q| q.max(0) as u32),
+            gem_level: item.gem.as_ref().map(|g| g.level.unwrap_or(1)),
+            // The game leaves the quality line out at 0%. Unsaid, a gem without quality would be
+            // priced as the 20% one most of them are.
+            gem_quality: item.gem.as_ref().map(|_| item.quality.unwrap_or(0).max(0) as u32),
             corrupted: Some(item.flags.corrupted),
             map_tier: item.map.as_ref().and_then(|m| m.tier),
             item_level: item.item_level,
             relic: Some(item.flags.relic),
+            // poe.ninja keeps no prices of Path of Exile 2's cultivated uniques.
+            foulborn: item.flags.foulborn && item.game == Game::Poe1,
             // Uniques that exist in several variants are told apart by their modifier lines.
             mod_lines: item.modifiers.iter().flat_map(|m| m.text.lines().map(str::to_owned)).collect(),
         },
@@ -552,6 +562,7 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
         // Said of every rare there is, so in a few words.
         Err(Unpriced::RareGear) => return Err("poe.ninja does not price rare items.".into()),
         Err(Unpriced::MagicGear) => return Err("poe.ninja does not price magic items.".into()),
+        Err(Unpriced::RolledTablet) => return Err("poe.ninja has one price for all rolls of this tablet, so it is left out.".into()),
         Err(Unpriced::NormalGear) => return Err("poe.ninja has no base price for this normal item.".into()),
         Err(Unpriced::UnidentifiedUnique) => return Err("poe.ninja cannot price an unidentified unique.".into()),
         Err(Unpriced::UnknownUnique) => return Err("poe.ninja has no price for this unique.".into()),
@@ -588,6 +599,10 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
     if found.ambiguous {
         notes.push("poe.ninja lists several variants of this item at different prices and nothing here tells them apart. Treat this as a guess.".to_owned());
     }
+    // A Watcher's Eye or The Dark Monarch is worth what its own modifiers are worth.
+    if entry.mods_vary {
+        notes.push("The modifiers of this unique differ from one to the next, and poe.ninja has one price for all of them. Go by the listings with yours.".to_owned());
+    }
     if prices.stale {
         notes.push(format!("These prices are {}; refreshing them failed.", prices_age(prices).unwrap_or_else(|| "of unknown age".to_owned())));
     }
@@ -595,8 +610,8 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
         source: "poe.ninja".into(),
         value: format!("≈ {} {}", fmt_amount(amount), currency_short(currency)),
         detail: detail.join(" · "),
-        tone: if low || found.ambiguous || prices.stale { Tone::Warn } else { Tone::Good },
-        trend: entry.sparkline.iter().flatten().map(|v| *v as f32).collect(),
+        tone: if low || found.ambiguous || entry.mods_vary || prices.stale { Tone::Warn } else { Tone::Good },
+        trend: super::extra::entry_trend(item.game, prices, entry).map(|t| t.points.into_iter().map(|v| v as f32).collect()).unwrap_or_default(),
         notes,
         parts: Vec::new(),
         note: String::new(),
@@ -1038,6 +1053,13 @@ impl Engine {
             self.push_price_footer();
             // The crafting currencies show what they cost.
             self.refresh_modref();
+        }
+        if error.is_none() {
+            self.keep_sale_rates(game);
+        }
+        // The income is added up with these rates.
+        if game == self.active {
+            self.refresh_sales_view();
         }
         // An item checked while the prices were still loading gets its estimate now.
         if let (Some(index), Some(c)) = (prices, &self.check)

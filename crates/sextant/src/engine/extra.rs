@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sextant_core::Game;
-use sextant_net::ninja::{PriceEntry, PriceIndex};
+use sextant_net::ninja::{PriceEntry, PriceIndex, Trend};
 
 use super::price::{Body, Done, spawn};
 use super::{Engine, Msg};
@@ -88,6 +88,16 @@ pub(super) fn base_currency(game: Game) -> &'static str {
     if game == Game::Poe1 { "chaos" } else { "exalted" }
 }
 
+/// How the price of `e` moved, in the currency it is quoted in: "6.2 ex, +224%" is about
+/// exalted, even when poe.ninja measured it in divines (see [`PriceIndex::trend_in`]). A divine
+/// is followed in the game's base currency; that one itself has nothing to move against.
+pub(super) fn entry_trend(game: Game, index: &PriceIndex, e: &PriceEntry) -> Option<Trend> {
+    let shown = entry_money(game, e)?.currency;
+    let is = |id: &str| e.trade_id.as_deref() == Some(id);
+    let unit = if is(&shown) { base_currency(game) } else { &shown };
+    if is(unit) { None } else { index.trend_in(e, unit) }
+}
+
 /// What one unit is worth in the game's base currency, converted with the index's own rates, so
 /// rows quoted in different currencies sort on one scale. `None` when nothing converts: such a
 /// row is never compared with a number in another unit.
@@ -97,6 +107,11 @@ pub(super) fn entry_worth(game: Game, index: &PriceIndex, e: &PriceEntry) -> Opt
     unit(base).or_else(|| ["divine", "chaos", "exalted"].into_iter().find_map(|id| index.rates.convert(unit(id)?, id, base)))
 }
 
+/// The item level from which the price applies, for what poe.ninja lists once per bracket.
+fn item_level_bracket(e: &PriceEntry) -> Option<u32> {
+    e.level_required.filter(|_| matches!(e.category.as_str(), "ClusterJewel" | "Flask" | "Wombgift" | "BaseType"))
+}
+
 fn entry_detail(e: &PriceEntry) -> String {
     let mut d = Vec::new();
     if let Some(v) = e.variant.as_deref().filter(|v| !v.is_empty()) {
@@ -104,6 +119,9 @@ fn entry_detail(e: &PriceEntry) -> String {
     }
     if let Some(l) = e.links {
         d.push(format!("{l}-link"));
+    }
+    if let Some(l) = item_level_bracket(e) {
+        d.push(format!("item level {l}+"));
     }
     if let (Some(l), None) = (e.gem_level, &e.variant) {
         d.push(format!("level {l}"));
@@ -123,11 +141,22 @@ pub fn trend_key(e: &PriceEntry) -> String {
     // Entries that share a name and a category differ in one of these.
     let links = e.links.map(|l| format!("{l}-link"));
     let gem = e.gem_level.map(|l| format!("{l}/{}{}", e.gem_quality.unwrap_or(0), if e.corrupted { "c" } else { "" }));
-    for part in [e.base_type.clone(), e.variant.clone(), links, gem].into_iter().flatten().filter(|p| !p.is_empty()) {
+    let level = item_level_bracket(e).map(|l| format!("ilvl {l}"));
+    for part in [e.base_type.clone(), e.variant.clone(), links, gem, level].into_iter().flatten().filter(|p| !p.is_empty()) {
         key.push('|');
         key.push_str(&part);
     }
     key
+}
+
+/// The star an entry has or would get. Stars set before the item level was part of the key
+/// (Sextant 0.1.15 and older) stand for every bracket of the entry, and can still be taken back.
+fn star_of(e: &PriceEntry, stars: &[String]) -> String {
+    let key = trend_key(e);
+    match item_level_bracket(e).and_then(|l| key.strip_suffix(&format!("|ilvl {l}"))) {
+        Some(old) if !stars.contains(&key) && stars.iter().any(|s| s == old) => old.to_owned(),
+        _ => key,
+    }
 }
 
 /// Builds the market history view: one category, or every category when a name is being
@@ -144,41 +173,49 @@ pub fn trends_view(game: Game, index: &PriceIndex, query: &TrendsQuery, stars: &
     let needle = query.filter.to_lowercase();
     let movers = query.sort != TrendSort::Worth;
     // An entry with few listings can double or halve without anything having happened to it.
-    let solid = |e: &PriceEntry| e.change_7d.is_some() && e.confidence != sextant_net::ninja::Confidence::Low;
-    let mut rows: Vec<&PriceEntry> = index
+    let solid = |e: &PriceEntry| e.confidence != sextant_net::ninja::Confidence::Low;
+    let starred = |e: &PriceEntry| stars.contains(&star_of(e, stars));
+    let rows: Vec<&PriceEntry> = index
         .entries
         .iter()
         .filter(|e| needle.split_whitespace().all(|w| e.name.to_lowercase().contains(w)))
-        .filter(|e| if query.starred { stars.contains(&trend_key(e)) } else { !needle.is_empty() || ids.get(category).is_some_and(|c| e.category == *c) })
+        .filter(|e| if query.starred { starred(e) } else { !needle.is_empty() || ids.get(category).is_some_and(|c| e.category == *c) })
         .collect();
     let selected = ids.get(category).copied().unwrap_or_default();
     // Matches in the chosen category first, then the rest, each by worth.
-    let worth = |e: &PriceEntry| entry_worth(game, index, e).unwrap_or(0.0);
-    let change = |e: &PriceEntry| e.change_7d.unwrap_or(0.0);
-    let order = |a: &PriceEntry, b: &PriceEntry| match query.sort {
-        TrendSort::Worth => worth(b).total_cmp(&worth(a)),
-        TrendSort::Rising => change(b).total_cmp(&change(a)),
-        TrendSort::Falling => change(a).total_cmp(&change(b)),
-    };
     let first = |e: &PriceEntry| !query.starred && e.category == selected;
     let before = rows.len();
+    let mut rows: Vec<(&PriceEntry, Option<Trend>, f64)> = rows
+        .into_iter()
+        .map(|e| {
+            let trend = entry_trend(game, index, e);
+            let change = trend.as_ref().map_or(0.0, |t| t.change);
+            let order = match query.sort {
+                TrendSort::Worth => -entry_worth(game, index, e).unwrap_or(0.0),
+                TrendSort::Rising => -change,
+                TrendSort::Falling => change,
+            };
+            (e, trend, order)
+        })
+        .collect();
     // A starred entry was asked for by name: it is listed however little is known about it.
     if movers && !query.starred {
-        rows.retain(|e| solid(e));
+        rows.retain(|(e, trend, _)| trend.is_some() && solid(e));
     }
     let unsure = before - rows.len();
-    rows.sort_by(|a, b| first(b).cmp(&first(a)).then_with(|| order(a, b)));
+    rows.sort_by(|a, b| first(b.0).cmp(&first(a.0)).then_with(|| a.2.total_cmp(&b.2)));
     let total = rows.len();
     rows.truncate(TREND_ROWS);
     let mut urls = Vec::new();
     let rows: Vec<TrendRow> = rows
         .into_iter()
-        .map(|e| {
+        .map(|(e, trend, _)| {
+            let value = entry_money(game, e);
             let icon = e.icon.as_deref().and_then(icon_url).unwrap_or_default();
             if !icon.is_empty() {
                 urls.push(icon.clone());
             }
-            let value = entry_money(game, e);
+            let key = star_of(e, stars);
             // A row quoted in another currency also says what it is in the one the list is
             // sorted by: "1 div" over "1435 ex" must not read as out of order.
             let base = base_currency(game);
@@ -190,11 +227,11 @@ pub fn trends_view(game: Game, index: &PriceIndex, query: &TrendsQuery, stars: &
                 name: e.name.clone(),
                 value,
                 base,
-                change: e.change_7d.map(|c| c as f32),
-                trend: e.sparkline.iter().flatten().map(|v| *v as f32).collect(),
+                change: trend.as_ref().map(|t| t.change as f32),
+                trend: trend.map(|t| t.points.into_iter().map(|v| v as f32).collect()).unwrap_or_default(),
                 icon,
-                starred: stars.contains(&trend_key(e)),
-                key: trend_key(e),
+                starred: stars.contains(&key),
+                key,
                 detail: if first(e) || (needle.is_empty() && !query.starred) {
                     entry_detail(e)
                 } else {
@@ -209,7 +246,7 @@ pub fn trends_view(game: Game, index: &PriceIndex, query: &TrendsQuery, stars: &
         TrendSort::Rising => "largest rise".to_owned(),
         TrendSort::Falling => "largest fall".to_owned(),
     };
-    let mut note = format!("poe.ninja · {} · 7-day change · sorted by {sorted}", index.league);
+    let mut note = format!("poe.ninja · {} · change over 7 days, or since the league began, in the currency shown · sorted by {sorted}", index.league);
     note.push_str(&match age_mins {
         0 => " · just updated".to_owned(),
         m @ ..120 => format!(" · updated {m} min ago"),
@@ -221,7 +258,7 @@ pub fn trends_view(game: Game, index: &PriceIndex, query: &TrendsQuery, stars: &
         note.push_str(&format!(" · top {} of {total}, type a name to narrow", rows.len()));
     }
     if unsure > 0 {
-        note.push_str(&format!(" · {unsure} with too few listings to trust left out"));
+        note.push_str(&format!(" · {unsure} with too few listings or no history left out"));
     }
     if !needle.is_empty() {
         note.push_str(if query.starred { " · searching starred" } else { " · searching every category" });
@@ -738,6 +775,7 @@ mod tests {
             value: sextant_net::ninja::PriceValue { chaos: Some(chaos), divine: Some(chaos / 200.0), exalted: None },
             change_7d: Some(4.0),
             sparkline: vec![Some(0.0), None, Some(4.0)],
+            trend_currency: "chaos".into(),
             listing_count: None,
             confidence: sextant_net::ninja::Confidence::High,
             icon: None,
@@ -748,7 +786,9 @@ mod tests {
         assert_eq!(v.categories, ["Currency", "Divination Card"]);
         assert_eq!(v.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Dear Orb", "Cheap Orb"]);
         assert_eq!(v.rows[0].value, Some(Money { amount: 2.0, currency: "divine".into() }));
-        assert_eq!(v.rows[0].trend, [0.0, 4.0]);
+        // Quoted in divines, measured in chaos, and no divine here to convert with.
+        assert_eq!((v.rows[0].change, v.rows[0].trend.len()), (None, 0));
+        assert_eq!((v.rows[1].change, v.rows[1].trend.as_slice()), (Some(4.0), [0.0, 4.0].as_slice()));
         assert!(v.note.ends_with("updated 3 min ago"), "{}", v.note);
         let note = |mins| trends_view(Game::Poe1, &index, &TrendsQuery::default(), &[], mins).0.note;
         assert!(note(185).ends_with("updated 3 h ago"));
@@ -769,6 +809,8 @@ mod tests {
             variant: variant.map(str::to_owned),
             value: sextant_net::ninja::PriceValue { chaos: Some(10.0), ..Default::default() },
             change_7d: change,
+            sparkline: change.map(|c| vec![Some(0.0), Some(c)]).unwrap_or_default(),
+            trend_currency: "chaos".into(),
             confidence,
             ..PriceEntry::default()
         };
@@ -794,6 +836,48 @@ mod tests {
         let (v, _) = trends_view(Game::Poe1, &index, &TrendsQuery { category: 2, ..Default::default() }, &stars, 0);
         assert_eq!(v.rows.iter().filter(|r| r.starred).count(), 1);
         assert_eq!(v.stars, 3);
+    }
+
+    /// What each row says about the last days is about the price printed beside it.
+    #[test]
+    fn changes_are_about_the_currency_the_row_is_quoted_in() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/net");
+        let mut index = PriceIndex::new(Game::Poe2, "Conquerors of Wraeclast");
+        index.add_exchange_overview("Currency", &std::fs::read_to_string(root.join("ninja_poe2_exchange_currency_conquerors.json")).unwrap()).unwrap();
+        let all = |sort| trends_view(Game::Poe2, &index, &TrendsQuery { sort, ..Default::default() }, &[], 0).0;
+        let v = all(TrendSort::Worth);
+        let row = |name: &str| v.rows.iter().find(|r| r.name == name).map(|r| (r.value.clone().unwrap().currency, r.change.map(f32::round))).unwrap();
+        // poe.ninja measures this one in divines, where it fell by 44%.
+        assert_eq!(row("Chaos Orb"), ("exalted".into(), Some(224.0)));
+        assert_eq!(row("Mirror of Kalandra"), ("divine".into(), Some(454.0)));
+        // One divine is always one divine: it is followed in exalted, which is what "1 div" is
+        // followed by in its row.
+        assert_eq!(row("Divine Orb"), ("divine".into(), Some(477.0)));
+        assert_eq!(row("Exalted Orb"), ("exalted".into(), None));
+        assert!(v.note.contains("in the currency shown"), "{}", v.note);
+        let changes: Vec<f32> = all(TrendSort::Rising).rows.iter().map(|r| r.change.unwrap()).collect();
+        assert!(changes.len() > 20 && changes.windows(2).all(|w| w[0] >= w[1]), "{changes:?}");
+    }
+
+    /// poe.ninja lists a cluster jewel once for each item level bracket, at very different prices.
+    #[test]
+    fn cluster_jewel_brackets_are_told_apart() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/net");
+        let mut index = PriceIndex::new(Game::Poe1, "Covens");
+        index.add_item_overview("ClusterJewel", &std::fs::read_to_string(root.join("ninja_poe1_item_clusterjewel.json")).unwrap()).unwrap();
+        let keys: std::collections::BTreeSet<String> = index.entries.iter().map(trend_key).collect();
+        assert_eq!(keys.len(), index.entries.len(), "every line has a star of its own");
+        let bow: Vec<&PriceEntry> = index.entries.iter().filter(|e| e.name.contains("Damage with Bows") && e.variant.as_deref() == Some("8 passives")).collect();
+        assert!(bow.len() > 1 && bow.iter().all(|e| entry_detail(e).contains(&format!("item level {}+", e.level_required.unwrap()))), "{bow:?}");
+        // A star of an older version, without the item level, still stands for all of them and
+        // is the one that is taken back.
+        let old = trend_key(bow[0]).split("|ilvl ").next().unwrap().to_owned();
+        assert_eq!(star_of(bow[0], &[]), trend_key(bow[0]));
+        let (v, _) = trends_view(Game::Poe1, &index, &TrendsQuery { starred: true, ..Default::default() }, std::slice::from_ref(&old), 0);
+        assert_eq!(v.rows.len(), bow.len());
+        assert!(v.rows.iter().all(|r| r.starred && r.key == old));
+        let (v, _) = trends_view(Game::Poe1, &index, &TrendsQuery { starred: true, ..Default::default() }, &[trend_key(bow[1])], 0);
+        assert_eq!(v.rows.len(), 1);
     }
 
     fn poe2_entry(name: &str, divine: f64, per_divine: f64) -> PriceEntry {

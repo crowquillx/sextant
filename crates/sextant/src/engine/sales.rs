@@ -305,14 +305,32 @@ pub fn sales_view(log: &SaleLog, q: &SalesQuery) -> SalesView {
             if income.sales > 0 {
                 v.converted = Some(Money { amount: income.total, currency: q.currency.to_owned() });
             }
+            let mut notes = Vec::new();
+            if income.at_current > 0 {
+                let which = match (income.at_current, income.sales) {
+                    (1, 1) => "This sale is".to_owned(),
+                    (n, all) if n == all => "These sales are".to_owned(),
+                    (1, _) => "1 of these sales is".to_owned(),
+                    (n, _) => format!("{n} of these sales are"),
+                };
+                notes.push(format!("{which} converted at today's exchange rates, as Sextant did not see the rates at the time."));
+            }
             if !income.unconverted.is_empty() {
                 let left: Vec<String> = income.unconverted.iter().map(|(c, a, n)| format!("{} {} ({n} sale{})", fmt_amount(*a), if c.is_empty() { "of an unnamed currency" } else { c }, if *n == 1 { "" } else { "s" })).collect();
-                v.converted_note = format!("Excluded from this total (no exchange rate): {}.", left.join(", "));
+                notes.push(format!("Excluded from this total (no exchange rate): {}.", left.join(", ")));
             }
+            v.converted_note = notes.join(" ");
             let days = shown.daily_income(rates, q.currency, |t| q.utc_offset.at(t));
-            let skip = days.len().saturating_sub(CHART_DAYS);
-            v.days = days.iter().skip(skip).map(|d| (d.date.clone(), d.income.total as f32, d.income.sales + d.income.unconverted.iter().map(|u| u.2).sum::<usize>())).collect();
+            let charted = &days[days.len().saturating_sub(CHART_DAYS)..];
+            v.days = charted.iter().map(|d| (d.date.clone(), d.income.total as f32, d.income.sales + d.income.unconverted.iter().map(|u| u.2).sum::<usize>())).collect();
             v.days_currency = q.currency.to_owned();
+            let (current, all) = charted.iter().fold((0, 0), |(c, a), d| (c + d.income.at_current, a + d.income.sales));
+            v.days_note = match current {
+                0 => "",
+                n if n == all => "at today's rates",
+                _ => "partly at today's rates",
+            }
+            .to_owned();
         }
     }
     v
@@ -328,6 +346,11 @@ pub fn export_name(typed: &str, fallback: &str) -> String {
         safe = fallback.to_owned();
     }
     format!("{safe}.csv")
+}
+
+/// The status row that speaks of a game's sales: its key and its name.
+fn sales_status(game: Game) -> (&'static str, &'static str) {
+    if game == Game::Poe2 { ("sales.poe2", "Merchant sales (PoE 2)") } else { ("sales.poe1", "Merchant sales (PoE 1)") }
 }
 
 fn sales_error(e: &NetError) -> SalesError {
@@ -451,6 +474,20 @@ impl Engine {
         self.want_icons(urls);
     }
 
+    /// Keeps the exchange rates just loaded with the sales made around now, so what those came
+    /// to does not change as currencies rise and fall.
+    pub(super) fn keep_sale_rates(&mut self, game: Game) {
+        let (league, account, currency) = (self.league(game), self.sales_account(), self.sales_currency());
+        let Some(prices) = self.g(game).prices.clone().filter(|p| p.league == league) else { return };
+        let Some(book) = self.sales.books.iter_mut().find(|b| b.game == game && b.league == league && b.account == account) else { return };
+        if book.log.keep_rates(&prices.rates, prices.fetched_at, &currency) > 0
+            && let Err(e) = store_book(book)
+        {
+            let (key, label) = sales_status(game);
+            crate::status::warn(key, label, format!("The exchange rates of recent sales could not be saved: {e}"), "Check that Sextant's data folder is writable.");
+        }
+    }
+
     /// Shows the tab, reading the site first when the last reading is old enough.
     pub(super) fn sales(&mut self, window: usize, filter: String) {
         self.sales.query = (window.min(WINDOWS.len() - 1), filter);
@@ -506,8 +543,7 @@ impl Engine {
     }
 
     pub(super) fn on_sales(&mut self, game: Game, league: String, account: String, manual: bool, result: Result<Vec<Sale>, SalesError>) {
-        let label = if game == Game::Poe2 { "Merchant sales (PoE 2)" } else { "Merchant sales (PoE 1)" };
-        let key = if game == Game::Poe2 { "sales.poe2" } else { "sales.poe1" };
+        let (key, label) = sales_status(game);
         self.sales.per[game as usize].loading = false;
         match result {
             Ok(sales) if league == self.league(game) && account == self.sales_account() => {
@@ -516,12 +552,16 @@ impl Engine {
                 per.not_before = None;
                 per.ended = None;
                 let (notify, sound) = (self.cfg.sales.notify, self.cfg.sales.sound);
+                let (prices, currency) = (self.g(game).prices.clone().filter(|p| p.league == league), self.sales_currency());
                 let book = self.book(game);
                 // The first reading fills the log with what sold before; that is not news.
                 let first = book.log.is_empty() && !book.path.exists();
                 // Only sales the log did not have: one it held without its item details is not news
                 // when they arrive.
                 let added = book.log.merge_added(sales);
+                if let Some(p) = prices {
+                    book.log.keep_rates(&p.rates, p.fetched_at, &currency);
+                }
                 let fresh: Vec<Sale> = book.log.sales().iter().filter(|s| added.contains(&s.id)).cloned().collect();
                 let new = added.len();
                 let saved = store_book(book);
@@ -789,11 +829,25 @@ mod tests {
         let full = sales_view(&log, &query(Game::Poe2, 3, "", now, Some(&rates)));
         let expected = log.converted_total(&rates, "divine");
         assert_eq!(full.converted, Some(Money { amount: expected.total, currency: "divine".into() }));
-        assert!(expected.unconverted.is_empty() && full.converted_note.is_empty(), "{}", full.converted_note);
+        assert!(expected.unconverted.is_empty() && !full.converted_note.contains("Excluded"), "{}", full.converted_note);
         let days = log.daily_income(&rates, "divine", |_| 0);
         assert_eq!(full.days.len(), days.len().min(CHART_DAYS));
         assert_eq!(full.days.iter().map(|d| d.2).sum::<usize>(), log.len());
         assert!((full.days.iter().map(|d| f64::from(d.1)).sum::<f64>() - expected.total).abs() < 0.01 * expected.total.max(1.0));
+        // Sales whose own rates were not seen are marked; the rest keep what they were worth.
+        let foreign = log.sales().iter().filter(|s| s.price_amount > 0.0 && s.price_currency != "divine").count();
+        assert!(foreign > 1);
+        assert_eq!(expected.at_current, foreign);
+        assert!(full.converted_note.starts_with(&format!("{foreign} of these sales are converted at today's exchange rates")), "{}", full.converted_note);
+        assert_eq!(full.days_note, "partly at today's rates");
+        let mut kept = log.clone();
+        for sale in log.sales() {
+            kept.keep_rates(&rates, sale.sold_at, "divine");
+        }
+        let mut later = rates.clone();
+        later.per_primary.values_mut().filter(|v| **v > 1.0).for_each(|v| *v *= 6.0);
+        let then = sales_view(&kept, &query(Game::Poe2, 3, "", now, Some(&later)));
+        assert_eq!((then.converted, then.converted_note.as_str(), then.days_note.as_str()), (full.converted.clone(), "", ""));
         // Take one rate away: its sales are named, not silently dropped from the figure.
         if let Some(dropped) = currencies.iter().find(|c| *c != "divine").cloned() {
             rates.per_primary.remove(&dropped);
@@ -820,7 +874,8 @@ mod tests {
         let v = sales_view(&log, &query(Game::Poe1, 3, "", newest(&log), Some(&idx.rates)));
         let expected = log.converted_total(&idx.rates, "divine");
         assert_eq!(v.converted.map(|m| m.amount), (expected.sales > 0).then_some(expected.total));
-        assert_eq!(v.converted_note.is_empty(), expected.unconverted.is_empty());
+        assert_eq!(v.converted_note.contains("no exchange rate"), !expected.unconverted.is_empty());
+        assert_eq!(v.converted_note.contains("today's exchange rates"), expected.at_current > 0);
     }
 
     #[test]

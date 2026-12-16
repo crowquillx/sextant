@@ -411,6 +411,25 @@ fn exchange_lots_are_whole_and_within_stock() {
 }
 
 #[test]
+fn sellers_without_a_whole_lot_do_not_set_the_bulk_price() {
+    let listings = exchange("poe1_exchange.json");
+    let mut short = listings[0].clone();
+    let o = &mut short.offers[0];
+    // 100 divines at a third of the price, but only for all 100 at once, and 5 are left.
+    (o.pay_amount, o.get_amount, o.stock) = (30_000.0, 100.0, Some(5));
+    short.offers.truncate(1);
+    let all: Vec<_> = std::iter::once(short.clone()).chain(listings.iter().take(4).cloned()).collect();
+    let rows = exchange_rows(&all, 1_800_000_000, None, RowOpts::default());
+    assert_eq!((rows[0].price.as_ref().unwrap().amount, rows[0].offers[0].lots), (300.0, 0));
+    let asked = bulk_prices(&rows);
+    assert_eq!(asked.len(), 4, "{asked:?}");
+    assert!(asked.iter().all(|m| m.amount > 300.0), "{asked:?}");
+    // With nobody else on sale the offer is still better than no figure.
+    let rows = exchange_rows(&[short], 1_800_000_000, None, RowOpts::default());
+    assert_eq!(bulk_prices(&rows).len(), 1);
+}
+
+#[test]
 fn market_requests_come_from_what_was_typed() {
     let data = data(Game::Poe1);
     let defaults = QueryDefaults::default();
@@ -560,6 +579,33 @@ fn ninja_prices_or_the_reason_there_is_none() {
         }
     }
 
+}
+
+/// The same name is several things to poe.ninja: the gem it is made from, its Foulborn version,
+/// a quality the item text does not mention.
+#[test]
+fn ninja_prices_are_for_exactly_this_item() {
+    let data = data(Game::Poe1);
+    let mut index = PriceIndex::new(Game::Poe1, "Covens");
+    index.add_exchange_overview("Currency", &read("testdata/net/ninja_poe1_exchange_currency_covens.json")).unwrap();
+    for (category, file) in [("SkillGem", "ninja_poe1_item_skillgem_transfigured.json"), ("UniqueArmour", "ninja_poe1_item_uniquearmour_foulborn.json"), ("Map", "ninja_poe1_item_map.json")] {
+        index.add_item_overview(category, &read(&format!("testdata/net/{file}"))).unwrap();
+    }
+    let priced = |i: &ParsedItem| index.price_item(&priced_item(i)).map(|m| (m.entry.name.clone(), m.entry.variant.clone().unwrap_or_default()));
+    // A real copy of a level 4 gem, whose base type is the ordinary Kinetic Blast.
+    assert_eq!(priced(&item(&data, "gem_kinetic_blastof_clustering.txt")).unwrap(), ("Kinetic Blast of Clustering".into(), "1".into()));
+    // The game leaves out the quality line at 0%.
+    let support = |quality: &str| parse_item(&format!("Item Class: Support Gems\nRarity: Gem\nMelee Physical Damage Support\n--------\nPhysical, Attack, Melee, Support\nLevel: 20\nCost & Reservation Multiplier: 140%\n{quality}--------\nCorrupted"), Game::Poe1, &data).unwrap();
+    assert_eq!(priced(&support("")).unwrap().1, "20c");
+    assert_eq!(priced(&support("Quality: +20% (augmented)\n")).unwrap().1, "20/20c");
+    assert_eq!(priced(&item(&data, "offhand_foulborn_squire.txt")).unwrap(), ("Foulborn The Squire".into(), "Gem Level, No Requirements".into()));
+    // Both copy formats of a map that holds a conqueror.
+    for file in ["map_blood_bearings.txt", "map_pernicious_solitude.txt"] {
+        assert_eq!(priced(&item(&data, file)).unwrap().0, "Drox Map (Tier 16)", "{file}");
+    }
+    // One price for every mix of modifiers is no price for this one, and says so.
+    let e = ninja_estimate(&item(&data, "helmet_the_dark_monarch.txt"), &index).unwrap();
+    assert!(e.tone == Tone::Warn && e.notes.iter().any(|n| n.contains("differ from one to the next")), "{e:?}");
 }
 
 #[test]
