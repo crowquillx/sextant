@@ -229,7 +229,7 @@ impl Action {
             Action::StashTabNext => "Next stash tab".into(),
             Action::TradeInvite => "Trade: invite the buyer".into(),
             Action::TradeStart => "Trade: open the trade window".into(),
-            Action::TradeThanks => "Trade: say thanks and leave the party".into(),
+            Action::TradeThanks => "Trade: say thanks and record the trade".into(),
             Action::TradeStillInterested => "Trade: ask if still interested".into(),
             Action::TradeDismiss => "Trade: dismiss the notification".into(),
             Action::Command(id) => format!("Chat command “{id}”"),

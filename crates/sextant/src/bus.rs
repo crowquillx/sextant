@@ -223,6 +223,8 @@ pub enum TradeOp {
     Busy,
     Sold,
     Kick,
+    /// Leave the party (the seller's, after buying).
+    Leave,
     Hideout,
     Whois,
     Quick(usize),

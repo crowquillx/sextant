@@ -1,7 +1,7 @@
 //! Trade notifications (cards, ignore list, away state, history) and the stash highlight.
 
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sextant_core::Game;
 use sextant_log::{CompletedTrade, OfferKind, TradeChange, TradeDirection, TradeRequest};
@@ -15,6 +15,36 @@ use crate::config::Config;
 use crate::ui::grid::stash_rect;
 use crate::ui::model::*;
 use crate::ui::settings::Sound;
+
+/// How long the card of a finished trade stays for the goodbye.
+const PARTING: Duration = Duration::from_secs(60);
+
+/// The trade finished last. Its card stays a while for the goodbye: the thanks and the end of
+/// the party are a chat line each, with a button each. GGG's rule for macros, as players quote
+/// it (forum thread 2077975), is one action for one press, where a chat line or command is one,
+/// and no macro that goes through several in turn.
+pub(super) struct Parting {
+    request: TradeRequest,
+    thanked: bool,
+    until: Instant,
+}
+
+impl Parting {
+    fn new(request: TradeRequest, thanked: bool) -> Parting {
+        Parting { request, thanked, until: Instant::now() + PARTING }
+    }
+
+    /// Whether a trade hotkey means this card rather than the next buyer's: pressed right after
+    /// a trade, these three are about the player just dealt with. A second Thanks too: it must
+    /// not thank the next buyer for a trade that has not happened.
+    fn takes(&self, action: &Action) -> bool {
+        match action {
+            Action::TradeThanks | Action::TradeDismiss => true,
+            Action::TradeKick => self.request.direction == TradeDirection::Incoming,
+            _ => false,
+        }
+    }
+}
 
 pub fn history_path(game: Game) -> PathBuf {
     Config::state_dir().join(format!("history-{}.json", game.short()))
@@ -44,14 +74,20 @@ fn price_text(r: &TradeRequest) -> String {
     r.offer.price.as_ref().map(|p| format!("{} {}", fmt_amount(p.amount), p.currency)).unwrap_or_else(|| "your offer".into())
 }
 
-/// Fills `{item}`, `{price}`, `{player}` and `{league}` in a message template.
+/// Fills `{item}`, `{price}`, `{player}` and `{league}` in a message template. What is filled
+/// in comes from another player's whisper and is not read for placeholders again.
 pub fn fill(template: &str, r: &TradeRequest) -> String {
-    template
-        .replace("{item}", &item_text(r))
-        .replace("{price}", &price_text(r))
-        .replace("{player}", &r.player)
-        .replace("{buyer}", &r.player)
-        .replace("{league}", r.offer.league.as_deref().unwrap_or(""))
+    let values = [("{item}", item_text(r)), ("{price}", price_text(r)), ("{player}", r.player.clone()), ("{buyer}", r.player.clone()), ("{league}", r.offer.league.clone().unwrap_or_default())];
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(at) = rest.find('{') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let (value, read) = values.iter().find(|(name, _)| rest.starts_with(name)).map_or(("{", 1), |(name, value)| (value.as_str(), name.len()));
+        out.push_str(value);
+        rest = &rest[read..];
+    }
+    out + rest
 }
 
 fn location(r: &TradeRequest) -> String {
@@ -166,7 +202,8 @@ impl Engine {
             return false;
         }
         let away = self.g(game).tracker.away();
-        self.g(game).tracker.requests().iter().any(|r| self.trade_wanted(r)) || (t.show_away && (away.afk || away.dnd))
+        let parting = self.g(game).parting.as_ref().map(|p| &p.request);
+        self.g(game).tracker.requests().iter().chain(parting).any(|r| self.trade_wanted(r)) || (t.show_away && (away.afk || away.dnd))
     }
 
     /// Hands the tracker the ignore list, the auto-dismiss switch and the home hideout.
@@ -233,7 +270,8 @@ impl Engine {
                     self.refresh_grid();
                 }
             }
-            TradeChange::Completed(done) => {
+            TradeChange::Completed(done, request) => {
+                self.g_mut(game).parting = Some(Parting::new(*request, false));
                 self.save_history(game);
                 // The finished request's mark goes; another buyer's stays.
                 if self.highlight.is_some_and(|(g, id)| g == game && self.g(game).tracker.get(id).is_none()) {
@@ -302,12 +340,15 @@ impl Engine {
         let now = self.log_now(game);
         let prices = self.g(game).prices.clone();
         let target = self.trade_target().filter(|_| wanted.len() > 1);
-        let cards: Vec<TradeCard> = wanted
+        // The trade just finished comes first, whatever else is open.
+        let parting = self.g(game).parting.as_ref().filter(|p| self.trade_wanted(&p.request)).map(|p| (p.request.clone(), p.thanked || self.cfg.trade.msg_thanks.trim().is_empty()));
+        let cards: Vec<TradeCard> = parting
             .iter()
-            .take(max)
-            .enumerate()
-            .map(|(i, r)| (i, r, prices.as_ref().filter(|_| !r.league_mismatch(&league)).map(|p| offer_worth(game, p, r)).unwrap_or_default()))
-            .map(|(i, r, (worth, worth_tone))| TradeCard {
+            .map(|(r, thanked)| (None, r, if *thanked { TradeStage::Thanked } else { TradeStage::Done }))
+            .chain(wanted.iter().take(max).enumerate().map(|(i, r)| (Some(i), r, TradeStage::Open)))
+            .map(|(i, r, stage)| (i, r, stage, prices.as_ref().filter(|_| !r.league_mismatch(&league)).map(|p| offer_worth(game, p, r)).unwrap_or_default()))
+            .map(|(i, r, stage, (worth, worth_tone))| TradeCard {
+                stage,
                 worth,
                 worth_tone,
                 selected: target == Some(r.id),
@@ -324,7 +365,7 @@ impl Engine {
                 joined: r.partner_in_area,
                 repeats: r.repeats,
                 highlighted: highlight == Some((game, r.id)),
-                expanded: !compact || expanded == Some((game, r.id)) || (expanded.is_none() && i == 0),
+                expanded: !compact || expanded == Some((game, r.id)) || (expanded.is_none() && i == Some(0)),
                 other_league: r.league_mismatch(&league),
                 guild: r.guild.clone().unwrap_or_default(),
                 left: r.partner_left && !r.partner_in_area,
@@ -345,9 +386,10 @@ impl Engine {
         self.refresh_visibility();
     }
 
-    pub(super) fn tick_trades(&mut self, _now: Instant) {
+    pub(super) fn tick_trades(&mut self, now: Instant) {
         let game = self.active;
-        if self.g(game).tracker.requests().is_empty() {
+        let said = self.g_mut(game).parting.take_if(|p| now >= p.until).is_some();
+        if self.g(game).tracker.requests().is_empty() && self.g(game).parting.is_none() && !said {
             return;
         }
         let limit = i64::from(self.cfg.trade.auto_dismiss_secs);
@@ -479,7 +521,8 @@ impl Engine {
     /// incoming request (the one at the top of the stack).
     pub(super) fn trade_action(&mut self, action: &Action) {
         let game = self.active;
-        let Some(id) = self.trade_target() else {
+        let parting = self.g(game).parting.as_ref().filter(|p| p.takes(action) && self.trade_wanted(&p.request)).map(|p| p.request.id);
+        let Some(id) = parting.or_else(|| self.trade_target()) else {
             return self.toast("No trade request to act on", Tone::Neutral, 2);
         };
         let op = match action {
@@ -497,7 +540,9 @@ impl Engine {
     }
 
     pub(super) fn trade_op(&mut self, game: Game, id: u64, op: TradeOp) {
-        let Some(r) = self.g(game).tracker.get(id).cloned() else { return };
+        let open = self.g(game).tracker.get(id).cloned();
+        let finished = open.is_none();
+        let Some(r) = open.or_else(|| self.g(game).parting.as_ref().map(|p| &p.request).filter(|r| r.id == id).cloned()) else { return };
         let t = self.cfg.trade.clone();
         let incoming = r.direction == TradeDirection::Incoming;
         let say = |template: &str| format!("@{} {}", r.player, fill(template, &r));
@@ -515,15 +560,20 @@ impl Engine {
                 self.g_mut(game).tracker.trading_with(id);
                 self.g_mut(game).log.touch();
             }
+            TradeOp::Thanks if finished && (t.msg_thanks.trim().is_empty() || self.g(game).parting.as_ref().is_some_and(|p| p.thanked)) => {
+                self.toast(format!("The trade with {} is already done", r.player), Tone::Neutral, 2);
+            }
+            // Without a text it only records the trade.
             TradeOp::Thanks => {
-                if !t.msg_thanks.trim().is_empty() {
-                    self.chat(&say(&t.msg_thanks), true);
+                if t.msg_thanks.trim().is_empty() || self.chat(&say(&t.msg_thanks), true) {
+                    if !finished {
+                        let now = self.g(game).last_log.unwrap_or(r.last_seen);
+                        self.g_mut(game).tracker.complete(id, now);
+                        self.save_history(game);
+                        self.clear_highlight(game, id);
+                    }
+                    self.g_mut(game).parting = Some(Parting::new(r, true));
                 }
-                self.chat(&if incoming { format!("/kick {}", r.player) } else { "/leave".to_owned() }, true);
-                let now = self.g(game).last_log.unwrap_or(r.last_seen);
-                self.g_mut(game).tracker.complete(id, now);
-                self.save_history(game);
-                self.clear_highlight(game, id);
             }
             TradeOp::StillInterested => {
                 self.chat(&say(&t.msg_still_interested), true);
@@ -532,11 +582,15 @@ impl Engine {
                 self.chat(&say(&t.msg_busy), true);
             }
             TradeOp::Sold => {
-                self.chat(&say(&t.msg_sold), true);
-                self.dismiss(game, id);
+                if self.chat(&say(&t.msg_sold), true) {
+                    self.dismiss(game, id);
+                }
             }
-            TradeOp::Kick => {
-                self.chat(&format!("/kick {}", r.player), true);
+            TradeOp::Kick | TradeOp::Leave => {
+                let line = if op == TradeOp::Kick { format!("/kick {}", r.player) } else { "/leave".to_owned() };
+                if self.chat(&line, true) && finished {
+                    self.g_mut(game).parting = None;
+                }
             }
             TradeOp::Hideout => {
                 self.chat(&format!("/hideout {}", r.player), true);
@@ -566,20 +620,23 @@ impl Engine {
                 self.refresh_log_panel();
             }
             TradeOp::Quick(i) => {
-                if let Some(q) = t.quick_replies.get(i) {
-                    self.chat(&say(&q.text), true);
-                    if q.dismiss {
-                        self.dismiss(game, id);
-                    }
+                if let Some(q) = t.quick_replies.get(i)
+                    && self.chat(&say(&q.text), true)
+                    && q.dismiss
+                {
+                    self.dismiss(game, id);
                 }
             }
             TradeOp::Highlight(on) => {
                 self.highlight = on.then_some((game, id));
                 self.refresh_grid();
             }
+            TradeOp::Dismiss if finished => self.g_mut(game).parting = None,
             TradeOp::Dismiss => self.dismiss(game, id),
         }
-        self.expanded = self.g(game).tracker.get(id).is_some().then_some((game, id));
+        if !finished {
+            self.expanded = self.g(game).tracker.get(id).is_some().then_some((game, id));
+        }
         self.refresh_trades();
     }
 
@@ -657,6 +714,9 @@ mod tests {
         let r = request();
         assert_eq!(fill("Sorry, {item} is sold, {player}.", &r), "Sorry, Tabula Rasa Simple Robe is sold, Buyer.");
         assert_eq!(fill("{price} in {league}", &r), "15 chaos in Standard");
+        assert_eq!(fill("{nothing} {item", &r), "{nothing} {item");
+        let odd = offer("Hi, I would like to buy your {price} Simple Robe listed for 15 chaos in Standard", false);
+        assert_eq!(fill("{item} is sold", &odd), "{price} Simple Robe is sold", "the name is the buyer's text, not ours");
         assert_eq!(location(&r), "Stash tab “Sell” · left 3, top 5");
     }
 
@@ -695,6 +755,19 @@ mod tests {
         assert_eq!(step(&[7, 8, 9], Some(9), 1), Some(7));
         assert_eq!(step(&[7, 8, 9], Some(7), -1), Some(9));
         assert_eq!(step(&[7, 8, 9], Some(99), -1), Some(7), "the one chosen has gone");
+    }
+
+    #[test]
+    fn a_hotkey_after_a_trade_is_about_the_player_just_dealt_with() {
+        let buyer = Parting::new(request(), false);
+        let seller = Parting::new(offer("Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in Standard", true), true);
+        assert!(buyer.takes(&Action::TradeThanks) && buyer.takes(&Action::TradeKick) && buyer.takes(&Action::TradeDismiss));
+        assert!(seller.takes(&Action::TradeThanks), "never the next buyer, even when thanked before");
+        assert!(!seller.takes(&Action::TradeKick), "the party is the seller's");
+        // Everything else is for a trade still to come.
+        for action in [Action::TradeInvite, Action::TradeStart, Action::TradeSold, Action::TradeBusy, Action::TradeStillInterested, Action::TradeHideout] {
+            assert!(!buyer.takes(&action), "{action}");
+        }
     }
 
     const LOCALES: &str = include_str!("../../../../testdata/log/poe1_locales.tsv");

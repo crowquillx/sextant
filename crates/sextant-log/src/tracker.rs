@@ -176,8 +176,9 @@ pub enum TradeChange {
     PartnerLeft(u64),
     /// A trade window was cancelled.
     TradeCancelled(u64),
-    /// The trade completed; the request moved to the history.
-    Completed(CompletedTrade),
+    /// The trade completed; the request moved to the history and is handed over, for a UI that
+    /// still has something to say to the player.
+    Completed(CompletedTrade, Box<TradeRequest>),
     /// A non-trade whisper from/to a player with an active request.
     Message(u64),
     /// A trade window was accepted (`true`) or cancelled (`false`) while requests were open,
@@ -354,7 +355,6 @@ impl TradeTracker {
         Some(self.requests.remove(i))
     }
 
-    /// Manually marks a request as completed (e.g. the user clicked "done").
     /// Notes that the player asked for a trade window with the partner of request `id` (the
     /// card's Trade button): the window that opens next is taken to be that one, also when
     /// other buyers are in the area.
@@ -364,9 +364,10 @@ impl TradeTracker {
         }
     }
 
+    /// Marks a request as completed by hand (the user pressed Thanks on its card).
     pub fn complete(&mut self, id: u64, now: LogTime) -> Option<CompletedTrade> {
         let i = self.requests.iter().position(|r| r.id == id)?;
-        Some(self.finish(i, now))
+        Some(self.finish(i, now).0)
     }
 
     /// Drops requests older than `max_age_secs` whose partner is not in the area.
@@ -379,22 +380,22 @@ impl TradeTracker {
         old
     }
 
-    fn finish(&mut self, index: usize, now: LogTime) -> CompletedTrade {
+    fn finish(&mut self, index: usize, now: LogTime) -> (CompletedTrade, TradeRequest) {
         let r = self.requests.remove(index);
         let done = CompletedTrade {
             time: now,
             game: r.offer.game,
             direction: r.direction,
-            player: r.player,
-            item: r.offer.item,
+            player: r.player.clone(),
+            item: r.offer.item.clone(),
             item_amount: r.offer.item_amount,
             price_amount: r.offer.price.as_ref().map(|p| p.amount),
-            price_currency: r.offer.price.map(|p| p.currency),
-            league: r.offer.league,
+            price_currency: r.offer.price.as_ref().map(|p| p.currency.clone()),
+            league: r.offer.league.clone(),
             duration_secs: now.secs_since(r.received).max(0),
         };
         self.history.push(done.clone());
-        done
+        (done, r)
     }
 
     /// The request a trade-window event belongs to.
@@ -596,7 +597,10 @@ impl TradeTracker {
                 self.trading = None;
                 let accepted = matches!(ev.kind, EventKind::TradeAccepted);
                 match partner {
-                    Some(i) if accepted => out.push(TradeChange::Completed(self.finish(i, ev.time))),
+                    Some(i) if accepted => {
+                        let (done, request) = self.finish(i, ev.time);
+                        out.push(TradeChange::Completed(done, Box::new(request)));
+                    }
                     Some(i) => {
                         let r = &mut self.requests[i];
                         r.cancelled_trades += 1;
@@ -656,7 +660,8 @@ mod tests {
         assert_eq!(t.get(id).unwrap().messages, vec!["Buyer_One: oops misclick"]);
 
         match t.feed(&ev("12:01:05", ": Trade accepted.")) {
-            Some(TradeChange::Completed(done)) => {
+            Some(TradeChange::Completed(done, request)) => {
+                assert_eq!((request.id, request.player.as_str(), request.chat.len()), (id, "Buyer_One", 1), "the request as it was");
                 assert_eq!(done.player, "Buyer_One");
                 assert_eq!(done.direction, TradeDirection::Incoming);
                 assert_eq!(done.price_amount, Some(15.0));
@@ -693,7 +698,7 @@ mod tests {
         ));
         t.feed(&ev("12:00:20", ": Buyer_One has joined the area."));
         match t.feed(&ev("12:00:30", ": Trade accepted.")) {
-            Some(TradeChange::Completed(done)) => assert_eq!(done.player, "Buyer_One"),
+            Some(TradeChange::Completed(done, _)) => assert_eq!(done.player, "Buyer_One"),
             other => panic!("{other:?}"),
         }
         assert_eq!(t.requests().len(), 1);
@@ -732,7 +737,7 @@ mod tests {
         assert_eq!(t.feed(&ev("13:00:10", "@From SellerGuy: inv sent")), Some(TradeChange::Message(id)));
         t.feed(&ev("13:00:20", ": You have entered Celestial Hideout."));
         match t.feed(&ev("13:00:40", ": Trade accepted.")) {
-            Some(TradeChange::Completed(done)) => {
+            Some(TradeChange::Completed(done, _)) => {
                 assert_eq!(done.direction, TradeDirection::Outgoing);
                 assert_eq!(done.player, "SellerGuy");
                 assert_eq!(done.item, "Rift Grip Sapphire Ring");
@@ -749,7 +754,7 @@ mod tests {
         t.feed(&ev("13:00:10", "@From SellerA: sure, inv sent"));
         t.feed(&ev("13:00:20", ": You have entered Celestial Hideout."));
         match t.feed(&ev("13:00:40", ": Trade accepted.")) {
-            Some(TradeChange::Completed(done)) => assert_eq!((done.player.as_str(), done.item.as_str()), ("SellerA", "Goldrim Leather Cap")),
+            Some(TradeChange::Completed(done, _)) => assert_eq!((done.player.as_str(), done.item.as_str()), ("SellerA", "Goldrim Leather Cap")),
             other => panic!("{other:?}"),
         }
         assert!(t.get(a).is_none());

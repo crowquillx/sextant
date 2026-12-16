@@ -93,6 +93,8 @@ pub struct GameCtx {
     /// Until when a failed load is not repeated.
     prices_hold: price::PriceHold,
     pub tracker: TradeTracker,
+    /// The trade finished last, while its card stays for the goodbye.
+    parting: Option<trade::Parting>,
     pub session: SessionTracker,
     pub campaign: CampaignProgress,
     pub level: sextant_log::progress::LevelTracker,
@@ -341,6 +343,7 @@ impl Engine {
             prices_at: None,
             prices_hold: price::PriceHold::default(),
             tracker: TradeTracker::with_history(history(game)),
+            parting: None,
             session: SessionTracker::new(game),
             campaign: CampaignProgress::new(game),
             level: sextant_log::progress::LevelTracker::new(game),
@@ -936,7 +939,7 @@ impl Engine {
                     if other {
                         self.toast(format!("“{}” is not a {} command", cmd.label, self.active.label()), Tone::Warn, 3);
                     } else {
-                        self.chat_held(&cmd.text, cmd.send, held);
+                        self.chat_command(&cmd.text, cmd.send, held);
                     }
                 }
             }
@@ -1419,14 +1422,16 @@ impl Engine {
         }
     }
 
+    /// Types a line into game chat by pasting it: Enter opens chat, Ctrl+A replaces whatever
+    /// channel prefix is there, Ctrl+V pastes, and Enter sends. The line is typed as it is: a
+    /// whisper holds the names of other players' items and stash tabs, braces and all.
     pub fn chat(&mut self, text: &str, send: bool) -> bool {
-        self.chat_held(text, send, Modifiers::NONE)
+        self.paste("enter", text, send, Modifiers::NONE)
     }
 
-    /// Types a line into game chat by pasting it: Enter opens chat, Ctrl+A replaces whatever
-    /// channel prefix is there, Ctrl+V pastes, and Enter sends. `{last}` is the last whisperer,
-    /// `{char}` the character being played.
-    pub fn chat_held(&mut self, text: &str, send: bool, held: Modifiers) -> bool {
+    /// Types one of the player's own chat commands, with `{last}` as the last whisperer and
+    /// `{char}` as the character being played.
+    fn chat_command(&mut self, text: &str, send: bool, held: Modifiers) -> bool {
         let mut text = text.to_owned();
         if text.contains("{last}") {
             match &self.last_whisper[self.active as usize] {

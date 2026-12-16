@@ -79,12 +79,12 @@ fn trade_accepted_goes_to_the_partner_who_is_actually_there() {
     // The card's Trade button says whom the window is with, also when that buyer came first.
     tr.trading_with(1);
     match tr.feed(&p1("12:03:00", ": Trade accepted.")) {
-        Some(TradeChange::Completed(done)) => assert_eq!((done.player.as_str(), done.item.as_str()), ("Buyer_One", "Tabula Rasa Simple Robe")),
+        Some(TradeChange::Completed(done, _)) => assert_eq!((done.player.as_str(), done.item.as_str()), ("Buyer_One", "Tabula Rasa Simple Robe")),
         other => panic!("{other:?}"),
     }
     // Then only one buyer is waiting.
     match tr.feed(&p1("12:03:30", ": Trade accepted.")) {
-        Some(TradeChange::Completed(done)) => assert_eq!(done.player, "Buyer_Two"),
+        Some(TradeChange::Completed(done, _)) => assert_eq!(done.player, "Buyer_Two"),
         other => panic!("{other:?}"),
     }
     // Nothing open any more: silence.
@@ -110,7 +110,7 @@ fn outgoing_requests_know_when_we_are_with_the_seller() {
     assert!(tr.get(id).unwrap().partner_in_area);
     assert_eq!(tr.feed(&p1("13:04:20", ": Trade cancelled.")), Some(TradeChange::TradeCancelled(id)));
     match tr.feed(&p1("13:04:40", ": Trade accepted.")) {
-        Some(TradeChange::Completed(done)) => assert_eq!((done.player.as_str(), done.duration_secs), ("SellerGuy", 220)),
+        Some(TradeChange::Completed(done, _)) => assert_eq!((done.player.as_str(), done.duration_secs), ("SellerGuy", 220)),
         other => panic!("{other:?}"),
     }
     // A later whisper, and we leave the seller's hideout without trading.

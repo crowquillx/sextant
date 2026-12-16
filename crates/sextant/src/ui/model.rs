@@ -569,10 +569,22 @@ pub struct PriceBar {
     pub count: u32,
 }
 
+/// How far a trade has come.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TradeStage {
+    #[default]
+    Open,
+    /// Traded and recorded; the card stays a moment for the goodbye.
+    Done,
+    /// The same, with nothing left to say: only the party is left to end.
+    Thanked,
+}
+
 /// One trade notification card.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TradeCard {
     pub id: u64,
+    pub stage: TradeStage,
     pub incoming: bool,
     pub player: String,
     pub item: String,

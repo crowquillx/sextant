@@ -117,6 +117,7 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("compact", |s: &mut trades::TradesState| s.compact = true),
                     ("dnd", |s: &mut trades::TradesState| s.away = vec![("Do Not Disturb is on: whispers do not reach you, so no trade request will arrive. Type /dnd in game to turn it off.".into(), Tone::Bad)]),
                     ("afk-only", |s: &mut trades::TradesState| { s.cards.clear(); s.overflow = 0; s.away = vec![("AFK mode is on: buyers get the auto-reply and may not wait. Auto-reply: “This player is AFK.”".into(), Tone::Warn)]; }),
+                    ("done", |s: &mut trades::TradesState| { s.overflow = 0; s.cards[0].stage = TradeStage::Done; s.cards[2].stage = TradeStage::Thanked; }),
                     ("foreign", |s: &mut trades::TradesState| { s.overflow = 0; s.cards.truncate(2); s.cards[0].language = "Korean".into(); s.cards[0].joined_at = "14:02".into(); s.cards[1].language = "Russian".into(); s.cards.push(TradeCard { resend: false, ..s.cards[1].clone() }); s.cards[2].id = 9; s.cards[2].incoming = false; }),
                 ],
                 ..AppSpec::new("Sextant trades preview", (trades::TRADES_WIDTH + 48.0, 520.0), mock_trades, |s, cx| backdrop().child(trades::view(s, cx)))
@@ -472,7 +473,7 @@ pub fn mock_trades() -> trades::TradesState {
     s.overflow = 2;
     s.cards = vec![
         TradeCard {
-            id: 1, incoming: true, player: "ExileOfWraeclast".into(), item: "Havoc Shell Astral Plate".into(),
+            id: 1, stage: TradeStage::Open, incoming: true, player: "ExileOfWraeclast".into(), item: "Havoc Shell Astral Plate".into(),
             price: Some(Money { amount: 55.0, currency: "chaos".into() }), league: "Covens".into(),
             location: "Stash tab “Sell 1” · left 3, top 5".into(), message: String::new(), age: "12s".into(),
             joined: true, repeats: 1, highlighted: true, expanded: true,
@@ -480,7 +481,7 @@ pub fn mock_trades() -> trades::TradesState {
             language: String::new(), resend: true, joined_at: "14:02".into(), worth: String::new(), worth_tone: Tone::Neutral, selected: true,
         },
         TradeCard {
-            id: 2, incoming: true, player: "a_very_long_character_name_goes_here".into(), item: "Headhunter Leather Belt".into(),
+            id: 2, stage: TradeStage::Open, incoming: true, player: "a_very_long_character_name_goes_here".into(), item: "Headhunter Leather Belt".into(),
             price: Some(Money { amount: 38.0, currency: "divine".into() }), league: "Standard".into(),
             location: "Stash tab “$$$” · left 11, top 2".into(), message: "can do 36 div right now if that works".into(), age: "1m".into(),
             joined: false, repeats: 3, highlighted: false, expanded: false,
@@ -488,7 +489,7 @@ pub fn mock_trades() -> trades::TradesState {
             language: "German".into(), resend: true, joined_at: String::new(), worth: "≈ 7068 chaos".into(), worth_tone: Tone::Neutral, selected: false,
         },
         TradeCard {
-            id: 3, incoming: false, player: "Zana_Mapper".into(), item: "25 Orb of Annulment".into(),
+            id: 3, stage: TradeStage::Open, incoming: false, player: "Zana_Mapper".into(), item: "25 Orb of Annulment".into(),
             price: Some(Money { amount: 1.0, currency: "divine".into() }), league: "Covens".into(),
             location: String::new(), message: String::new(), age: "3m".into(),
             joined: false, repeats: 1, highlighted: false, expanded: false,

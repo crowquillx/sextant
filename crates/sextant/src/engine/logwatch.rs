@@ -1351,7 +1351,7 @@ impl Engine {
             ctx.last_log = Some(mark);
             ctx.last_log_at = Some(Instant::now().checked_sub(idle).unwrap_or_else(Instant::now));
         }
-        if changes.iter().any(|c| matches!(c, TradeChange::Completed(_))) {
+        if changes.iter().any(|c| matches!(c, TradeChange::Completed(..))) {
             self.save_history(game);
         }
         self.apply_trade_config();
