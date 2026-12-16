@@ -3,7 +3,7 @@
 //! requests in total and stop at the first rate-limit error.
 
 use sextant_net::{
-    ClientConfig, Game, LookupHints, NetError, NinjaClient, NinjaTypes, PoePricesClient, TradeClient, exchange_body, simple_search_body,
+    ClientConfig, Game, LookupHints, NetError, NinjaClient, PoePricesClient, TradeClient, exchange_body, simple_search_body,
 };
 
 fn stop_on_429<T>(r: Result<T, NetError>) -> T {
@@ -48,33 +48,29 @@ fn live_poe2_leagues_search_fetch() {
     }
 }
 
+/// Prices as the app gets them, from the price service (`SEXTANT_PRICE_SERVICE` names another).
 #[test]
 #[ignore = "live network"]
-fn live_ninja_currency_rates_both_games() {
+fn live_prices_of_both_games() {
     let c = NinjaClient::new(&ClientConfig::default()).unwrap();
-    let poe1 = stop_on_429(c.price_index(Game::Poe1, "Standard", &NinjaTypes::currency_only()));
+    let (poe1, trouble) = stop_on_429(c.price_index(Game::Poe1, "Standard", None));
+    assert!(trouble.is_none(), "{trouble:?}");
     let cpd = poe1.rates.chaos_per_divine().expect("chaos per divine");
     println!("PoE1 Standard: 1 divine = {cpd:.1} chaos, {} entries", poe1.len());
     assert!(cpd > 1.0);
     assert!(poe1.lookup("Divine Orb", None, &LookupHints::default()).is_some());
+    let tabula = poe1.lookup("Tabula Rasa", Some("Simple Robe"), &LookupHints { links: Some(6), ..Default::default() }).unwrap();
+    assert!(tabula.value.chaos.unwrap() > 0.0);
+    // Asked again with what is held: only a confirmation comes back.
+    let (same, _) = stop_on_429(c.price_index(Game::Poe1, "Standard", Some(&poe1)));
+    assert_eq!((same.len(), &same.tag), (poe1.len(), &poe1.tag));
     // poe.ninja keeps no Path of Exile 2 Standard prices (December 2026): the current league.
     let league = stop_on_429(c.default_league(Game::Poe2)).expect("a current PoE2 league").name;
-    let poe2 = stop_on_429(c.price_index(Game::Poe2, &league, &NinjaTypes::currency_only()));
+    let (poe2, _) = stop_on_429(c.price_index(Game::Poe2, &league, None));
     let epd = poe2.rates.exalted_per_divine().expect("exalted per divine");
     println!("PoE2 {league}: 1 divine = {epd:.1} exalted, {} entries", poe2.len());
     assert!(epd > 1.0);
-    assert!(!stop_on_429(c.leagues(Game::Poe2)).is_empty());
-}
-
-#[test]
-#[ignore = "live network"]
-fn live_ninja_poe1_unique_items() {
-    let c = NinjaClient::new(&ClientConfig::default()).unwrap();
-    let types = NinjaTypes { exchange: vec!["Currency".into()], items: vec!["UniqueArmour".into()] };
-    let idx = stop_on_429(c.price_index(Game::Poe1, "Standard", &types));
-    let tabula = idx.lookup("Tabula Rasa", Some("Simple Robe"), &LookupHints { links: Some(6), ..Default::default() }).unwrap();
-    println!("Tabula Rasa: {:?}", tabula.value);
-    assert!(tabula.value.chaos.unwrap() > 0.0);
+    assert!(matches!(c.price_index(Game::Poe1, "No Such League", None), Err(NetError::InvalidInput(_))));
 }
 
 #[test]
@@ -117,15 +113,15 @@ fn live_stash_refuses_a_bogus_session() {
     }
 }
 
-/// Every type Sextant downloads by default, in each game's current league: all of them parse,
+/// Every type the price service sends, in each game's current league: all of them parse,
 /// and the icons poe.ninja names can be downloaded and shown (PNG, or WebP made into PNG).
 #[test]
 #[ignore = "live network"]
-fn live_ninja_every_default_type_and_its_icons() {
+fn live_ninja_every_type_and_its_icons() {
     let c = NinjaClient::new(&ClientConfig::default()).unwrap();
     for game in [Game::Poe1, Game::Poe2] {
         let league = stop_on_429(c.default_league(game)).map(|l| l.name).unwrap_or_else(|| "Standard".into());
-        let idx = stop_on_429(c.price_index(game, &league, &NinjaTypes::defaults(game)));
+        let (idx, _) = stop_on_429(c.price_index(game, &league, None));
         println!("{game:?} {league}: {} entries, missing {:?}, errors {:?}", idx.len(), idx.missing_types, idx.type_errors);
         assert!(idx.type_errors.is_empty(), "{:?}", idx.type_errors);
         assert!(idx.len() > 100);

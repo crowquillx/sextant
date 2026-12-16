@@ -106,6 +106,13 @@ pub struct HttpBytes {
     pub body: Vec<u8>,
 }
 
+impl HttpBytes {
+    /// Case-insensitive header lookup.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+}
+
 /// Something that can perform a blocking HTTP exchange.
 pub trait Transport: Send + Sync {
     /// Sends the request. Non-2xx statuses are returned as `Ok`; only
@@ -283,6 +290,9 @@ pub(crate) mod testing {
         fn execute(&self, req: &HttpRequest) -> Result<HttpResponse, NetError> {
             self.requests.lock().unwrap().push(req.clone());
             self.responses.lock().unwrap().pop_front().unwrap_or_else(|| Err(NetError::Offline("no scripted response".into())))
+        }
+        fn execute_bytes(&self, req: &HttpRequest, _max_bytes: u64) -> Result<HttpBytes, NetError> {
+            self.execute(req).map(|r| HttpBytes { status: r.status, headers: r.headers, body: r.body.into_bytes() })
         }
     }
 }

@@ -1,27 +1,22 @@
 //! poe.ninja economy prices for both games, merged into one [`PriceIndex`].
 //!
-//! URL shapes verified in December 2026 (the classic `/api/data/currencyoverview`
-//! and `/api/data/itemoverview` endpoints now answer 404):
+//! They come through Sextant's own price service ([`PRICE_SERVICE`], `price-service/` in this
+//! repository), because poe.ninja asks desktop apps not to call it from every player's computer
+//! (<https://poe.ninja/docs/api>). The service keeps copies of poe.ninja's documents, equal to
+//! what poe.ninja serves at the time of each request, and sends those of a league in one answer:
+//! a line of JSON that names them ([`Manifest`]), then the documents themselves, each packed with
+//! gzip and otherwise as poe.ninja sent it. Which kinds of prices there are is up to the service:
+//! Sextant takes every document the answer holds.
 //!
-//! * both games, exchange-traded goods (currency, fragments, essences, …):
-//!   `https://poe.ninja/{poe1|poe2}/api/economy/exchange/current/overview?league={name}&type={Type}`
-//! * both games, stash-listed items (uniques; in PoE1 also gems, maps, …):
-//!   `https://poe.ninja/{poe1|poe2}/api/economy/stash/current/item/overview?league={name}&type={Type}`
-//! * league list: `https://poe.ninja/{poe1|poe2}/api/economy/leagues`
+//! The documents are poe.ninja's overviews of the two endpoints documented for other programs:
 //!
-//! Only these, the endpoints poe.ninja documents for other programs
-//! (<https://poe.ninja/docs/api>), are used here.
+//! * `exchange` (both games): exchange-traded goods (currency, fragments, essences, …),
+//! * `stash` (both games): stash-listed items (uniques; in PoE1 also gems, maps, …).
 //!
-//! Which type lives on which endpoint was established by asking both endpoints for
-//! every type poe.ninja names in its dense overview (`…/economy/current/dense/overviews`,
-//! the document Awakened PoE Trade reads, `renderer/src/web/background/Prices.ts`); see
-//! [`POE1_EXCHANGE_TYPES`], [`POE1_ITEM_TYPES`] and [`POE1_HEAVY_ITEM_TYPES`].
-//!
-//! Path of Exile 2 names its stash item types in the plural (`UniqueWeapons`; the PoE1
-//! spelling `UniqueWeapon` answers 404), see [`POE2_ITEM_TYPES`]. Its lines carry one
-//! `primaryValue` in the document's `core.primary` currency instead of PoE1's
-//! `chaosValue` / `divineValue`. A league poe.ninja has stopped indexing keeps answering
-//! 200 with no lines for most types.
+//! Path of Exile 2 names its stash item types in the plural (`UniqueWeapons`). Its lines carry
+//! one `primaryValue` in the document's `core.primary` currency instead of PoE1's
+//! `chaosValue` / `divineValue`. A league poe.ninja has stopped indexing has documents without
+//! lines for most types.
 //!
 //! Line fields were enumerated over full recordings of every type and are either
 //! mapped to [`PriceEntry`] or deliberately left out: `id` (poe.ninja's internal
@@ -30,11 +25,12 @@
 
 use crate::cache::DataCache;
 use crate::error::NetError;
-use crate::http::{DEFAULT_USER_AGENT, HttpRequest, Transport, UreqTransport, url_encode};
-use crate::trade::{ClientConfig, http_error};
+use crate::http::{DEFAULT_USER_AGENT, HttpBytes, HttpRequest, Transport, UreqTransport, url_encode};
+use crate::trade::ClientConfig;
 use serde::{Deserialize, Serialize};
 use sextant_core::game::Game;
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -44,100 +40,17 @@ const FUTURE_TOLERANCE_SECS: u64 = 300;
 
 pub use crate::cache::DEFAULT_PRICE_MAX_AGE;
 
-/// Exchange overview types fetched by default for PoE1: every type the exchange
-/// endpoint serves (December 2026). `Scarab` and `DjinnCoin` exist but were empty
-/// in the league checked; they are requested so they appear when they have data.
-pub const POE1_EXCHANGE_TYPES: &[&str] = &[
-    "Currency",
-    "Fragment",
-    "DivinationCard",
-    "Essence",
-    "Fossil",
-    "Resonator",
-    "Oil",
-    "DeliriumOrb",
-    "Omen",
-    "Tattoo",
-    "Scarab",
-    "Artifact",
-    "AllflameEmber",
-    "Runegraft",
-    "Astrolabe",
-    "Ducat",
-    "EnshroudingCrystal",
-    "Thread",
-    "DjinnCoin",
-];
-/// Stash item overview types fetched by default for PoE1: every type the stash
-/// endpoint serves except the two in [`POE1_HEAVY_ITEM_TYPES`].
-pub const POE1_ITEM_TYPES: &[&str] = &[
-    "UniqueWeapon",
-    "UniqueArmour",
-    "UniqueAccessory",
-    "UniqueFlask",
-    "UniqueJewel",
-    "UniqueMap",
-    "UniqueRelic",
-    "UniqueTincture",
-    "UniqueIdol",
-    "ForbiddenJewel",
-    "ShrineBelt",
-    "SkillGem",
-    "Map",
-    "BlightedMap",
-    "BlightRavagedMap",
-    "ScourgedMap",
-    "ValdoMap",
-    "ClusterJewel",
-    "Beast",
-    "Incubator",
-    "Vial",
-    "Invitation",
-    "Memory",
-    "IncursionTemple",
-    "Coffin",
-    "Corpse",
-    "KalguuranRune",
-    "Wombgift",
-    "Flask",
-    "ScryingOrb",
-    "Viscera",
-];
-/// PoE1 stash types left out of the defaults because of their size: `BaseType`
-/// (influenced / high-item-level crafting bases, ~9 MB, 18 000 lines) and `ImbuedGem`
-/// (~7 MB, 15 000 lines). [`NinjaTypes::everything`] includes them.
-pub const POE1_HEAVY_ITEM_TYPES: &[&str] = &["BaseType", "ImbuedGem"];
-/// Stash item overview types fetched by default for PoE2 (every type found to exist).
-pub const POE2_ITEM_TYPES: &[&str] = &[
-    "UniqueWeapons",
-    "UniqueArmours",
-    "UniqueAccessories",
-    "UniqueJewels",
-    "UniqueFlasks",
-    "UniqueCharms",
-    "UniqueSanctumRelics",
-    "UniqueTablets",
-    "PrecursorTablets",
-];
-/// Exchange overview types fetched by default for PoE2: the fifteen poe.ninja documents
-/// (<https://poe.ninja/docs/api>, December 2026).
-pub const POE2_EXCHANGE_TYPES: &[&str] = &[
-    "Currency",
-    "Fragments",
-    "Runes",
-    "Essences",
-    "UncutGems",
-    "Ritual",
-    "Breach",
-    "Delirium",
-    "Abyss",
-    "Expedition",
-    "Verisium",
-    "Forgemarks",
-    "SoulCores",
-    "Idols",
-    "LineageSupportGems",
-];
+/// Where prices come from: the service in `price-service/`. [`PRICE_SERVICE_VAR`] names another.
+pub const PRICE_SERVICE: &str = "https://prices.sextant.crowquill.dev";
+
+/// Environment variable with the address of another price service, such as one under development.
+pub const PRICE_SERVICE_VAR: &str = "SEXTANT_PRICE_SERVICE";
+
+/// Largest answer accepted (PoE1 leagues take about 1.2 MB in December 2026).
+const MAX_PACK: u64 = 32 * 1024 * 1024;
+
+/// Largest size of one document once unpacked (gems: about 3 MB).
+const MAX_DOCUMENT: u64 = 64 * 1024 * 1024;
 
 /// Value of one unit in the game's reference currencies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -586,9 +499,9 @@ struct PriceIndexData {
     entries: Vec<PriceEntry>,
     missing_types: Vec<String>,
     #[serde(default)]
-    requested_types: Vec<String>,
-    #[serde(default)]
     type_errors: Vec<(String, String)>,
+    #[serde(default)]
+    tag: String,
 }
 
 /// All known prices of one league, searchable by name.
@@ -599,7 +512,8 @@ pub struct PriceIndex {
     pub game: Game,
     /// League name.
     pub league: String,
-    /// Unix time (seconds) the index was built.
+    /// Unix time (seconds) at which these were poe.ninja's prices for certain: that of the last
+    /// answer, or earlier when the price service could not reach poe.ninja itself.
     pub fetched_at: u64,
     /// Where the data came from (`poe.ninja`).
     pub source: String,
@@ -607,13 +521,14 @@ pub struct PriceIndex {
     pub rates: Rates,
     /// Every entry.
     pub entries: Vec<PriceEntry>,
-    /// Overview types that were requested but unavailable (404, empty, or failed;
+    /// Overview types without any price (poe.ninja has none, or getting them failed;
     /// see [`PriceIndex::type_errors`]). Show these: prices of those kinds are absent.
     pub missing_types: Vec<String>,
-    /// Every overview type that was requested when the index was built.
-    pub requested_types: Vec<String>,
-    /// Types that failed with a server error rather than "not found", with the error text.
+    /// Types that could not be loaded or renewed, with the error text.
     pub type_errors: Vec<(String, String)>,
+    /// What the price service calls this state of the prices, sent back to it when asking
+    /// for newer ones.
+    pub tag: String,
     /// `true` when this copy is older than the maximum age and was only returned
     /// because refreshing failed. Set by [`NinjaClient::price_index_cached`]; not stored.
     pub stale: bool,
@@ -632,8 +547,8 @@ impl From<PriceIndexData> for PriceIndex {
             rates: d.rates,
             entries: d.entries,
             missing_types: d.missing_types,
-            requested_types: d.requested_types,
             type_errors: d.type_errors,
+            tag: d.tag,
             stale: false,
             refresh_error: None,
             by_name: HashMap::new(),
@@ -653,8 +568,8 @@ impl From<PriceIndex> for PriceIndexData {
             rates: i.rates,
             entries: i.entries,
             missing_types: i.missing_types,
-            requested_types: i.requested_types,
             type_errors: i.type_errors,
+            tag: i.tag,
         }
     }
 }
@@ -674,14 +589,14 @@ impl PriceIndex {
             rates: Rates::default(),
             entries: Vec::new(),
             missing_types: Vec::new(),
-            requested_types: Vec::new(),
             type_errors: Vec::new(),
+            tag: String::new(),
         }
         .into()
     }
 
     /// How old the prices are right now, measured from [`PriceIndex::fetched_at`]
-    /// (the time they were downloaded, not the time they were loaded into memory).
+    /// (not from the time they were loaded into memory).
     pub fn age(&self) -> Duration {
         self.age_at(unix_now())
     }
@@ -700,11 +615,6 @@ impl PriceIndex {
     /// Whether the prices are older than `max_age` (use [`DEFAULT_PRICE_MAX_AGE`]).
     pub fn is_older_than(&self, max_age: Duration) -> bool {
         self.age() > max_age
-    }
-
-    /// Whether every type in `types` was requested when this index was built.
-    pub fn covers(&self, types: &NinjaTypes) -> bool {
-        types.exchange.iter().chain(types.items.iter()).all(|t| self.requested_types.iter().any(|r| r == t))
     }
 
     /// Entries of one overview type, in poe.ninja's order.
@@ -738,6 +648,51 @@ impl PriceIndex {
     /// Whether the index has no entries.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Reads an answer of the price service: every document in it is merged into one index.
+    ///
+    /// * A type without a document, or with an empty one, is recorded in `missing_types`.
+    /// * A type whose document cannot be read is recorded in `type_errors` as well, and the rest
+    ///   is still loaded; one broken category must not cost the user every other price.
+    ///   `Currency` is the exception because every conversion depends on it.
+    /// * Nothing at all for the league is an error, not an empty index that would price
+    ///   everything at nothing.
+    pub fn from_pack(game: Game, league: &str, pack: &[u8]) -> Result<Self, NetError> {
+        let end = pack.iter().position(|b| *b == b'\n').ok_or_else(|| NetError::Decode("the price service's answer has no list of contents".into()))?;
+        let manifest: Manifest = serde_json::from_slice(&pack[..end])?;
+        let mut rest = &pack[end + 1..];
+        let mut index = PriceIndex::new(game, league);
+        for l in manifest.lists {
+            let (packed, after) = rest.split_at_checked(l.size).ok_or_else(|| NetError::Decode("the price service's answer is cut short".into()))?;
+            rest = after;
+            let added = match l.size {
+                0 => Ok(0),
+                _ => unpack(packed, l.encoding.as_deref()).and_then(|json| match l.endpoint.as_str() {
+                    "exchange" => index.add_exchange_overview(&l.kind, &json),
+                    _ => index.add_item_overview(&l.kind, &json),
+                }),
+            };
+            match added {
+                Ok(n) => {
+                    if n == 0 {
+                        index.missing_types.push(l.kind.clone());
+                    }
+                    if let Some(status) = l.failed {
+                        index.type_errors.push((l.kind, format!("HTTP {status}")));
+                    }
+                }
+                Err(e) if l.kind == "Currency" => return Err(e),
+                Err(e) => {
+                    index.missing_types.push(l.kind.clone());
+                    index.type_errors.push((l.kind, e.to_string()));
+                }
+            }
+        }
+        if index.is_empty() {
+            return Err(no_prices(game, league));
+        }
+        Ok(index)
     }
 
     /// Adds the lines of an exchange overview document. The `Currency` type also provides [`Rates`].
@@ -1280,6 +1235,48 @@ impl PriceIndex {
     }
 }
 
+/// The first line of the price service's answer: the documents that follow, in their order.
+#[derive(Deserialize)]
+struct Manifest {
+    lists: Vec<PackedList>,
+}
+
+#[derive(Deserialize)]
+struct PackedList {
+    /// poe.ninja's name of the overview type.
+    #[serde(rename = "type")]
+    kind: String,
+    /// `exchange` or `stash`.
+    endpoint: String,
+    /// Length in bytes as sent; 0 when there is no document.
+    size: usize,
+    /// `gzip`; plain text without it.
+    #[serde(default)]
+    encoding: Option<String>,
+    /// The status poe.ninja has been answering with for a while instead of a newer document.
+    #[serde(default)]
+    failed: Option<u16>,
+}
+
+fn unpack(packed: &[u8], encoding: Option<&str>) -> Result<String, NetError> {
+    let mut text = String::new();
+    let read = match encoding {
+        None => packed.take(MAX_DOCUMENT).read_to_string(&mut text),
+        Some("gzip") => flate2::read::GzDecoder::new(packed).take(MAX_DOCUMENT).read_to_string(&mut text),
+        Some(other) => return Err(NetError::Decode(format!("unknown packing {other}"))),
+    };
+    read.map_err(|e| NetError::Decode(e.to_string()))?;
+    Ok(text)
+}
+
+fn no_prices(game: Game, league: &str) -> NetError {
+    let game = match game {
+        Game::Poe1 => "Path of Exile 1",
+        Game::Poe2 => "Path of Exile 2",
+    };
+    NetError::InvalidInput(format!("poe.ninja has no price data for league \"{league}\" ({game}); check the league name"))
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 struct Sparkline {
     #[serde(default, rename = "totalChange")]
@@ -1436,117 +1433,58 @@ pub struct NinjaLeague {
     pub display_name: String,
 }
 
-/// Which overview types to download when building an index.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NinjaTypes {
-    /// Exchange overview types.
-    pub exchange: Vec<String>,
-    /// Stash item overview types.
-    pub items: Vec<String>,
-}
-
-impl NinjaTypes {
-    /// The default set for a game: everything poe.ninja prices except the two very
-    /// large PoE1 documents (one request per type: 50 for PoE1, 24 for PoE2).
-    pub fn defaults(game: Game) -> Self {
-        let own = |s: &[&str]| s.iter().map(|t| t.to_string()).collect();
-        match game {
-            Game::Poe1 => Self { exchange: own(POE1_EXCHANGE_TYPES), items: own(POE1_ITEM_TYPES) },
-            Game::Poe2 => Self { exchange: own(POE2_EXCHANGE_TYPES), items: own(POE2_ITEM_TYPES) },
-        }
-    }
-
-    /// Every type, including [`POE1_HEAVY_ITEM_TYPES`] (adds about 16 MB of downloads for PoE1).
-    pub fn everything(game: Game) -> Self {
-        let mut t = Self::defaults(game);
-        if game == Game::Poe1 {
-            t.items.extend(POE1_HEAVY_ITEM_TYPES.iter().map(|s| s.to_string()));
-        }
-        t
-    }
-
-    /// Only currency rates (one request).
-    pub fn currency_only() -> Self {
-        Self { exchange: vec!["Currency".into()], items: Vec::new() }
-    }
-}
-
-/// After this many kinds without a single price the league is taken to have none.
-const EMPTY_TYPES_TO_GIVE_UP: usize = 4;
-
-/// Blocking poe.ninja client.
+/// Blocking client of the price service.
 #[derive(Clone)]
 pub struct NinjaClient {
     transport: Arc<dyn Transport>,
     user_agent: String,
     base_url: String,
-    /// Pause between consecutive requests while building an index.
-    pub request_gap: Duration,
-}
-
-fn game_segment(game: Game) -> &'static str {
-    match game {
-        Game::Poe1 => "poe1",
-        Game::Poe2 => "poe2",
-    }
 }
 
 impl NinjaClient {
     /// Client on the real network (uses `cfg.user_agent`, `cfg.proxy`, `cfg.timeout`).
     pub fn new(cfg: &ClientConfig) -> Result<Self, NetError> {
         let transport = Arc::new(UreqTransport::new(cfg.proxy.as_deref(), cfg.timeout)?);
-        Ok(Self::with_transport(transport, &cfg.user_agent))
+        let mut client = Self::with_transport(transport, &cfg.user_agent);
+        if let Some(other) = std::env::var(PRICE_SERVICE_VAR).ok().filter(|v| !v.is_empty()) {
+            client.base_url = other.trim_end_matches('/').to_owned();
+        }
+        Ok(client)
     }
 
-    /// Client on a custom transport.
+    /// Client on a custom transport, which must implement [`Transport::execute_bytes`].
     pub fn with_transport(transport: Arc<dyn Transport>, user_agent: &str) -> Self {
         let user_agent = if user_agent.is_empty() { DEFAULT_USER_AGENT } else { user_agent };
-        Self {
-            transport,
-            user_agent: user_agent.to_string(),
-            base_url: "https://poe.ninja".into(),
-            request_gap: Duration::from_millis(250),
-        }
+        Self { transport, user_agent: user_agent.to_string(), base_url: PRICE_SERVICE.into() }
     }
 
-    /// URL of an exchange overview.
-    pub fn exchange_overview_url(&self, game: Game, league: &str, kind: &str) -> String {
-        format!(
-            "{}/{}/api/economy/exchange/current/overview?league={}&type={}",
-            self.base_url,
-            game_segment(game),
-            url_encode(league),
-            url_encode(kind)
-        )
-    }
-
-    /// URL of a stash item overview.
-    pub fn item_overview_url(&self, game: Game, league: &str, kind: &str) -> String {
-        format!(
-            "{}/{}/api/economy/stash/current/item/overview?league={}&type={}",
-            self.base_url,
-            game_segment(game),
-            url_encode(league),
-            url_encode(kind)
-        )
-    }
-
-    fn get(&self, url: String) -> Result<String, NetError> {
-        let resp = self.transport.execute(&HttpRequest::get(url).header("User-Agent", self.user_agent.clone()))?;
-        if resp.status == 429 {
-            let wait = resp.header("retry-after").and_then(crate::ratelimit::retry_after).unwrap_or(Duration::from_secs(60));
-            return Err(NetError::RateLimited { retry_after: wait, policy: Some("poe.ninja".into()), local: false });
+    /// One request to the service. `Ok` is a success or, when `tag` was sent, "not modified".
+    fn get(&self, path: &str, tag: &str) -> Result<HttpBytes, NetError> {
+        // The prices come packed already. Asked for gzip on top, a "not modified" can come back
+        // marked as gzip without a body, which then fails to unpack.
+        let mut req = HttpRequest::get(format!("{}{path}", self.base_url)).header("User-Agent", self.user_agent.clone()).header("Accept-Encoding", "identity");
+        if !tag.is_empty() {
+            req = req.header("If-None-Match", tag);
         }
-        if !resp.is_success() {
-            return Err(http_error(&resp));
+        let resp = self.transport.execute_bytes(&req, MAX_PACK)?;
+        match resp.status {
+            200..300 => Ok(resp),
+            304 if !tag.is_empty() => Ok(resp),
+            429 => {
+                let retry_after = resp.header("retry-after").and_then(crate::ratelimit::retry_after).unwrap_or(Duration::from_secs(60));
+                Err(NetError::RateLimited { retry_after, policy: Some("price service".into()), local: false })
+            }
+            status => {
+                // The service says what is wrong; a page in between (Cloudflare's) is of no use here.
+                let said = serde_json::from_slice::<serde_json::Value>(&resp.body).ok().and_then(|v| v.get("error")?.as_str().map(str::to_owned));
+                Err(NetError::Http { status, message: said.unwrap_or_else(|| "Sextant's price service is not available".into()) })
+            }
         }
-        Ok(resp.body)
     }
 
     /// Economy leagues poe.ninja currently tracks for a game, the current challenge league first.
     pub fn leagues(&self, game: Game) -> Result<Vec<NinjaLeague>, NetError> {
-        let body = self.get(format!("{}/{}/api/economy/leagues", self.base_url, game_segment(game)))?;
-        Ok(serde_json::from_str(&body)?)
+        Ok(serde_json::from_slice(&self.get(&format!("/v1/{}/leagues", game.short()), "")?.body)?)
     }
 
     /// The league a fresh install should use according to poe.ninja: its first economy
@@ -1555,76 +1493,34 @@ impl NinjaClient {
         Ok(self.leagues(game)?.into_iter().next())
     }
 
-    /// Raw exchange overview JSON.
-    pub fn exchange_overview(&self, game: Game, league: &str, kind: &str) -> Result<String, NetError> {
-        self.get(self.exchange_overview_url(game, league, kind))
-    }
-
-    /// Raw stash item overview JSON.
-    pub fn item_overview(&self, game: Game, league: &str, kind: &str) -> Result<String, NetError> {
-        self.get(self.item_overview_url(game, league, kind))
-    }
-
-    /// Downloads every requested overview and merges them into a [`PriceIndex`].
+    /// poe.ninja's current prices of a league. When `held` still is the current state, it comes
+    /// back with a new [`PriceIndex::fetched_at`], and nothing is downloaded.
     ///
-    /// * A type that answers 404 or is empty is recorded in `missing_types`.
-    /// * A type that fails with another HTTP error or an undecodable body is recorded
-    ///   in `missing_types` and `type_errors`, and the rest is still loaded; one broken
-    ///   category must not cost the user every other price. `Currency` is the
-    ///   exception because every conversion depends on it.
-    /// * Being offline or rate limited aborts with the error (nothing is retried).
-    /// * A private league (`Name (PL12345)`) is refused up front: poe.ninja has no data
-    ///   for private leagues, and asking would only produce an empty index.
-    /// * If poe.ninja has nothing at all for the league the result is an error, not
-    ///   an empty index that would price everything at nothing.
-    pub fn price_index(&self, game: Game, league: &str, types: &NinjaTypes) -> Result<PriceIndex, NetError> {
+    /// The service goes on sending its last copy while poe.ninja does not answer: the error
+    /// beside the prices then says so, and their age tells since when.
+    ///
+    /// A private league (`Name (PL12345)`) is refused up front: poe.ninja has no prices for
+    /// private leagues.
+    pub fn price_index(&self, game: Game, league: &str, held: Option<&PriceIndex>) -> Result<(PriceIndex, Option<NetError>), NetError> {
         if crate::trade::is_private_league(league) {
             return Err(NetError::InvalidInput(format!(
                 "poe.ninja has no prices for private leagues ({league}); pick the public league it is attached to for price data"
             )));
         }
-        let mut index = PriceIndex::new(game, league);
-        let mut first = true;
-        let pause = |first: &mut bool| {
-            if !*first && !self.request_gap.is_zero() {
-                std::thread::sleep(self.request_gap);
-            }
-            *first = false;
+        let path = format!("/v1/{}/prices?league={}", game.short(), url_encode(league));
+        let resp = self.get(&path, held.map_or("", |h| h.tag.as_str())).map_err(|e| match e {
+            NetError::Http { status: 404, .. } => no_prices(game, league),
+            e => e,
+        })?;
+        let mut index = match held {
+            Some(h) if resp.status == 304 => h.clone(),
+            _ => PriceIndex::from_pack(game, league, &resp.body)?,
         };
-        // Currency first: it provides the rates used by everything else.
-        let mut exchange: Vec<&String> = types.exchange.iter().collect();
-        exchange.sort_by_key(|t| t.as_str() != "Currency");
-        let jobs = exchange.into_iter().map(|k| (k, true)).chain(types.items.iter().map(|k| (k, false)));
-        for (kind, is_exchange) in jobs {
-            pause(&mut first);
-            index.requested_types.push(kind.clone());
-            let fetched = if is_exchange { self.exchange_overview(game, league, kind) } else { self.item_overview(game, league, kind) };
-            let added = fetched.and_then(|body| if is_exchange { index.add_exchange_overview(kind, &body) } else { index.add_item_overview(kind, &body) });
-            match added {
-                Ok(0) | Err(NetError::Http { status: 404, .. }) => index.missing_types.push(kind.clone()),
-                Ok(_) => {}
-                Err(e @ (NetError::Http { .. } | NetError::Decode(_))) if kind != "Currency" => {
-                    index.missing_types.push(kind.clone());
-                    index.type_errors.push((kind.clone(), e.to_string()));
-                }
-                Err(e) => return Err(e),
-            }
-            // A league poe.ninja does not have (mistyped, over, not started) has nothing of any
-            // kind: some fifty more requests would only say the same.
-            if index.is_empty() && index.requested_types.len() >= EMPTY_TYPES_TO_GIVE_UP {
-                break;
-            }
-        }
-        if index.is_empty() && !index.requested_types.is_empty() {
-            return Err(NetError::InvalidInput(format!(
-                "poe.ninja has no price data for league \"{league}\" ({}); check the league name",
-                match game {
-                    Game::Poe1 => "Path of Exile 1",
-                    Game::Poe2 => "Path of Exile 2",
-                }
-            )));
-        }
-        Ok(index)
+        index.tag = resp.header("etag").unwrap_or_default().to_owned();
+        let behind = resp.header("x-prices-behind").and_then(|s| s.parse().ok()).unwrap_or(0);
+        index.fetched_at = unix_now().saturating_sub(behind);
+        let problem = resp.header("x-prices-problem").map(|m| NetError::Http { status: 502, message: m.to_owned() });
+        Ok((index, problem))
     }
 
     /// Like [`NinjaClient::price_index`] but kept on disk.
@@ -1632,41 +1528,38 @@ impl NinjaClient {
     /// Freshness is judged by the index's own [`PriceIndex::fetched_at`] against the
     /// smaller of `cache.max_age()` and [`DEFAULT_PRICE_MAX_AGE`], so prices never
     /// inherit the 24 h age of the reference-data cache even when the same
-    /// [`DataCache`] is passed. A cached copy that lacks some of the requested types
-    /// is rebuilt.
+    /// [`DataCache`] is passed.
     ///
     /// When refreshing fails and an old copy exists, that copy comes back with
     /// [`PriceIndex::stale`] and [`PriceIndex::refresh_error`] set, and the failure itself
     /// beside it: it says how long to wait ([`NetError::retry_after`]). The copy's true age is
-    /// [`PriceIndex::age`].
-    pub fn price_index_cached(&self, cache: &DataCache, game: Game, league: &str, types: &NinjaTypes) -> Result<(PriceIndex, Option<NetError>), NetError> {
+    /// [`PriceIndex::age`]. The same goes for prices the service itself could not renew, once
+    /// they are older than the maximum age.
+    pub fn price_index_cached(&self, cache: &DataCache, game: Game, league: &str) -> Result<(PriceIndex, Option<NetError>), NetError> {
         let key = format!("ninja_{}_{}", game.short(), league);
         let max_age = cache.max_age().min(DEFAULT_PRICE_MAX_AGE);
-        // A copy in an older format fails to parse and is simply rebuilt.
+        // A copy in an older format fails to parse and is simply replaced.
         let old = cache.read(&key).and_then(|c| PriceIndex::from_json(&c.body).ok()).filter(|i| i.game == game && i.league == league);
         if let Some(idx) = &old
-            && !idx.is_older_than(max_age)
-            && idx.covers(types)
+            && idx.age() < max_age
         {
             return Ok((old.unwrap_or_else(|| unreachable!()), None));
         }
-        match self.price_index(game, league, types) {
-            Ok(idx) => {
+        let (mut idx, failed) = match (self.price_index(game, league, old.as_ref()), old) {
+            (Ok((idx, problem)), _) => {
                 // A failed write must not hide a successful download.
                 if let Ok(json) = idx.to_json() {
                     let _ = cache.write(&key, &json);
                 }
-                Ok((idx, None))
+                let failed = problem.filter(|_| idx.age() >= max_age);
+                (idx, failed)
             }
-            Err(e) => match old {
-                Some(mut idx) => {
-                    idx.stale = true;
-                    idx.refresh_error = Some(e.to_string());
-                    Ok((idx, Some(e)))
-                }
-                None => Err(e),
-            },
-        }
+            (Err(e), Some(old)) => (old, Some(e)),
+            (Err(e), None) => return Err(e),
+        };
+        idx.stale = failed.is_some();
+        idx.refresh_error = failed.as_ref().map(NetError::to_string);
+        Ok((idx, failed))
     }
 }
 
@@ -1805,60 +1698,134 @@ mod tests {
         r#"{"core":{"items":[],"rates":{},"primary":"chaos","secondary":"divine"},"lines":[],"items":[]}"#
     }
 
+    /// An answer of the price service: `(type, endpoint, document)`, nothing packed. A document
+    /// given as a number is one poe.ninja answers with that status for.
+    fn pack(lists: &[(&str, &str, &str)]) -> String {
+        let contents: Vec<String> = lists
+            .iter()
+            .map(|(kind, endpoint, json)| match json.parse::<u16>() {
+                Ok(status) => format!(r#"{{"type":"{kind}","endpoint":"{endpoint}","size":0,"failed":{status}}}"#),
+                Err(_) => format!(r#"{{"type":"{kind}","endpoint":"{endpoint}","size":{}}}"#, json.len()),
+            })
+            .collect();
+        let documents: String = lists.iter().map(|l| l.2).filter(|json| json.parse::<u16>().is_err()).collect();
+        format!("{{\"game\":\"poe1\",\"league\":\"Covens\",\"lists\":[{}]}}\n{documents}", contents.join(","))
+    }
+
+    fn client() -> (Arc<MockTransport>, NinjaClient) {
+        let t = Arc::new(MockTransport::default());
+        (t.clone(), NinjaClient::with_transport(t, ""))
+    }
+
     #[test]
     fn builds_index_with_missing_types_and_caches_it() {
-        let t = Arc::new(MockTransport::default());
-        let mut c = NinjaClient::with_transport(t.clone(), "");
-        c.request_gap = Duration::ZERO;
-        let types = NinjaTypes {
-            exchange: vec!["Scarab".into(), "Currency".into()],
-            items: vec!["UniqueArmour".into(), "DivinationCard".into()],
-        };
-        t.push(200, &[], POE1_CURRENCY);
-        t.push(200, &[], empty_overview());
-        t.push(200, &[], POE1_ARMOUR);
-        t.push(404, &[], r#"{"title":"Not Found","status":404}"#);
+        let (t, c) = client();
+        t.push(200, &[("ETag", "\"a1\"")], &pack(&[("Currency", "exchange", POE1_CURRENCY), ("Scarab", "exchange", empty_overview()), ("UniqueArmour", "stash", POE1_ARMOUR), ("Coffin", "stash", "")]));
         let dir = tempfile::tempdir().unwrap();
         let cache = DataCache::new(dir.path()).with_max_age(DEFAULT_PRICE_MAX_AGE);
-        let (idx, failed) = c.price_index_cached(&cache, Game::Poe1, "Hardcore Covens", &types).unwrap();
-        assert!(failed.is_none());
-        assert_eq!(idx.missing_types, vec!["Scarab".to_string(), "DivinationCard".to_string()]);
+        let (idx, failed) = c.price_index_cached(&cache, Game::Poe1, "Hardcore Covens").unwrap();
+        assert!(failed.is_none() && idx.type_errors.is_empty());
+        assert_eq!(idx.missing_types, ["Scarab", "Coffin"]);
         assert!(idx.lookup("Tabula Rasa", None, &LookupHints::default()).is_some());
         let sent = t.sent();
-        assert_eq!(sent.len(), 4);
-        assert_eq!(sent[0].url, "https://poe.ninja/poe1/api/economy/exchange/current/overview?league=Hardcore%20Covens&type=Currency");
-        assert_eq!(sent[2].url, "https://poe.ninja/poe1/api/economy/stash/current/item/overview?league=Hardcore%20Covens&type=UniqueArmour");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].url, format!("{PRICE_SERVICE}/v1/poe1/prices?league=Hardcore%20Covens"));
+        assert!(!sent[0].headers.iter().any(|(k, _)| k == "If-None-Match"));
         // Second call is served from disk: no further requests.
-        let (again, _) = c.price_index_cached(&cache, Game::Poe1, "Hardcore Covens", &types).unwrap();
+        let (again, _) = c.price_index_cached(&cache, Game::Poe1, "Hardcore Covens").unwrap();
         assert_eq!(again.len(), idx.len());
-        assert_eq!(t.sent().len(), 4);
+        assert_eq!(t.sent().len(), 1);
+    }
+
+    /// What the service sent on 16 December 2026, cut to four of its twenty-four documents.
+    #[test]
+    fn a_real_answer_of_the_price_service() {
+        let answer = include_bytes!("../../../testdata/net/price_service_poe2.bin");
+        let idx = PriceIndex::from_pack(Game::Poe2, "Conquerors of Wraeclast", answer).unwrap();
+        assert_eq!(idx.categories(), ["Currency", "Verisium", "UniqueFlasks", "UniqueTablets"]);
+        assert_eq!((idx.len(), idx.missing_types.len(), idx.type_errors.len()), (53 + 24 + 7 + 9, 0, 0));
+        assert!(idx.rates.exalted_per_divine().unwrap() > 10.0);
+        assert!(idx.price_item(&item("", "Exalted Orb", 5)).is_ok());
+        // Whatever is cut off or changed on the way is an error, not a panic or a wrong price.
+        for end in (0..answer.len()).step_by(97) {
+            assert!(PriceIndex::from_pack(Game::Poe2, "Conquerors of Wraeclast", &answer[..end]).is_err(), "{end}");
+        }
+        for at in (0..answer.len()).step_by(31) {
+            let mut broken = answer.to_vec();
+            broken[at] ^= 0x55;
+            let _ = PriceIndex::from_pack(Game::Poe2, "Conquerors of Wraeclast", &broken);
+        }
+    }
+
+    #[test]
+    fn unchanged_prices_are_confirmed_and_not_sent_again() {
+        let (t, c) = client();
+        t.push(200, &[("ETag", "\"a1\"")], &pack(&[("Currency", "exchange", COVENS_CURRENCY)]));
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DataCache::for_prices(dir.path());
+        let (idx, _) = c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap();
+        let age = |minutes: u64| {
+            let mut aged = idx.clone();
+            aged.fetched_at -= minutes * 60;
+            cache.write("ninja_poe1_Covens", &aged.to_json().unwrap()).unwrap();
+        };
+        // Exactly as old as allowed is old: that is when the next refresh comes.
+        age(15);
+        t.push(304, &[("ETag", "\"a1\"")], "");
+        let (same, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap();
+        assert!(failed.is_none() && !same.stale && same.age() < Duration::from_secs(5));
+        assert_eq!((same.len(), &same.rates), (idx.len(), &idx.rates));
+        assert!(t.sent()[1].headers.contains(&("If-None-Match".into(), "\"a1\"".into())));
+        // The confirmation is kept too.
+        assert!(!c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap().0.stale);
+        assert_eq!(t.sent().len(), 2);
+        // Something new takes its place, with its own tag.
+        age(20);
+        t.push(200, &[("ETag", "\"b2\"")], &pack(&[("Currency", "exchange", COVENS_CURRENCY), ("Fossil", "exchange", COVENS_FOSSIL)]));
+        let (new, _) = c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap();
+        assert_eq!((new.tag.as_str(), new.category("Fossil").count()), ("\"b2\"", 8));
+    }
+
+    #[test]
+    fn prices_the_service_cannot_renew_show_their_true_age() {
+        let (t, c) = client();
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DataCache::for_prices(dir.path());
+        let body = pack(&[("Currency", "exchange", COVENS_CURRENCY)]);
+        let ask = |behind: &str| {
+            cache.invalidate("ninja_poe1_Covens");
+            t.push(200, &[("ETag", "\"a1\""), ("X-Prices-Behind", behind), ("X-Prices-Problem", "poe.ninja answers with HTTP 502")], &body);
+            c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap()
+        };
+        // For a few minutes that is nothing to speak of.
+        let (idx, failed) = ask("240");
+        assert!(failed.is_none() && !idx.stale && idx.refresh_error.is_none());
+        assert!((240..250).contains(&idx.age().as_secs()));
+        let (idx, failed) = ask("7200");
+        assert!(failed.is_some() && idx.stale && idx.refresh_error.unwrap().contains("poe.ninja answers with HTTP 502"));
     }
 
     #[test]
     fn rate_limit_aborts_without_retry() {
-        let t = Arc::new(MockTransport::default());
-        let mut c = NinjaClient::with_transport(t.clone(), "");
-        c.request_gap = Duration::ZERO;
+        let (t, c) = client();
         t.push(429, &[("Retry-After", "30")], "");
-        let err = c.price_index(Game::Poe2, "Standard", &NinjaTypes::defaults(Game::Poe2)).unwrap_err();
+        let err = c.price_index(Game::Poe2, "Standard", None).unwrap_err();
         assert_eq!(err.retry_after(), Some(Duration::from_secs(30)));
         assert_eq!(t.sent().len(), 1);
-        assert_eq!(t.sent()[0].url, "https://poe.ninja/poe2/api/economy/exchange/current/overview?league=Standard&type=Currency");
         // A broken answer must not become a time no clock can hold.
         t.push(429, &[("Retry-After", "18446744073709551615")], "");
-        let err = c.price_index(Game::Poe2, "Standard", &NinjaTypes::defaults(Game::Poe2)).unwrap_err();
+        let err = c.price_index(Game::Poe2, "Standard", None).unwrap_err();
         assert_eq!(err.retry_after(), Some(Duration::from_secs(6 * 3600)));
     }
 
     #[test]
     fn parses_league_list() {
-        let t = Arc::new(MockTransport::default());
+        let (t, c) = client();
         t.push(200, &[], POE1_LEAGUES);
-        let c = NinjaClient::with_transport(t.clone(), "");
         let leagues = c.leagues(Game::Poe1).unwrap();
         assert_eq!(leagues.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Covens", "Hardcore Covens", "Standard", "Hardcore"]);
         assert_eq!(leagues[1].display_name, "Hardcore Covens");
-        assert_eq!(t.sent()[0].url, "https://poe.ninja/poe1/api/economy/leagues");
+        assert_eq!(t.sent()[0].url, format!("{PRICE_SERVICE}/v1/poe1/leagues"));
         // The current challenge league comes first.
         t.push(200, &[], POE1_LEAGUES);
         assert_eq!(c.default_league(Game::Poe1).unwrap().unwrap().name, "Covens");
@@ -1922,27 +1889,6 @@ mod tests {
 
     fn lines(l: &[&str]) -> Vec<String> {
         l.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn type_lists_cover_every_category_poe_ninja_serves() {
-        assert_eq!(POE1_EXCHANGE_TYPES.len(), 19);
-        assert_eq!(POE1_ITEM_TYPES.len(), 31);
-        assert_eq!(POE2_EXCHANGE_TYPES.len(), 15);
-        for t in ["Resonator", "Artifact", "Runegraft", "AllflameEmber", "Scarab"] {
-            assert!(POE1_EXCHANGE_TYPES.contains(&t), "{t}");
-        }
-        for t in ["BlightedMap", "BlightRavagedMap", "Beast", "Invitation", "Incubator", "Vial", "UniqueRelic", "ForbiddenJewel", "Memory", "Corpse"] {
-            assert!(POE1_ITEM_TYPES.contains(&t), "{t}");
-        }
-        assert!(POE2_EXCHANGE_TYPES.contains(&"Verisium"));
-        let d = NinjaTypes::defaults(Game::Poe1);
-        assert_eq!(d.exchange.len() + d.items.len(), 50);
-        assert!(!d.items.iter().any(|t| t == "BaseType"));
-        let all = NinjaTypes::everything(Game::Poe1);
-        assert!(all.items.iter().any(|t| t == "BaseType") && all.items.iter().any(|t| t == "ImbuedGem"));
-        assert_eq!(NinjaTypes::defaults(Game::Poe2).items.len(), POE2_ITEM_TYPES.len());
-        assert_eq!(NinjaTypes::everything(Game::Poe2), NinjaTypes::defaults(Game::Poe2));
     }
 
     #[test]
@@ -2207,129 +2153,108 @@ mod tests {
         assert!(idx.age() < Duration::from_secs(5));
         // The age and the new fields survive the disk format; the transient flags do not.
         idx.fetched_at = 1_000_000;
-        idx.requested_types = vec!["Currency".into(), "Scarab".into()];
+        idx.tag = "\"a1\"".into();
         idx.missing_types = vec!["Scarab".into()];
         idx.type_errors = vec![("Scarab".into(), "HTTP 500".into())];
         idx.stale = true;
         let back = PriceIndex::from_json(&idx.to_json().unwrap()).unwrap();
-        assert_eq!((back.fetched_at, back.requested_types.len(), back.type_errors.len(), back.stale), (1_000_000, 2, 1, false));
+        assert_eq!((back.fetched_at, back.tag.as_str(), back.type_errors.len(), back.stale), (1_000_000, "\"a1\"", 1, false));
         assert_eq!(back.lookup_all("Mageblood").len(), 4);
         assert!(back.lookup_all("Mageblood").iter().any(|e| !e.mod_lines.is_empty()));
-        assert!(back.covers(&NinjaTypes::currency_only()));
-        assert!(!back.covers(&NinjaTypes::defaults(Game::Poe1)));
         // An index written before these fields existed still loads.
         let old = r#"{"game":"poe1","league":"Standard","fetched_at":5,"source":"poe.ninja","rates":{"primary":"chaos","per_primary":{}},"entries":[{"name":"X","base_type":null,"category":"Currency","variant":null,"links":null,"gem_level":null,"gem_quality":null,"corrupted":false,"trade_id":"x","value":{"chaos":1.0,"divine":null,"exalted":null},"change_7d":null,"sparkline":[],"listing_count":null,"confidence":"High","icon":null}],"missing_types":[]}"#;
         let old = PriceIndex::from_json(old).unwrap();
-        assert_eq!((old.len(), old.requested_types.len()), (1, 0));
+        assert_eq!((old.len(), old.tag.as_str()), (1, ""));
     }
 
     #[test]
     fn stale_prices_are_refreshed_by_their_own_age_and_served_stale_when_offline() {
-        let t = Arc::new(MockTransport::default());
-        let mut c = NinjaClient::with_transport(t.clone(), "");
-        c.request_gap = Duration::ZERO;
-        let types = NinjaTypes::currency_only();
+        let (t, c) = client();
+        let currency = pack(&[("Currency", "exchange", COVENS_CURRENCY)]);
         let dir = tempfile::tempdir().unwrap();
         // The 24 h reference cache is passed on purpose: prices must not inherit its age.
         let cache = DataCache::new(dir.path());
-        t.push(200, &[], COVENS_CURRENCY);
-        let (idx, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        t.push(200, &[], &currency);
+        let (idx, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap();
         assert!(failed.is_none() && !idx.stale);
         // Age the stored copy by 31 minutes.
         let mut aged = idx.clone();
         aged.fetched_at -= 31 * 60;
         cache.write("ninja_poe1_Covens", &aged.to_json().unwrap()).unwrap();
-        t.push(200, &[], COVENS_CURRENCY);
-        let (fresh, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        t.push(200, &[], &currency);
+        let (fresh, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap();
         assert!(failed.is_none() && fresh.age() < Duration::from_secs(5));
         assert_eq!(t.sent().len(), 2);
         // Offline with an old copy: it is returned, marked, with its true age and the reason.
         cache.write("ninja_poe1_Covens", &aged.to_json().unwrap()).unwrap();
         t.push_err(NetError::Offline("no route".into()));
-        let (old, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        let (old, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap();
         assert!(failed.is_some_and(|e| e.is_offline()) && old.stale);
         assert!(old.age() >= Duration::from_secs(31 * 60));
         assert!(old.refresh_error.as_deref().unwrap().contains("no route"));
         // Refused by the server: how long it wants to be left alone comes along.
         t.push(429, &[("Retry-After", "600")], "");
-        let (_, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        let (_, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap();
         assert_eq!(failed.and_then(|e| e.retry_after()), Some(Duration::from_secs(600)));
-        // A fresh copy that lacks a requested type is rebuilt rather than reused.
-        cache.write("ninja_poe1_Covens", &idx.to_json().unwrap()).unwrap();
-        let more = NinjaTypes { exchange: vec!["Currency".into(), "Fossil".into()], items: Vec::new() };
-        t.push(200, &[], COVENS_CURRENCY);
-        t.push(200, &[], COVENS_FOSSIL);
-        let (both, _) = c.price_index_cached(&cache, Game::Poe1, "Covens", &more).unwrap();
-        assert_eq!(both.category("Fossil").count(), 8);
-        // A corrupt file is rebuilt; offline without any copy is an error.
+        // Out of order: what the service says about it is shown, a page of Cloudflare's is not.
+        for (body, said) in [(r#"{"error":"poe.ninja does not answer"}"#, "poe.ninja does not answer"), ("<!DOCTYPE html><title>1101</title>", "price service is not available")] {
+            t.push(502, &[], body);
+            let (old, _) = c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap();
+            let why = old.refresh_error.unwrap();
+            assert!(why.contains(said) && !why.contains('<'), "{why}");
+        }
+        // A corrupt file is replaced; offline without any copy is an error.
         cache.write("ninja_poe1_Covens", "{not json").unwrap();
-        t.push(200, &[], COVENS_CURRENCY);
-        assert!(c.price_index_cached(&cache, Game::Poe1, "Covens", &types).is_ok());
+        t.push(200, &[], &currency);
+        assert!(c.price_index_cached(&cache, Game::Poe1, "Covens").is_ok());
         cache.invalidate("ninja_poe1_Covens");
         t.push_err(NetError::Offline("no route".into()));
-        assert!(c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap_err().is_offline());
+        assert!(c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap_err().is_offline());
     }
 
     #[test]
     fn one_broken_category_does_not_cost_the_rest() {
-        let t = Arc::new(MockTransport::default());
-        let mut c = NinjaClient::with_transport(t.clone(), "");
-        c.request_gap = Duration::ZERO;
-        let types = NinjaTypes { exchange: vec!["Currency".into(), "Fossil".into(), "Scarab".into()], items: vec!["Map".into(), "Incubator".into(), "Beast".into()] };
-        t.push(200, &[], COVENS_CURRENCY);
-        t.push(500, &[], "upstream exploded");
-        t.push(200, &[], COVENS_SCARAB_EMPTY);
-        t.push(200, &[], COVENS_MAP);
-        t.push(200, &[], COVENS_INCUBATOR_EMPTY);
-        t.push(200, &[], "<html>not json</html>");
-        let idx = c.price_index(Game::Poe1, "Covens", &types).unwrap();
-        assert_eq!(idx.missing_types, vec!["Fossil", "Scarab", "Incubator", "Beast"]);
-        assert_eq!(idx.type_errors.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), vec!["Fossil", "Beast"]);
-        assert!(idx.type_errors[0].1.contains("500"));
-        assert_eq!(idx.requested_types.len(), 6);
-        assert!(idx.covers(&types));
+        let answer = pack(&[
+            ("Currency", "exchange", COVENS_CURRENCY),
+            ("Fossil", "exchange", "500"),
+            ("Scarab", "exchange", COVENS_SCARAB_EMPTY),
+            ("Map", "stash", COVENS_MAP),
+            ("Incubator", "stash", COVENS_INCUBATOR_EMPTY),
+            ("Beast", "stash", "<html>not json</html>"),
+        ]);
+        let idx = PriceIndex::from_pack(Game::Poe1, "Covens", answer.as_bytes()).unwrap();
+        assert_eq!(idx.missing_types, ["Fossil", "Scarab", "Incubator", "Beast"]);
+        assert_eq!(idx.type_errors.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["Fossil", "Beast"]);
+        assert_eq!(idx.type_errors[0].1, "HTTP 500");
         assert_eq!(idx.category("Map").count(), 35);
-        // Currency failing is fatal: nothing could be converted without it.
-        t.push(500, &[], "down");
-        assert!(matches!(c.price_index(Game::Poe1, "Covens", &types), Err(NetError::Http { status: 500, .. })));
+        // A document the service has not been able to renew for long is used, and named.
+        let old = answer.replace(r#""type":"Map","#, r#""type":"Map","failed":503,"#);
+        let idx = PriceIndex::from_pack(Game::Poe1, "Covens", old.as_bytes()).unwrap();
+        assert_eq!(idx.category("Map").count(), 35);
+        assert!(idx.type_errors.contains(&("Map".into(), "HTTP 503".into())) && !idx.missing_types.contains(&"Map".into()));
+        // An unreadable Currency is fatal: nothing could be converted without it.
+        let broken = pack(&[("Currency", "exchange", "<html>"), ("Map", "stash", COVENS_MAP)]);
+        assert!(matches!(PriceIndex::from_pack(Game::Poe1, "Covens", broken.as_bytes()), Err(NetError::Decode(_))));
     }
 
     #[test]
     fn private_and_unknown_leagues_are_errors_not_empty_indexes() {
-        let t = Arc::new(MockTransport::default());
-        let mut c = NinjaClient::with_transport(t.clone(), "");
-        c.request_gap = Duration::ZERO;
-        let err = c.price_index(Game::Poe1, "My Friends (PL12345)", &NinjaTypes::currency_only()).unwrap_err();
+        let (t, c) = client();
+        let err = c.price_index(Game::Poe1, "My Friends (PL12345)", None).unwrap_err();
         assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("private league")));
         assert!(t.sent().is_empty());
-        // A league poe.ninja does not track answers with empty documents.
-        t.push(200, &[], empty_overview());
-        let err = c.price_index(Game::Poe1, "Covenz", &NinjaTypes::currency_only()).unwrap_err();
-        assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("no price data") && m.contains("Covenz")));
-        // It is not asked for every one of the fifty kinds first, whichever way it says no.
-        for (status, body) in [(200, empty_overview()), (404, "")] {
-            let before = t.sent().len();
-            for _ in 0..EMPTY_TYPES_TO_GIVE_UP {
-                t.push(status, &[], body);
-            }
-            let err = c.price_index(Game::Poe1, "Covenz", &NinjaTypes::defaults(Game::Poe1)).unwrap_err();
-            assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("Covenz")));
-            assert_eq!(t.sent().len() - before, EMPTY_TYPES_TO_GIVE_UP);
+        // The service knows poe.ninja's leagues. One of them may have no prices yet.
+        for (status, body) in [(404, r#"{"error":"poe.ninja has no league called \"Covenz\""}"#.to_owned()), (200, pack(&[("Currency", "exchange", empty_overview())]))] {
+            t.push(status, &[], &body);
+            let err = c.price_index(Game::Poe1, "Covenz", None).unwrap_err();
+            assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("no price data") && m.contains("Covenz")), "{err}");
         }
     }
 
     #[test]
     fn poe2_uniques_come_from_the_stash_endpoint() {
-        let t = Arc::new(MockTransport::default());
-        let mut c = NinjaClient::with_transport(t.clone(), "");
-        c.request_gap = Duration::ZERO;
-        t.push(200, &[], POE2_CURRENCY);
-        t.push(200, &[], POE2_UNIQUES);
-        t.push(404, &[], "");
-        let types = NinjaTypes { exchange: vec!["Currency".into()], items: vec!["UniqueWeapons".into(), "UniqueWeapon".into()] };
-        let idx = c.price_index(Game::Poe2, "Forbidden Rites", &types).unwrap();
-        assert_eq!(t.sent()[1].url, "https://poe.ninja/poe2/api/economy/stash/current/item/overview?league=Forbidden%20Rites&type=UniqueWeapons");
-        assert_eq!(idx.missing_types, vec!["UniqueWeapon"], "a type poe.ninja does not know is reported");
+        let answer = pack(&[("Currency", "exchange", POE2_CURRENCY), ("UniqueWeapons", "stash", POE2_UNIQUES)]);
+        let idx = PriceIndex::from_pack(Game::Poe2, "Forbidden Rites", answer.as_bytes()).unwrap();
         let item = |base| PricedItem { name: "Brain Rattler", type_line: base, base_type: base, frame_type: 3, identified: true, ..Default::default() };
         // The same unique on its ordinary and its runeforged base has two prices.
         let plain = idx.price_item(&item("Studded Greatclub")).unwrap();
@@ -2516,11 +2441,7 @@ mod tests {
     }
 
     #[test]
-    fn every_documented_poe2_exchange_type_is_requested() {
-        // https://poe.ninja/docs/api, read on 15 December 2026.
-        for t in ["Currency", "Fragments", "Abyss", "UncutGems", "LineageSupportGems", "Essences", "SoulCores", "Idols", "Runes", "Ritual", "Expedition", "Delirium", "Breach", "Verisium", "Forgemarks"] {
-            assert!(POE2_EXCHANGE_TYPES.contains(&t), "{t}");
-        }
+    fn forgemarks_have_prices() {
         let mut idx = PriceIndex::new(Game::Poe2, "Conquerors of Wraeclast");
         assert_eq!(idx.add_exchange_overview("Forgemarks", POE2_FORGEMARKS).unwrap(), 17);
         assert!(idx.price_item(&item("", "Bloodvial of Komaki", 5)).is_ok());

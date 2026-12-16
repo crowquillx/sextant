@@ -20,10 +20,10 @@ fn a_failed_price_load_is_not_repeated_at_once() {
     let limited = NetError::RateLimited { retry_after: Duration::from_secs(3600), policy: None, local: false };
     let unknown = NetError::InvalidInput("poe.ninja has no price data for league \"Covenz\"".into());
     let offline = NetError::Offline("no route".into());
-    let half = crate::engine::PRICE_REFRESH;
-    assert_eq!((price_wait(&limited), price_wait(&unknown), price_wait(&offline)), (Duration::from_secs(3600), half, Duration::from_secs(120)));
+    let turn = crate::engine::PRICE_REFRESH;
+    assert_eq!((price_wait(&limited), price_wait(&unknown), price_wait(&offline)), (Duration::from_secs(3600), turn, Duration::from_secs(120)));
     let short = NetError::RateLimited { retry_after: Duration::from_secs(5), policy: None, local: false };
-    assert_eq!(price_wait(&short), half, "never sooner than an ordinary refresh");
+    assert_eq!(price_wait(&short), turn, "never sooner than an ordinary refresh");
 
     let mut hold = PriceHold::default();
     assert!(hold.allows("Covens", at) && !hold.take_due(at));
@@ -32,9 +32,9 @@ fn a_failed_price_load_is_not_repeated_at_once() {
     assert!(!hold.allows("Covenz", second) && !hold.take_due(second));
     // Another league is another question.
     assert!(hold.allows("Covens", second));
-    assert_eq!(hold.note_text(), "Sextant tries again in 30 minutes.");
+    assert_eq!(hold.note_text(), "Sextant tries again in 15 minutes.");
     // When the time is up it is tried once more, by the clock or by whoever asks first.
-    let later = at + half;
+    let later = at + turn;
     assert!(hold.allows("Covenz", later) && hold.take_due(later) && !hold.take_due(later));
     hold.note("Covenz", Some(price_wait(&offline)), later);
     assert_eq!(hold.note_text(), "Sextant tries again in 2 minutes.");

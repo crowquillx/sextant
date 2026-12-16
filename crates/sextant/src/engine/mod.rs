@@ -34,7 +34,7 @@ use std::time::{Duration, Instant, SystemTime};
 use rune::{Align, OverlayPlacement, ScreenEdge};
 use sextant_core::{Game, GameData};
 use sextant_log::{CampaignProgress, LogTime, SessionTracker, TradeTracker};
-use sextant_net::{ClientConfig, DataCache, DataKind, NinjaClient, NinjaTypes, PoePricesClient, PriceIndex, TradeClient};
+use sextant_net::{ClientConfig, DataCache, DataKind, NinjaClient, PoePricesClient, PriceIndex, TradeClient};
 use sextant_platform::clicks::ClickWatcher;
 use sextant_platform::{BackendState, Binding, Chord, Clipboard, FocusStatus, FocusTracker, GameMatcher, HotkeyEvent, HotkeyListener, KeySender, Modifiers, ResilientSender, ShortcutWatchdog, TrackerEvent, WheelDirection, WindowInfo};
 
@@ -50,7 +50,7 @@ pub use price::{Done, spawn};
 pub use trade::history_path;
 
 /// Price indexes are refreshed this often while the app runs.
-const PRICE_REFRESH: Duration = Duration::from_secs(30 * 60);
+const PRICE_REFRESH: Duration = sextant_net::DEFAULT_PRICE_MAX_AGE;
 /// How often a league found automatically is looked up again while running: leagues start and
 /// end while Sextant is open.
 const LEAGUE_RECHECK: Duration = Duration::from_secs(20 * 60);
@@ -1103,7 +1103,7 @@ impl Engine {
     }
 
     /// Counts the time the computer slept: what was loaded before is that much older, and so is
-    /// the newest log line. Without it half an hour of prices could last from one day to the next.
+    /// the newest log line. Without it a quarter of an hour of prices could last from one day to the next.
     fn count_sleep(&mut self, now: Instant) {
         let clocks = (SystemTime::now(), now);
         let slept = slept(std::mem::replace(&mut self.ticked, clocks), clocks);
@@ -1351,7 +1351,7 @@ impl Engine {
         ctx.prices_loading = true;
         let (cache, bus) = (self.px.price_cache.clone(), self.bus.clone());
         price::spawn("prices", move || {
-            let (result, wait) = match ninja.price_index_cached(&cache, game, &league, &NinjaTypes::defaults(game)) {
+            let (result, wait) = match ninja.price_index_cached(&cache, game, &league) {
                 Ok((index, failed)) => (Ok(Box::new(index)), failed.as_ref().map(price::price_wait)),
                 Err(e) => (Err(e.to_string()), Some(price::price_wait(&e))),
             };
@@ -1396,7 +1396,10 @@ impl Engine {
         let current = self.league(game) == league;
         let ctx = self.g_mut(game);
         ctx.prices_loading = false;
-        ctx.prices_at = Some(Instant::now());
+        // Prices kept from an earlier run are due again when they are old, not a whole turn later.
+        let now = Instant::now();
+        let age = result.as_ref().map_or(Duration::ZERO, |index| if index.stale { Duration::ZERO } else { index.age() });
+        ctx.prices_at = Some(now.checked_sub(age).unwrap_or(now));
         ctx.prices_hold.note(&league, wait, Instant::now());
         match result {
             // The league was changed meanwhile: neither its prices nor its failure matter now.

@@ -10,8 +10,9 @@ use std::time::{Duration, SystemTime};
 pub const DEFAULT_DATA_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Default maximum age of cached prices. Prices move far faster than the trade
-/// reference documents, so they get their own, much shorter age.
-pub const DEFAULT_PRICE_MAX_AGE: Duration = Duration::from_secs(30 * 60);
+/// reference documents, so they get their own, much shorter age: poe.ninja renews its PoE1
+/// prices about every 15 minutes (PoE2: every hour).
+pub const DEFAULT_PRICE_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
 /// A document returned by [`DataCache`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +42,7 @@ impl DataCache {
     }
 
     /// Cache for price data: same as [`DataCache::new`] but with [`DEFAULT_PRICE_MAX_AGE`]
-    /// (30 minutes) instead of the 24 hours used for reference documents.
+    /// (15 minutes) instead of the 24 hours used for reference documents.
     pub fn for_prices(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into(), max_age: DEFAULT_PRICE_MAX_AGE }
     }
@@ -251,7 +252,7 @@ mod tests {
     #[test]
     fn price_cache_has_its_own_short_age() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(DataCache::for_prices(dir.path()).max_age(), Duration::from_secs(30 * 60));
+        assert_eq!(DataCache::for_prices(dir.path()).max_age(), Duration::from_secs(15 * 60));
         assert_eq!(DataCache::new(dir.path()).max_age(), DEFAULT_DATA_MAX_AGE);
         assert!(DEFAULT_PRICE_MAX_AGE < DEFAULT_DATA_MAX_AGE);
     }

@@ -63,6 +63,13 @@ Found by the recording run and relied on by the code:
 | `ninja_poe2_exchange_currency_conquerors.json` | PoE2 exchange `Currency`, same league | 53 (all) |
 | `ninja_poe1_leagues.json` | the economy API's list of leagues, as its documentation gives it | whole document |
 
+## Real recording (16 December 2026)
+
+`price_service_poe2.bin`: an answer of the price service (`price-service/README.md` has the format)
+for the PoE2 league Conquerors of Wraeclast, cut to four of its 24 lists: exchange `Currency` (53
+lines) and `Verisium` (24), stash `UniqueFlasks` (7) and `UniqueTablets` (9). The lists are as sent,
+each packed with gzip.
+
 ## Present before this change
 
 `ninja_poe1_exchange_currency.json`, `ninja_poe1_item_uniquearmour.json`,

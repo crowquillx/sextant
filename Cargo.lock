@@ -3738,6 +3738,7 @@ version = "0.1.15"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "flate2",
  "image-webp",
  "png",
  "secret-service",

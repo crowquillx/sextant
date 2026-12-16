@@ -10,6 +10,8 @@ sextant-core = { path = "../sextant-core", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "socks-proxy"] }
+# Price lists arrive packed one by one (see `ninja.rs`). Already in the lock file through ureq.
+flate2 = "1"
 base64 = "0.22"
 thiserror = "2"
 zeroize = "1"

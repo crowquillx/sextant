@@ -77,6 +77,11 @@ such as `~b/o 55 chaos`.
 price and how much stock each seller has. Save searches, share them by code or watch up
 to five at once when signed in. Market history shows seven-day changes from poe.ninja.
 
+**Prices.** poe.ninja's prices are refreshed every 15 minutes. They come through
+[Sextant's price service](price-service/README.md), because poe.ninja asks desktop apps not to
+call it from every player's computer. The service passes poe.ninja's lists on unchanged. It sees
+which league you ask for and keeps no record of it.
+
 **Whispers.** Trade cards let you invite a buyer, start a trade and send quick replies.
 When the buyer arrives, Sextant highlights the stash cell from the whisper. You can
 export trades as CSV or forward notifications to Telegram or Discord. Sextant only

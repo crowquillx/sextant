@@ -910,7 +910,7 @@ fn why_section(s: &PanelState) -> Option<El> {
     let mut how: Vec<El> = v.how.iter().map(|h| small(h, p.muted)).collect();
     for e in &s.estimates {
         match e.source.as_str() {
-            "poe.ninja" => how.push(small("poe.ninja: the league-wide going rate, refreshed every 30 minutes.", p.muted)),
+            "poe.ninja" => how.push(small("poe.ninja: the league-wide going rate, refreshed every 15 minutes.", p.muted)),
             "poeprices.info" => how.push(small("poeprices.info: an automated estimate from similar rare listings.", p.muted)),
             _ => {}
         }

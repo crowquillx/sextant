@@ -216,7 +216,7 @@ impl Check {
 
 /// State of the price features that is not tied to one search.
 pub struct PriceState {
-    /// Price data has its own cache: half an hour, not the day reference documents get.
+    /// Price data has its own cache: a quarter of an hour, not the day reference documents get.
     pub price_cache: Arc<DataCache>,
     /// The trade site's filter list, per game.
     pub schema: [Option<Arc<FilterSchema>>; 2],
@@ -683,7 +683,7 @@ pub fn price_footer(index: &PriceIndex) -> (String, Tone) {
     (parts.join(" · "), tone)
 }
 
-/// How long poe.ninja is left alone after this failure: as long as it asks for, and no less than
+/// How long the price service is left alone after this failure: as long as it asks for, and no less than
 /// between two ordinary refreshes. Without a network nothing reaches it, so that is tried again
 /// soon.
 pub(super) fn price_wait(e: &NetError) -> Duration {
@@ -710,7 +710,7 @@ impl PriceHold {
         self.0.take_if(|(_, at, wait)| now.saturating_duration_since(*at) >= *wait).is_some()
     }
 
-    /// `Sextant tries again in 30 minutes.`
+    /// `Sextant tries again in 15 minutes.`
     pub(super) fn note_text(&self) -> String {
         let wait = self.0.as_ref().map_or(super::PRICE_REFRESH, |(_, _, wait)| *wait);
         let minutes = wait.as_secs().div_ceil(60).max(1);
