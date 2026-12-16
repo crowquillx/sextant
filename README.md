@@ -155,12 +155,12 @@ totals are deleted after 25 months. The service doesn't read or store your IP ad
 doesn't record who asked for what. [Cloudflare](https://www.cloudflare.com/privacypolicy/) runs the
 servers, so it handles your IP address to answer each request.
 
-**Anonymous usage counts are off unless you turn them on** under **Settings → General** (in
-versions after 1.0.0). Once a day, Sextant then tells the price service that one more player was
-here, whether that was the first time this week or month, and how many requests it made to each
-site. The settings page shows the exact text it will send. There is no ID in it, so reports can't
-be linked to you or to each other. Turning it off deletes the counts on your computer. Reports
-already sent are part of the totals and can't be picked out again.
+**Anonymous usage counts are off unless you turn them on** under **Settings → General**. Once a
+day, Sextant then tells the price service that one more player was here, whether that was the first
+time this week or month, and how many requests it made to each site. The settings page shows the
+exact text it will send. There is no ID in it, so reports can't be linked to you or to each other.
+Turning it off deletes the counts on your computer. Reports already sent are part of the totals and
+can't be picked out again.
 
 [How the service counts](price-service/README.md#what-it-counts)
 
