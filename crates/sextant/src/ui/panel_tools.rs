@@ -843,8 +843,8 @@ fn regex_section(s: &PanelState) -> El {
                 })
                 .on_input_change(move |s: &mut PanelState, _| {
                     let typed = s.regex_mins.get(i).map(|e| e.text.trim().to_owned()).unwrap_or_default();
-                    // Only digits count; anything else asks no minimum until it is corrected.
-                    let min = typed.parse::<u32>().unwrap_or(0);
+                    // Only a number counts; anything else asks no minimum until it is corrected.
+                    let min = super::panel::parse_count(&typed).unwrap_or(0);
                     s.bus.send(Cmd::RegexMinimum { id: id.clone(), min });
                 })
                 .on_submit(|s: &mut PanelState, tx| s.give_keys_back(tx));

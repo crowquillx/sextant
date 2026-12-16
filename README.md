@@ -36,10 +36,11 @@ with the game yet.
 1. Run `sextant`. On first launch, **Settings → System** shows whether hotkeys, focus
    tracking and clipboard access work on your desktop. You can reopen settings from the tray
    or with the gear button on the panel.
-2. Under **Settings → General**, check your league and choose which games you play.
-   Sextant usually finds `Client.txt` automatically. Set its path here if trade whispers
-   or zone changes aren't showing up. The overlay size, a colour-blind palette and a switch
-   to turn off animations are here too.
+2. Under **Settings → General**, choose which games you play. The overlay size, a colour-blind
+   palette and a switch to turn off animations are here too. Then check your league on the
+   game's own page (**Settings → Path of Exile** or **Path of Exile 2**). Sextant usually
+   finds `Client.txt` automatically. Set its path there if trade whispers or zone changes
+   aren't showing up.
 3. Use **windowed fullscreen** and **English item text**. Hover over an item and press
    **Ctrl+D**. Click back in the game to close the panel.
 

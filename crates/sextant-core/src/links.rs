@@ -36,13 +36,24 @@ pub fn wiki_url(item: &ParsedItem) -> String {
     format!("{host}{}", encode(subject(item), "_"))
 }
 
-/// poedb search page for the item.
+/// The item's page on PoEDB: its name without apostrophes, with `_` for spaces. The site's search
+/// sends most names to its front page, so it is only asked for the names no page goes by
+/// (contracts and captured beasts, with a `:` or a `,` in them).
 pub fn poedb_url(item: &ParsedItem) -> String {
-    let host = match item.game {
-        Game::Poe1 => "https://poedb.tw/us/search?q=",
-        Game::Poe2 => "https://poe2db.tw/us/search?q=",
+    let (host, maps) = match item.game {
+        Game::Poe1 => ("https://poedb.tw/us/", "Maps"),
+        Game::Poe2 => ("https://poe2db.tw/us/", "Waystones"),
     };
-    format!("{host}{}", encode(subject(item), "+"))
+    if item.map.is_some() && item.rarity != Rarity::Unique {
+        return format!("{host}{maps}");
+    }
+    let name = subject(item);
+    if name.contains([':', ',']) {
+        return format!("{host}search?q={}", encode(name, "+"));
+    }
+    // All levels of an uncut gem share a page.
+    let name = name.split(" (").next().unwrap_or(name);
+    format!("{host}{}", encode(&name.replace('\'', ""), "_"))
 }
 
 /// Craft of Exile entry point for the game. Only meaningful for craftable (non-unique gear) items.

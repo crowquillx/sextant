@@ -714,7 +714,8 @@ fn default_commands() -> Vec<ChatCommand> {
         cmd("passives", "Passive points summary", "/passives", true),
         cmd("played", "Time played", "/played", true),
         cmd("deaths", "Death count", "/deaths", true),
-        cmd("kingsmarch", "Go to Kingsmarch", "/kingsmarch", true),
+        // In Path of Exile 2 the town of that name is part of the campaign, reached by waypoint.
+        ChatCommand { game: Some("poe1".into()), ..cmd("kingsmarch", "Go to Kingsmarch", "/kingsmarch", true) },
         cmd("invite-last", "Invite last whisperer", "/invite {last}", true),
         cmd("whois-last", "Look up last whisperer (/whois)", "/whois {last}", true),
         cmd("reply", "Reply to last whisper", "@{last} ", false),

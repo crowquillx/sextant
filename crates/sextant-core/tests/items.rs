@@ -801,12 +801,28 @@ fn map_danger_analysis() {
 fn helper_links() {
     let unique = item(Game::Poe1, "accessory_ventor_gamble");
     assert_eq!(wiki_url(&unique), "https://www.poewiki.net/wiki/Ventor%27s_Gamble");
-    assert_eq!(poedb_url(&unique), "https://poedb.tw/us/search?q=Ventor%27s+Gamble");
+    assert_eq!(poedb_url(&unique), "https://poedb.tw/us/Ventors_Gamble");
     assert_eq!(craft_of_exile_url(&unique), None);
     let rare = item(Game::Poe2, "armour_pain_guardian");
     assert_eq!(wiki_url(&rare), "https://www.poe2wiki.net/wiki/Sacramental_Robe");
-    assert_eq!(poedb_url(&rare), "https://poe2db.tw/us/search?q=Sacramental+Robe");
+    assert_eq!(poedb_url(&rare), "https://poe2db.tw/us/Sacramental_Robe");
     assert!(craft_of_exile_url(&rare).unwrap().contains("game=poe2"));
+    // Pages seen on the site on 2026-12-15; a name without one gets an empty answer.
+    let copied = |game: Game, class: &str, rarity: &str, name: &str| {
+        let text = format!("Item Class: {class}\nRarity: {rarity}\n{name}\n--------\nItem Level: 80\n");
+        poedb_url(&parse_item(&text, game, data(game)).unwrap())
+    };
+    for (game, class, rarity, name, url) in [
+        (Game::Poe1, "Warstaves", "Normal", "Maelström Staff", "https://poedb.tw/us/Maelstr%C3%B6m_Staff"),
+        (Game::Poe1, "One Hand Maces", "Unique", "Mjölner\nGavel", "https://poedb.tw/us/Mj%C3%B6lner"),
+        (Game::Poe1, "Maps", "Normal", "Map (Tier 16)", "https://poedb.tw/us/Maps"),
+        (Game::Poe1, "Contracts", "Normal", "Contract: Mansion", "https://poedb.tw/us/search?q=Contract:+Mansion"),
+        (Game::Poe2, "Waystones", "Normal", "Waystone (Tier 15)", "https://poe2db.tw/us/Waystones"),
+        (Game::Poe2, "Uncut Skill Gems", "Currency", "Uncut Skill Gem (Level 19)", "https://poe2db.tw/us/Uncut_Skill_Gem"),
+        (Game::Poe2, "Stackable Currency", "Currency", "Divine Orb", "https://poe2db.tw/us/Divine_Orb"),
+    ] {
+        assert_eq!(copied(game, class, rarity, name), url, "{name}");
+    }
     assert_eq!(trade_site_url(Game::Poe1, "Hardcore Covens", "abc123"), "https://www.pathofexile.com/trade/search/Hardcore%20Covens/abc123");
     assert_eq!(trade_site_url(Game::Poe2, "Standard", "xyz"), "https://www.pathofexile.com/trade2/search/poe2/Standard/xyz");
     assert_eq!(trade_search_path(Game::Poe2, "Standard"), "/api/trade2/search/poe2/Standard");

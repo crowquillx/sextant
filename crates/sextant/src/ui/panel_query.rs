@@ -5,7 +5,7 @@ use rune::{El, Key, KeyEvent, TextEdit, col, edit_access, el, icon, row, spacer,
 use rune_kit::glyphs;
 
 use super::model::*;
-use super::panel::{PanelState, parse_num};
+use super::panel::{PanelState, is_unread, parse_count, parse_num};
 use super::theme::{self, Framed, Btn, pal};
 use crate::bus::Cmd;
 
@@ -132,10 +132,16 @@ fn field_full(edit: &TextEdit, key: String, placeholder: &'static str, width: f3
     ))
 }
 
+/// Marks a number field whose text cannot be read, and so changes nothing.
+pub(super) fn typed_number(field: El, unread: bool) -> El {
+    if unread { field.border(1.0, pal().bad).help("This is not a number, so it is ignored") } else { field }
+}
+
 fn num_field(edit: &TextEdit, key: String, placeholder: &'static str, dim: bool, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static) -> El {
     let access = std::rc::Rc::new(access);
     let (read, clear) = (access.clone(), access.clone());
-    field_with(edit, key, placeholder, 48.0, 9, dim, edit_access(move |s: &mut PanelState| read(s)), move |input| {
+    let unread = is_unread(&edit.text, parse_num);
+    let input = field_with(edit, key, placeholder, 48.0, 9, dim, edit_access(move |s: &mut PanelState| read(s)), move |input| {
         input
             // Up and down step the number, with Shift by ten; a right click empties the field.
             .on_input_key(move |s: &mut PanelState, ev: &KeyEvent, _| {
@@ -150,7 +156,8 @@ fn num_field(edit: &TextEdit, key: String, placeholder: &'static str, dim: bool,
                 true
             })
             .on_secondary_press(move |s: &mut PanelState, _, _| clear(s).clear())
-    })
+    });
+    typed_number(input, unread)
 }
 
 /// A typed number moved by `by`; a field with no number in it starts at zero, one with something
@@ -387,7 +394,10 @@ fn exchange_options(s: &PanelState, ex: &ExchangeOptions) -> El {
                 .child(text("Pay with").font(theme::SMALL).color(p.muted))
                 .child(field(&s.bulk_have, "bulk-have".into(), "chaos, divine", 0.0, 80, false, |s: &mut PanelState| &mut s.bulk_have))
                 .child(text("Quantity").font(theme::SMALL).color(p.muted))
-                .child(field_with(&s.bulk_qty, "bulk-qty".into(), "1 lot", 60.0, 7, false, |s: &mut PanelState| &mut s.bulk_qty, |input| input.on_input_change(|s: &mut PanelState, _| s.bulk_qty_typed = true))),
+                .child(typed_number(
+                    field_with(&s.bulk_qty, "bulk-qty".into(), "1 lot", 60.0, 7, false, |s: &mut PanelState| &mut s.bulk_qty, |input| input.on_input_change(|s: &mut PanelState, _| s.bulk_qty_typed = true)),
+                    is_unread(&s.bulk_qty.text, parse_count),
+                )),
         )
         .child(
             row().w_full().gap(5.0).flex_wrap()

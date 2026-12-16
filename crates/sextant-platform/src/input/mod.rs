@@ -191,12 +191,19 @@ pub trait KeySender: Send {
         let _ = timeout;
     }
 
-    /// Presses and releases a chord.
+    /// Presses and releases a chord. When either fails half-way, what may still be down is let
+    /// go of: a Ctrl left behind would turn the player's clicks into Ctrl+clicks.
     fn tap(&mut self, chord: &Chord) -> Result<()> {
         let timing = self.timing();
-        self.press(chord)?;
-        std::thread::sleep(timing.hold);
-        self.release(chord)?;
+        let mut sent = self.press(chord);
+        if sent.is_ok() {
+            std::thread::sleep(timing.hold);
+            sent = self.release(chord);
+        }
+        if sent.is_err() {
+            let _ = self.release(chord);
+            return sent;
+        }
         std::thread::sleep(timing.gap);
         Ok(())
     }
@@ -420,4 +427,76 @@ pub(crate) fn best_layout() -> Result<ChosenLayout> {
         source: KeymapSource::GeneratedUs,
         seat_has_keyboard,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A keyboard that fails one event, as `SendInput` does while a UAC prompt is up.
+    #[derive(Default)]
+    struct Flaky {
+        held: Modifiers,
+        key_down: bool,
+        events: u32,
+        fails: u32,
+    }
+
+    impl Flaky {
+        fn event(&mut self) -> Result<()> {
+            self.events += 1;
+            if self.events == self.fails { Err(Error::Wayland("the desktop is not available".into())) } else { Ok(()) }
+        }
+    }
+
+    impl KeySender for Flaky {
+        fn backend(&self) -> InputBackend {
+            InputBackend::SendInput
+        }
+        fn timing(&self) -> Timing {
+            Timing::INSTANT
+        }
+        fn set_timing(&mut self, _: Timing) {}
+        fn press(&mut self, chord: &Chord) -> Result<()> {
+            for modifier in chord.mods.iter() {
+                self.event()?;
+                self.held |= modifier;
+            }
+            self.event()?;
+            self.key_down = true;
+            Ok(())
+        }
+        fn release(&mut self, _: &Chord) -> Result<()> {
+            self.event()?;
+            self.key_down = false;
+            for modifier in self.held.iter() {
+                self.event()?;
+                self.held = self.held.without(modifier);
+            }
+            Ok(())
+        }
+        fn type_text(&mut self, _: &str) -> Result<()> {
+            Ok(())
+        }
+        fn release_modifiers(&mut self, _: Modifiers) -> Result<()> {
+            Ok(())
+        }
+        fn can_release_foreign_modifiers(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_tap_that_fails_half_way_leaves_nothing_held() {
+        let chord: Chord = "ctrl+alt+c".parse().unwrap();
+        // Two modifiers and a key, down and up: six events, any of which can fail.
+        for fails in 1..=6 {
+            let mut keyboard = Flaky { fails, ..Flaky::default() };
+            assert!(keyboard.tap(&chord).is_err(), "event {fails}");
+            assert!(keyboard.held.is_empty() && !keyboard.key_down, "event {fails}: {:?} still held", keyboard.held);
+        }
+        let mut keyboard = Flaky::default();
+        keyboard.tap(&chord).unwrap();
+        assert!(keyboard.held.is_empty() && !keyboard.key_down && keyboard.events == 6);
+    }
 }

@@ -508,18 +508,34 @@ fn num_edit(v: Option<f64>) -> TextEdit {
     TextEdit::new(v.map(fmt_edit).unwrap_or_default())
 }
 
-/// Parses a user-typed bound. Accepts `12`, `12.5`, `12,5`, `-3`; anything else is "no bound".
+/// Parses a user-typed bound. Accepts `12`, `12.5`, `12,5`, `-3`, `1,000`, `1 000`, `5k` and
+/// `90%`; anything else is "no bound", and its field says so ([`is_unread`]).
 pub fn parse_num(s: &str) -> Option<f64> {
-    let t = s.trim().replace(',', ".");
-    if t.is_empty() {
-        return None;
-    }
-    t.parse::<f64>().ok().filter(|v| v.is_finite())
+    let t = s.trim();
+    let t = t.strip_suffix('%').unwrap_or(t);
+    let (t, unit) = t.strip_suffix(['k', 'K']).map_or((t, 1.0), |t| (t, 1000.0));
+    let t = t.trim();
+    // A comma or a space before exactly three digits parts thousands; any other comma is a
+    // decimal one.
+    let whole = t.split('.').next().unwrap_or(t).trim_start_matches('-');
+    let mut groups = whole.split([',', ' ']);
+    let first = groups.next().unwrap_or_default();
+    let digits = |g: &str| g.bytes().all(|b| b.is_ascii_digit());
+    let thousands = (1..=3).contains(&first.len()) && !first.starts_with('0') && digits(first) && groups.all(|g| g.len() == 3 && digits(g));
+    let plain = if thousands { t.replace([',', ' '], "") } else { t.replace(',', ".") };
+    let v = plain.parse::<f64>().ok()?;
+    // 1.15 times a thousand is not quite 1150 in binary.
+    Some(if unit == 1.0 { v } else { (v * unit).round() }).filter(|v| v.is_finite())
 }
 
 /// A wanted quantity: a whole number above zero, or nothing.
 pub fn parse_count(s: &str) -> Option<u32> {
-    s.trim().parse::<u32>().ok().filter(|n| *n > 0)
+    parse_num(s).filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX) && n.fract() == 0.0).map(|n| n as u32)
+}
+
+/// Something is typed that could not be read, so it has no effect: its field turns red.
+pub(super) fn is_unread<T>(typed: &str, read: fn(&str) -> Option<T>) -> bool {
+    !typed.trim().is_empty() && read(typed).is_none()
 }
 
 /// Overlay-wide keys: Escape closes; Enter searches when no field has the focus.
@@ -1158,7 +1174,7 @@ fn market_tab(s: &PanelState) -> El {
         .child(theme::button("Rates", Btn::Normal).key("exchange-search").help("Search bulk exchange rates").on_press(market_exchange));
     let exchange_options = row().w_full().gap(5.0).center_y().flex_wrap()
         .child(text("Quantity").font(theme::SMALL).color(p.muted))
-        .child(field_submitting(&s.exchange_qty, "exchange-qty".into(), "1 lot", 60.0, 7, false, |s: &mut PanelState| &mut s.exchange_qty, market_exchange))
+        .child(super::panel_query::typed_number(field_submitting(&s.exchange_qty, "exchange-qty".into(), "1 lot", 60.0, 7, false, |s: &mut PanelState| &mut s.exchange_qty, market_exchange), is_unread(&s.exchange_qty.text, parse_count)))
         .child(theme::chip("Include low stock", s.exchange_short.then_some(true)).key("exchange-short").help("Also list sellers who cannot fill a whole lot").on_press(|s: &mut PanelState| s.exchange_short = !s.exchange_short))
         .child(theme::chip("One offer per seller", s.exchange_collapse.then_some(true)).key("exchange-collapse").help("Show only the best offer from each seller").on_press(|s: &mut PanelState| s.exchange_collapse = !s.exchange_collapse));
     body = body
@@ -1227,6 +1243,15 @@ mod tests {
         assert_eq!(parse_num(""), None);
         assert_eq!(parse_num("abc"), None);
         assert_eq!(parse_num("inf"), None);
+        for (typed, number) in [("1,000", 1000.0), ("12,500.5", 12_500.5), ("-1,000", -1000.0), ("1 000 000", 1_000_000.0), ("0,125", 0.125), ("1,25", 1.25), ("1,0000", 1.0), ("1.000", 1.0), ("5k", 5000.0), ("1.15k", 1150.0), ("1,5 K", 1500.0), ("90%", 90.0), (".5", 0.5)] {
+            assert_eq!(parse_num(typed), Some(number), "{typed}");
+        }
+        for typed in [">=5", "5 6", "1,000,00", "k", "%", "-"] {
+            assert_eq!(parse_num(typed), None, "{typed}");
+            assert!(is_unread(typed, parse_num), "{typed}");
+        }
+        assert!(!is_unread("  ", parse_num) && !is_unread("1,000", parse_num));
+        assert_eq!((parse_count("1,000"), parse_count("2k"), parse_count("1.5"), parse_count("0"), parse_count("-4")), (Some(1000), Some(2000), None, None, None));
     }
 
     #[test]

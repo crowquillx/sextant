@@ -958,7 +958,7 @@ impl Engine {
                 // Still the current league: nothing to say.
                 Ok(name) if *name == current => return,
                 Ok(name) => {
-                    crate::status::ok(&key, &format!("{} league", game.label()), format!("Following the current league: {name} (was {current}). Change it in Settings → General."));
+                    crate::status::ok(&key, &format!("{} league", game.label()), format!("Following the current league: {name} (was {current}). Change it in Settings → {}.", game.label()));
                     self.toast(format!("{}: {name} is the current league now; prices and searches use it.", game.label()), Tone::Info, 8);
                     self.cfg.leagues.set(game as usize, name.clone(), true);
                     self.save_config();
@@ -977,13 +977,13 @@ impl Engine {
         }
         let name = match result {
             Ok(name) => {
-                crate::status::ok(&key, &format!("{} league", game.label()), if name == "Standard" { "No challenge league is running: using Standard. Change it in Settings → General.".to_owned() } else { format!("Using {name}, the current challenge league. Change it in Settings → General.") });
-                self.toast(format!("{}: prices and searches use the {name} league. Change it in Settings → General.", game.label()), Tone::Info, 6);
+                crate::status::ok(&key, &format!("{} league", game.label()), if name == "Standard" { format!("No challenge league is running: using Standard. Change it in Settings → {}.", game.label()) } else { format!("Using {name}, the current challenge league. Change it in Settings → {}.", game.label()) });
+                self.toast(format!("{0}: prices and searches use the {name} league. Change it in Settings → {0}.", game.label()), Tone::Info, 6);
                 name
             }
             Err(e) => {
-                crate::status::warn(&key, &format!("{} league", game.label()), format!("The current league could not be found ({e}); using Standard."), "Set your league in Settings → General.");
-                self.toast(format!("{}: could not find the current league; using Standard. Set yours in Settings → General.", game.label()), Tone::Warn, 8);
+                crate::status::warn(&key, &format!("{} league", game.label()), format!("The current league could not be found ({e}); using Standard."), format!("Set your league in Settings → {}.", game.label()));
+                self.toast(format!("{0}: could not find the current league; using Standard. Set yours in Settings → {0}.", game.label()), Tone::Warn, 8);
                 "Standard".to_owned()
             }
         };
@@ -1331,7 +1331,7 @@ impl Engine {
         self.sync_trade_session();
         if league.trim().is_empty() {
             self.ensure_league(game);
-            return self.set_status(market, generation, SearchStatus::Error("Still finding the current league. Try again in a moment, or set your league in Settings → General.".into()));
+            return self.set_status(market, generation, SearchStatus::Error(format!("Still finding the current league. Try again in a moment, or set your league in Settings → {}.", game.label())));
         }
         if is_private_league(&league) && !self.g(game).client.has_session() {
             return self.set_status(market, generation, SearchStatus::Error(format!("{league} is a private league: the trade site only shows it to a signed-in member. {SIGN_IN_HINT}.")));
