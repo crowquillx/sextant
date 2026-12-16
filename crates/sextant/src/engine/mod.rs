@@ -25,6 +25,7 @@ mod session;
 pub mod share;
 mod trade;
 pub mod translate;
+pub mod usage;
 mod value;
 
 use std::sync::Arc;
@@ -305,6 +306,7 @@ pub struct Engine {
     hud_hidden: bool,
     /// What the overlay-state file holds.
     kept_saved: keep::Kept,
+    usage: usage::UsageState,
     /// Whether the start-up summary of problems was shown.
     status_announced: bool,
 }
@@ -485,6 +487,7 @@ impl Engine {
             status_shown: u64::MAX,
             hud_hidden: false,
             kept_saved: keep::Kept::default(),
+            usage: usage::UsageState::default(),
             status_announced: false,
             cfg,
         };
@@ -639,6 +642,7 @@ impl Engine {
         self.save_history(Game::Poe2);
         self.save_logs();
         self.save_kept(true);
+        self.save_usage();
     }
 
     fn on_msg(&mut self, msg: Msg) {
@@ -1138,6 +1142,7 @@ impl Engine {
         self.tick_logs(now);
         self.tick_accounts();
         self.tick_live();
+        self.tick_usage(now);
         let active = self.active;
         if self.g_mut(active).prices_hold.take_due(now) || self.g(active).prices_at.is_some_and(|t| now.duration_since(t) > PRICE_REFRESH) {
             self.refresh_prices(active);
@@ -1228,6 +1233,7 @@ impl Engine {
         crate::ui::theme::set_color_blind(self.cfg.general.color_blind);
         crate::ui::theme::set_reduce_motion(self.cfg.general.reduce_motion);
         self.matcher = GameMatcher::new(self.cfg.general.window_rules.clone());
+        self.follow_usage_switch();
         // The views read the size as they run, which the updates below make them do.
         crate::ui::theme::set_scale(self.cfg.general.ui_scale);
         if self.ui.panel_shown() {

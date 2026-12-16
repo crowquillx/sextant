@@ -133,6 +133,7 @@ fn connect(target: &LiveTarget) -> Result<(TcpStream, tungstenite::WebSocket<tun
     let tcp = tcp.ok_or_else(|| unreachable(last))?;
     let timeouts = |t| tcp.set_read_timeout(Some(t)).and_then(|()| tcp.set_write_timeout(Some(CONNECT_TIMEOUT)));
     timeouts(CONNECT_TIMEOUT).map_err(|e| fail(e.to_string()))?;
+    crate::usage::count(&target.url);
     // A second handle on the same socket, to change its timeout once TLS has taken the first.
     let handle = tcp.try_clone().map_err(|e| fail(e.to_string()))?;
     let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));

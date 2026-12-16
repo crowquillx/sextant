@@ -79,8 +79,8 @@ to five at once when signed in. Market history shows seven-day changes from poe.
 
 **Prices.** poe.ninja's prices are refreshed every 15 minutes. They come through
 [Sextant's price service](price-service/README.md), because poe.ninja asks desktop apps not to
-call it from every player's computer. The service passes poe.ninja's lists on unchanged. It sees
-which league you ask for and keeps no record of it.
+call it from every player's computer. The service passes poe.ninja's lists on unchanged.
+[Privacy](#privacy) says what it counts.
 
 **Whispers.** Trade cards let you invite a buyer, start a trade and send quick replies.
 When the buyer arrives, Sextant highlights the stash cell from the whisper. You can
@@ -147,6 +147,26 @@ header, and reads your account name from the site if you leave it empty.
 - Signing out removes the local cookie. Log out on the website to invalidate the session.
 - Telegram tokens and Discord webhooks also use the keyring. Without one, Sextant stores
   them in your user-only configuration file.
+
+## Privacy
+
+Sextant has no accounts of its own and no tracking. It talks directly to the sites it gets data
+from, such as pathofexile.com, and they see your IP address as they would in a browser.
+
+**The price service** gets your game and league with each price request. It counts requests, how
+many copies of Sextant are open at once and how often it asks poe.ninja, as totals per day. These
+totals are deleted after 25 months. The service doesn't read or store your IP address, and it
+doesn't record who asked for what. [Cloudflare](https://www.cloudflare.com/privacypolicy/) runs the
+servers, so it handles your IP address to answer each request.
+
+**Anonymous usage counts are off unless you turn them on** under **Settings → General** (in
+versions after 1.0.0). Once a day, Sextant then tells the price service that one more player was
+here, whether that was the first time this week or month, and how many requests it made to each
+site. The settings page shows the exact text it will send. There is no ID in it, so reports can't
+be linked to you or to each other. Turning it off deletes the counts on your computer. Reports
+already sent are part of the totals and can't be picked out again.
+
+[How the service counts](price-service/README.md#what-it-counts)
 
 ## Known limits
 

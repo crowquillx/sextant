@@ -31,6 +31,7 @@ pub mod secrets;
 pub mod stash;
 pub mod trade;
 pub mod treedata;
+pub mod usage;
 
 pub use builds::{
     BuildFetcher, MAX_BUILD_BYTES, MAX_BUILD_FILE_BYTES, build_planner_dirs, build_planner_dirs_in, list_build_files, write_build_file,

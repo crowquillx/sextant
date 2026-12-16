@@ -1482,6 +1482,14 @@ impl NinjaClient {
         }
     }
 
+    /// Sends a day's anonymous usage counts, which the player has turned on.
+    pub fn send_report(&self, report: &crate::usage::Report) -> Result<(), NetError> {
+        // The answer is empty. Marked as gzip it would fail to unpack, and the day would go out twice.
+        let req = HttpRequest::post_json(format!("{}/v1/counts", self.base_url), report.json()).header("User-Agent", self.user_agent.clone()).header("Accept-Encoding", "identity");
+        let resp = self.transport.execute(&req)?;
+        if resp.is_success() { Ok(()) } else { Err(NetError::Http { status: resp.status, message: resp.body.chars().take(200).collect() }) }
+    }
+
     /// Economy leagues poe.ninja currently tracks for a game, the current challenge league first.
     pub fn leagues(&self, game: Game) -> Result<Vec<NinjaLeague>, NetError> {
         Ok(serde_json::from_slice(&self.get(&format!("/v1/{}/leagues", game.short()), "")?.body)?)
@@ -1735,6 +1743,28 @@ mod tests {
         let (again, _) = c.price_index_cached(&cache, Game::Poe1, "Hardcore Covens").unwrap();
         assert_eq!(again.len(), idx.len());
         assert_eq!(t.sent().len(), 1);
+    }
+
+    /// An empty answer marked as gzip, which a server in between may make of it, cannot be
+    /// unpacked: the report would count as not sent and go out again every hour.
+    #[test]
+    fn a_report_that_arrived_is_not_sent_again() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(tcp.try_clone().unwrap()).lines().map_while(Result::ok);
+            let head: Vec<String> = lines.by_ref().take_while(|l| !l.is_empty()).map(|l| l.to_lowercase()).collect();
+            let packed = head.iter().any(|l| l.starts_with("accept-encoding:") && l.contains("gzip"));
+            let marked = if packed { "Content-Encoding: gzip\r\n" } else { "" };
+            write!(tcp, "HTTP/1.1 204 No Content\r\n{marked}Connection: close\r\n\r\n").unwrap();
+            head
+        });
+        let mut client = NinjaClient::new(&ClientConfig::default()).unwrap();
+        client.base_url = format!("http://{address}");
+        client.send_report(&crate::usage::Usage::default().next(0)).unwrap();
+        assert_eq!(server.join().unwrap()[0], "post /v1/counts http/1.1");
     }
 
     /// What the service sent on 16 December 2026, cut to four of its twenty-four documents.

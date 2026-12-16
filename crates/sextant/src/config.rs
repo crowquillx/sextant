@@ -66,6 +66,9 @@ pub struct General {
     /// Turn off animations in every overlay and the settings window: things jump into place
     /// instead of sliding, and colours change with only a very short fade.
     pub reduce_motion: bool,
+    /// Tell Sextant's price service once a day that one more player was here, and how many
+    /// requests went to each site. Off unless the player turns it on; see `sextant_net::usage`.
+    pub share_usage: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -457,6 +460,7 @@ impl Default for General {
             proxy: None,
             color_blind: false,
             reduce_motion: false,
+            share_usage: false,
         }
     }
 }

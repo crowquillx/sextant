@@ -232,7 +232,7 @@ pub struct DayIncome {
 }
 
 /// `YYYY-MM-DD` and `hh:mm:ss` of a Unix time (UTC).
-fn civil(secs: u64) -> (String, String) {
+pub(crate) fn civil(secs: u64) -> (String, String) {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     // Inverse of `days_from_civil` (Howard Hinnant's algorithm).
@@ -280,7 +280,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 
 /// Parses `YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]` (a space instead of `T` is accepted,
 /// a missing zone means UTC) into Unix seconds.
-fn parse_iso8601(s: &str) -> Option<u64> {
+pub(crate) fn parse_iso8601(s: &str) -> Option<u64> {
     let s = s.trim();
     let b = s.as_bytes();
     if b.len() < 19 || !s.is_ascii() || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') || b[13] != b':' || b[16] != b':' {

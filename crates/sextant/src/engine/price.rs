@@ -65,6 +65,7 @@ pub enum Done {
     Sales { game: Game, league: String, account: String, manual: bool, result: Result<Vec<sextant_net::merchant::Sale>, super::sales::SalesError> },
     Tree { key: (Game, String), result: Result<(std::sync::Arc<sextant_core::tree::PassiveTree>, String), String> },
     Reference { game: Game, result: Result<std::sync::Arc<super::reference::Reference>, String> },
+    UsageSent { report: sextant_net::usage::Report, at: u64, result: Result<(), NetError> },
     Stash { league: String, result: Result<Box<super::stash::Reading>, super::stash::StashError> },
 }
 
@@ -745,6 +746,7 @@ impl Engine {
             Done::Reference { game, result } => self.on_reference(game, result),
             Done::Tree { key, result } => self.on_tree(key, result),
             Done::Sales { game, league, account, manual, result } => self.on_sales(game, league, account, manual, result),
+            Done::UsageSent { report, at, result } => self.on_usage_sent(report, at, result),
             Done::Stash { league, result } => self.on_stash(league, result),
             Done::Leagues { game, names } => self.ui.update_settings(move |s| s.leagues[game as usize] = names),
             Done::Filters { game, result } => self.on_filters(game, result),

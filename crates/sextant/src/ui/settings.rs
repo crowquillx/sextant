@@ -1138,6 +1138,29 @@ fn general(s: &SettingsState) -> El {
         .child(wide_field(s, "HTTP proxy", "Optional, for example http://127.0.0.1:8080.", F::Proxy, "None"))
         .child(theme::divider())
         .child(account(s))
+        .child(theme::divider())
+        .child(usage_counts(s))
+}
+
+/// The switch for the anonymous usage counts, with the next report as it would be sent.
+fn usage_counts(s: &SettingsState) -> El {
+    let p = pal();
+    let small = |t: &str| text(t.to_owned()).font(theme::SMALL).color(p.muted).wrap();
+    let (when, report) = match sextant_net::usage::current() {
+        Some(counts) => ("The next report, with the counts so far:", counts.next(crate::engine::usage::unix_now())),
+        None => ("The first report, sent soon after you save. Later ones add the number of requests per site since the one before:", sextant_net::usage::Usage::default().next(0)),
+    };
+    col().w_full().gap(6.0)
+        .child(section_title("Anonymous usage counts", "Off unless you turn this on. The counts show how many people use Sextant and how much it asks of other sites."))
+        .child(toggle(
+            "Share anonymous usage counts",
+            "Once a day, Sextant tells its price service that one more player was here, whether that was the first time this week or month, and how many requests it made to each site.",
+            &s.draft,
+            |c| &mut c.general.share_usage,
+        ))
+        .child(small(when))
+        .child(mono_block("usage-report", &report.json()))
+        .child(small("That is all of it, besides Sextant's name and version, which every request carries: no ID, account, character, league or item. The service adds it to its totals and keeps nothing else. Cloudflare, which runs the service, sees your IP address, as with every price request. Turning this off deletes the counts on this computer."))
 }
 
 /// Everything that belongs to one game and not the other.

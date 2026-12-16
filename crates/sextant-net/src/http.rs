@@ -180,6 +180,9 @@ impl UreqTransport {
                 b.send(req.body.as_deref().unwrap_or(""))
             }
         };
+        if !result.as_ref().is_err_and(before_connecting) {
+            crate::usage::count(&req.url);
+        }
         result.map_err(map_ureq_error)
     }
 }
