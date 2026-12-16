@@ -354,8 +354,8 @@ impl TreeClient {
         let header = |name: &str| resp.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim());
         // GitHub answers 403 with `x-ratelimit-remaining: 0` once the anonymous quota is used up.
         if resp.status == 429 || (resp.status == 403 && header("x-ratelimit-remaining") == Some("0")) {
-            let secs = header("retry-after").and_then(|s| s.parse().ok()).unwrap_or(60);
-            return Err(NetError::RateLimited { retry_after: Duration::from_secs(secs), policy: Some("github".into()), local: false });
+            let wait = header("retry-after").and_then(crate::ratelimit::retry_after).unwrap_or(Duration::from_secs(60));
+            return Err(NetError::RateLimited { retry_after: wait, policy: Some("github".into()), local: false });
         }
         if !(200..300).contains(&resp.status) {
             let message = String::from_utf8_lossy(&resp.body).chars().take(200).collect();
@@ -620,6 +620,11 @@ mod tests {
         assert!(TreeClient::tree_urls(Game::Poe2, None, &[]).is_empty());
     }
 
+    /// How a stored tree begins.
+    fn compact_head() -> String {
+        format!("{{\"v\":{},", sextant_core::tree::COMPACT_FORMAT)
+    }
+
     #[test]
     fn fetches_once_and_caches_the_compact_form() {
         let (client, web, _dir, cache) = setup();
@@ -637,7 +642,7 @@ mod tests {
 
         // The cache holds the reduced form, not the download.
         let stored = cache.read("tree_poe1_3.25.3d").unwrap().body;
-        assert!(stored.starts_with("{\"v\":2,") && stored.len() < POE1.len());
+        assert!(stored.starts_with(&compact_head()) && stored.len() < POE1.len());
         assert_eq!(PassiveTree::from_compact_json(&stored).unwrap(), tree);
         assert_eq!(cache.read("tree_poe1_versions").unwrap().body, r#"["3.1.0","3.9.0","3.10.0","3.19.0","3.22.0","3.22.0b","3.25.0","3.25.3d","3.27.0","3.27.0g","3.30.0"]"#);
 
@@ -711,7 +716,7 @@ mod tests {
         let (old, label) = client.fetch(Game::Poe1, Some("3_9"), &cache).unwrap();
         assert_eq!(label, "3.9.0");
         assert_eq!(old.node(1734).unwrap().name, "Unflinching");
-        assert!(cache.read("tree_poe1_3.9.0").unwrap().body.starts_with("{\"v\":2,"));
+        assert!(cache.read("tree_poe1_3.9.0").unwrap().body.starts_with(&compact_head()));
         assert_eq!(client.fetch(Game::Poe1, Some("3_31"), &cache).unwrap().1, "3.30.0");
         // PoE2: a directory that does not exist, and one that is listed but gone.
         web.serve(&export2("1.0.0", "data.json"), 200, POE2_1_0);
@@ -815,7 +820,7 @@ mod tests {
         web.serve(&raw1("3.30.0", "data.json"), 200, POE1);
         cache.write("tree_poe1_3.30.0", "{\"v\":0}").unwrap();
         assert_eq!(client.fetch(Game::Poe1, None, &cache).unwrap().1, "3.30.0");
-        assert!(cache.read("tree_poe1_3.30.0").unwrap().body.starts_with("{\"v\":2,"));
+        assert!(cache.read("tree_poe1_3.30.0").unwrap().body.starts_with(&compact_head()));
         // A PoE2 tree stored under a PoE1 key is not served as PoE1.
         cache.write("tree_poe1_3.30.0", &PassiveTree::from_json(Game::Poe2, POE2).unwrap().to_compact_json()).unwrap();
         assert_eq!(client.fetch(Game::Poe1, None, &cache).unwrap().0.game(), Game::Poe1);

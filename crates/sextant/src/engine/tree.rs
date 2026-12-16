@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sextant_core::Game;
-use sextant_core::build::{Build, BuildSource};
+use sextant_core::build::{Build, BuildSource, TreeSpec, ascendancy_name};
 use sextant_core::tree::{Allocation, DrawNode, NodeKind as TreeKind, PassiveTree, SummaryEntry, TreeLayout};
 use sextant_net::treedata::{MAX_TREE_ART_BYTES, TreeClient};
 
@@ -84,6 +84,31 @@ fn kind_word(k: TreeKind) -> &'static str {
         TreeKind::AscendancyNormal => "ascendancy passive",
         TreeKind::AscendancyNotable => "ascendancy notable",
     }
+}
+
+/// How much a stage has allocated, as far as the build alone says. Its list holds the start
+/// passives and the ascendancy too, so this is more than the points spent in the main tree.
+pub fn nodes_allocated(stage: &TreeSpec) -> String {
+    match stage.node_count.max(stage.nodes.len()) {
+        1 => "1 passive".to_owned(),
+        n => format!("{n} passives with the ascendancy"),
+    }
+}
+
+/// `3_30_ruthless` as people write it: `3.30 Ruthless`.
+fn version_name(version: &str) -> String {
+    let mut out = String::new();
+    for part in version.split('_') {
+        if part.starts_with(|c: char| c.is_ascii_digit()) {
+            out.push_str(if out.is_empty() { "" } else { "." });
+            out.push_str(part);
+        } else if let Some(first) = part.chars().next() {
+            out.push_str(if out.is_empty() { "" } else { " " });
+            out.extend(first.to_uppercase());
+            out.push_str(&part[first.len_utf8()..]);
+        }
+    }
+    out
 }
 
 /// The stage of the build's tree to show, as an index into `build.trees`.
@@ -171,8 +196,14 @@ pub fn next_passives(build: &Build, spec: usize, level: Option<u32>, tree: &Pass
         if s.ascendancy && !matches!(s.kind, TreeKind::AscendancyNormal | TreeKind::AscendancyNotable) {
             detail.push("ascendancy".into());
         }
+        if let Some(set) = s.weapon_set {
+            detail.push(format!("weapon set {set}"));
+        }
         if s.free {
             detail.push("costs no point".into());
+        }
+        if !s.choice.is_empty() {
+            detail.push(format!("choose {}", s.choice.join("; ")));
         }
         TreeListRow {
             name: if s.refund { format!("Refund {}", s.name) } else { s.name.clone() },
@@ -207,20 +238,26 @@ pub fn next_passives(build: &Build, spec: usize, level: Option<u32>, tree: &Pass
     }
     let mut skip = 0usize;
     if let Some(level) = level {
-        let budget = points_at(build.game, level);
-        let held = previous.as_ref().map(|(_, a)| tree.main_points(a)).unwrap_or(0);
-        let paid = steps.iter().filter(|s| !s.refund && !s.ascendancy && !s.free).count();
-        skip = (budget.saturating_sub(held) as usize).min(paid);
+        let budget = points_at(build.game, level, build.extras.bandit.as_deref());
+        // Steps count as done while the points they bring the total to are there. (A PoE2 passive
+        // of the weapon set with fewer passives brings it no further.)
+        let mut spent = previous.as_ref().map(|(_, a)| tree.main_points(a)).unwrap_or_default();
+        let paid: Vec<_> = steps.iter().filter(|s| !s.refund && !s.ascendancy && !s.free).collect();
+        for s in &paid {
+            spent.add(s.weapon_set);
+            if spent.total() > budget {
+                break;
+            }
+            skip += 1;
+        }
+        let paid = paid.len();
         let pts = if budget == 1 { "1 passive point".to_owned() } else { format!("{budget} passive points") };
         let skipped = match skip {
             0 => "none of this stage's steps are skipped".to_owned(),
             1 => "the first step is taken as done".to_owned(),
             n => format!("the first {n} steps are taken as done"),
         };
-        note.push_str(&match build.game {
-            Game::Poe1 => format!(" A level {level} character has about {pts} (levels plus an estimate of quest rewards), so {skipped}."),
-            Game::Poe2 => format!(" A level {level} character has at least {pts} from levels (quest rewards are not counted), so {skipped}."),
-        });
+        note.push_str(&format!(" A level {level} character has about {pts} (levels plus the quest rewards usual by then), so {skipped}."));
         if skip == paid && paid > 0 {
             note.push_str(" That covers every main-tree passive of this stage.");
         }
@@ -256,7 +293,7 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
     let Some(stage) = build.trees.get(spec) else { return TreeView::default() };
     let alloc = stage_allocation(build, spec, tree);
     let layout = TreeLayout::new(tree, &alloc);
-    let version = label.replace('_', ".");
+    let version = version_name(label);
 
     // Against another stage: what this one adds and drops.
     let compare = shown.compare.filter(|c| *c != spec && *c < build.trees.len());
@@ -287,7 +324,7 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
                 tag.push(format!("Weapon set {w} only"));
             }
             let (mut name, mut stats) = (n.name.clone(), n.stats.clone());
-            // A tattoo or a timeless jewel replaces the passive; the layout already shows the new one.
+            // A tattoo, a runegraft or a jewel replaces the passive; the layout already shows the new one.
             if let Some(by) = &n.changed_by {
                 let original = tree.node(n.id).map(|t| t.name.as_str()).filter(|o| !o.is_empty() && *o != name);
                 tag.push(match original {
@@ -350,20 +387,25 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
 
     let b = &layout.bounds;
     let total = layout.total_points;
+    let spent = layout.main_points.total();
     let mut points = vec![match total.filter(|t| t.total > 0) {
-        Some(t) => format!("{} of {} points", layout.main_points, t.total),
-        None => format!("{} {}", layout.main_points, if layout.main_points == 1 { "point" } else { "points" }),
+        Some(t) => format!("{spent} of {} points", t.total),
+        None => format!("{spent} {}", if spent == 1 { "point" } else { "points" }),
     }];
-    if layout.ascendancy_points > 0 {
-        points.push(match total.filter(|t| t.ascendancy > 0) {
-            Some(t) => format!("{} of {} ascendancy", layout.ascendancy_points, t.ascendancy),
-            None => format!("{} ascendancy", layout.ascendancy_points),
-        });
+    points.extend(layout.main_points.weapon_sets.iter().map(|(set, n)| format!("weapon set {set}: {n}")));
+    // A bloodline is paid for with ascendancy points: there is one pool for both.
+    let ascended = layout.ascendancy_points + layout.bloodline_points;
+    if ascended > 0 {
+        let mut line = match total.filter(|t| t.ascendancy > 0) {
+            Some(t) => format!("{ascended} of {} ascendancy", t.ascendancy),
+            None => format!("{ascended} ascendancy"),
+        };
+        if layout.bloodline_points > 0 {
+            line.push_str(&format!(" ({} in the bloodline)", layout.bloodline_points));
+        }
+        points.push(line);
     }
-    if layout.bloodline_points > 0 {
-        points.push(format!("{} bloodline", layout.bloodline_points));
-    }
-    if let Some(a) = alloc.ascendancy.as_deref().and_then(|a| tree.ascendancy(alloc.class.as_deref(), a)).map(|a| a.name.clone()).or_else(|| build.ascendancy.clone()).filter(|a| !a.is_empty()) {
+    if let Some(a) = alloc.ascendancy.as_deref().and_then(|a| tree.ascendancy(alloc.class.as_deref(), a)).map(|a| a.name.clone()).or_else(|| build.ascendancy.as_deref().map(|a| ascendancy_name(a).unwrap_or(a).to_owned())).filter(|a| !a.is_empty()) {
         points.push(a);
     }
     points.push(format!("tree {version}"));
@@ -376,6 +418,10 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
         } else {
             format!("{} of this build's passives are not in tree {version} and are not drawn.", layout.unknown_allocated)
         });
+    }
+    // Files of the Ruthless tree exist from 3.24 on.
+    if stage.version.contains("ruthless") && !label.contains("ruthless") {
+        notes.push(format!("This stage is on the Ruthless tree of its version, which Grinding Gear Games do not offer as a file. The normal tree {version} is shown instead: the texts of some passives differ."));
     }
     for (_, jewel) in stage.jewels.iter().filter(|(_, j)| j.base.contains("Timeless Jewel")) {
         let changed = layout.nodes.iter().filter(|n| n.changed_by.as_deref() == Some(jewel.name.as_str())).count();
@@ -403,7 +449,13 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
         let take_p = if d.added.len() == 1 { "passive" } else { "passives" };
         let add_pts = if d.added_points == 1 { "point" } else { "points" };
         let rem_pts = if d.removed_points == 1 { "point" } else { "points" };
-        let note = format!("Against “{from}”: {} {take_p} to take ({} {add_pts}), {} to refund ({} {rem_pts}), {} in both. Cluster-jewel passives are not compared.", d.added.len(), d.added_points, d.removed.len(), d.removed_points, d.unchanged);
+        let mut note = format!("Against “{from}”: {} {take_p} to take ({} {add_pts}), {} to refund ({} {rem_pts}), {} in both.", d.added.len(), d.added_points, d.removed.len(), d.removed_points, d.unchanged);
+        if let Some(other) = compare.map(|c| build.trees[c].version.as_str()).filter(|v| *v != stage.version) {
+            note.push_str(&format!(" They are on different versions of the tree ({} and {}): what the game changed in between is listed too.", version_name(other), version_name(&stage.version)));
+        }
+        if !d.masteries_changed.is_empty() {
+            note.push_str(" ↻ marks a passive both have with another choice on it: what is written there is this stage's.");
+        }
         lists.push(TreeList { title: "Changes".into(), rows, note });
     }
     lists.extend(next_passives(build, spec, shown.level, tree));
@@ -440,7 +492,7 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
         lists.push(TreeList { title: "Cluster jewels".into(), rows, note: String::new() });
     }
     lists.extend(list("Jewels", &s.jewels, "Jewels in allocated sockets."));
-    lists.extend(list("Changed passives", &s.changed, "Passives a tattoo or a timeless jewel turned into something else."));
+    lists.extend(list("Changed passives", &s.changed, "Passives a tattoo, a runegraft or a jewel turned into something else."));
     if !layout.unknown_ids.is_empty() {
         let rows = layout.unknown_ids.iter().map(|id| TreeListRow { name: id.clone(), detail: "not in this tree".into(), pos: None, id: 0, tone: Tone::Warn }).collect();
         lists.push(TreeList { title: "Not in this tree".into(), rows, note: format!("Passive IDs the build lists that tree {version} does not have: the build was made for another game version, or they belong to a jewel Sextant could not place.") });
@@ -469,9 +521,15 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
         spec_details: build
             .trees
             .iter()
-            .map(|t| {
-                let nodes = t.node_count.max(t.nodes.len());
-                let mut d = vec![format!("{nodes} {}", if nodes == 1 { "passive" } else { "passives" })];
+            .enumerate()
+            .map(|(i, t)| {
+                // A stage of another tree version cannot be counted on this one.
+                let mut d = vec![if t.version == stage.version {
+                    let points = tree.main_points(&stage_allocation(build, i, tree)).total();
+                    format!("{points} {}", if points == 1 { "point" } else { "points" })
+                } else {
+                    nodes_allocated(t)
+                }];
                 if let Some((a, b)) = t.level_range {
                     d.push(if b >= 100 { format!("from level {a}") } else if a == b || b == 0 { format!("level {a}") } else { format!("levels {a}–{b}") });
                 }
@@ -895,6 +953,22 @@ mod tests {
     }
 
     #[test]
+    fn weapon_set_passives_are_counted_once_and_named() {
+        let tree = PassiveTree::from_json(Game::Poe2, &fixture("tree", "poe2_1.0.0_trimmed.json")).unwrap();
+        let xml = r#"<PathOfBuilding2><Build level="10" className="Warrior" ascendClassName="Titan"/><Tree activeSpec="1"><Spec title="T" treeVersion="1_0" nodes="33556,55473,43164,5710,53443,59767,20645,38323,6015"><WeaponSet1 nodes="53443,59767,20645"/><WeaponSet2 nodes="38323,6015"/></Spec></Tree></PathOfBuilding2>"#;
+        let build = sextant_core::build::parse_pob_xml(xml).unwrap();
+        let v = tree_view(&build, 0, &tree, "1_0");
+        assert!(v.points.starts_with("7 points · weapon set 1: 3 · weapon set 2: 2 · "), "{}", v.points);
+        let next = next_passives(&build, 0, None, &tree).unwrap();
+        let row = |id: u32| next.rows.iter().find(|r| r.id == id).unwrap().detail.clone();
+        assert!(row(59767).ends_with("weapon set 1") && row(6015).ends_with("weapon set 2") && !row(5710).contains("weapon set"), "{} / {} / {}", row(59767), row(6015), row(5710));
+        // Enough levels for seven points cover all nine passives.
+        let done = (1..=10).find(|l| points_at(Game::Poe2, *l, None) == 7).unwrap();
+        assert!(next_passives(&build, 0, Some(done), &tree).unwrap().rows.is_empty());
+        assert!(!next_passives(&build, 0, Some(done - 1), &tree).unwrap().rows.is_empty());
+    }
+
+    #[test]
     fn mastery_choices_reach_the_drawing() {
         let tree = PassiveTree::from_json(Game::Poe1, &fixture("tree", "poe1_3.30.0_trimmed.json")).unwrap();
         let (node, effect) = tree.nodes().iter().find_map(|n| n.mastery_effects.first().map(|e| (n.id, e.clone()))).expect("the fixture has a mastery");
@@ -1032,6 +1106,25 @@ mod tests {
     }
 
     #[test]
+    fn stages_on_other_versions_of_the_tree_say_so() {
+        let tree = PassiveTree::from_json(Game::Poe1, &fixture("tree", "poe1_3.30.0_trimmed.json")).unwrap();
+        let mut build = pob("pob_poe1.xml");
+        let mut now = build.trees[0].clone();
+        now.version = "3_30_ruthless".into();
+        let mut before = now.clone();
+        before.version = "3_25".into();
+        build.trees = vec![before, now];
+        let v = tree_view_with(&build, &TreeShown { spec: 1, compare: Some(0), ..Default::default() }, &tree, "3_30");
+        assert!(v.lists[0].note.contains("different versions of the tree (3.25 and 3.30 Ruthless)"), "{}", v.lists[0].note);
+        assert!(v.notes.iter().any(|n| n.contains("Ruthless tree") && n.contains("normal tree 3.30")), "{:?}", v.notes);
+        // Points are counted on the tree of the stage; another version's is not at hand.
+        assert!(v.spec_details[0].contains("passives with the ascendancy"), "{:?}", v.spec_details);
+        assert!(v.spec_details[1].contains("point") && !v.spec_details[1].contains("with the ascendancy"), "{:?}", v.spec_details);
+        let same = tree_view_with(&build, &TreeShown { spec: 0, ..Default::default() }, &tree, "3_25");
+        assert!(!same.notes.iter().any(|n| n.contains("Ruthless")), "{:?}", same.notes);
+    }
+
+    #[test]
     fn next_passives_start_where_the_character_stands() {
         let tree = clusters_tree();
         let build = pob("pob_real_occultist_vortex_3_13.xml");
@@ -1046,7 +1139,7 @@ mod tests {
         assert!(whole.note.contains("Path of Building saves no order"), "{}", whole.note);
         // A level-20 character has spent its points on the first steps of the route.
         let paid = steps.iter().filter(|s| !s.refund && !s.ascendancy && !s.free).count();
-        let budget = (points_at(Game::Poe1, 20) as usize).min(paid);
+        let budget = (points_at(Game::Poe1, 20, build.extras.bandit.as_deref()) as usize).min(paid);
         let at20 = next_passives(&build, spec, Some(20), &tree).unwrap();
         assert!(at20.rows.len() < whole.rows.len());
         assert!(at20.rows.len() >= steps.len() - budget - steps.iter().filter(|s| s.free).count(), "{} rows", at20.rows.len());

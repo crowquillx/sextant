@@ -1,0 +1,1649 @@
+# Armour while you do not have Avatar of Fire	=
+# Chaos Damage taken per second	60:1
+# Cold Damage taken per second per Frenzy Charge while moving	60:1
+# Energy Shield granted to you and Allies within # metres	= .
+# Fire Damage taken per second per Endurance Charge if you've been Hit Recently	60:1
+# Flask Charges recovered every # seconds	100:2 .
+# Life Regeneration per second	60:1
+# Life Regeneration per second per Socket filled	60:1
+# Lightning Damage taken per second per Power Charge if	60:1
+# Maximum Stages	=
+# Prefix Modifier cannot be changed	=
+# Prefix Modifiers cannot be changed	=
+# Suffix Modifier cannot be changed	=
+# Suffix Modifiers cannot be changed	=
+# additional target	=
+# additional targets	=
+# fewer Portals to Area	=
+# metre to Bow Strike Range	=10:1
+# metre to Discharge radius	10:1
+# metre to Dodge Roll distance	10:1
+# metre to Dodge Roll distance if you haven't Dodge Rolled Recently	10:1
+# metre to Dodge Roll distance if you've Dodge Rolled Recently	10:1
+# metre to Dodge Roll distance while Surrounded	10:1
+# metre to Melee Strike Range	10:1
+# metre to Melee Strike Range if you have Killed Recently	10:1
+# metre to Melee Strike Range per White Socket	10:1
+# metre to Melee Strike Range while Dual Wielding	10:1
+# metre to Melee Strike Range while Fortified	10:1
+# metre to Melee Strike Range while Holding a Shield	10:1
+# metre to Melee Strike Range while at least # Enemies within # metres	10:1 . .
+# metre to Melee Strike Range with Axes	10:1
+# metre to Melee Strike Range with Claws	10:1
+# metre to Melee Strike Range with Daggers	10:1
+# metre to Melee Strike Range with Maces and Sceptres	10:1
+# metre to Melee Strike Range with One Handed Weapons	10:1
+# metre to Melee Strike Range with Staves	10:1
+# metre to Melee Strike Range with Swords	10:1
+# metre to Melee Strike Range with Two Handed Weapons	10:1
+# metre to Melee Strike Range with Unarmed Attacks	10:1
+# metre to Weapon Range per #% Quality	10:1 .
+# metres to Bow Strike Range	=10:1
+# metres to Discharge radius	10:1
+# metres to Dodge Roll distance	10:1
+# metres to Dodge Roll distance if you haven't Dodge Rolled Recently	10:1
+# metres to Dodge Roll distance if you've Dodge Rolled Recently	10:1
+# metres to Dodge Roll distance while Surrounded	10:1
+# metres to Melee Strike Range	10:1
+# metres to Melee Strike Range if you have Killed Recently	10:1
+# metres to Melee Strike Range if you've dealt a Projectile Attack Hit in the past eight seconds	10:1
+# metres to Melee Strike Range per White Socket	10:1
+# metres to Melee Strike Range while Dual Wielding	10:1
+# metres to Melee Strike Range while Fortified	10:1
+# metres to Melee Strike Range while Holding a Shield	10:1
+# metres to Melee Strike Range while Unarmed	10:1
+# metres to Melee Strike Range while at Maximum Frenzy Charges	10:1
+# metres to Melee Strike Range while at least # Enemies within # metres	10:1 . .
+# metres to Melee Strike Range with Axes	10:1
+# metres to Melee Strike Range with Claws	10:1
+# metres to Melee Strike Range with Daggers	10:1
+# metres to Melee Strike Range with Flails	10:1
+# metres to Melee Strike Range with Maces and Sceptres	10:1
+# metres to Melee Strike Range with One Handed Weapons	10:1
+# metres to Melee Strike Range with Staves	10:1
+# metres to Melee Strike Range with Swords	10:1
+# metres to Melee Strike Range with Two Handed Weapons	10:1
+# metres to Melee Strike Range with Unarmed Attacks	10:1
+# metres to Melee Strike range with Spears	10:1
+# metres to Weapon Range	10:1
+# metres to Weapon Range per #% Quality	10:1 .
+# second to Energy Shield Recharge delay if all Equipped Armour Items grant Energy Shield	1000:2
+# second to Flameblast and Incinerate Cooldown	1000:2
+# second to Summon Skeleton Cooldown	1000:2
+# second to base Energy Shield Recharge delay	1000:2
+# second to current Energy Shield Recharge delay per Combo expended when using Skills	1000:2
+# seconds additional Base Duration per # Intelligence	1000:2! .
+# seconds of Recovery	10:1
+# seconds to Avian's Flight Duration	1000:2!
+# seconds to Avian's Might Duration	1000:2!
+# seconds to Cat's Agility Duration	1000:2!
+# seconds to Cat's Stealth Duration	1000:2!
+# seconds to Detonation Time	1000:2
+# seconds to Duration of Frenzy and Power Charges on Culling Strike	1000:2
+# seconds to Energy Shield Recharge Delay when you enter Stealth	1000:2
+# seconds to Energy Shield Recharge delay if all Equipped Armour Items grant Energy Shield	1000:2
+# seconds to Flameblast and Incinerate Cooldown	1000:2
+# seconds to Minion Revival timer when you cast Bunkerbuster	1000:2
+# seconds to Mirage Archer Duration	1000:2
+# seconds to Off Hand Attack Time	1000:2
+# seconds to Summon Skeleton Cooldown	1000:2
+# seconds to base Energy Shield Recharge delay	1000:2
+# seconds to current Energy Shield Recharge delay per Combo expended when using Skills	1000:2
+# to maximum Fortification while Focused	5:0
+# to maximum Fortification while affected by Glorious Madness	4:0
+# to maximum Fortification while stationary	5:0
+# to maximum number of Raised Spectres per Socketed Ghastly Eye Jewel	=
+#% Chance to Trigger Level # Summon Spectral Wolf on Kill	= .
+#% Critical Hit Chance	100:2
+#% Critical Hit Chance per Power Charge	100:2
+#% Critical Hit Chance while at maximum Power Charges	100:2
+#% Critical Strike Chance	100:2
+#% Critical Strike Chance while at maximum Power Charges	100:2
+#% Maximum total Mana Recovery per second from Leech	60:1
+#% chance for Birthed Currency to be a Breachlord Sac	100:1!
+#% chance for Chaos Orbs to drop as Divine Orbs instead	=
+#% chance for Jeweller's Orbs to drop as Chromatic Orbs instead	=
+#% chance for Map Drops to be Duplicated	10:1!
+#% chance for Orbs of Chance to drop as Ancient Orbs instead	=
+#% chance for Orbs of Scouring to drop as Orbs of Annulment instead	=
+#% chance for Orbs of Transmutation to drop as Chaos Orbs instead	=
+#% chance to Avoid being Stunned	=
+#% chance to Blind Chilled Enemies on Hit	=
+#% chance to Chill Attackers for # seconds on Block	= .
+#% chance to Curse Enemies with Socketed Hex Curse Gem on Hit	=
+#% chance to Gain Arcane Surge when you deal a Critical Strike	=
+#% chance to Ignore Stuns while using Socketed Attack Skills	=
+#% chance to Shock Attackers for # seconds on Block	= .
+#% chance to Spread when affected Enemy is Hit	=
+#% chance to Trigger Commandment of Blades on Hit	=
+#% chance to Trigger Commandment of Flames on Hit	=
+#% chance to Trigger Commandment of Force on Hit	=
+#% chance to Trigger Commandment of Frost on Kill	=
+#% chance to Trigger Commandment of Fury on Hit	=
+#% chance to Trigger Commandment of Inferno on Critical Hit	=
+#% chance to Trigger Commandment of Inferno on Critical Strike	=
+#% chance to Trigger Commandment of Inferno on Kill	=
+#% chance to Trigger Commandment of Ire when Hit	=
+#% chance to Trigger Commandment of Light when you take a Critical Strike	=
+#% chance to Trigger Commandment of Reflection when Hit	=
+#% chance to Trigger Commandment of Spite when Hit	=
+#% chance to Trigger Commandment of Thunder on Kill	=
+#% chance to Trigger Commandment of War on Kill	=
+#% chance to Trigger Commandment of Winter when Hit	=
+#% chance to Trigger Commandment of the Grave when your Skills or Minions Kill	=
+#% chance to Trigger Commandment of the Tempest on Hit	=
+#% chance to Trigger Decree of Blades on Hit	=
+#% chance to Trigger Decree of Flames on Hit	=
+#% chance to Trigger Decree of Force on Hit	=
+#% chance to Trigger Decree of Frost on Kill	=
+#% chance to Trigger Decree of Fury on Hit	=
+#% chance to Trigger Decree of Inferno on Kill	=
+#% chance to Trigger Decree of Ire when Hit	=
+#% chance to Trigger Decree of Light when you take a Critical Strike	=
+#% chance to Trigger Decree of Reflection when Hit	=
+#% chance to Trigger Decree of Spite when Hit	=
+#% chance to Trigger Decree of Thunder on Kill	=
+#% chance to Trigger Decree of War on Kill	=
+#% chance to Trigger Decree of Winter when Hit	=
+#% chance to Trigger Decree of the Grave when your Skills or Minions Kill	=
+#% chance to Trigger Decree of the Tempest on Hit	=
+#% chance to Trigger Edict of Blades on Hit	=
+#% chance to Trigger Edict of Flames on Hit	=
+#% chance to Trigger Edict of Force on Hit	=
+#% chance to Trigger Edict of Frost on Kill	=
+#% chance to Trigger Edict of Fury on Hit	=
+#% chance to Trigger Edict of Inferno on Kill	=
+#% chance to Trigger Edict of Ire when Hit	=
+#% chance to Trigger Edict of Light when you take a Critical Strike	=
+#% chance to Trigger Edict of Reflection when Hit	=
+#% chance to Trigger Edict of Spite when Hit	=
+#% chance to Trigger Edict of Thunder on Kill	=
+#% chance to Trigger Edict of War on Kill	=
+#% chance to Trigger Edict of Winter when Hit	=
+#% chance to Trigger Edict of the Grave when your Skills or Minions Kill	=
+#% chance to Trigger Edict of the Tempest on Hit	=
+#% chance to Trigger Level # Animate Guardian's Weapon when Animated Guardian Kills an Enemy	= .
+#% chance to Trigger Level # Animate Guardian's Weapon when Animated Weapon Kills an Enemy	= .
+#% chance to Trigger Level # Animate Weapon on Kill	= .
+#% chance to Trigger Level # Arcane Wake after Spending a total of # Mana	= . .
+#% chance to Trigger Level # Blood Rage when you Kill an Enemy	= .
+#% chance to Trigger Level # Create Lesser Shrine when you Kill an Enemy	= .
+#% chance to Trigger Level # Glimpse of Eternity when Hit	= .
+#% chance to Trigger Level # Molten Burst on Melee Hit	= .
+#% chance to Trigger Level # Moonfall on Melee Critical Strike	= .
+#% chance to Trigger Level # Raise Spiders on Kill	= .
+#% chance to Trigger Level # Shade Form when Hit	= .
+#% chance to Trigger Level # Shade Form when you Use a Socketed Skill	= .
+#% chance to Trigger Level # Starfall on Melee Critical Strike	= .
+#% chance to Trigger Level # Summon Raging Spirit on Kill	= .
+#% chance to Trigger Level # Summon Spectral Wolf on Critical Hit with this Weapon	= .
+#% chance to Trigger Level # Summon Spectral Wolf on Critical Strike with this Weapon	= .
+#% chance to Trigger Level # Summon Volatile Anomaly on Kill	= .
+#% chance to Trigger Level # Tentacle Whip on Kill	= .
+#% chance to Trigger Socketed Curse Spell when you Cast a Curse Spell, with a # second Cooldown	= .
+#% chance to Trigger Socketed Minion Spells on Kill with this Weapon	=
+#% chance to Trigger Socketed Spell on Kill, with a # second Cooldown	= .
+#% chance to Trigger Word of Blades on Hit	=
+#% chance to Trigger Word of Flames on Hit	=
+#% chance to Trigger Word of Force on Hit	=
+#% chance to Trigger Word of Frost on Kill	=
+#% chance to Trigger Word of Fury on Hit	=
+#% chance to Trigger Word of Inferno on Kill	=
+#% chance to Trigger Word of Ire when Hit	=
+#% chance to Trigger Word of Light when you take a Critical Strike	=
+#% chance to Trigger Word of Reflection when Hit	=
+#% chance to Trigger Word of Spite when Hit	=
+#% chance to Trigger Word of Thunder on Kill	=
+#% chance to Trigger Word of War on Kill	=
+#% chance to Trigger Word of Winter when Hit	=
+#% chance to Trigger Word of the Grave when your Skills or Minions Kill	=
+#% chance to Trigger Word of the Tempest on Hit	=
+#% chance to Trigger a Socketed Bow Skill when you Attack with a Bow, with a # second Cooldown	= .
+#% chance to Trigger a Socketed Bow Skill when you Cast a Spell while wielding a Bow, with a # second Cooldown	= .
+#% chance to Trigger a Socketed Lightning Spell on Hit, with a # second Cooldown	= .
+#% chance to Trigger a Socketed Spell when you Attack with a Bow, with a # second Cooldown	= .
+#% chance to Trigger a Socketed Spell when you Attack with this Weapon, with a # second Cooldown	= .
+#% chance to cover Enemies in Ash when they Hit you	=
+#% chance to create Consecrated Ground when you Shatter an Enemy	=
+#% chance to create a Charged Slam	2:0
+#% chance to drop an additional Abyss Thread	10:1
+#% chance to drop an additional Ancient Orb	10:1
+#% chance to drop an additional Awakened Sextant	10:1
+#% chance to drop an additional Basic Currency Item	10:1
+#% chance to drop an additional Bestiary Thread	10:1
+#% chance to drop an additional Betrayal Thread	10:1
+#% chance to drop an additional Blessed Orb	10:1
+#% chance to drop an additional Blight Thread	10:1
+#% chance to drop an additional Breach Thread	10:1
+#% chance to drop an additional Cartographer's Chisel	10:1
+#% chance to drop an additional Chaos Orb	10:1
+#% chance to drop an additional Chromatic Orb	10:1
+#% chance to drop an additional Divination Card	10:1
+#% chance to drop an additional Divination Card which rewards Basic Currency	10:1
+#% chance to drop an additional Divination Card which rewards Currency	10:1
+#% chance to drop an additional Divination Card which rewards Exotic Currency	10:1
+#% chance to drop an additional Divination Card which rewards Gems	10:1
+#% chance to drop an additional Divination Card which rewards League Currency	10:1
+#% chance to drop an additional Divination Card which rewards Levelled Gems	10:1
+#% chance to drop an additional Divination Card which rewards Quality Gems	10:1
+#% chance to drop an additional Divination Card which rewards Unique Jewellery	10:1
+#% chance to drop an additional Divination Card which rewards a Corrupted Item	10:1
+#% chance to drop an additional Divination Card which rewards a Corrupted Unique Item	10:1
+#% chance to drop an additional Divination Card which rewards a Map	10:1
+#% chance to drop an additional Divination Card which rewards a Unique Armour	10:1
+#% chance to drop an additional Divination Card which rewards a Unique Item	10:1
+#% chance to drop an additional Divination Card which rewards a Unique Map	10:1
+#% chance to drop an additional Divination Card which rewards a Unique Weapon	10:1
+#% chance to drop an additional Divination Card which rewards other Divination Cards	10:1
+#% chance to drop an additional Divine Orb	10:1
+#% chance to drop an additional Eldritch Chaos Orb	10:1
+#% chance to drop an additional Eldritch Ember Currency Item	10:1
+#% chance to drop an additional Eldritch Exalted Orb	10:1
+#% chance to drop an additional Eldritch Ichor Currency Item	10:1
+#% chance to drop an additional Eldritch Orb of Annulment	10:1
+#% chance to drop an additional Enkindling Orb	10:1
+#% chance to drop an additional Exalted Orb	10:1
+#% chance to drop an additional Expedition Thread	10:1
+#% chance to drop an additional Gem	10:1
+#% chance to drop an additional Gemcutter's Prism	10:1
+#% chance to drop an additional Gilded Abyss Scarab	10:1
+#% chance to drop an additional Gilded Ambush Scarab	10:1
+#% chance to drop an additional Gilded Bestiary Scarab	10:1
+#% chance to drop an additional Gilded Blight Scarab	10:1
+#% chance to drop an additional Gilded Breach Scarab	10:1
+#% chance to drop an additional Gilded Cartography Scarab	10:1
+#% chance to drop an additional Gilded Divination Scarab	10:1
+#% chance to drop an additional Gilded Elder Scarab	10:1
+#% chance to drop an additional Gilded Expedition Scarab	10:1
+#% chance to drop an additional Gilded Harbinger Scarab	10:1
+#% chance to drop an additional Gilded Legion Scarab	10:1
+#% chance to drop an additional Gilded Metamorph Scarab	10:1
+#% chance to drop an additional Gilded Reliquary Scarab	10:1
+#% chance to drop an additional Gilded Shaper Scarab	10:1
+#% chance to drop an additional Gilded Sulphite Scarab	10:1
+#% chance to drop an additional Gilded Torment Scarab	10:1
+#% chance to drop an additional Glassblower's Bauble	10:1
+#% chance to drop an additional Grand Eldritch Ember	10:1
+#% chance to drop an additional Grand Eldritch Ichor	10:1
+#% chance to drop an additional Greater Eldritch Ember	10:1
+#% chance to drop an additional Greater Eldritch Ichor	10:1
+#% chance to drop an additional Incursion Thread	10:1
+#% chance to drop an additional Instilling Orb	10:1
+#% chance to drop an additional Item with a Searing Exarch Implicit Modifier	10:1
+#% chance to drop an additional Item with an Eater of Worlds Implicit Modifier	10:1
+#% chance to drop an additional Jeweller's Orb	10:1
+#% chance to drop an additional Legion Thread	10:1
+#% chance to drop an additional Lesser Eldritch Ember	10:1
+#% chance to drop an additional Lesser Eldritch Ichor	10:1
+#% chance to drop an additional Map	10:1
+#% chance to drop an additional Map Currency Item	10:1
+#% chance to drop an additional Orb of Alteration	10:1
+#% chance to drop an additional Orb of Annulment	10:1
+#% chance to drop an additional Orb of Binding	10:1
+#% chance to drop an additional Orb of Fusing	10:1
+#% chance to drop an additional Orb of Horizons	10:1
+#% chance to drop an additional Orb of Regret	10:1
+#% chance to drop an additional Orb of Scouring	10:1
+#% chance to drop an additional Orb of Unmaking	10:1
+#% chance to drop an additional Polished Abyss Scarab	10:1
+#% chance to drop an additional Polished Ambush Scarab	10:1
+#% chance to drop an additional Polished Bestiary Scarab	10:1
+#% chance to drop an additional Polished Blight Scarab	10:1
+#% chance to drop an additional Polished Breach Scarab	10:1
+#% chance to drop an additional Polished Cartography Scarab	10:1
+#% chance to drop an additional Polished Divination Scarab	10:1
+#% chance to drop an additional Polished Elder Scarab	10:1
+#% chance to drop an additional Polished Expedition Scarab	10:1
+#% chance to drop an additional Polished Harbinger Scarab	10:1
+#% chance to drop an additional Polished Legion Scarab	10:1
+#% chance to drop an additional Polished Metamorph Scarab	10:1
+#% chance to drop an additional Polished Reliquary Scarab	10:1
+#% chance to drop an additional Polished Shaper Scarab	10:1
+#% chance to drop an additional Polished Sulphite Scarab	10:1
+#% chance to drop an additional Polished Torment Scarab	10:1
+#% chance to drop an additional Regal Orb	10:1
+#% chance to drop an additional Ritual Thread	10:1
+#% chance to drop an additional Rusted Abyss Scarab	10:1
+#% chance to drop an additional Rusted Ambush Scarab	10:1
+#% chance to drop an additional Rusted Bestiary Scarab	10:1
+#% chance to drop an additional Rusted Blight Scarab	10:1
+#% chance to drop an additional Rusted Breach Scarab	10:1
+#% chance to drop an additional Rusted Cartography Scarab	10:1
+#% chance to drop an additional Rusted Divination Scarab	10:1
+#% chance to drop an additional Rusted Elder Scarab	10:1
+#% chance to drop an additional Rusted Expedition Scarab	10:1
+#% chance to drop an additional Rusted Harbinger Scarab	10:1
+#% chance to drop an additional Rusted Legion Scarab	10:1
+#% chance to drop an additional Rusted Metamorph Scarab	10:1
+#% chance to drop an additional Rusted Reliquary Scarab	10:1
+#% chance to drop an additional Rusted Shaper Scarab	10:1
+#% chance to drop an additional Rusted Sulphite Scarab	10:1
+#% chance to drop an additional Rusted Torment Scarab	10:1
+#% chance to drop an additional Scarab	10:1
+#% chance to drop an additional Thread	10:1
+#% chance to drop an additional Ultimatum Thread	10:1
+#% chance to drop an additional Unique Item	10:1
+#% chance to drop an additional Vaal Orb	10:1
+#% chance to drop an additional Veiled Chaos Orb	10:1
+#% chance to find additional Heist Targets from Secret Reward Rooms	=
+#% chance to gain Alchemist's Genius when you use a Flask	=
+#% chance to gain Elusive on Critical Strike	=
+#% chance to gain Onslaught for # seconds on Kill	- 1000:2
+#% chance to gain Unholy Might on Block for # seconds	- 1000:2
+#% chance to gain a Divine Charge on Hit	=
+#% chance to not consume Sextant Uses	=
+#% chance to travel to Winding Pier instead while on a Ley Fishing Line	100:2!
+#% increased Armour per # Reserved Mana	= .
+#% increased Attack Speed per Frenzy Charge	=
+#% increased Cast Speed per Frenzy Charge	=
+#% increased Critical Hit Chance if you haven't Crit Recently	=
+#% increased Critical Strike Chance if you haven't Crit Recently	=
+#% increased Critical Strike Chance if you've Summoned a Totem in the past # seconds	. 1000:2
+#% increased Damage per Power Charge with Hits against Enemies on Full Life	=
+#% increased Damage per Power Charge with Hits against Enemies on Low Life	=
+#% increased Damage per Power Charge with Hits against Enemies that are on Full Life	=
+#% increased Desecrated Modifier magnitudes	=
+#% increased Effect of Buffs granted by Socketed Golem Skills	=
+#% increased Effect of Notable Passive Skills in Radius	=
+#% increased Effect of Prefixes	=
+#% increased Effect of Shrine Buffs on you for each #% of Life Reserved	= .
+#% increased Effect of Small Passive Skills in Radius	=
+#% increased Effect of Small and Notable Passive Skills in Radius	=
+#% increased Effect of Suffixes	=
+#% increased Effect of bonuses gained from Socketed Jewel	=
+#% increased Effect of non-Keystone Passive Skills in Radius	=
+#% increased Elemental Damage Taken while stationary	=
+#% increased Enchantment Modifier magnitudes	=
+#% increased Explicit Ailment Modifier magnitudes	=
+#% increased Explicit Attribute Modifier magnitudes	=
+#% increased Explicit Caster Damage Modifier magnitudes	=
+#% increased Explicit Chaos Modifier magnitudes	=
+#% increased Explicit Cold Modifier magnitudes	=
+#% increased Explicit Critical Modifier magnitudes	=
+#% increased Explicit Damage Modifier magnitudes	=
+#% increased Explicit Defence Modifier magnitudes	=
+#% increased Explicit Elemental Damage Modifier magnitudes	=
+#% increased Explicit Fire Modifier magnitudes	=
+#% increased Explicit Life Modifier magnitudes	=
+#% increased Explicit Lightning Modifier magnitudes	=
+#% increased Explicit Mana Modifier magnitudes	=
+#% increased Explicit Minion Modifier magnitudes	=
+#% increased Explicit Modifier magnitudes	=
+#% increased Explicit Physical Modifier magnitudes	=
+#% increased Explicit Physical and Chaos Damage Modifier magnitudes	=
+#% increased Explicit Resistance Modifier magnitudes	=
+#% increased Explicit Speed Modifier magnitudes	=
+#% increased Fire Damage per # Strength	= .
+#% increased Global Critical Hit Chance if you've Summoned a Totem in the past # seconds	. 1000:2
+#% increased Implicit Modifier magnitudes	=
+#% increased Movement Speed for # seconds on Throwing a Trap	. 1000:2
+#% increased Movement Speed for you and Allies within # metres	= .
+#% increased Movement Speed for you and nearby Allies	=
+#% increased Pack size in Nightmare	=
+#% increased Physical Damage per Endurance Charge	=
+#% increased Prefix Modifier magnitudes	=
+#% increased Quantity of Items Dropped by Synthesised Magic Monsters	100:2
+#% increased Quantity of Items Dropped by Synthesised Monsters	100:2
+#% increased Quantity of Items Dropped by Synthesised Rare Monsters	100:2
+#% increased Quantity of Items found in Nightmare	=
+#% increased Rarity of Fish Caught per held Dead Fish	=
+#% increased Rarity of Items Dropped by Synthesised Magic Monsters	100:2
+#% increased Rarity of Items Dropped by Synthesised Monsters	100:2
+#% increased Rarity of Items Dropped by Synthesised Rare Monsters	100:2
+#% increased Rarity of Items found in Nightmare	=
+#% increased Reward progress from Monster Kills	=
+#% increased Suffix Modifier magnitudes	=
+#% increased Unveiled Modifier magnitudes	=
+#% increased effect of Socketed Augment Items	=
+#% increased effect of Socketed Runes	=
+#% increased effect of Socketed Soul Cores	=
+#% increased time before Lockdown	=
+#% less Curse Magnitudes	=
+#% less Damage Taken per # Dexterity	. =
+#% less Damage Taken per # Intelligence	. =
+#% less Damage Taken per # Strength	. =
+#% less Damage over Time taken during Effect of any Life Flask	=
+#% less Damage to surrounding targets	=
+#% less Spell Damage	=
+#% less Splash Damage to surrounding targets	=
+#% maximum Critical Hit Chance	100:2
+#% maximum Critical Strike Chance	100:2
+#% more Curse Magnitudes	=
+#% more Damage over Time taken during Effect of any Life Flask	=
+#% more Damage to surrounding targets	=
+#% more Recovery if used while on Low Life	=
+#% more Spell Damage	=
+#% more Splash Damage to surrounding targets	=
+#% of Attack Damage Leeched as Life	100:2
+#% of Attack Damage Leeched as Life against Bleeding Enemies	100:2
+#% of Attack Damage Leeched as Life against Chilled Enemies	100:2
+#% of Attack Damage Leeched as Life against Maimed Enemies	100:2
+#% of Attack Damage Leeched as Life against Poisoned Enemies	100:2
+#% of Attack Damage Leeched as Life against Taunted Enemies	100:2
+#% of Attack Damage Leeched as Life and Mana if you've Killed Recently	100:2
+#% of Attack Damage Leeched as Life during Effect	100:2
+#% of Attack Damage Leeched as Life on Critical Strike	100:2
+#% of Attack Damage Leeched as Life per Frenzy Charge	100:2
+#% of Attack Damage Leeched as Mana	100:2
+#% of Attack Damage Leeched as Mana against Poisoned Enemies	100:2
+#% of Attack Damage Leeched as Mana per Power Charge	100:2
+#% of Attack Damage dealt by your Totems is Leeched to you as Mana	100:2
+#% of Chaos Damage Leeched as Energy Shield	100:2
+#% of Chaos Damage Leeched as Life	100:2
+#% of Chaos Damage Leeched as Life during Effect	100:2
+#% of Chaos Damage Leeched as Mana	100:2
+#% of Chaos Damage Leeched by Enemy as Life	100:2
+#% of Chaos Damage Leeched by Enemy as Mana	100:2
+#% of Chaos Damage is taken from Mana before Life	=
+#% of Cold Damage Leeched as Energy Shield	100:2
+#% of Cold Damage Leeched as Life	100:2
+#% of Cold Damage Leeched as Mana	100:2
+#% of Cold Damage Leeched by Enemy as Life	100:2
+#% of Current Energy Shield also grants Elemental Damage reduction	=
+#% of Damage Dealt by Ancestor Totems Leeched to you as Energy Shield	100:2
+#% of Damage Leeched as Energy Shield	100:2
+#% of Damage Leeched as Energy Shield against Frozen Enemies	100:2
+#% of Damage Leeched as Life	100:2
+#% of Damage Leeched as Life against Cursed Enemies	100:2
+#% of Damage Leeched as Life against Shocked Enemies	100:2
+#% of Damage Leeched as Life and Mana if you've Killed Recently	100:2
+#% of Damage Leeched as Life for Skills used by Totems	100:2
+#% of Damage Leeched as Life if you've Killed Recently	100:2
+#% of Damage Leeched as Life if you've taken a Savage Hit Recently	100:2
+#% of Damage Leeched as Life on Critical Strike	100:2
+#% of Damage Leeched as Life per Siphoning Charge	100:2
+#% of Damage Leeched as Life while Focused	100:2
+#% of Damage Leeched as Life while you have at least # total Endurance, Frenzy and Power Charges	100:2 .
+#% of Damage Leeched as Mana	100:2
+#% of Damage Leeched as Mana against Frozen Enemies	100:2
+#% of Damage Leeched by Enemy as Life while Focused	100:2
+#% of Damage Taken from Hits is Leeched as Life	100:2
+#% of Damage Taken from Hits is Leeched as Life during Effect	100:2
+#% of Damage Taken from Hits is Leeched as Life per Socketed Red Gem	100:2
+#% of Damage against Frozen Enemies Leeched as Life	100:2
+#% of Damage against Shocked Enemies Leeched as Mana	100:2
+#% of Damage dealt by your Mines is Leeched to you as Life	100:2
+#% of Damage dealt by your Totems is Leeched to you as Life	100:2
+#% of Damage leeched as Life while affected by Vitality	100:2
+#% of Elemental Damage Leeched as Energy Shield	100:2
+#% of Elemental Damage Leeched as Energy Shield if # Shaper Items are Equipped	100:2 .
+#% of Elemental Damage Leeched as Life	100:2
+#% of Elemental Damage Leeched as Life against Enemies affected by Elemental Ailments	100:2
+#% of Elemental Damage Leeched as Mana	100:2
+#% of Energy Shield Recharged per second	60:1
+#% of Evasion Rating is Regenerated as Life per second while Focused	60:1
+#% of Fire Damage Leeched as Energy Shield	100:2
+#% of Fire Damage Leeched as Life	100:2
+#% of Fire Damage Leeched as Life while Ignited	100:2
+#% of Fire Damage Leeched as Life while affected by Anger	100:2
+#% of Fire Damage Leeched as Mana	100:2
+#% of Fire Damage Leeched by Enemy as Life	100:2
+#% of Fire Damage Leeched by Enemy as Mana	100:2
+#% of Infernal Flame lost per second if none was gained in the past # seconds	60:1 .
+#% of Life Regenerated per Second if you've dealt a Critical Strike in the past # seconds	60:1 .
+#% of Life Regenerated per second	60:1
+#% of Life Regenerated per second per Fragile Regrowth	60:1!
+#% of Lightning Damage Leeched as Energy Shield	100:2
+#% of Lightning Damage Leeched as Life	100:2
+#% of Lightning Damage Leeched as Life during Effect	100:2
+#% of Lightning Damage Leeched as Mana	100:2
+#% of Lightning Damage Leeched as Mana during Effect	100:2
+#% of Lightning Damage Leeched by Enemy as Life	100:2
+#% of Lightning Damage Leeched by Enemy as Mana	100:2
+#% of Lightning Damage is Leeched as Energy Shield while affected by Wrath	100:2
+#% of Lightning Damage is Leeched as Mana while affected by Wrath	100:2
+#% of Mana Regenerated per second	60:1
+#% of Maximum Life taken as Chaos Damage per second	60:1
+#% of Maximum Life taken per second as Chaos Damage	60:1
+#% of Physical Attack Damage Leeched as Life	100:2
+#% of Physical Attack Damage Leeched as Life and Mana	100:2
+#% of Physical Attack Damage Leeched as Life during Effect	100:2
+#% of Physical Attack Damage Leeched as Life per Red Socket	100:2
+#% of Physical Attack Damage Leeched as Mana	100:2
+#% of Physical Attack Damage Leeched as Mana during Effect	100:2
+#% of Physical Attack Damage Leeched as Mana per Blue Socket	100:2
+#% of Physical Attack Damage Leeched as Mana per Power Charge	100:2
+#% of Physical Attack Damage Leeched by Enemy as Life	100:2
+#% of Physical Attack Damage Leeched by Enemy as Mana	100:2
+#% of Physical Attack Damage dealt by your Totems is Leeched to you as Life	100:2
+#% of Physical Damage Dealt with Bows Leeched as Life	100:2
+#% of Physical Damage Dealt with Bows Leeched as Mana	100:2
+#% of Physical Damage Dealt with Claws Leeched as Life	100:2
+#% of Physical Damage Dealt with Claws Leeched as Mana	100:2
+#% of Physical Damage Leeched as Energy Shield	100:2
+#% of Physical Damage Leeched as Energy Shield if # Elder Items are Equipped	100:2 .
+#% of Physical Damage Leeched as Life	100:2
+#% of Physical Damage Leeched as Mana	100:2
+#% of Physical Damage Leeched by Enemy as Life	100:2
+#% of Physical Damage Leeched by Enemy as Mana	100:2
+#% of Physical Damage Prevented Recently is Regenerated as Energy Shield Per Second if # Crusader Items are Equipped	10:1! .
+#% of Physical Damage prevented from Hits in the past	10:1
+#% of Physical Damage taken bypasses Energy Shield	=
+#% of Physical damage dealt by your Hits causes Blood Loss	=
+#% of Spell Damage Leeched as Energy Shield	100:2
+#% of Spell Damage Leeched as Energy Shield during Effect	100:2
+#% of Spell Damage Leeched as Energy Shield for each Curse on Enemy	100:2
+#% of Spell Damage Leeched as Life	100:2
+#% of Spell Damage Leeched as Life if Equipped Shield has at least #% Chance to Block	100:2 .
+#% of Spell Damage Leeched as Life while you have Arcane Surge	100:2
+#% of Spell Damage Leeched as Mana	100:2
+#% of Thorns Damage Leeched as Life	100:2
+#% of Thorns Damage Leeched as Life if you have at least # Tribute	100:2 .
+#% of maximum Energy Shield Recharged per second	60:1
+#% of maximum Life Regenerated per Second if you've dealt a Critical Hit in the past # seconds	60:1 .
+#% of that amount as Guard for # seconds	= =1000:0
+#% reduced Attack Speed per Frenzy Charge	=
+#% reduced Cast Speed per Frenzy Charge	=
+#% reduced Critical Hit Chance if you haven't Crit Recently	=
+#% reduced Critical Strike Chance if you haven't Crit Recently	=
+#% reduced Damage per Power Charge with Hits against Enemies on Full Life	=
+#% reduced Damage per Power Charge with Hits against Enemies on Low Life	=
+#% reduced Damage per Power Charge with Hits against Enemies that are on Full Life	=
+#% reduced Effect of Notable Passive Skills in Radius	=
+#% reduced Effect of Prefixes	=
+#% reduced Effect of Shrine Buffs on you for each #% of Life Reserved	= .
+#% reduced Effect of Small Passive Skills in Radius	=
+#% reduced Effect of Small and Notable Passive Skills in Radius	=
+#% reduced Effect of Suffixes	=
+#% reduced Effect of bonuses gained from Socketed Jewel	=
+#% reduced Effect of non-Keystone Passive Skills in Radius	=
+#% reduced Elemental Damage Taken while stationary	=
+#% reduced Enchantment Modifier magnitudes	=
+#% reduced Explicit Ailment Modifier magnitudes	=
+#% reduced Explicit Attribute Modifier magnitudes	=
+#% reduced Explicit Caster Damage Modifier magnitudes	=
+#% reduced Explicit Chaos Modifier magnitudes	=
+#% reduced Explicit Cold Modifier magnitudes	=
+#% reduced Explicit Critical Modifier magnitudes	=
+#% reduced Explicit Damage Modifier magnitudes	=
+#% reduced Explicit Defence Modifier magnitudes	=
+#% reduced Explicit Elemental Damage Modifier magnitudes	=
+#% reduced Explicit Fire Modifier magnitudes	=
+#% reduced Explicit Life Modifier magnitudes	=
+#% reduced Explicit Lightning Modifier magnitudes	=
+#% reduced Explicit Mana Modifier magnitudes	=
+#% reduced Explicit Minion Modifier magnitudes	=
+#% reduced Explicit Modifier magnitudes	=
+#% reduced Explicit Physical Modifier magnitudes	=
+#% reduced Explicit Physical and Chaos Damage Modifier magnitudes	=
+#% reduced Explicit Resistance Modifier magnitudes	=
+#% reduced Explicit Speed Modifier magnitudes	=
+#% reduced Fire Damage per # Strength	= .
+#% reduced Global Attack Speed per Level	1000:2
+#% reduced Implicit Modifier magnitudes	=
+#% reduced Mana Cost	=
+#% reduced Movement Speed for you and Allies within # metres	= .
+#% reduced Movement Speed for you and nearby Allies	=
+#% reduced Pack size in Nightmare	=
+#% reduced Physical Damage per Endurance Charge	=
+#% reduced Prefix Modifier magnitudes	=
+#% reduced Quantity of Items found in Nightmare	=
+#% reduced Rarity of Fish Caught per held Dead Fish	=
+#% reduced Rarity of Items found in Nightmare	=
+#% reduced Suffix Modifier magnitudes	=
+#% reduced effect of Socketed Augment Items	=
+#% reduced effect of Socketed Runes	=
+#% reduced effect of Socketed Soul Cores	=
+#% reduced time before Lockdown	=
+#% to Attack Critical Hit Chance per #% missing Enemy Life	100:2 .
+#% to Chaos Resistance per #% Cold Resistance	= .
+#% to Chaos Resistance per #% Fire Resistance	= .
+#% to Chaos Resistance per #% Lightning Resistance	= .
+#% to Critical Hit Chance	100:2
+#% to Critical Hit Chance against Enemies on Consecrated Ground during Effect	100:2
+#% to Critical Hit Chance against Marked enemies	100:2
+#% to Critical Hit Chance of Herald Skills	100:2
+#% to Critical Hit Chance per # Maximum Energy Shield on Shield	100:2 .
+#% to Critical Hit Chance per Poison affecting Enemy, up to #%	100:2 .
+#% to Critical Hit Chance while affected by Aspect of the Cat	100:2
+#% to Critical Hit Chance while affected by Hatred	100:2
+#% to Critical Hit chance with Ambushing Skills	100:2
+#% to Critical Strike Chance	100:2
+#% to Critical Strike Chance against Enemies on Consecrated Ground during Effect	100:2
+#% to Critical Strike Chance of Herald Skills	100:2
+#% to Critical Strike Chance per # Maximum Energy Shield on Shield	100:2 .
+#% to Critical Strike Chance per Poison affecting Enemy, up to #%	100:2 .
+#% to Critical Strike Chance per Power Charge	100:2
+#% to Critical Strike Chance while affected by Aspect of the Cat	100:2
+#% to Critical Strike Chance while affected by Hatred	100:2
+#% to Fire Spell Critical Hit Chance	100:2
+#% to Maximum Quality	=
+#% to Maximum total Energy Shield Recovery per second from Leech	60:1
+#% to Maximum total Life Recovery per second from Leech	60:1
+#% to Off Hand Critical Hit Chance	100:2
+#% to Off Hand Critical Hit Chance per # Maximum Energy Shield on Shield	100:2 .
+#% to Off Hand Critical Hit Chance while Dual Wielding	100:2
+#% to Off Hand Critical Strike Chance	100:2
+#% to Off Hand Critical Strike Chance per # Maximum Energy Shield on Shield	100:2 .
+#% to Off Hand Critical Strike Chance while Dual Wielding	100:2
+#% to Spell Critical Hit Chance	100:2
+#% to Spell Critical Strike Chance	100:2
+#% to Spell Critical Strike Chance if # Shaper Items are Equipped	100:2 .
+#% to Thorns Critical Hit Chance	100:2
+#% to Thorns Critical Hit Chance per # Tribute	100:2 .
+#% to Unarmed Melee Attack Critical Hit Chance	100:2
+#% to Unarmed Melee Attack Critical Strike Chance	100:2
+#% to Vortex Critical Hit Chance when Cast on Frostbolt	100:2
+#% to Vortex Critical Strike Chance when Cast on Frostbolt	100:2
+Abyss Pits in Area are #% less likely to have no Rewards	=
+Added Small Passive Skills also grant: Minions Regenerate #% of Life per Second	60:2
+Added Small Passive Skills also grant: Regenerate #% of Life per Second	60:2
+Alert Level increases by #% per second	100:2
+Alert Level reduces by #% per second	100:2
+All Hits with your next Non-Channelling Attack within # second of taking a Critical Strike will be Critical Strikes	1000:2
+All Hits with your next Non-Channelling Attack within # seconds of taking a Critical Strike will be Critical Strikes	1000:2
+Allies in your Presence Regenerate # Life per second	60:1
+Allies in your Presence Regenerate # Rage per second if you have gained Rage Recently	60:1
+Allies in your Presence Regenerate #% of their Maximum Life per second	60:1
+Allies in your Presence Regenerate #% of your Maximum Life per second	60:1
+Allies within # metres #% reduced Item Rarity	. =
+Allies within # metres Recover #% of your Maximum Life when you Die	. 100:2
+Allies within # metres gain #% increased Damage	. =
+Allies within # metres gain #% increased Mana Regeneration Rate	. =
+Allies within # metres gain #% of Life Regenerated per second	. =60:1
+Allies within # metres have # Fortification	. =
+Allies within # metres have #% increased Item Rarity	. =
+Allies within # metres have #% to Critical Strike Multiplier	. =
+Ally Players within # metres gain # Flask Charges every # seconds	. = .
+Ancestral Totems regenerate #% of Life per second	60:2
+Animate Weapon can Animate up to # Ranged Weapons	=
+Animated Lingering Blades have #% to Critical Hit Chance	100:2
+Animated Lingering Blades have #% to Critical Strike Chance	100:2
+Arcane Cloak grants Life Regeneration equal to #% of Mana Spent per Second	60:1
+Area contains # additional Essences	=
+Area contains # additional Imprisoned Monsters	=
+Area contains # additional Leaguestones	=
+Area contains # additional Red Beast	=
+Area contains # additional Red Beasts	=
+Area contains # additional Scourge Bosses	=
+Area has # additional Revivals	=
+Area has # fewer Revival	=
+Area has # fewer Revivals	=
+Areas with Map Powerful Map Bosses contain # additional Shrines	=
+Areas with Powerful Map Bosses contain # additional Azmeri Spirits	=
+Areas with Powerful Map Bosses contain # additional Essences	=
+Areas with Powerful Map Bosses contain # additional Strongboxes	=
+Aspect of the Spider inflicts Spider's Webs and Hinder every # Seconds instead	1000:2
+At least # Equipment Item on Infamous Mercenaries found in your Maps is Unique	=
+At least # Equipment Items on Infamous Mercenaries found in your Maps are Unique	=
+Attack Hits Aggravate any Bleeding on targets which is older than # second	1000:2
+Attack Hits Aggravate any Bleeding on targets which is older than # seconds	1000:2
+Attack Hits inflict Spectral Fire for # seconds	1000:2
+Attacker Teammates gain Adrenaline for # seconds when spawned	1000:2
+Attacks have #% to Critical Hit Chance	100:2
+Attacks have #% to Critical Hit Chance against Parried enemies if you have at least # Tribute	100:2 .
+Attacks have #% to Critical Strike Chance	100:2
+Attacks have #% to Critical Strike Chance if # Elder Items are Equipped	100:2 .
+Attacks with this Weapon have #% chance to deal Double Damage	=
+Attacks with this Weapon have #% chance to inflict Bleeding while you do not have Avatar of Fire	=
+Auras from Chaos Skills at #% of their value, up to a maximum of #%	= .
+Auras from Cold Skills at #% of their value, up to a maximum of #%	= .
+Auras from Fire Skills at #% of their value, up to a maximum of #%	= .
+Auras from Lightning Skills at #% of their value, up to a maximum of #%	= .
+Auras from Physical Skills at #% of their value, up to a maximum of #%	= .
+Auras from your Skills grant #% of Life Regenerated per second to	60:1
+Banners also grant #% of Life Regenerated per second to affected targets	60:1
+Base Critical Hit Chance for Attacks with Weapons is #%	=100:2
+Base Critical Hit Chance for Spells is #%	100:2
+Base Critical Strike Chance for Attacks with Weapons is #%	100:2
+Bathed in the blood of # sacrificed in the name of Ahuana	=
+Bathed in the blood of # sacrificed in the name of Doryani	=
+Bathed in the blood of # sacrificed in the name of Xibaqua	=
+Bathed in the blood of # sacrificed in the name of Zerphi	=
+Blade Trap rotates # times	100:2
+Blight inflicts Withered for # seconds	1000:2
+Body Armour grants regenerate #% of maximum Life per second	60:1
+Breach Splinters have #% chance to drop as Breachstones instead	100:2
+Breaches expand to at least # metre in radius	10:1
+Breaches expand to at least # metres in radius	10:1
+Buffs from Active Ancestor Totems Linger for # second	1000:2
+Buffs from Active Ancestor Totems Linger for # seconds	1000:2
+Can be Anointed up to # times	=
+Cannot be detected for # second after entering Stealth	1000:2
+Cannot be detected for # seconds after entering Stealth	1000:2
+Carved to glorify # new faithful converted by High Templar Avarius	=
+Carved to glorify # new faithful converted by High Templar Dominus	=
+Carved to glorify # new faithful converted by High Templar Maxarius	=
+Carved to glorify # new faithful converted by High Templar Venarius	=
+Caustic Arrow has #% chance to inflict Withered on Hit for # second base Duration	- 1000:2
+Caustic Arrow has #% chance to inflict Withered on Hit for # seconds base Duration	- 1000:2
+Caustic Arrow inflicts Withered on Hit for # second base Duration	1000:2
+Caustic Arrow inflicts Withered on Hit for # seconds base Duration	1000:2
+Chain Hook has # metre to radius per # Rage	10:1 .
+Chain Hook has # metres to radius per # Rage	10:1 .
+Charged Dash has # metre to radius of each Wave's last damage Area	10:1
+Charged Dash has # metres to radius of each Wave's last damage Area	10:1
+Charms gain # charge per Second	60:2
+Charms gain # charges per Second	60:2
+Charms gain # charges per Second if you have at least # Tribute	60:2 .
+Chill Effect and Freeze Duration on you are based on #% of Energy Shield	=
+Chill Enemies for # second on Hit with this Weapon when in Off Hand	1000:2
+Chill Enemies for # seconds on Hit with this Weapon when in Off Hand	1000:2
+Chill Enemy for # second when Hit, reducing their Action Speed by #%	1000:2 .
+Chill Enemy for # seconds when Hit, reducing their Action Speed by #%	1000:2 .
+Chills inflicted on you spread to Enemies within # metre	10:1
+Chills inflicted on you spread to Enemies within # metres	10:1
+Cleave has # metres to radius per Enemy within # metres, up to a maximum of # metre	=10:1 . .
+Cold Resistance is #%	=
+Commanded leadership over # warriors under Akoya	=
+Commanded leadership over # warriors under Kaom	=
+Commanded leadership over # warriors under Kiloava	=
+Commanded leadership over # warriors under Rakiata	=
+Commissioned # coins to commemorate Cadiro	=
+Commissioned # coins to commemorate Caspiro	=
+Commissioned # coins to commemorate Chitus	=
+Commissioned # coins to commemorate Victario	=
+Companions gain Onslaught for # second on Hitting your Marked targets	1000:2
+Companions gain Onslaught for # seconds on Hitting your Marked targets	1000:2
+Consecrated Ground you create while affected by Zealotry causes enemies to take #% increased Damage	=
+Consecrated Ground you create while affected by Zealotry causes enemies to take #% reduced Damage	=
+Consume # Crushing Pressure to Trigger Mountain's Wake every # seconds while moving	. 1000:2!
+Convert #% of Maximum Life to Armour per #% maximum Chaos Resistance	= .
+Critical Strikes have #% chance to inflict Malignant Madness if The Eater of Worlds is dominant	=
+Critical Strikes with Spells have #% chance to inflict Impale	=
+Crush Enemies for # seconds when you Hit them while they are on Full Life	1000:2
+DNT-UNUSED Become Imbued for # seconds when you use or Trigger an Elemental Skill, Gaining #% of damage as Extra Damage of the Skill's Element	1000:2 -
+Damaging Retaliation Skills become Usable every # seconds	1000:2
+Darkness Reservation lasts for # seconds	1000:2
+Deals # Chaos Damage per second to Enemies within # metres	=60:0 .
+Deals # Chaos Damage per second to nearby Enemies	=60:0
+Deals # Chaos damage per second	60:1
+Deals # Chaos damage per second if target has Decay	60:1
+Deals # Cold damage per second	60:1
+Deals # Fire damage per second	60:1
+Deals # Physical damage per second	60:1
+Debilitate Enemies for # Seconds when you Suppress their Spell Damage	1000:2
+Debilitates Enemies for # seconds when Hit	1000:2
+Demonic Minions lose #% of maximum Life per Second per Fury Charge	60:1!
+Denoted service of # dekhara in the akhara of Asenath	=
+Denoted service of # dekhara in the akhara of Balbala	=
+Denoted service of # dekhara in the akhara of Deshret	=
+Denoted service of # dekhara in the akhara of Nasima	=
+Detonation Time is # second	1000:2
+Detonation Time is # seconds	1000:2
+Drop Brine Ground while moving, lasting # seconds	=1000:2
+Drops Brittle Ground while moving, lasting # seconds	1000:2
+Drops Burning Ground while moving, dealing # Fire Damage per second for # second	- 1000:2
+Drops Burning Ground while moving, dealing # Fire Damage per second for # seconds	- 1000:2
+Drops Sapped Ground while moving, lasting # seconds	1000:2
+Drops Scorched Ground while moving, lasting # seconds	1000:2
+Drops Shocked Ground while moving, lasting # seconds	1000:2
+Duelist: # metres to Melee Strike Range	10:1
+Duelist: #% of Attack Damage Leeched as Life	100:2
+Each Poison affecting enemies you Kill is Spread to an enemy within # metres	10:1
+Eat a Soul when you Hit a Rare or Unique Enemy, no more than once every # seconds	=1000:2
+Eat a Soul when you Hit a Unique Enemy, no more than once every # seconds	=1000:2
+Effects of Consecrated Ground you create Linger for # seconds	1000:2
+Effects of Consecrated Ground you create while affected by Zealotry Linger for # seconds	1000:2
+Effects of Profane Ground you create Linger for # seconds	1000:2
+Elemental Ailments inflicted by your Skills spread to other Enemies within # metre	10:1
+Elemental Ailments inflicted by your Skills spread to other Enemies within # metres	10:1
+Elemental Ailments inflicted on you spread to Enemies within # metres	10:1
+Elemental Ailments you cause also affect other Enemies within # metres	10:1
+Elusive's Effect on you is increased instead for the first # seconds	1000:2
+Enemies Frozen by you take #% increased Damage	=
+Enemies Frozen by you take #% reduced Damage	=
+Enemies do not block your movement for # second on Rampage	1000:2
+Enemies do not block your movement for # seconds on Rampage	1000:2
+Enemies near your Totems deal #% less Damage	=
+Enemies near your Totems deal #% more Damage	=
+Enemies near your Totems take #% increased Physical and Fire Damage	=
+Enemies near your Totems take #% reduced Physical and Fire Damage	=
+Enemies regain #% of Concentration every second if they haven't lost Concentration in the past # seconds	60:1 .
+Enemies slain by Socketed Gems drop #% increased item quantity	=
+Enemies slain by Socketed Gems drop #% reduced item quantity	=
+Enemies within # metres Convert #% of their Physical Damage to Fire	. =
+Enemies within # metres Gain #% of their Physical Damage as Extra Chaos Damage	. =
+Enemies within # metres Gain #% of their Physical Damage as Extra Cold Damage	. =
+Enemies within # metres Gain #% of their Physical Damage as Extra Fire Damage	. =
+Enemies within # metres Gain #% of their Physical Damage as Extra Lightning Damage	. =
+Enemies within # metres are Covered in Ash if you haven't moved in the past # seconds	. =
+Enemies within # metres are Hindered, with #% increased Movement Speed	. =
+Enemies within # metres are Hindered, with #% reduced Movement Speed	. =
+Enemies within # metres grant #% increased Flask Charges	. =
+Enemies within # metres grant #% reduced Flask Charges	. =
+Enemies within # metres have #% increased Effect of Curses on them	. =
+Enemies within # metres have #% increased Fire and Cold Resistances	. =
+Enemies within # metres have #% increased Stun and Block Recovery	. =
+Enemies within # metres have #% reduced Fire and Cold Resistances	. =
+Enemies within # metres have #% reduced Stun and Block Recovery	. =
+Enemies within # metres have #% to Chaos Resistance	. =
+Enemies within # metres have #% to Cold Resistance	. =
+Enemies within # metres have #% to Fire Resistance	. =
+Enemies within # metres have #% to Lightning Resistance	. =
+Enemies within # metres have #% to all Resistances	. =
+Enemies within # metres take # Lightning Damage per second	. =60:1
+Enemies within # metres take #% increased Elemental Damage	. =
+Enemies within # metres take #% increased Physical Damage	. =
+Enemies within # metres take #% reduced Physical Damage	. =
+Enemies you Freeze remain Frozen for at least # seconds	1000:2
+Enemy Monsters within # metres have at least #% of Life Reserved	. =
+Essence Drain Regenerates #% of Debuff Damage as Life	100:2!
+Every # seconds the next Spell you cast yourself ignores upfront Costs	1000:2
+Every # seconds, Gain #% of Physical Damage	. =
+Every # seconds, Recover # Life for every # Life Recovery per second from Regeneration	. . 60:1
+Every # seconds, Regenerate #% of Life over one second	. 60:1
+Every # seconds, Regenerate #% of Life over one second if # Hunter Items are Equipped	. 60:1 .
+Every # seconds, Regenerate #% of maximum Life over one second	. 60:1
+Every # seconds, gain #% of Physical Damage	. =
+Every # seconds, take no Damage over Time for # second	. 1000:2
+Every # seconds, take no Damage over Time for # seconds	. 1000:2
+Every Rage also grants # Life Regeneration per second	60:2
+Every Rage also grants #% of maximum Life Regenerated per second	60:2
+Every second, inflict Withered on Enemies within # metres for # seconds	. 1000:2
+Excommunicate Enemies on Melee Hit for # second	1000:2
+Excommunicate Enemies on Melee Hit for # seconds	1000:2
+Favours Rerolled at Ritual Altars in Area have #% chance to cost no Tribute	100:2
+Feeding Frenzy base Duration is # second	1000:2
+Feeding Frenzy base Duration is # seconds	1000:2
+Fire Resistance is #%	=
+Fireball Projectiles gain radius as they travel farther, up to a maximum of # metre to radius	10:1
+Fireball Projectiles gain radius as they travel farther, up to a maximum of # metres to radius	10:1
+Fires Projectiles every # seconds	1000:1!
+Flasks gain # charges per Second	60:2
+For each Charge removed this way, that Attack gains #% to Damage over time Multiplier	=
+For each corpse within # metres, Regenerate # Life per second	. 60:2!
+For each corpse within # metres, Regenerate #% Life per second, up to #%	. 60:2! .
+For each corpse within # metres, you and Allies within # metres Regenerate # Mana	. . 60:1
+For each corpse within # metres, you and Allies within # metres Regenerate #% of Energy Shield per second, up to #% per second	. . 60:1! .
+For each nearby corpse, Regenerate # Life per second	60:2!
+For each nearby corpse, Regenerate #% maximum Life per second, up to #%	60:2! .
+For each nearby corpse, you and nearby Allies Regenerate # Mana	60:1
+For each nearby corpse, you and nearby Allies Regenerate #% of maximum Energy Shield per second, up to #% per second	60:1! .
+Freezes you inflict spread to other Enemies within # metre	10:1
+Freezes you inflict spread to other Enemies within # metres	10:1
+Freezing an Enemy Chills Enemies in # metre radius	10:1
+Gain # Crushing Pressure every # seconds while stationary, up to a maximum of #	. 1000:2! .
+Gain # Endurance Charge every second if you've been Hit Recently	=
+Gain # Endurance Charge every second if you've used a Warcry Recently	=
+Gain # Endurance Charges every second if you've been Hit Recently	=
+Gain # Endurance Charges every second if you've used a Warcry Recently	=
+Gain # Entropic Wasting every # seconds if you haven't Perfectly Timed a Skill Recently	. =1000:2
+Gain # Frenzy Charge every # second while at maximum Sacrificial Flame	. 1000:2
+Gain # Frenzy Charge every # seconds while at maximum Sacrificial Flame	. 1000:2
+Gain # Leviathan Scale every # seconds	. 1000:2
+Gain # Rage on Critical Hit with attacks, no more than once every # seconds	. 1000:2
+Gain # Rage on Hit	=
+Gain # Rage on Hit with Attacks, no more than once every # seconds	. 1000:2
+Gain # Rage per second while Sprinting	60:1
+Gain # Vaal Soul Per Second during effect	60:1
+Gain # Vaal Soul per second	60:2
+Gain # Vaal Souls Per Second during effect	60:1
+Gain # Vaal Souls per second	60:2
+Gain #% of Damage as Extra Physical Damage per ten percent missing Mana	100:2
+Gain #% of Maximum Mana as Extra Maximum Energy Shield	=
+Gain #% of maximum Mana as Extra maximum Energy Shield	=
+Gain #% to Critical Hit Chance for # seconds after Spending a total of # Mana	100:2 . .
+Gain #% to Critical Strike Chance for # seconds after Spending a total of # Mana	100:2 . .
+Gain Adrenaline for # second when Ward Breaks	1000:2
+Gain Adrenaline for # second when you change Stance	1000:0
+Gain Adrenaline for # seconds when Ward Breaks	1000:2
+Gain Adrenaline for # seconds when you change Stance	1000:0
+Gain Adrenaline when Stunned, for # seconds per #ms of Stun Duration	1000:0 .
+Gain Champion of Sarn for # seconds when you enter a Sand Stance	1000:0
+Gain Champion of Theopolis for # seconds when you enter a Blood Stance	1000:0
+Gain Defiance for # seconds on losing Life to an Enemy Hit, no more than once every # seconds	. 1000:2
+Gain Elemental Conflux for # seconds when you Kill a Rare or Unique Enemy	1000:2
+Gain Finality for # seconds per Combo expended when using Skills	1000:1!
+Gain Flaming, Icy or Crackling Runesurge at random for # second every # seconds	1000:2 .
+Gain Flaming, Icy or Crackling Runesurge at random for # seconds every # seconds	1000:2 .
+Gain Guard equal to #% of Current Runic Ward for # seconds when Effect ends	- 1000:0
+Gain Guard equal to Current Runic Ward for # seconds when Effect ends	1000:0
+Gain Her Embrace for # seconds when you Ignite an Enemy	1000:2
+Gain Immunity to Physical Damage for # second on Rampage	1000:2
+Gain Immunity to Physical Damage for # seconds on Rampage	1000:2
+Gain Onslaught for # seconds on Kill	1000:2
+Gain Onslaught for # seconds on Killing Blow with Boosted Skills	1000:0
+Gain Onslaught for # seconds on Killing a Shocked Enemy	1000:2
+Gain Onslaught for # seconds when you Cast Socketed Golem Skill	=1000:2
+Gain Onslaught for # seconds when you Kill a Rare or Unique Enemy	1000:2
+Gain Onslaught for # seconds when you Warcry	1000:2
+Gain Onslaught for # seconds when you use a Flask	1000:2
+Gain Phasing for # seconds when your Trap is triggered by an Enemy	1000:2
+Gain Physical Thorns damage equal to #% of Item Armour on Equipped Body Armour	100:2
+Gain Redblade Ferocity for # second when your Warcry counts at least # Power	1000:2 -
+Gain Redblade Ferocity for # seconds when your Warcry counts at least # Power	1000:2 -
+Gain Sacrificial Zeal when you use a Skill, dealing you #% of the Skill's Mana Cost as Physical Damage per Second	60:1
+Gain Soul Eater for # seconds on Rare Monster Kill	1000:2
+Gain Soul Eater for # seconds when you use a Vaal Skill	1000:2
+Gain Spirit Infusion every # seconds while Channelling a Spell	1000:2
+Gain Unholy Might for # second on Rampage	1000:2
+Gain Unholy Might for # second when you Block	1000:2
+Gain Unholy Might for # second when your Minions Revive	1000:2
+Gain Unholy Might for # seconds on Rampage	1000:2
+Gain Unholy Might for # seconds when you Block	1000:2
+Gain Unholy Might for # seconds when your Minions Revive	1000:2
+Gain Unholy Might on Block for # seconds	1000:2
+Gain a Frenzy Charge every # seconds	1000:2
+Gain a Power Charge every # seconds	1000:2
+Gain a Power Charge every # seconds while Sprinting	=1000:2
+Gain a Spirit Charge every # seconds	1000:2
+Gain a Void Charge every # seconds	=1000:2
+Gain a random Blood Shrine buff every # seconds	=1000:2
+Gain a random Charge on reaching Maximum Rage, no more than once every # seconds	1000:2
+Gain a random Shrine Buff for # seconds when you Blind a	100:2
+Gain a random Shrine Buff for # seconds when you Kill a Rare or Unique Enemy	100:2
+Gain a random Shrine buff every # seconds	=1000:2
+Gain a random shrine buff every # seconds	=1000:2
+Gain a stack of Jade every # seconds	1000:2
+Gain an Endurance Charge every # seconds	1000:2
+Gains # Charges per Second	60:2!
+Galvanic Arrow deals #% increased Area Damage	=
+Galvanic Arrow deals #% reduced Area Damage	=
+Glorifying the defilement of # souls in tribute to Amanamu	=
+Glorifying the defilement of # souls in tribute to Kulemak	=
+Glorifying the defilement of # souls in tribute to Kurgal	=
+Glorifying the defilement of # souls in tribute to Tecrod	=
+Glorifying the defilement of # souls in tribute to Ulaman	=
+Grant Elemental Archon to your Minions for # seconds when they Revive	1000:2
+Grants a random Divination Buff for # seconds when Used	100:2
+Ground spear pulses every # second, up to # times	1000:2 -
+Ground spear pulses every # seconds, up to # times	1000:2 -
+Guard Flasks gain # charges per Second	60:2
+Guards have #% chance to be Magic	=
+Guards have #% chance to be Rare	=
+Has # Abyssal Sockets	=
+Has # Sockets	=
+Hits against Enemies within # metres have #% increased Critical Strike Chance	. =
+Hits against Enemies within # metres have #% reduced Critical Strike Chance	. =
+Hits against Nearby Enemies have #% increased Critical Hit Chance	=
+Hits against Nearby Enemies have #% reduced Critical Hit Chance	=
+Hits have #% additional Critical Hit Chance against you	100:2
+Hits have #% additional Critical Strike Chance against you	100:2
+Hitting a Bleeding target Ruptures # second of Bleeding	1000:2
+Hitting a Bleeding target Ruptures # second of Bleeding, increased by #% while dual wielding	1000:2 -
+Hitting a Bleeding target Ruptures # second of Bleeding, reduced by #% while dual wielding	1000:2 -
+Hitting a Bleeding target Ruptures # seconds of Bleeding	1000:2
+Hitting a Bleeding target Ruptures # seconds of Bleeding, increased by #% while dual wielding	1000:2 -
+Hitting a Bleeding target Ruptures # seconds of Bleeding, reduced by #% while dual wielding	1000:2 -
+If a skill deals at least #% Fire Damage, it leeches #% of damage dealt as Energy Shield	. 100:2
+If you Consumed a corpse Recently, you and Allies within # metres Regenerate #% of Life per second	. 60:1
+If you Consumed a corpse Recently, you and nearby Allies Regenerate #% of maximum Life per second	60:1
+If you have Blocked Recently, you and Allies within # metres Regenerate #% of Life per second	. 60:0
+If you have Blocked Recently, you and nearby Allies Regenerate #% of maximum Life per second	60:0
+If you've Hit an Enemy Recently, you and Allies within # metres Regenerate #% of Life per second	. 60:1!
+If you've Hit an Enemy Recently, you and nearby Allies Regenerate #% of maximum Life per second	60:1!
+Ignite on Enemies you Kill Spreads to other Enemies within # metres	=10:1
+Ignites you inflict during Effect spread to other Enemies within # metre	10:1
+Ignites you inflict during Effect spread to other Enemies within # metres	10:1
+Ignites you inflict spread to other Enemies that stay within # metre for # second	10:1 .
+Ignites you inflict spread to other Enemies that stay within # metre for # seconds	10:1 .
+Ignites you inflict spread to other Enemies that stay within # metres for # second	10:1 .
+Ignites you inflict spread to other Enemies that stay within # metres for # seconds	10:1 .
+Ignites you inflict spread to other Enemies within # metre	10:1
+Ignites you inflict spread to other Enemies within # metres	10:1
+Ignites you inflict with this weapon spread to other Enemies within # metre	10:1
+Ignites you inflict with this weapon spread to other Enemies within # metres	10:1
+Immortal Call Grants #% less Elemental Damage taken per Endurance Charge removed	100:2
+Immortal Call Grants #% more Elemental Damage taken per Endurance Charge removed	100:2
+Inactive Ammunition Skills Overload a bolt every # seconds	1000:2
+Increases Movement Speed by #%, plus #% per # Evasion Rating, up to a maximum of #%	. . = .
+Inflict # additional Poisons on the same Target	=
+Inflict Haunted for # second on Blinding an enemy	1000:2
+Inflict Haunted for # seconds on Blinding an enemy	1000:2
+Inflicts Runefather's Challenge on enemies # metres in front of you when Raised, no more than once every # seconds	10:1 .
+Inherent Rage Loss starts # seconds later	1000:2
+Inherent Rage loss starts # seconds later	1000:2
+Intimidate Enemies on Block for # second	1000:2
+Intimidate Enemies on Block for # seconds	1000:2
+Intimidate Enemies within # metres for # seconds	. 1000:1!
+Intimidate nearby Enemies for # seconds	1000:1!
+Killing a Rare Monster consumes # Petals if possible to convert dropped Items to be the same type	=
+Killing a Rare Monster consumes # Petals if possible to convert dropped non-Unique Equipment Items to Gold	=
+Killing a Rare Monster consumes # Petals if possible to gain its Modifiers for # seconds	= .
+Killing a Rare Monster consumes # Petals if possible to prevent it dropping items that can have Rarity	=
+Killing a Rare Monster consumes # Petals if possible to revive the Monster once	=
+Leech #% of Damage as Life against Poisoned Enemies	100:2
+Leech #% of Expected Ignite Damage as Life when you Ignite an Enemy during Effect	100:2
+Leech #% of Physical Attack Damage against Bleeding Enemies as Life	100:2
+Leech #% of Physical Attack Damage as Life	100:2
+Leech #% of Physical Attack Damage as Life against Ignited Enemies	100:2
+Leech #% of Physical Attack Damage as Life during Effect	100:2
+Leech #% of Physical Attack Damage as Mana	100:2
+Leech #% of Physical Attack Damage as Mana during Effect	100:2
+Leeches #% of Physical Damage as Life	100:2
+Leeches #% of Physical Damage as Mana	100:2
+Left ring slot: Regenerate # Mana per Second	60:1
+Life Flasks gain # charges per Second	60:2
+Lightning Resistance is #%	=
+Lose # Life per second	10:1
+Lose # Mana per Second	60:1
+Lose # Mana per second	60:1
+Lose # Rage per second	60:2
+Lose #% Life per second while you have no Runic Ward during Effect	60:1
+Lose #% of Energy Shield per second	60:1
+Lose #% of Life per second	60:2
+Lose #% of Life per second if you have been Hit Recently	60:1
+Lose #% of Life per second per Rage while you are not losing Rage	60:1
+Lose #% of Mana per Second	60:1
+Lose #% of maximum Energy Shield per second	60:1
+Lose #% of maximum Life per second	60:2
+Lose #% of maximum Life per second if you have been Hit Recently	60:1
+Lose #% of maximum Life per second while Sprinting	60:2
+Lose #% of maximum Life per second while you have a Soul	60:2
+Lose #% of maximum Mana per Second	60:1
+Lose Blood from Blood Crucible #% faster	=
+Lose Blood from Blood Crucible #% slower	=
+Lose an Eaten Soul every # seconds while no Unique Enemy is in your Presence	=
+Magic Monsters in this Area Regenerate #% of Life per second	60:1
+Magic Monsters in this Area Regenerate #% of maximum Life per second	60:1
+Maim targets you Extract Impale from for # second	1000:1!
+Maim targets you Extract Impale from for # seconds	1000:1!
+Mana Flasks gain # charges per Second	60:2
+Mana Flasks gain # charges per Second while they have less than # charges	60:2 .
+Map has # additional random Prefix	=
+Map has # additional random Prefixes	=
+Map has # additional random Suffix	=
+Map has # additional random Suffixes	=
+Marauder: #% of Life Regenerated per second	60:1
+Maximum # Remembrance	=
+Melee Attacks have #% to Critical Strike Chance against Excommunicated Enemies	100:2
+Mines Hinder Enemies within # metres for # second when they Land	. 1000:2
+Mines Hinder Enemies within # metres for # seconds when they Land	. 1000:2
+Mines cannot be Damaged for # seconds after being thrown	1000:2
+Minions Leech #% of Damage as Life	100:2
+Minions Leech #% of Damage as Life against Poisoned Enemies	100:2
+Minions Leech #% of Elemental Damage as Energy Shield	100:2
+Minions Regenerate # Life per second per Raging Spirit you own	60:1
+Minions Regenerate #% of Life per Second if they have Blocked recently	60:1
+Minions Regenerate #% of Life per second	60:1
+Minions Regenerate #% of maximum Life per Second if they have Blocked Recently	60:1
+Minions Regenerate #% of maximum Life per second	60:1
+Minions can hear the whispers for # seconds after they deal a Critical Hit	1000:2
+Minions can hear the whispers for # seconds after they deal a Critical Strike	1000:2
+Minions can't be Damaged for # second after being Summoned	1000:2
+Minions can't be Damaged for # seconds after being Summoned	1000:2
+Minions gain Unholy Might for # seconds on Kill	1000:2
+Minions have # maximum Life	=
+Minions have #% to Critical Hit Chance	100:2
+Minions have #% to Critical Strike Chance	100:2
+Minions summoned by Your Sentinel Towers Leech #% of Damage as Life	100:2
+Modifiers gained this way are lost after # seconds or when you next Shapeshift	=100:2
+Modifiers to Item Quantity affect the amount of rewards dropped by the boss by #% of their value	=
+Modifiers to Item Quantity will affect the number of encounter rewards dropped by #% of their value	=
+Monster Level: #	=
+Monsters Regenerate #% of Life per second for each time they have been Revived	60:1
+Monsters Regenerate #% of maximum Life per second for each time they have been Revived	60:1
+Monsters can only be Damaged while within # metres of a Player	10:1
+Monsters have #% more Rarity of items dropped for each Empowered Soul, up to #%	100:2 .
+Monsters in Nightmare Regenerate #% of Life per second	=60:1
+Monsters in Nightmare Regenerate #% of maximum Life per second	=60:1
+Monsters in Nightmare deal #% less Damage	=
+Monsters in Nightmare deal #% more Damage	=
+Monsters in Nightmare grant #% less Experience	=
+Monsters in Nightmare grant #% more Experience	=
+Monsters in Nightmare have #% less Maximum Life	=
+Monsters in Nightmare have #% more Maximum Life	=
+Monsters in Nightmare take #% less Damage	=
+Monsters in Nightmare take #% more Damage	=
+Monsters inflict Petrification for # seconds on hit	=
+Monsters with Silver Coins drop # additional Silver Coins	=
+Nearby Allies gain #% increased Mana Regeneration Rate	=
+Nearby Allies gain #% of maximum Life Regenerated per second	=60:1
+Nearby Allies have # Fortification	=
+Nearby Allies have #% increased Item Rarity	=
+Nearby Allies have #% reduced Item Rarity	=
+Nearby Allies have #% to Critical Damage Bonus	=
+Nearby Enemies are Hindered, with #% increased Movement Speed	=
+Nearby Enemies are Hindered, with #% reduced Movement Speed	=
+Nearby Enemies grant #% increased Flask Charges	=
+Nearby Enemies grant #% reduced Flask Charges	=
+Nearby Enemies have #% increased Fire and Cold Resistances	=
+Nearby Enemies have #% increased Stun Recovery	=
+Nearby Enemies have #% increased effect of Curses on them	=
+Nearby Enemies have #% reduced Fire and Cold Resistances	=
+Nearby Enemies have #% reduced Stun Recovery	=
+Nearby Enemies have #% to Chaos Resistance	=
+Nearby Enemies have #% to Cold Resistance	=
+Nearby Enemies have #% to Fire Resistance	=
+Nearby Enemies have #% to Lightning Resistance	=
+Nearby Enemies have #% to all Resistances	=
+Nearby Enemies take # Chaos Damage per second	=
+Nearby Enemies take # Lightning Damage per second	=60:1
+Nearby Enemies take #% increased Elemental Damage	=
+Nearby Enemies take #% increased Physical Damage	=
+Nearby Enemies take #% reduced Physical Damage	=
+Nearby allies Recover #% of your maximum Life when you Die	100:2
+Nearby allies gain #% increased Damage	=
+Nearby stationary Enemies gain a Grasping Vine every # seconds	1000:2
+Non-Critical Hits deal #% less Damage	=
+Non-Critical Hits deal #% more Damage	=
+Non-Damaging Elemental Ailments you inflict spread to other enemies within # metre	10:1
+Non-Damaging Elemental Ailments you inflict spread to other enemies within # metres	10:1
+Non-Unique Monsters in this Area Regenerate #% of Life per second	60:1
+Non-Unique Monsters in this Area Regenerate #% of maximum Life per second	60:1
+Non-critical strikes deal #% less Damage	=
+Non-critical strikes deal #% more Damage	=
+Normal Monsters in this Area Regenerate #% of Life per second	60:1
+Normal Monsters in this Area Regenerate #% of maximum Life per second	60:1
+Notable Passive Skills in Radius also grant #% increased Area of Effect	=
+Notable Passive Skills in Radius also grant #% increased Curse Magnitudes	=
+Notable Passive Skills in Radius also grant #% increased Projectile Speed	=
+Notable Passive Skills in Radius also grant #% reduced Area of Effect	=
+Notable Passive Skills in Radius also grant #% reduced Curse Magnitudes	=
+Notable Passive Skills in Radius also grant #% reduced Projectile Speed	=
+On Killing a Rare monster, a random Linked Minion gains its Modifiers for # seconds	100:2
+Only opens # Portal to Area	=
+Only opens # Portals to Area	=
+Opening Blows Leech #% of Physical Attack Damage as Life	100:2
+Opening Blows have #% to Critical Hit Chance	100:2
+Parried Debuff lasts for an additional # second	1000:2
+Parried Debuff lasts for an additional # seconds	1000:2
+Passive Skills in Radius also grant # to all Attributes	=
+Passive Skills in Radius also grant # to maximum Life	=
+Passive Skills in Radius also grant # to maximum Mana	=
+Passive Skills in Radius also grant #% increased Armour	=
+Passive Skills in Radius also grant #% increased Chaos Damage	=
+Passive Skills in Radius also grant #% increased Cold Damage	=
+Passive Skills in Radius also grant #% increased Energy Shield	=
+Passive Skills in Radius also grant #% increased Evasion Rating	=
+Passive Skills in Radius also grant #% increased Fire Damage	=
+Passive Skills in Radius also grant #% increased Global Critical Strike Chance	=
+Passive Skills in Radius also grant #% increased Lightning Damage	=
+Passive Skills in Radius also grant #% increased Physical Damage	=
+Passive Skills in Radius also grant #% reduced Armour	=
+Passive Skills in Radius also grant #% reduced Chaos Damage	=
+Passive Skills in Radius also grant #% reduced Cold Damage	=
+Passive Skills in Radius also grant #% reduced Energy Shield	=
+Passive Skills in Radius also grant #% reduced Evasion Rating	=
+Passive Skills in Radius also grant #% reduced Fire Damage	=
+Passive Skills in Radius also grant #% reduced Global Critical Strike Chance	=
+Passive Skills in Radius also grant #% reduced Lightning Damage	=
+Passive Skills in Radius also grant #% reduced Physical Damage	=
+Passive Skills in Radius also grant #% to Chaos Resistance	=
+Patrol Pack Members have #% chance to be Magic	=
+Patrol Pack Members have #% chance to be Rare	=
+Penetrate #% Elemental Resistances per Frenzy Charge	=
+Players Regenerate #% of Life per second per # Rampage Kills	60:1 .
+Players Regenerate #% of maximum Life per second per # Rampage Kills	60:1 .
+Players are Marked for Death for # second	1000:2
+Players are Marked for Death for # seconds	1000:2
+Players gain Modifiers from Slain Rare Monsters for # seconds	1000:2
+Players gain Onslaught for # seconds when they Kill a Rare Monster	1000:2
+Players gain Soul Eater for # seconds on Rare Monster Kill	1000:2
+Players gain a Random Mod from Slain Rare Monsters for # seconds	1000:2
+Players have #% additional Physical Damage Reduction while in Nightmare	=
+Players have #% chance to Block Attack Damage while in Nightmare	=
+Players have #% chance to Evade Attack Hits while in Nightmare	=
+Players have #% chance to Suppress Spell Damage while in Nightmare	=
+Players have #% increased Movement Speed while in Nightmare	=
+Players have #% reduced Movement Speed while in Nightmare	=
+Players have #% to Physical Damage Reduction while in Nightmare	=
+Players in Area are #% Delirious	=
+Players lose # Energy Shield per second while in Nightmare	=
+Players lose # Life per second while in Nightmare	=
+Players take # Chaos Damage per second	60:1
+Prevent #% of Life Loss from Hits per Rage, up to a maximum of #%, then lose	10:1 .
+Projectile Spells have # seconds to Cooldown	1000:2
+Raised Spectres have #% to Critical Strike Chance	100:2
+Raised Spectres have a Base Duration of # seconds	1000:2
+Raised Zombies take #% of their Maximum Life per second as Fire Damage	60:1
+Rare Monsters in this Area Regenerate #% of Life per second	60:1
+Rare Monsters in this Area Regenerate #% of maximum Life per second	60:1
+Rare Scourge Monsters drop # additional Abyssal Jewel	=
+Rare Scourge Monsters drop # additional Abyssal Jewels	=
+Rare Scourge Monsters drop # additional Basic Currency Item	=
+Rare Scourge Monsters drop # additional Basic Currency Items	=
+Rare Scourge Monsters drop # additional Blight Oil	=
+Rare Scourge Monsters drop # additional Blight Oils	=
+Rare Scourge Monsters drop # additional Catalyst	=
+Rare Scourge Monsters drop # additional Catalysts	=
+Rare Scourge Monsters drop # additional Enchanted Item	=
+Rare Scourge Monsters drop # additional Enchanted Items	=
+Rare Scourge Monsters drop # additional Essence	=
+Rare Scourge Monsters drop # additional Essences	=
+Rare Scourge Monsters drop # additional Fossil	=
+Rare Scourge Monsters drop # additional Fossils	=
+Rare Scourge Monsters drop # additional Fractured Item	=
+Rare Scourge Monsters drop # additional Fractured Items	=
+Rare Scourge Monsters drop # additional Gem	=
+Rare Scourge Monsters drop # additional Gems	=
+Rare Scourge Monsters drop # additional Incubator	=
+Rare Scourge Monsters drop # additional Incubators	=
+Rare Scourge Monsters drop # additional Influenced Item	=
+Rare Scourge Monsters drop # additional Influenced Items	=
+Rare Scourge Monsters drop # additional Map	=
+Rare Scourge Monsters drop # additional Maps	=
+Rare Scourge Monsters drop # additional Scarab	=
+Rare Scourge Monsters drop # additional Scarabs	=
+Rare Scourge Monsters drop # additional Scourged Item	=
+Rare Scourge Monsters drop # additional Scourged Items	=
+Rare Scourge Monsters drop # additional Stacked Deck	=
+Rare Scourge Monsters drop # additional Stacked Decks	=
+Rare Scourge Monsters drop # additional Tainted Currency Item	=
+Rare Scourge Monsters drop # additional Tainted Currency Items	=
+Rare Scourge Monsters drop # additional Thread	=
+Rare Scourge Monsters drop # additional Threads	=
+Rare Scourge Monsters drop # additional Unique Item	=
+Rare Scourge Monsters drop # additional Unique Items	=
+Rare Scourge Monsters drop # additional stack of Breach Splinters	=
+Rare Scourge Monsters drop # additional stack of Expedition Currency	=
+Rare Scourge Monsters drop # additional stack of Legion Splinters	=
+Rare Scourge Monsters drop # additional stack of Simulacrum Splinters	=
+Rare Scourge Monsters drop # additional stacks of Breach Splinters	=
+Rare Scourge Monsters drop # additional stacks of Expedition Currency	=
+Rare Scourge Monsters drop # additional stacks of Legion Splinters	=
+Rare Scourge Monsters drop # additional stacks of Simulacrum Splinters	=
+Rare Scourge Monsters drop items # level higher	=
+Rare Scourge Monsters drop items # levels higher	=
+Recover #% of Life per Poison affecting Enemies you Kill	100:2
+Recover #% of Life when you use a Skill	100:2
+Recover #% of Mana when you Freeze an Enemy	100:2
+Recover #% of maximum Life on Killing a Bleeding Enemy	100:2
+Recover #% of maximum Life per Poison affecting Enemies you Kill	100:2
+Recover #% of maximum Life when you use a Skill	100:2
+Recover #% of maximum Mana when you Freeze an Enemy	100:2
+Reflect Shocks applied to you to all Enemies within # metres	10:1
+Regenerate # Darkness per second	60:1
+Regenerate # Energy Shield per Second per Poison on you, up to # per second	60:1 .
+Regenerate # Energy Shield per Second while on Consecrated Ground	60:1
+Regenerate # Energy Shield per second if all Equipped items are Corrupted	60:1
+Regenerate # Energy Shield per second while a Rare or Unique Enemy is Nearby	60:1
+Regenerate # Energy Shield per second while a Rare or Unique Enemy is within # metres	60:1 .
+Regenerate # Life per Second while affected by Vitality	60:1
+Regenerate # Life per Second while in Blood Stance	60:1
+Regenerate # Life per Second while on Low Life	60:1
+Regenerate # Life per Second while you have Avian's Flight	60:1
+Regenerate # Life per second	60:1
+Regenerate # Life per second for each #% Uncapped Fire Resistance	60:1 .
+Regenerate # Life per second for each Uncorrupted Item Equipped	60:1
+Regenerate # Life per second for every # Intelligence	60:1 .
+Regenerate # Life per second if no Equipped Items are Corrupted	60:1
+Regenerate # Life per second if you have at least # Maximum Energy Shield	60:1 .
+Regenerate # Life per second if you have cast a Spell Recently	60:1
+Regenerate # Life per second per # Corrupted Blood removed by your Hits Recently	60:2 .
+Regenerate # Life per second per Buff on you	60:1
+Regenerate # Life per second per Endurance Charge	60:1
+Regenerate # Life per second per Level	60:1
+Regenerate # Life per second per Maximum Energy Shield	60:2
+Regenerate # Life per second while Ignited	60:1
+Regenerate # Life per second while moving	60:1
+Regenerate # Mana per Second per # Devotion	60:1 .
+Regenerate # Mana per Second per Power Charge	60:1
+Regenerate # Mana per Second while Dual Wielding	60:1
+Regenerate # Mana per Second while holding a Shield	60:1
+Regenerate # Mana per Second while on Consecrated Ground	60:1
+Regenerate # Mana per Second while you have Avian's Flight	60:1
+Regenerate # Mana per second	60:1
+Regenerate # Mana per second if all Equipped Items are Corrupted	60:1
+Regenerate # Mana per second if you've Hit an Enemy Recently	60:1
+Regenerate # Mana per second if you've used a Movement Skill Recently	60:1
+Regenerate # Mana per second while wielding a Staff	60:1
+Regenerate # Mana per second while you have Arcane Surge	60:1
+Regenerate # Rage per second	60:1
+Regenerate # Rage per second for every # Life Recovery per second from Regeneration	. =
+Regenerate # Rage per second for every # Mana Recovery per second from Regeneration	. =
+Regenerate # Runic Ward per second	60:2
+Regenerate #% of Energy Shield per Second for	60:1
+Regenerate #% of Energy Shield per Second while affected by Discipline	60:2!
+Regenerate #% of Energy Shield per second	60:1
+Regenerate #% of Energy Shield per second for each	60:1
+Regenerate #% of Energy Shield per second if you've Consumed a Corpse Recently	60:2
+Regenerate #% of Energy Shield per second if you've Cursed an Enemy Recently	60:1
+Regenerate #% of Energy Shield per second if you've Hit an Enemy Recently	60:1
+Regenerate #% of Energy Shield per second if you've Killed an Enemy Recently	60:1
+Regenerate #% of Energy Shield per second if you've dealt a Critical Strike with this weapon Recently	60:1
+Regenerate #% of Energy Shield per second while Shocked	60:1
+Regenerate #% of Energy Shield per second while on Low Life	60:1
+Regenerate #% of Energy Shield per second while stationary	60:2!
+Regenerate #% of Life per Second for each Trap Triggered Recently, up to #% per second	60:1 .
+Regenerate #% of Life per Second if you have Blocked recently	60:1
+Regenerate #% of Life per Second if you've Detonated a Mine Recently	60:1
+Regenerate #% of Life per Second if you've used a Life Flask in the past # seconds	60:1 .
+Regenerate #% of Life per second	60:2
+Regenerate #% of Life per second during Effect	60:1
+Regenerate #% of Life per second during any Flask Effect	60:1
+Regenerate #% of Life per second for each Mine Detonated Recently, up to #% per second	60:1 .
+Regenerate #% of Life per second for each Raised Zombie	60:2
+Regenerate #% of Life per second for each different Ailment affecting you	60:1
+Regenerate #% of Life per second for each second you've been stationary, up to a maximum of #%	60:1 .
+Regenerate #% of Life per second if a Minion has Died Recently	60:1
+Regenerate #% of Life per second if you have Stunned an Enemy Recently	60:1
+Regenerate #% of Life per second if you have been Hit Recently	60:1
+Regenerate #% of Life per second if you were Hit Recently	60:1
+Regenerate #% of Life per second if you've Consumed a corpse Recently	60:2
+Regenerate #% of Life per second if you've Hit a Cursed Enemy Recently	60:1
+Regenerate #% of Life per second if you've Taunted an Enemy Recently	60:1
+Regenerate #% of Life per second if you've taken Fire Damage from an Enemy Hit Recently	60:1
+Regenerate #% of Life per second if you've taken a Savage Hit in the past # second	= .
+Regenerate #% of Life per second on Chilled Ground	60:1
+Regenerate #% of Life per second per # Player Maximum Energy Shield	60:1 .
+Regenerate #% of Life per second per Endurance Charge	60:1
+Regenerate #% of Life per second per Fortification	60:1
+Regenerate #% of Life per second per Frenzy Charge	60:1
+Regenerate #% of Life per second per Power Charge	60:1
+Regenerate #% of Life per second while Banishing an Ancestral Totem	60:2
+Regenerate #% of Life per second while Burning	60:2!
+Regenerate #% of Life per second while Channelling	60:1
+Regenerate #% of Life per second while Fortified	60:2
+Regenerate #% of Life per second while Frozen	60:1
+Regenerate #% of Life per second while affected by Vitality	60:2!
+Regenerate #% of Life per second while affected by a Guard Skill Buff	60:1
+Regenerate #% of Life per second while moving	60:1
+Regenerate #% of Life per second while on Low Life	60:1
+Regenerate #% of Life per second while stationary	60:1
+Regenerate #% of Life per second with at least # Strength	60:1 .
+Regenerate #% of Mana and Energy Shield per second for # seconds when you Freeze, Shock or Ignite an Enemy	60:1 .
+Regenerate #% of Mana and Energy Shield per second while on Consecrated Ground	60:1
+Regenerate #% of Mana per second	60:1
+Regenerate #% of Mana per second for each Summoned Totem	60:1
+Regenerate #% of Mana per second if you've Consumed a corpse Recently	60:2
+Regenerate #% of Mana per second if you've Hit an Enemy Recently	60:1
+Regenerate #% of Mana per second if you've inflicted Exposure Recently	60:1
+Regenerate #% of Mana per second per Power Charge	60:1
+Regenerate #% of maximum Energy Shield per Second for	60:1
+Regenerate #% of maximum Energy Shield per Second while affected by Discipline	60:2!
+Regenerate #% of maximum Energy Shield per second	60:1
+Regenerate #% of maximum Energy Shield per second for each	60:1
+Regenerate #% of maximum Energy Shield per second if you've Cursed an Enemy Recently	60:1
+Regenerate #% of maximum Energy Shield per second if you've Hit an Enemy Recently	60:1
+Regenerate #% of maximum Energy Shield per second if you've Killed an Enemy Recently	60:1
+Regenerate #% of maximum Energy Shield per second if you've dealt a Critical Hit with this weapon Recently	60:1
+Regenerate #% of maximum Energy Shield per second while Shocked	60:1
+Regenerate #% of maximum Energy Shield per second while on Low Life	60:1
+Regenerate #% of maximum Energy Shield per second while stationary	60:2!
+Regenerate #% of maximum Life per Second for each Trap Triggered Recently, up to #% per second	60:1 .
+Regenerate #% of maximum Life per Second if you have Blocked Recently	60:1
+Regenerate #% of maximum Life per Second if you have used a Command Skill Recently	60:1
+Regenerate #% of maximum Life per Second if you've used a Life Flask in the past # seconds	60:1 .
+Regenerate #% of maximum Life per second	60:2
+Regenerate #% of maximum Life per second during Effect	60:1
+Regenerate #% of maximum Life per second during any Flask Effect	60:1
+Regenerate #% of maximum Life per second for each Raised Zombie	60:2
+Regenerate #% of maximum Life per second for each different Ailment affecting you	60:1
+Regenerate #% of maximum Life per second for each second you've been stationary, up to a maximum of #%	60:1 .
+Regenerate #% of maximum Life per second if a Minion has been killed Recently	60:1
+Regenerate #% of maximum Life per second if you have Stunned an Enemy Recently	60:1
+Regenerate #% of maximum Life per second if you have been Hit Recently	60:1
+Regenerate #% of maximum Life per second if you have collected a Remnant Recently	60:2
+Regenerate #% of maximum Life per second if you were Hit Recently	60:1
+Regenerate #% of maximum Life per second if you've Consumed a corpse Recently	60:2
+Regenerate #% of maximum Life per second if you've Hit a Cursed Enemy Recently	60:1
+Regenerate #% of maximum Life per second if you've Taunted an Enemy Recently	60:1
+Regenerate #% of maximum Life per second if you've taken Fire Damage from an Enemy Hit Recently	60:1
+Regenerate #% of maximum Life per second if you've taken a Savage Hit in the past # second	= .
+Regenerate #% of maximum Life per second on Chilled Ground	60:1
+Regenerate #% of maximum Life per second per # Maximum Energy Shield	60:1 .
+Regenerate #% of maximum Life per second per Endurance Charge	60:1
+Regenerate #% of maximum Life per second per Fortification	60:1
+Regenerate #% of maximum Life per second per Frenzy Charge	60:1
+Regenerate #% of maximum Life per second per Power Charge	60:1
+Regenerate #% of maximum Life per second while Channelling	60:1
+Regenerate #% of maximum Life per second while Fortified	60:2
+Regenerate #% of maximum Life per second while Frozen	60:1
+Regenerate #% of maximum Life per second while Ignited	60:1
+Regenerate #% of maximum Life per second while Surrounded	60:1
+Regenerate #% of maximum Life per second while affected by Vitality	60:2!
+Regenerate #% of maximum Life per second while affected by a Guard Skill Buff	60:1
+Regenerate #% of maximum Life per second while affected by any Damaging Ailment	60:1
+Regenerate #% of maximum Life per second while an Ally is in your Presence	60:1
+Regenerate #% of maximum Life per second while moving	60:1
+Regenerate #% of maximum Life per second while on Low Life	60:1
+Regenerate #% of maximum Life per second while stationary	60:1
+Regenerate #% of maximum Life per second with at least # Strength	60:1 .
+Regenerate #% of maximum Mana and Energy Shield per second for # seconds when you Freeze, Shock or Ignite an Enemy	60:1 .
+Regenerate #% of maximum Mana and Energy Shield per second while on Consecrated Ground	60:1
+Regenerate #% of maximum Mana per second	60:1
+Regenerate #% of maximum Mana per second for each Summoned Totem	60:1
+Regenerate #% of maximum Mana per second if you have collected a Remnant Recently	60:2
+Regenerate #% of maximum Mana per second if you've Hit an Enemy Recently	60:1
+Regenerate #% of maximum Mana per second if you've inflicted Exposure Recently	60:1
+Regenerate #% of maximum Mana per second per Power Charge	60:1
+Regenerate #% of maximum Runic Ward per second during Effect	60:1!
+Regenerate Mana equal to #% of maximum Life per second	60:1
+Remembrancing # songworthy deeds by the line of Medved	=
+Remembrancing # songworthy deeds by the line of Olroth	=
+Remembrancing # songworthy deeds by the line of Vorana	=
+Remove Corrupted Blood equal to #% of your maximum Life per second	60:2
+Removed life is Regenerated as Energy Shield over # seconds	1000:2
+Retaliation Skills Debilitate Enemies for # seconds on Hit	1000:2
+Retaliation Skills become Usable for an additional # seconds	1000:2
+Right ring slot: Regenerate #% of Energy Shield per second	60:1
+Right ring slot: Regenerate #% of maximum Energy Shield per second	60:1
+Scorching Ray debuff spreads to Enemies within # metres on death	10:1
+Secondary Debuff Deals # Base Fire Damage per second	60:1
+Shadow: #% to Critical Strike Chance	100:2
+Shock Enemies within # metres for # Seconds when you Focus	. 1000:2
+Shock nearby Enemies for # Seconds when you Focus	1000:2
+Shock yourself for # Seconds when you Focus	1000:2
+Shocks you inflict during Effect spread to other Enemies within # metre	10:1
+Shocks you inflict during Effect spread to other Enemies within # metres	10:1
+Shocks you inflict spread to other Enemies within # metre	10:1
+Shocks you inflict spread to other Enemies within # metres	10:1
+Skills have # seconds to Cooldown	1000:2
+Skills have #% to Critical Strike Chance for each Warcry Exerting them	100:2
+Slain Enemies have # seconds to their Time to Revive	1000:2
+Slams destroy Corpses to create Blood Ground that deals #% of the Corpse's maximum Life as Physical Damage per second	60:1
+Small Passive Skills in Radius also grant #% increased Armour	=
+Small Passive Skills in Radius also grant #% increased Evasion Rating	=
+Small Passive Skills in Radius also grant #% increased maximum Energy Shield	=
+Small Passive Skills in Radius also grant #% reduced Armour	=
+Small Passive Skills in Radius also grant #% reduced Evasion Rating	=
+Small Passive Skills in Radius also grant #% reduced maximum Energy Shield	=
+Socketed Attacks have # to Total Mana Cost	=
+Socketed Attacks have #% to Critical Damage Bonus	=
+Socketed Attacks have #% to Critical Hit Chance	=100:2
+Socketed Attacks have #% to Critical Strike Chance	=100:2
+Socketed Attacks have #% to Critical Strike Multiplier	=
+Socketed Curse Gems have #% increased Reservation Efficiency	=
+Socketed Curse Gems have #% reduced Reservation Efficiency	=
+Socketed Gems Chain # additional times	=
+Socketed Gems deal # to # Added Fire Damage	= =
+Socketed Gems deal #% less Damage over Time	=
+Socketed Gems deal #% more Damage over Time	=
+Socketed Gems deal #% more Damage while on Low Life	=
+Socketed Gems deal #% more Elemental Damage	=
+Socketed Gems deal #% more damage per Socketed Skill Gem	=
+Socketed Gems fire # additional Projectiles	=
+Socketed Gems gain #% of Physical Damage as extra Lightning Damage	=
+Socketed Gems have #% Critical Hit Chance	=100:2
+Socketed Gems have #% Critical Strike Chance	=100:2
+Socketed Gems have #% chance to Ignite	=
+Socketed Gems have #% chance to cause Enemies to Flee on Hit	=
+Socketed Gems have #% increased Effect of Exposure inflicted by Elemental Equilibrium	=
+Socketed Gems have #% increased Mana Cost	=
+Socketed Gems have #% increased Reservation Efficiency	=
+Socketed Gems have #% increased Skill Effect Duration	=
+Socketed Gems have #% less Mana Cost	=
+Socketed Gems have #% more Attack and Cast Speed	=
+Socketed Gems have #% more Mana Cost	=
+Socketed Gems have #% reduced Effect of Exposure inflicted by Elemental Equilibrium	=
+Socketed Gems have #% reduced Mana Cost	=
+Socketed Gems have #% reduced Reservation Efficiency	=
+Socketed Gems have #% reduced Skill Effect Duration	=
+Socketed Golem Skills gain #% of Maximum Life as Extra Maximum Energy Shield	=
+Socketed Golem Skills have #% chance to Taunt on Hit	=
+Socketed Golem Skills have #% increased Attack and Cast Speed	=
+Socketed Golem Skills have Minions Regenerate #% of Life per second	=60:1
+Socketed Golem Skills have Minions Regenerate #% of maximum Life per second	=60:1
+Socketed Melee Gems have #% increased Area of Effect	=
+Socketed Melee Gems have #% reduced Area of Effect	=
+Socketed Non-Curse Aura Gems have #% increased Aura Effect	=
+Socketed Non-Curse Aura Gems have #% reduced Aura Effect	=
+Socketed Projectile Spells deal #% less Damage with Hits	=
+Socketed Projectile Spells deal #% more Damage with Hits	=
+Socketed Projectile Spells fire # additional Projectiles	=
+Socketed Projectile Spells have # seconds to Cooldown	=1000:2
+Socketed Projectile Spells have #% less Skill Effect Duration	=
+Socketed Projectile Spells have #% more Skill Effect Duration	=
+Socketed Red Gems get #% Physical Damage as Extra Fire Damage	=
+Socketed Skill Gems get a #% Cost & Reservation Multiplier	=
+Socketed Skills deal #% less Attack Damage	=
+Socketed Skills deal #% less Spell Damage	=
+Socketed Skills deal #% more Attack Damage	=
+Socketed Skills deal #% more Spell Damage	=
+Socketed Skills have #% increased Attack Speed	=
+Socketed Skills have #% increased Cast Speed	=
+Socketed Skills have #% reduced Attack Speed	=
+Socketed Skills have #% reduced Cast Speed	=
+Socketed Spells have #% increased Mana Cost	=
+Socketed Spells have #% reduced Mana Cost	=
+Socketed Spells have #% to Critical Damage Bonus	=
+Socketed Spells have #% to Critical Hit Chance	=100:2
+Socketed Spells have #% to Critical Strike Chance	=100:2
+Socketed Spells have #% to Critical Strike Multiplier	=
+Socketed Travel Skills deal #% less Damage	=
+Socketed Travel Skills deal #% more Damage	=
+Socketed Vaal Skills deal #% less Damage	=
+Socketed Vaal Skills deal #% more Damage	=
+Socketed Vaal Skills have #% increased Area of Effect	=
+Socketed Vaal Skills have #% increased Aura Effect	=
+Socketed Vaal Skills have #% increased Projectile Speed	=
+Socketed Vaal Skills have #% increased Skill Effect Duration	=
+Socketed Vaal Skills have #% increased Soul Gain Prevention Duration	=
+Socketed Vaal Skills have #% reduced Area of Effect	=
+Socketed Vaal Skills have #% reduced Aura Effect	=
+Socketed Vaal Skills have #% reduced Projectile Speed	=
+Socketed Vaal Skills have #% reduced Skill Effect Duration	=
+Socketed Vaal Skills have #% reduced Soul Gain Prevention Duration	=
+Socketed Vaal Skills require #% less Souls per Use	=
+Socketed Vaal Skills require #% more Souls per Use	=
+Socketed Warcry Skills have # Cooldown Use	=
+Socketed Warcry Skills have # Cooldown Uses	=
+Spectral Helix Projectile spirals through # rotations	100:2
+Spectres have a Base Duration of # seconds	1000:2
+Spells Repeat an additional # Times	=
+Spells have # second to Total Cast Time	1000:2
+Spells have # seconds to Total Cast Time	1000:2
+Spells in this item Repeat an additional # times	=
+Spells which have gained Intensity Recently gain # Intensity every # Seconds	. 1000:2!
+Spells which have gained Intensity Recently lose # Intensity every # Seconds	. 1000:2!
+Stance Skills have # seconds to Cooldown	1000:2
+Stationary Enemies within # metres gain a Grasping Vine every # seconds	. =1000:2
+Strikes are Ancestrally Boosted, no more than once every # seconds	1000:2
+Strongboxes grant Onslaught for # seconds when opened	1000:2
+Summoned Golems Regenerate #% of their Life per second	60:1
+Summoned Golems Regenerate #% of their maximum Life per second	60:1
+Summoned Golems are Resummoned # second after being Killed	1000:2
+Summoned Golems are Resummoned # seconds after being Killed	1000:2
+Summoned Infernal Hound is Resummoned # seconds after being Killed	1000:2
+Summoned Raging Spirits take #% of their Maximum Life per second as Chaos Damage	60:1
+Summoned Skeletons take #% of their Maximum Life per second as Fire Damage	60:1
+Summoned Spectre is Resummoned # second after being Killed	1000:2
+Summoned Spectre is Resummoned # seconds after being Killed	1000:2
+Take # Chaos Damage per Second during Effect	60:1
+Take # Chaos Damage per second during any Flask Effect	60:1!
+Take # Chaos Damage per second per Entropic Wasting while not on Low Life	60:0
+Take # Chaos damage per second per Endurance Charge	60:0
+Take # Fire Damage when you Shift into or out of Nightmare	=
+Take # Lightning Damage when you Shift into or out of Nightmare	=
+Take # Physical Damage per Second per Siphoning Charge if you've used a Skill Recently	60:1
+Take # Physical Damage when you Shift into or out of Nightmare	=
+Take Physical Damage equal to #% of Life plus #% of Energy Shield per Second per	60:1 60:1
+Take Physical Damage equal to #% of maximum Life plus #% of maximum Energy Shield per Second per	60:1 60:1
+Talismans found in this Area are # Tiers higher	=
+Taunts Enemies within # metres on use	10:1
+This Weapon's Critical Hit Chance is #%	=100:2
+Tincture Effects Linger on you for # seconds per Mana Burn on you when the Tincture was deactivated, up to a maximum of # seconds	1000:2 .
+Totems Regenerate #% of Life per second	60:1
+Totems Regenerate #% of maximum Life per second	60:1
+Totems die # second after their Life is reduced to #	1000:2 .
+Totems die # seconds after their Life is reduced to #	1000:2 .
+Totems which would be killed by Enemies become Spectral Totems for # seconds instead	1000:2
+Trap Rearm time is # second	1000:2
+Trap Rearm time is # seconds	1000:2
+Traps cannot be Damaged for # seconds after being Thrown	1000:2
+Trigger Level # Goreblossom after spending #% of your Maximum Life on Spells	. =
+Trigger a Socketed Elemental Spell on Block, with a # second Cooldown	=1000:2!
+Trigger a Socketed Fire Spell on Hit, with a # second Cooldown	=1000:2!
+Trigger a Socketed Spell on Unarmed Melee Critical Strike, with a # second Cooldown	=1000:2!
+Trigger a Socketed Spell on Using a Skill, with a # second Cooldown	=1000:2
+Undead Minions deal #% less damage per #% of maximum Life they have missing	= .
+Undead Minions deal #% more damage per #% of maximum Life they have missing	= .
+Unique Boss drops # additional Maps	=
+Unique Boss gives #% increased Experience	=
+Unique Tamed Beasts are Possessed by random Azmeri Spirits, changing every # seconds	1000:2
+Unnerve Enemies within # metres for # seconds	. 1000:1!
+Unnerve nearby Enemies for # seconds	1000:1!
+Warcry Skills have # seconds to Cooldown	1000:2
+When a Minion within # metres dies, gain Rotten Bulwark equal to #% of its maximum Life	. =
+When you become Honourbound, gain a random non-damaging Shrine buff for # seconds	=
+When you have both Champion of Sarn and Champion of Theopolis become a Master of the Arena for # seconds instead	1000:0
+When you kill a Shocked enemy, Shock each enemy within # metres for # seconds	=10:1 .
+When you place a Banner, you and Allies within the Banner Recover #% of Life per Valour consumed	100:2
+When your Traps Trigger, your Traps within # metres also Trigger	10:1
+While in Her Embrace, take #% of your total Maximum Life and Energy Shield as Fire Damage per second per Level	60:1
+While not on Full Life, Sacrifice #% of maximum Mana per Second to Recover that much Life	=
+Witch: #% of Mana Regenerated per second	60:1
+With # Corrupted Items Equipped: Gain Soul Eater for # seconds on Vaal Skill use	. 1000:2
+With at least # Dexterity in Radius, Galvanic Arrow deals #% increased Area Damage	. =
+With at least # Dexterity in Radius, Galvanic Arrow deals #% reduced Area Damage	. =
+With at least # Intelligence in Radius, Blight inflicts Withered for # seconds	. 1000:2
+With at least # Intelligence in Radius, Projectiles gain radius as they travel farther, up to a maximum of # metre to radius	. 10:1
+With at least # Intelligence in Radius, Projectiles gain radius as they travel farther, up to a maximum of # metres to radius	. 10:1
+With at least # Intelligence, #% of Damage dealt by your Raised Zombies is Leeched to you as Energy Shield	. 100:2
+With at least # Strength, #% of Damage dealt by your Raised Zombies is Leeched to you as Life	. 100:2
+You and Allies near your Banner Regenerate #% of Life per second for each Valour consumed for that Banner	60:1
+You and Allies within # metres gain #% increased Damage	. =
+You and Allies within # metres have #% to Item Rarity	. =
+You and Nearby Allies have #% increased Item Rarity	=
+You and Nearby Allies have #% reduced Item Rarity	=
+You and nearby allies gain #% increased Damage	=
+You and your Totems Regenerate #% of Life per second for each Summoned Totem	60:1
+You and your Totems Regenerate #% of maximum Life per second for each Summoned Totem	60:1
+You are Possessed by random Azmeri Spirits, changing every # seconds	1000:2
+You can have # additional Tinctures active	=
+You can only generate a Soul every # seconds	1000:2
+You cannot be Chilled for # second after being Chilled	1000:2
+You cannot be Chilled for # seconds after being Chilled	1000:2
+You cannot be Frozen for # second after being Frozen	1000:2
+You cannot be Frozen for # seconds after being Frozen	1000:2
+You cannot be Ignited for # second after being Ignited	1000:2
+You cannot be Ignited for # seconds after being Ignited	1000:2
+You cannot be Shocked for # second after being Shocked	1000:2
+You cannot be Shocked for # seconds after being Shocked	1000:2
+You count as on Low Life if you reached Low Life in the past # second	1000:2
+You count as on Low Life if you reached Low Life in the past # seconds	1000:2
+You gain Adrenaline for # second on using a Vaal Skill	1000:2
+You gain Adrenaline for # seconds on using a Vaal Skill	1000:2
+You gain Divinity for # seconds on reaching maximum Divine Charges	1000:2
+You gain Onslaught for # second on being Ignited	1000:2
+You gain Onslaught for # second per Endurance Charge when Hit	1000:2
+You gain Onslaught for # seconds at maximum Endurance Charges	=1000:2
+You gain Onslaught for # seconds on Critical Hit	1000:2
+You gain Onslaught for # seconds on Critical Strike	1000:2
+You gain Onslaught for # seconds on Culling Strike	1000:2
+You gain Onslaught for # seconds on Hit	1000:2
+You gain Onslaught for # seconds on Kill	1000:2
+You gain Onslaught for # seconds on Kill while affected by Haste	1000:2
+You gain Onslaught for # seconds on Killing Taunted Enemies	1000:2
+You gain Onslaught for # seconds on being Ignited	1000:2
+You gain Onslaught for # seconds on using a Vaal Skill	1000:2
+You gain Onslaught for # seconds per Endurance Charge when Hit	1000:2
+You gain Onslaught for # seconds when Hit	1000:2
+You gain Onslaught for # seconds when you Stun an Enemy	1000:2
+You gain Phasing for # seconds on using a Vaal Skill	1000:2
+You lose #% of Energy Shield per second	60:1
+You lose #% of maximum Energy Shield per second	60:1
+You spread Caustic Ground on Death, dealing #% of your maximum Life as Chaos Damage per second	60:1
+You take # Chaos Damage per second for # seconds on Kill	60:0 1000:0
+You take #% of the damage from hits you Block	=
+You will receive # additional uses of the Divine Font	=
+Your Blood Ground applies Blood Fever on enemies, causing them to gain #% of their maximum Life as Corrupted Blood per second	60:1
+Your Chilling Towers freeze enemies for # seconds while they are affected by chilling beams	1000:2
+Your Mark has a #% chance to Transfer to another Enemy within # metres when Marked Enemy dies	= .
+Your Maximum Resistances are #%	=
+Your Meteor Towers create Burning Ground for # seconds on Hit	1000:2
+Your Minions Gain Unholy Might for # second when they Revive	1000:2
+Your Minions Gain Unholy Might for # seconds when they Revive	1000:2
+Your Minions spread Burning Ground on Death, dealing #% of their maximum Life as Fire Damage per second	60:1
+Your Minions spread Caustic Ground on Death, dealing #% of their maximum Life as Chaos Damage per second	60:1
+Your Raised Zombies spread Caustic Ground on Death, dealing #% of their maximum Life as Chaos Damage per second	60:1
+Your Strikes are Holyflame Boosted once every # seconds	1000:2
+Your Strikes are Vampirically Boosted once every # seconds	1000:2
+Your Warcries cover Enemies in Ash for # second	1000:2
+Your Warcries cover Enemies in Ash for # seconds	1000:2
+Your base Energy Shield Recharge Delay is # second	1000:2
+Your base Energy Shield Recharge Delay is # seconds	1000:2
+also grant # to Strength	=
+and Allies within # metre cannot be Stunned	10:1
+and Allies within # metres cannot be Stunned	10:1
+between #% more and #% less Projectile Speed at random	2:0 2:0
+for # second per # Rage lost this way	. =
+more than once every # seconds	1000:2
+steal a Modifier for this item (# Modifier remaining)	=
+steal a Modifier for this item (# Modifiers remaining)	=
+until you take no Damage to Life for # second	1000:2
+until you take no Damage to Life for # seconds	1000:2
+until you take no Damage to Mana for # second	1000:2
+until you take no Damage to Mana for # seconds	1000:2

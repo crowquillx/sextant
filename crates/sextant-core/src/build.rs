@@ -21,7 +21,7 @@
 //! string is and, for a link, which single URL has to be downloaded.
 
 use crate::game::Game;
-use crate::tree::{Allocation, NodeOverride, PassiveTree, SocketedJewel};
+use crate::tree::{Allocation, NodeOverride, PassiveTree, SocketedJewel, TreeClass};
 use base64::Engine;
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
@@ -32,6 +32,11 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::Read;
 use std::sync::OnceLock;
+
+mod character;
+mod item_text;
+
+pub use character::{CharacterEntry, parse_character, parse_character_list};
 
 /// Largest XML document a Path of Building code may inflate to (zip-bomb guard).
 pub const MAX_POB_XML_BYTES: usize = 8 * 1024 * 1024;
@@ -122,7 +127,8 @@ pub struct Build {
     pub link: Option<String>,
     /// Base class (`Ranger`). Empty when the source does not say.
     pub class: String,
-    /// Ascendancy (`Deadeye`). For `.build` files this is the game's own id (`Warrior1`).
+    /// Ascendancy (`Deadeye`). For `.build` files this is the game's own id (`Warrior1`); see
+    /// [`ascendancy_name`].
     pub ascendancy: Option<String>,
     /// Character level.
     pub level: Option<u32>,
@@ -153,6 +159,10 @@ pub struct BuildExtras {
     /// Every calculated character stat Path of Building saved, in its display order, as
     /// `(label, formatted value)`.
     pub stats: Vec<(String, String)>,
+    /// Labels of the stats it saved as zero, which [`BuildExtras::stats`] leaves out. One in
+    /// neither list is one it did not save.
+    #[serde(default)]
+    pub zero_stats: Vec<String>,
     /// Damage per skill from the "Full DPS" breakdown: `(skill, formatted dps)`.
     pub skill_dps: Vec<(String, String)>,
     /// The main minion's stats.
@@ -279,9 +289,10 @@ pub struct SkillGroup {
     /// What grants the skill when it is not socketed gems: an item or a passive.
     #[serde(default)]
     pub source: Option<String>,
-    /// Path of Exile 2: usable with weapon set 1, with weapon set 2. `None` when not stated.
+    /// Path of Exile 2: whether it is usable with weapon set 1, with set 2 and (a Master at Arms
+    /// has one) with set 3. `None` when not stated.
     #[serde(default)]
-    pub weapon_sets: Option<(bool, bool)>,
+    pub weapon_sets: Option<Vec<bool>>,
     /// How many copies of the group the build uses (two rings with the same skill), when not one.
     #[serde(default)]
     pub count: Option<u32>,
@@ -369,9 +380,10 @@ pub struct ItemSet {
     /// Character levels the title names (see [`title_level_range`]).
     #[serde(default)]
     pub level_range: Option<(u32, u32)>,
-    /// The set fights with its second weapon set.
+    /// The weapon set the build was saved with, when it is not the first: 2, or 3 for a Master
+    /// at Arms.
     #[serde(default)]
-    pub use_second_weapon_set: bool,
+    pub weapon_set: Option<u32>,
     /// Attributes of the source without a field of their own, verbatim.
     #[serde(default)]
     pub other: Vec<(String, String)>,
@@ -455,13 +467,14 @@ pub struct TreeSpec {
     pub notes: String,
     /// Character levels `(from, to)` the nodes are meant for, when the source says.
     pub level_range: Option<(u32, u32)>,
-    /// Weapon set (0 to 2) the nodes belong to, for `.build` files that say.
+    /// Weapon set (1 or 2) the nodes belong to, for `.build` files that say; none is every set.
     pub weapon_set: Option<u32>,
-    /// Path of Exile mastery choices as `(mastery node, effect)`, from `<Spec masteryEffects>`.
+    /// What was chosen on passives that offer several effects, as `(node, effect)`: masteries in
+    /// Path of Exile (`<Spec masteryEffects>`), options in Path of Exile 2.
     #[serde(default)]
     pub mastery_effects: Vec<(u32, u32)>,
-    /// Path of Exile 2 attribute choices as `(node, "Strength" | "Dexterity" | "Intelligence")`,
-    /// from `<AttributeOverride>`.
+    /// What attribute passives of Path of Exile 2 were set to, as `(node, "Strength")`, from
+    /// `<AttributeOverride>`.
     #[serde(default)]
     pub attributes: Vec<(u32, String)>,
     /// Path of Exile 2 passives bound to a weapon set as `(node, set)`, from `<WeaponSetN>`.
@@ -508,6 +521,31 @@ pub struct TreeSpec {
     /// Attributes of the source without a field of their own, verbatim.
     #[serde(default)]
     pub other: Vec<(String, String)>,
+}
+
+/// Path of Exile 2's classes by the game's number for them, the `classInternalId` of Path of
+/// Building 2. The trees of 0.1 to 0.3 do not say the numbers themselves.
+const POE2_CLASSES: [&str; 12] = ["Marauder", "Witch", "Ranger", "Duelist", "Shadow", "Templar", "Warrior", "Sorceress", "Huntress", "Mercenary", "Monk", "Druid"];
+
+impl TreeSpec {
+    /// The class of this tree. `classId` alone is its place in the tree's list of classes (what
+    /// Path of Building always writes, and Path of Building 2 wrote up to tree 0.3) or the game's
+    /// number (later trees); where Path of Building 2 also gives `classInternalId`, that is the
+    /// game's number whatever the tree, and `classId` repeats it.
+    fn class_in<'t>(&self, tree: &'t PassiveTree) -> Option<&'t TreeClass> {
+        let classes = tree.classes();
+        let numbered = |id: u32| classes.iter().find(|c| c.integer_id == Some(id));
+        let by_game = self.class_internal_id.as_deref().and_then(|id| id.trim().parse::<u32>().ok()).and_then(|id| {
+            numbered(id).or_else(|| {
+                let name = POE2_CLASSES.get(id as usize)?;
+                classes.iter().find(|c| c.name == *name)
+            })
+        });
+        by_game.or_else(|| {
+            let id = self.class_id?;
+            numbered(id).or_else(|| classes.get(id as usize))
+        })
+    }
 }
 
 /// How the document behind a link is encoded.
@@ -882,7 +920,12 @@ fn attr_u32(node: roxmltree::Node<'_, '_>, name: &str) -> Option<u32> {
 
 /// The attributes of `node` this reader has no field for.
 fn other_attributes(node: roxmltree::Node<'_, '_>, known: &[&str]) -> Vec<(String, String)> {
-    node.attributes().filter(|a| !known.contains(&a.name())).map(|a| (a.name().to_string(), a.value().to_string())).collect()
+    node.attributes().filter(|a| !known.contains(&a.name()) && says_something(a.value())).map(|a| (a.name().to_string(), a.value().to_string())).collect()
+}
+
+/// Path of Building writes `nil` for what is not set.
+fn says_something(value: &str) -> bool {
+    !value.trim().is_empty() && value != "nil"
 }
 
 /// How deep [`dump_element`] follows nested elements. Path of Building nests a few levels; a
@@ -895,7 +938,7 @@ fn dump_element(node: roxmltree::Node<'_, '_>, path: &str, out: &mut Vec<(String
 }
 
 fn dump_element_at(node: roxmltree::Node<'_, '_>, path: &str, out: &mut Vec<(String, String)>, depth: usize) {
-    for a in node.attributes() {
+    for a in node.attributes().filter(|a| says_something(a.value())) {
         out.push((format!("{path}.{}", a.name()), a.value().to_string()));
     }
     let text: String = node.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>().trim().to_string();
@@ -946,7 +989,12 @@ pub fn parse_pob_xml(xml: &str) -> Result<Build, BuildError> {
     let summary = build_node.map(pob_summary).unwrap_or_default();
 
     let (skill_groups, skill_sets) = child(root, "Skills").map(|s| pob_skills(s, main_group, game)).unwrap_or_default();
-    let all_items = child(root, "Items").map(pob_item_list).unwrap_or_default();
+    let mut all_items = child(root, "Items").map(pob_item_list).unwrap_or_default();
+    if game == Game::Poe2 {
+        for (_, item) in &mut all_items {
+            use_current_base(item);
+        }
+    }
     // Every slot and jewel socket keeps its own copy of the item it names: a short code that
     // names one huge item from thousands of slots would otherwise run the memory out.
     let sizes = items_by_id(&all_items);
@@ -1036,7 +1084,7 @@ const STAT_LABELS: &[(&str, &str)] = &[
     ("Speed", "Attacks / casts per second"),
     ("HitSpeed", "Hits per second"),
     ("CritChance", "Critical hit chance %"),
-    ("PreEffectiveCritChance", "Critical hit chance % (before luck)"),
+    ("PreEffectiveCritChance", "Critical hit chance % (before accuracy and luck)"),
     ("CritMultiplier", "Critical damage multiplier"),
     ("HitChance", "Hit chance %"),
     ("AverageHit", "Average hit"),
@@ -1134,6 +1182,15 @@ fn stat_label(name: &str) -> String {
     out
 }
 
+/// Labels of the character's stats that are there with a value of zero.
+fn zero_stats(build: roxmltree::Node<'_, '_>) -> Vec<String> {
+    let is_zero = |n: &roxmltree::Node<'_, '_>| n.attribute("value").and_then(|v| v.trim().parse::<f64>().ok()) == Some(0.0);
+    let mut out: Vec<String> = children(build, "PlayerStat").filter(is_zero).filter_map(|n| opt_text(n.attribute("stat"))).map(|name| stat_label(&name)).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 fn stat_rows(parent: roxmltree::Node<'_, '_>, element: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -1187,6 +1244,7 @@ fn pob_extras(root: roxmltree::Node<'_, '_>, build: Option<roxmltree::Node<'_, '
             }
         }
         x.stats = stat_rows(b, "PlayerStat");
+        x.zero_stats = zero_stats(b);
         x.skill_dps = stat_rows(b, "FullDPSSkill");
         x.minion_stats = stat_rows(b, "MinionStat");
         for kind in ["Spectre", "BeastCompanion"] {
@@ -1395,6 +1453,17 @@ fn pob_gem(node: roxmltree::Node<'_, '_>) -> Gem {
     }
 }
 
+/// The weapon sets a skill is used with (`set1`, `set2`, `set3`). Builds saved before the third
+/// set existed do not mention it: there a skill of both other sets is one of every set.
+fn skill_weapon_sets(skill: roxmltree::Node<'_, '_>) -> Option<Vec<bool>> {
+    let said: Vec<Option<bool>> = ["set1", "set2", "set3"].iter().map(|key| skill.attribute(*key).map(|_| attr_bool(skill, key, true))).collect();
+    if said.iter().all(Option::is_none) {
+        return None;
+    }
+    let all_so_far = said[..2].iter().all(|s| *s != Some(false));
+    Some(vec![said[0].unwrap_or(true), said[1].unwrap_or(true), said[2].unwrap_or(all_so_far)])
+}
+
 fn pob_skills(skills: roxmltree::Node<'_, '_>, main_group: usize, game: Game) -> (Vec<SkillGroup>, Vec<SkillSet>) {
     // Old documents have <Skill> directly under <Skills>; newer ones wrap them in <SkillSet>.
     let sets: Vec<roxmltree::Node<'_, '_>> = children(skills, "SkillSet").collect();
@@ -1448,9 +1517,9 @@ fn pob_skills(skills: roxmltree::Node<'_, '_>, main_group: usize, game: Game) ->
                 level_range,
                 main_active_skill: attr_u32(skill, "mainActiveSkill"),
                 include_in_full_dps: attr_bool(skill, "includeInFullDPS", false),
-                other: other_attributes(skill, &["label", "slot", "enabled", "source", "set1", "set2", "groupCount", "mainActiveSkill", "includeInFullDPS", "removed"]),
+                other: other_attributes(skill, &["label", "slot", "enabled", "source", "set1", "set2", "set3", "groupCount", "mainActiveSkill", "includeInFullDPS", "removed"]),
                 source: opt_text(skill.attribute("source")).map(|t| skill_source(&t)),
-                weapon_sets: (skill.attribute("set1").is_some() || skill.attribute("set2").is_some()).then(|| (attr_bool(skill, "set1", true), attr_bool(skill, "set2", true))),
+                weapon_sets: skill_weapon_sets(skill),
                 count: attr_u32(skill, "groupCount").filter(|c| *c > 1),
             });
             if let Some(set) = set_list.last_mut() {
@@ -1470,277 +1539,48 @@ fn title_case_rarity(r: &str) -> String {
     }
 }
 
-/// Lines Path of Building keeps for its own bookkeeping; never shown as modifiers.
-const POB_ITEM_KEYS: &[&str] = &[
-    "Variant",
-    "Selected Variant",
-    "Unique ID",
-    "Item Level",
-    "LevelReq",
-    "Implicits",
-    "Sockets",
-    "Base ID",
-    "League",
-    "Source",
-    "Upgrade",
-    "Requires",
-    "Crafted",
-    "Prefix",
-    "Suffix",
-    "Catalyst",
-    "CatalystQuality",
-    "Talisman Tier",
-    "Cluster Jewel Skill",
-    "Cluster Jewel Node Count",
-    "Radius",
-    "Limited to",
-    "Armour",
-    "ArmourBasePercentile",
-    "Evasion",
-    "EvasionBasePercentile",
-    "Energy Shield",
-    "EnergyShieldBasePercentile",
-    "Ward",
-    "WardBasePercentile",
-    "Spirit",
-    "SpiritBasePercentile",
-    "Rune",
-    "Charm Slots",
-    "Foil Type",
-    "Has Alt Variant",
-    "Has Alt Variant Two",
-    "Has Alt Variant Three",
-    "Has Alt Variant Four",
-    "Has Alt Variant Five",
-    "Selected Alt Variant",
-    "Selected Alt Variant Two",
-    "Selected Alt Variant Three",
-    "Selected Alt Variant Four",
-    "Selected Alt Variant Five",
+/// Base types of Path of Exile 2 that 1.0 gave another name, for builds saved before. From Path of
+/// Building's `Data/RenamedBases_1_0.lua`; an old name that now belongs to another base (`Greatbow`)
+/// is not here, since nothing tells which of the two is meant.
+const RENAMED_BASES: [(&str, &str); 29] = [
+    ("Armoured Cap", "Plumed Cap"),
+    ("Armoured Vest", "Adorned Coat"),
+    ("Devout Garb", "Umbral Garb"),
+    ("Elegant Focus", "Attuned Focus"),
+    ("Grand Mitts", "Destroyer Mitts"),
+    ("Magus Focus", "Oracular Focus"),
+    ("Mail Coat", "Belted Coat"),
+    ("Pious Sceptre", "Chronal Sceptre"),
+    ("Plated Raiment", "Scholar's Raiment"),
+    ("Runeforged Armoured Cap", "Runeforged Plumed Cap"),
+    ("Runeforged Armoured Vest", "Runeforged Adorned Coat"),
+    ("Runeforged Devout Garb", "Runeforged Umbral Garb"),
+    ("Runeforged Grand Mitts", "Runeforged Destroyer Mitts"),
+    ("Runeforged Mail Coat", "Runeforged Belted Coat"),
+    ("Runeforged Plated Raiment", "Runeforged Scholar's Raiment"),
+    ("Runeforged Slayer Armour", "Runeforged Overclad Armour"),
+    ("Runeforged Steeltoe Boots", "Runeforged Studded Boots"),
+    ("Runeforged Torment Jacket", "Runeforged Reckoner Jacket"),
+    ("Runemastered Armoured Cap", "Runemastered Plumed Cap"),
+    ("Runemastered Armoured Vest", "Runemastered Adorned Coat"),
+    ("Runemastered Enlightened Robe", "Runemastered Arcane Raiment"),
+    ("Runemastered Plated Raiment", "Runemastered Scholar's Raiment"),
+    ("Runemastered Steeltoe Boots", "Runemastered Studded Boots"),
+    ("Slayer Armour", "Overclad Armour"),
+    ("Spriggan Staff", "Druidic Staff"),
+    ("Steeltoe Boots", "Studded Boots"),
+    ("Sword Spear", "Bladed Spear"),
+    ("Torment Jacket", "Reckoner Jacket"),
+    ("Wyrm Quarterstaff", "Aeonic Quarterstaff"),
 ];
 
-/// Influence and state markers Path of Building writes as bare lines.
-const POB_ITEM_FLAGS: &[&str] = &[
-    "Shaper Item",
-    "Elder Item",
-    "Crusader Item",
-    "Redeemer Item",
-    "Hunter Item",
-    "Warlord Item",
-    "Searing Exarch Item",
-    "Eater of Worlds Item",
-    "Synthesised Item",
-    "Fractured Item",
-    "Veiled Prefix",
-    "Veiled Suffix",
-];
-
-/// `Some((key, value))` when the line is a bookkeeping `Key: value` line.
-fn pob_item_key(line: &str) -> Option<(&str, &str)> {
-    let (key, value) = line.split_once(':')?;
-    POB_ITEM_KEYS.contains(&key.trim_end()).then_some((key.trim_end(), value.trim()))
-}
-
-struct TaggedLine<'a> {
-    text: &'a str,
-    variants: Option<Vec<u32>>,
-    range: Option<f64>,
-    flag: Option<&'static str>,
-}
-
-/// Splits the leading `{tag}` blocks off an item line.
-fn split_item_tags(line: &str) -> TaggedLine<'_> {
-    let mut rest = line;
-    let mut out = TaggedLine {
-        text: line,
-        variants: None,
-        range: None,
-        flag: None,
-    };
-    while let Some(inner) = rest.strip_prefix('{') {
-        let Some(end) = inner.find('}') else { break };
-        let tag = &inner[..end];
-        let (key, value) = tag.split_once(':').unwrap_or((tag, ""));
-        match key.trim() {
-            "variant" => out.variants = Some(value.split(',').filter_map(|v| v.trim().parse().ok()).collect()),
-            "range" => out.range = value.trim().parse::<f64>().ok().filter(|r| r.is_finite()),
-            "crafted" => out.flag = Some("crafted"),
-            "fractured" => out.flag = Some("fractured"),
-            "enchant" => out.flag = Some("enchant"),
-            _ => {}
-        }
-        rest = &inner[end + 1..];
+/// Gives an item of an older save the base name the game uses today.
+fn use_current_base(item: &mut BuildItem) {
+    let Some((old, new)) = RENAMED_BASES.iter().find(|(old, _)| *old == item.base) else { return };
+    if item.name == *old {
+        item.name = (*new).to_string();
     }
-    out.text = rest.trim();
-    out
-}
-
-fn range_regex() -> Option<&'static Regex> {
-    static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)").ok()).as_ref()
-}
-
-/// Replaces every `(a-b)` in a modifier line with the value at position `range` (0 = a, 1 = b),
-/// rounded to the precision the range is written in.
-fn resolve_ranges(line: &str, range: f64) -> String {
-    let Some(re) = range_regex() else {
-        return line.to_string();
-    };
-    re.replace_all(line, |caps: &regex::Captures<'_>| {
-        let decimals = |s: &str| s.split_once('.').map(|(_, d)| d.len()).unwrap_or(0);
-        let (a, b) = (&caps[1], &caps[2]);
-        let (Ok(min), Ok(max)) = (a.parse::<f64>(), b.parse::<f64>()) else {
-            return caps[0].to_string();
-        };
-        let places = decimals(a).max(decimals(b)).min(6);
-        let scale = 10f64.powi(places as i32);
-        let value = ((min + (max - min) * range.clamp(0.0, 1.0)) * scale + 0.5).floor() / scale;
-        let text = format!("{value:.places$}");
-        if places > 0 {
-            text.trim_end_matches('0').trim_end_matches('.').to_string()
-        } else {
-            text
-        }
-    })
-    .into_owned()
-}
-
-/// Parses the text block of a Path of Building `<Item>`.
-fn parse_pob_item(text: &str, ranges: &[(usize, f64)]) -> Option<BuildItem> {
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let mut pos = 0;
-    let mut item = BuildItem::default();
-    if let Some(rarity) = lines.first().and_then(|l| l.strip_prefix("Rarity:")) {
-        item.rarity = title_case_rarity(rarity);
-        pos = 1;
-    }
-    item.unique = matches!(item.rarity.as_str(), "Unique" | "Relic");
-    item.name = (*lines.get(pos)?).to_string();
-    pos += 1;
-
-    let variant_count = lines.iter().filter(|l| pob_item_key(l).is_some_and(|(k, _)| k == "Variant")).count() as u32;
-    let selected = lines
-        .iter()
-        .find_map(|l| {
-            pob_item_key(l)
-                .filter(|(k, _)| *k == "Selected Variant")
-                .and_then(|(_, v)| v.parse::<u32>().ok())
-        })
-        // Path of Building falls back to the newest (last) variant.
-        .unwrap_or(variant_count);
-    let key_value = |key: &str| lines.iter().find_map(|l| pob_item_key(l).filter(|(k, _)| *k == key).map(|(_, v)| v));
-    // Items that combine several variants (Forbidden Shako, Precursor's Emblem) also keep the
-    // lines of each "alt variant" they have, as Path of Building does.
-    let alts: Vec<u32> = ["", " Two", " Three", " Four", " Five"]
-        .iter()
-        .filter(|n| key_value(&format!("Has Alt Variant{n}")).is_some_and(|v| v.eq_ignore_ascii_case("true")))
-        .filter_map(|n| key_value(&format!("Selected Alt Variant{n}"))?.parse::<u32>().ok())
-        .collect();
-    let wanted = |tagged: &TaggedLine<'_>| tagged.variants.as_ref().is_none_or(|v| variant_count == 0 || v.contains(&selected));
-    let wanted_mod = |tagged: &TaggedLine<'_>| wanted(tagged) || tagged.variants.as_ref().is_some_and(|v| alts.iter().any(|a| v.contains(a)));
-
-    // Rare and unique items have a separate base line; a unique with several bases tags each with a variant.
-    if matches!(item.rarity.as_str(), "Rare" | "Unique" | "Relic" | "") {
-        let mut found = false;
-        while let Some(line) = lines.get(pos) {
-            if pob_item_key(line).is_some() || POB_ITEM_FLAGS.contains(line) {
-                break;
-            }
-            let tagged = split_item_tags(line);
-            if tagged.variants.is_none() {
-                if !found && !line.starts_with('{') {
-                    item.base = tagged.text.to_string();
-                    pos += 1;
-                }
-                break;
-            }
-            if wanted(&tagged) && !found {
-                item.base = tagged.text.to_string();
-                found = true;
-            }
-            pos += 1;
-        }
-    } else {
-        item.base = item.name.clone();
-    }
-
-    let mut implicits_left = 0usize;
-    // `<ModRange>` numbers the modifier lines from 1, counting every variant's lines.
-    let mut mod_index = 0usize;
-    for line in &lines[pos..] {
-        if let Some((key, value)) = pob_item_key(line) {
-            match key {
-                "Implicits" => implicits_left = value.parse().unwrap_or(0),
-                "Item Level" => item.item_level = value.parse().ok().filter(|l| *l > 0),
-                "LevelReq" => item.level_req = value.parse().ok().filter(|l| *l > 0),
-                "Sockets" if !value.is_empty() => item.sockets = Some(value.to_string()),
-                "Rune" if !value.is_empty() && value != "None" => item.runes.push(value.to_string()),
-                "Radius" | "Limited to" | "Catalyst" | "Talisman Tier" | "Cluster Jewel Skill" | "Cluster Jewel Node Count" | "Charm Slots" | "League" | "Source" | "Upgrade" | "Foil Type"
-                    if !value.is_empty() =>
-                {
-                    let label = match key {
-                        "Cluster Jewel Skill" => "Cluster skill",
-                        "Cluster Jewel Node Count" => "Cluster passives",
-                        "Source" => "Drops from",
-                        "Upgrade" => "Upgrades with",
-                        other => other,
-                    };
-                    let value = if key == "Cluster Jewel Skill" { split_camel_case(value.trim_start_matches("affliction_")).replace('_', " ") } else { value.to_string() };
-                    item.facts.push((label.to_string(), value));
-                }
-                "CatalystQuality" if !value.is_empty() => {
-                    if let Some(c) = item.facts.iter_mut().find(|(l, _)| l == "Catalyst") {
-                        c.1.push_str(&format!(" {value}%"));
-                    }
-                }
-                _ => {}
-            }
-            continue;
-        }
-        // Path of Building writes a class restriction without a colon; it is not a modifier.
-        if let Some(class) = line.strip_prefix("Requires Class ").map(str::trim).filter(|c| !c.is_empty()) {
-            item.facts.push(("Class".to_string(), class.to_string()));
-            continue;
-        }
-        if matches!(*line, "Corrupted" | "Mirrored" | "Split" | "Unidentified" | "Sanctified" | "Desecrated") {
-            if *line == "Corrupted" {
-                item.corrupted = true;
-            } else {
-                item.influences.push((*line).to_string());
-            }
-            continue;
-        }
-        if let Some(q) = line.strip_prefix("Quality:") {
-            item.quality = q.trim().trim_start_matches('+').trim_end_matches('%').parse().ok();
-            continue;
-        }
-        if POB_ITEM_FLAGS.contains(line) {
-            let name = line.trim_end_matches(" Item");
-            if !name.starts_with("Veiled") && !item.influences.iter().any(|i| i == name) {
-                item.influences.push(name.to_string());
-            }
-            continue;
-        }
-        mod_index += 1;
-        let implicit = implicits_left > 0;
-        implicits_left = implicits_left.saturating_sub(1);
-        let tagged = split_item_tags(line);
-        if tagged.text.is_empty() || !wanted_mod(&tagged) {
-            continue;
-        }
-        let mut text = match tagged.range.or_else(|| ranges.iter().find(|(i, _)| *i == mod_index).map(|(_, r)| *r)) {
-            Some(r) => resolve_ranges(tagged.text, r),
-            None => tagged.text.to_string(),
-        };
-        if let Some(flag) = tagged.flag {
-            text.push_str(&format!(" ({flag})"));
-        }
-        if implicit {
-            item.implicit_count += 1;
-        }
-        item.mods.push(text);
-    }
-    Some(item)
+    item.base = (*new).to_string();
 }
 
 /// Every `<Item>` of the document by id, equipped or not.
@@ -1757,7 +1597,7 @@ fn pob_item_list(items: roxmltree::Node<'_, '_>) -> Vec<(String, BuildItem)> {
             let ranges: Vec<(usize, f64)> = children(node, "ModRange")
                 .filter_map(|r| Some((r.attribute("id")?.trim().parse().ok()?, r.attribute("range")?.trim().parse::<f64>().ok().filter(|v| v.is_finite())?)))
                 .collect();
-            let mut item = parse_pob_item(&text, &ranges)?;
+            let mut item = item_text::parse(&text, &ranges)?;
             item.raw = Some(text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"));
             item.pob_id = id.parse().ok();
             item.other = other_attributes(node, &["id"]);
@@ -1783,6 +1623,17 @@ fn items_by_id(parsed: &[(String, BuildItem)]) -> HashMap<&str, &BuildItem> {
         by_id.entry(id.as_str()).or_insert(item);
     }
     by_id
+}
+
+/// The `<RuneSlot>`s of an item set, as `(slot, rune)`. `Body Armour Rune 1` is one of the body
+/// armour, `Body Armour Rune #1` one the Runic Meridians put on the character itself.
+fn rune_slots<'a>(set: roxmltree::Node<'a, 'a>) -> impl Iterator<Item = (String, String)> + 'a {
+    children(set, "RuneSlot").filter_map(|rune| Some((opt_text(rune.attribute("slotName"))?, opt_text(rune.attribute("runeName"))?))).filter(|(_, name)| name != "None")
+}
+
+/// The runes on the character itself, as they are listed with an item set.
+fn own_rune(slot: &str, name: String) -> (String, String) {
+    (format!("Runic Meridians · {}", slot.replace(" Rune #", " ")), name)
 }
 
 fn pob_items(items: roxmltree::Node<'_, '_>, parsed: &[(String, BuildItem)], game: Game) -> Vec<ItemSet> {
@@ -1814,8 +1665,7 @@ fn pob_items(items: roxmltree::Node<'_, '_>, parsed: &[(String, BuildItem)], gam
             }
         }
         // Path of Exile 2 writes the runes of each slot beside the slots.
-        for rune in children(container, "RuneSlot") {
-            let (Some(slot), Some(name)) = (opt_text(rune.attribute("slotName")), opt_text(rune.attribute("runeName"))) else { continue };
+        for (slot, name) in rune_slots(container).filter(|(slot, _)| !slot.contains('#')) {
             // `Body Armour Rune 1` belongs to `Body Armour`.
             let owner = slot.split(" Rune").next().unwrap_or(&slot).trim();
             if let Some((_, item)) = out.iter_mut().find(|(s, _)| s == owner)
@@ -1834,7 +1684,7 @@ fn pob_items(items: roxmltree::Node<'_, '_>, parsed: &[(String, BuildItem)], gam
         return if slots.is_empty() {
             Vec::new()
         } else {
-            vec![ItemSet { title: "Default".into(), active: true, slots, use_second_weapon_set: attr_bool(items, "useSecondWeaponSet", false), ..Default::default() }]
+            vec![ItemSet { title: "Default".into(), active: true, slots, weapon_set: later_weapon_set(items), ..Default::default() }]
         };
     }
     let titles: Vec<String> = sets.iter().map(|s| opt_text(s.attribute("title")).unwrap_or_else(|| "Default".to_string())).collect();
@@ -1853,18 +1703,32 @@ fn pob_items(items: roxmltree::Node<'_, '_>, parsed: &[(String, BuildItem)], gam
             slots: slots_of(*set),
             id: attr_u32(*set, "id"),
             level_range: ranges.get(i).copied().flatten(),
-            use_second_weapon_set: attr_bool(*set, "useSecondWeaponSet", false),
-            other: other_attributes(*set, &["id", "title", "useSecondWeaponSet"]),
+            weapon_set: later_weapon_set(*set),
+            other: {
+                let mut other = other_attributes(*set, &["id", "title", "useSecondWeaponSet", "weaponSet"]);
+                other.extend(rune_slots(*set).filter(|(slot, _)| slot.contains('#')).map(|(slot, name)| own_rune(&slot, name)));
+                other
+            },
         })
         .collect()
 }
 
-/// Gear in the order a player reads it; Path of Building writes slots in no order at all.
+/// The weapon set an item set was saved with, if not the first: `weaponSet="3"`, or
+/// `useSecondWeaponSet="true"` in Path of Building and older versions of Path of Building 2.
+fn later_weapon_set(set: roxmltree::Node<'_, '_>) -> Option<u32> {
+    attr_u32(set, "weaponSet").or_else(|| attr_bool(set, "useSecondWeaponSet", false).then_some(2)).filter(|n| *n > 1)
+}
+
+/// Gear in the order a player reads it; Path of Building writes slots in no order at all. What
+/// is socketed in an item (`Belt Abyssal Socket 1`, `Ring 1 Jewel Socket 1`) follows the item.
 fn slot_order(name: &str) -> (usize, String) {
-    const ORDER: &[&str] = &["Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Ring 3", "Belt", "Flask", "Charm", "Weapon 1 Swap", "Weapon 2 Swap"];
-    let base = name.split(" Abyssal").next().unwrap_or(name);
-    let rank = ORDER.iter().position(|o| base == *o).or_else(|| ORDER.iter().position(|o| base.starts_with(o) && !base.contains("Swap"))).unwrap_or(ORDER.len());
-    (rank, name.to_string())
+    const ORDER: &[&str] = &[
+        "Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Ring 3", "Belt", "Flask", "Charm", "Weapon 1 Swap", "Weapon 2 Swap",
+        "Weapon 1 Set 3", "Weapon 2 Set 3",
+    ];
+    let base = [" Abyssal Socket", " Jewel Socket"].iter().find_map(|socket| name.split_once(socket)).map_or(name, |(base, _)| base);
+    let numbered = |order: &str| matches!(order, "Flask" | "Charm") && base.starts_with(order);
+    (ORDER.iter().position(|o| base == *o || numbered(o)).unwrap_or(ORDER.len()), name.to_string())
 }
 
 fn pob_trees(tree: roxmltree::Node<'_, '_>, items: &[(String, BuildItem)], game: Game) -> Vec<TreeSpec> {
@@ -1916,7 +1780,7 @@ fn pob_trees(tree: roxmltree::Node<'_, '_>, items: &[(String, BuildItem)], game:
                     .collect(),
                 positions: Vec::new(),
                 other: other_attributes(spec, &["title", "treeVersion", "nodes", "masteryEffects", "secondaryAscendClassId", "classId", "ascendClassId", "classInternalId", "ascendancyInternalId", "clusterHashFormatVersion"]),
-                mastery_effects: crate::tree::parse_mastery_effects(spec.attribute("masteryEffects").unwrap_or_default()),
+                mastery_effects: spec_choices(spec),
                 attributes: spec_attributes(spec),
                 weapon_sets: spec_weapon_sets(spec),
                 jewels: child(spec, "Sockets")
@@ -1960,14 +1824,25 @@ fn id_list(text: &str) -> impl Iterator<Item = u32> + '_ {
 }
 
 /// The attribute chosen for each Path of Exile 2 attribute passive. Path of Building 2 writes
-/// `<Overrides><AttributeOverride strNodes="1,2" dexNodes="" intNodes="3"/></Overrides>`.
+/// `<Overrides><AttributeOverride strNodes="1,2" dexNodes="" intNodes="3"/></Overrides>`, with an
+/// `<other id="4" dn="Defences"/>` inside for what else a passive could be before 1.0.
 fn spec_attributes(spec: roxmltree::Node<'_, '_>) -> Vec<(u32, String)> {
     let mut out = Vec::new();
     for el in spec.descendants().filter(|n| n.has_tag_name("AttributeOverride")) {
         for (attr, name) in [("strNodes", "Strength"), ("dexNodes", "Dexterity"), ("intNodes", "Intelligence")] {
             out.extend(id_list(el.attribute(attr).unwrap_or_default()).map(|id| (id, name.to_string())));
         }
+        out.extend(children(el, "other").filter_map(|o| Some((attr_u32(o, "id")?, opt_text(o.attribute("dn"))?))));
     }
+    out
+}
+
+/// The effects chosen on passives that offer several, as `(node, effect)`: Path of Exile's
+/// masteries (`masteryEffects="{node,effect}"`) and Path of Exile 2's passives with options
+/// (`<Overrides><VariantOverride nodeId="36189" effectId="4106"/></Overrides>`).
+fn spec_choices(spec: roxmltree::Node<'_, '_>) -> Vec<(u32, u32)> {
+    let mut out = crate::tree::parse_mastery_effects(spec.attribute("masteryEffects").unwrap_or_default());
+    out.extend(spec.descendants().filter(|n| n.has_tag_name("VariantOverride")).filter_map(|o| Some((attr_u32(o, "nodeId")?, attr_u32(o, "effectId")?))));
     out
 }
 
@@ -2156,7 +2031,8 @@ fn build_file_gem(value: &Value, support: bool) -> Option<Gem> {
 /// * passives are grouped into one [`TreeSpec`] per distinct `level_interval` / `weapon_set`;
 /// * inventory slots become one [`ItemSet`] whose slot names are the `inventory_id`s. `slot_x` and
 ///   `slot_y` are kept on the item;
-/// * `ascendancy` stays the game's id (`Warrior1`); `class` is that id without its number.
+/// * `ascendancy` stays the game's id (`Warrior1`), `class` is what stands before its number, and
+///   [`ascendancy_name`] knows the name.
 ///
 /// Keys the format does not document are kept in [`BuildExtras::other`]; entries without an id are skipped.
 /// The file's passive order is kept in [`TreeSpec::positions`]; see [`Build::planner_allocation`].
@@ -2173,7 +2049,7 @@ pub fn parse_build_file(json: &str) -> Result<Build, BuildError> {
     let ascendancy = json_text(obj, "ascendancy");
     let class = ascendancy
         .as_deref()
-        .map(|a| a.trim_end_matches(|c: char| c.is_ascii_digit()).to_string())
+        .map(|a| a.split(|c: char| c.is_ascii_digit()).next().unwrap_or_default().to_string())
         .unwrap_or_default();
 
     let mut skill_groups = Vec::new();
@@ -2227,13 +2103,15 @@ pub fn parse_build_file(json: &str) -> Result<Build, BuildError> {
         let weapon_set = extra
             .and_then(|o| o.get("weapon_set"))
             .and_then(Value::as_u64)
+            // 0 is both sets, as without the key.
+            .filter(|n| *n > 0)
             .map(|n| n.min(u32::MAX as u64) as u32);
         let index = match trees.iter().position(|t| t.level_range == level_range && t.weapon_set == weapon_set) {
             Some(i) => i,
             None => {
                 let mut title = "Passives".to_string();
                 if let Some(set) = weapon_set {
-                    title.push_str(&format!(", weapon set {}", set + 1));
+                    title.push_str(&format!(", weapon set {set}"));
                 }
                 match level_range {
                     Some((a, b)) if a == b => title.push_str(&format!(", level {a}")),
@@ -2373,6 +2251,11 @@ const POE2_ASCENDANCY_IDS: &[(&str, &str)] = &[
     ("Shaman", "Druid2"),
 ];
 
+/// The ascendancy's name for the game's id of it, as `.build` files give it (`Warrior1`).
+pub fn ascendancy_name(id: &str) -> Option<&'static str> {
+    POE2_ASCENDANCY_IDS.iter().find(|(_, known)| known.eq_ignore_ascii_case(id.trim())).map(|(name, _)| *name)
+}
+
 fn ascendancy_id(name: &str) -> Option<String> {
     let name = name.trim();
     let is_id = name.len() >= 2
@@ -2394,8 +2277,8 @@ fn ascendancy_id(name: &str) -> Option<String> {
 /// (`Body Armour` to `BodyArmour1`), names that already are ids (`Ring2`) pass through.
 ///
 /// `Weapon1`, `BodyArmour1`, `Helm1`, `Gloves1`, `Boots1`, `Belt1`, `Amulet1`, `Ring1` and `Ring2`
-/// appear in GGG's example; `Offhand1`, `Weapon2` and `Offhand2` are assumed from the game's
-/// `Inventories` table. Flasks and charms are not mapped because they need a `slot_x`.
+/// appear in GGG's example; the others (`Offhand1`, `Weapon2`, `Offhand2`, `Weapon3`, `Offhand3`,
+/// `Ring3`) are from the game's `Inventories` table, as in Path of Building 2's own export. Flasks and charms are not mapped because they need a `slot_x`.
 pub fn inventory_id_for_slot(slot: &str) -> Option<String> {
     let slot = slot.trim();
     let mapped = match slot {
@@ -2403,6 +2286,8 @@ pub fn inventory_id_for_slot(slot: &str) -> Option<String> {
         "Weapon 2" => "Offhand1",
         "Weapon 1 Swap" => "Weapon2",
         "Weapon 2 Swap" => "Offhand2",
+        "Weapon 1 Set 3" => "Weapon3",
+        "Weapon 2 Set 3" => "Offhand3",
         "Helmet" => "Helm1",
         "Body Armour" => "BodyArmour1",
         "Gloves" => "Gloves1",
@@ -2411,6 +2296,7 @@ pub fn inventory_id_for_slot(slot: &str) -> Option<String> {
         "Amulet" => "Amulet1",
         "Ring 1" => "Ring1",
         "Ring 2" => "Ring2",
+        "Ring 3" => "Ring3",
         _ => {
             let stem = slot.trim_end_matches(|c: char| c.is_ascii_digit());
             let is_id = stem.len() < slot.len() && !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphabetic());
@@ -2595,6 +2481,7 @@ pub fn to_build_file_with(build: &Build, tree: Option<&PassiveTree>) -> Result<B
         let sets: Vec<HashSet<u32>> = allocs.iter().map(|a| tree.allocated_ids(a).into_iter().collect()).collect();
         let mut written: HashSet<u32> = HashSet::new();
         let mut unknown: HashSet<&str> = HashSet::new();
+        let mut third_set = 0usize;
         for (k, alloc) in allocs.iter().enumerate() {
             let spec = &build.trees[stages[k]];
             unknown.extend(alloc.nodes.iter().filter(|n| tree.resolve_node(n).and_then(|id| tree.node(id)).is_none()).map(String::as_str));
@@ -2613,8 +2500,12 @@ pub fn to_build_file_with(build: &Build, tree: Option<&PassiveTree>) -> Result<B
                     let to = if last + 1 == sets.len() { 100 } else { chosen[last].1.map_or(100, |r| r.1) };
                     obj.insert("level_interval".into(), json!([from, to.max(from)]));
                 }
-                if let Some((_, set)) = alloc.weapon_sets.iter().find(|(id, _)| *id == step.id) {
-                    obj.insert("weapon_set".into(), json!(set));
+                match alloc.weapon_set_of(step.id) {
+                    Some(set @ 1..=2) => {
+                        obj.insert("weapon_set".into(), json!(set));
+                    }
+                    Some(_) => third_set += 1,
+                    None => {}
                 }
                 let mut text: Vec<String> = Vec::new();
                 if let Some((_, attribute)) = alloc.attributes.iter().find(|(id, _)| *id == step.id) {
@@ -2628,6 +2519,9 @@ pub fn to_build_file_with(build: &Build, tree: Option<&PassiveTree>) -> Result<B
                 }
                 passives.push(if obj.len() == 1 { json!(string_id) } else { Value::Object(obj) });
             }
+        }
+        if third_set > 0 {
+            omitted.push(format!("the weapon set of {third_set} {} (the format knows sets 1 and 2 only, so the planner shows {} for both)", if third_set == 1 { "passive of set 3" } else { "passives of set 3" }, if third_set == 1 { "it" } else { "them" }));
         }
         skipped_passives += unknown.len();
         if skipped_passives > 0 {
@@ -2889,8 +2783,8 @@ pub fn parse_solved_exile_page(html: &str, page_url: Option<&str>) -> Result<Bui
 /// Character level at which each Path of Exile act is usually entered; the last entry is maps.
 /// These follow the area levels of the campaign and are approximations of a normal playthrough.
 const POE1_ACT_START: [u32; 11] = [1, 13, 23, 33, 41, 46, 51, 56, 61, 65, 68];
-/// The same for Path of Exile 2: acts 1 to 4, the interludes, then maps.
-const POE2_ACT_START: [u32; 6] = [1, 16, 31, 45, 55, 65];
+/// The same for the six acts of Path of Exile 2 (version 1.0).
+const POE2_ACT_START: [u32; 7] = [1, 16, 33, 46, 54, 61, 65];
 
 struct TitlePatterns {
     level_range: Regex,
@@ -2907,7 +2801,7 @@ fn title_patterns() -> Option<&'static TitlePatterns> {
             level_range: Regex::new(r"\b(?:levels?|lvls?|lv|l)\.?\s*(\d{1,3})\s*(?:-|–|—|~|to|until)\s*(?:levels?|lvls?|lv|l)?\.?\s*(\d{1,3})\b").ok()?,
             bare_range: Regex::new(r"(?:^|[(\[])\s*(\d{1,3})\s*(?:-|–|—|to)\s*(\d{1,3})\s*(?:$|[)\]])").ok()?,
             level_single: Regex::new(r"\b(?:levels?|lvls?|lv)\.?\s*(\d{1,3})\b|\bl(\d{1,3})\b").ok()?,
-            plus: Regex::new(r"\b(\d{2,3})\s*\+").ok()?,
+            plus: Regex::new(r"\b(\d{2,3})\s*\+\s*([a-z%]*)").ok()?,
             act: Regex::new(r"\b(?:acts?\s*|a)(\d{1,2})(?:\s*(?:-|–|—|to|&|and|\+)\s*(?:acts?\s*|a)?(\d{1,2}))?\b").ok()?,
         })
     })
@@ -2921,13 +2815,16 @@ fn title_patterns() -> Option<&'static TitlePatterns> {
 /// in brackets), `Level 30` / `L30`, `70+`, `Act 4` / `Acts 1-3` / `A2`, and the words
 /// `Maps` / `Mapping` / `Endgame` / `Late game` / `Final` and `Campaign` / `Leveling`.
 /// Acts are turned into levels with the usual level of a first playthrough (Path of Exile:
-/// act 1 from level 1, act 2 from 13, … maps from 68; Path of Exile 2: acts from 1, 16, 31, 45,
-/// interludes from 55, maps from 65), so those are approximate.
+/// act 1 from level 1, act 2 from 13, … maps from 68; Path of Exile 2: acts from 1, 16, 33, 46,
+/// 54 and 61, maps from 65), so those are approximate. Builds from before Path of Exile 2 1.0 also
+/// speak of `Cruel` (what followed act 3) and the `Interludes` (what followed act 4).
 pub fn title_level_range(title: &str, game: Game) -> Option<(u32, Option<u32>)> {
     let t = strip_pob_colors(title).to_lowercase();
     let p = title_patterns()?;
     let num = |c: &regex::Captures<'_>, i: usize| c.get(i).and_then(|m| m.as_str().parse::<u32>().ok());
-    let maps = if game == Game::Poe1 { 68 } else { 65 };
+    let starts: &[u32] = if game == Game::Poe1 { &POE1_ACT_START } else { &POE2_ACT_START };
+    let acts = starts.len() - 1;
+    let maps = starts[acts];
     for re in [&p.level_range, &p.bare_range] {
         if let Some(c) = re.captures(&t)
             && let (Some(a), Some(b)) = (num(&c, 1), num(&c, 2))
@@ -2942,24 +2839,29 @@ pub fn title_level_range(title: &str, game: Game) -> Option<(u32, Option<u32>)> 
     {
         return Some((a, None));
     }
-    if let Some(a) = p.plus.captures(&t).and_then(|c| num(&c, 1)).filter(|a| *a <= 100) {
+    // "50+ div" and "75+ res" are no levels.
+    let counts = |unit: &str| {
+        const UNITS: [&str; 26] = [
+            "%", "div", "divs", "divine", "divines", "d", "ex", "exa", "exalt", "exalts", "exalted", "c", "chaos", "mirror", "mirrors", "k", "m", "mil", "million", "res", "resist", "resists", "life", "es", "dps", "str",
+        ];
+        UNITS.contains(&unit)
+    };
+    if let Some(a) = p.plus.captures(&t).filter(|c| !counts(&c[2])).and_then(|c| num(&c, 1)).filter(|a| *a <= 100) {
         return Some((a, None));
     }
     if game == Game::Poe2 {
         if t.contains("cruel") {
-            return Some((45, Some(maps - 1)));
+            return Some((POE2_ACT_START[3], Some(maps - 1)));
         }
         if t.contains("interlude") {
-            return Some((55, Some(maps - 1)));
+            return Some((POE2_ACT_START[4], Some(maps - 1)));
         }
     }
     if let Some(c) = p.act.captures(&t)
         && let Some(first) = num(&c, 1)
     {
         let last = num(&c, 2).unwrap_or(first);
-        let starts: &[u32] = if game == Game::Poe1 { &POE1_ACT_START } else { &POE2_ACT_START[..5] };
-        let acts = starts.len() as u32 - 1;
-        if first >= 1 && first <= last && last <= acts {
+        if first >= 1 && first <= last && last as usize <= acts {
             return Some((starts[first as usize - 1], Some(starts[last as usize] - 1)));
         }
     }
@@ -3003,11 +2905,13 @@ pub fn encode_pob_code(xml: &str) -> Result<String, BuildError> {
     Ok(GeneralPurpose::new(&base64::alphabet::URL_SAFE, GeneralPurposeConfig::new()).encode(deflated))
 }
 
+/// The number in a timeless jewel's text that decides what it makes of the passives. The least
+/// there is is 79; an implicit modifier from a corruption stands before it with a smaller one.
 fn timeless_seed(item: &BuildItem) -> Option<u32> {
     if !item.base.contains("Timeless Jewel") {
         return None;
     }
-    item.mods.iter().find_map(|l| l.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty())?.parse().ok())
+    item.mods.iter().flat_map(|l| l.split(|c: char| !c.is_ascii_digit())).filter_map(|n| n.parse().ok()).find(|n| *n >= 79)
 }
 
 impl Build {
@@ -3024,6 +2928,36 @@ impl Build {
     /// The source document as it was read: a Path of Building code or the `.build` JSON.
     pub fn source_text(&self) -> Option<&str> {
         self.extras.raw.as_deref()
+    }
+
+    /// The build read once more from the source kept with it, for a copy that an older version
+    /// made of it. What the page around the source said (name, author, link, league) stays.
+    /// `None` when no source is kept (characters from the official site) or it cannot be read.
+    pub fn read_again(&self) -> Option<Build> {
+        let source = self.source_text()?;
+        let mut build = match self.source {
+            BuildSource::BuildFile => parse_build_file(source),
+            BuildSource::PathOfBuilding | BuildSource::SolvedExile => parse_pob_code(source),
+        }
+        .ok()
+        .filter(|b| b.game == self.game)?;
+        build.source = self.source;
+        build.name.clone_from(&self.name);
+        build.author.clone_from(&self.author);
+        build.link.clone_from(&self.link);
+        if let Some(league) = self.extras.origin.as_ref().and_then(|o| o.league.clone()) {
+            build.extras.origin.get_or_insert_with(BuildOrigin::default).league.get_or_insert(league);
+        }
+        // A share page states these beside the code.
+        if self.source == BuildSource::SolvedExile {
+            build.summary.clone_from(&self.summary);
+            build.level = build.level.or(self.level);
+            build.ascendancy = build.ascendancy.or_else(|| self.ascendancy.clone());
+            if build.class.is_empty() {
+                build.class.clone_from(&self.class);
+            }
+        }
+        Some(build)
     }
 
     /// A key that is equal for two imports of the same build, whatever they are called and
@@ -3098,7 +3032,10 @@ impl Build {
         let mut overrides: Vec<NodeOverride> = t
             .overrides
             .iter()
-            .map(|(node, name, stats)| NodeOverride { node: *node, name: name.clone(), stats: stats.clone(), icon: None, source: "Tattoo".to_string() })
+            .map(|(node, name, stats)| {
+                let source = if name.starts_with("Runegraft") { "a runegraft" } else { "a tattoo" };
+                NodeOverride { node: *node, name: name.clone(), stats: stats.clone(), icon: None, source: source.to_string() }
+            })
             .collect();
         for (_, jewel) in &t.jewels {
             let Some(seed) = timeless_seed(jewel) else { continue };
@@ -3143,18 +3080,18 @@ impl Build {
     pub fn allocation_in(&self, spec: usize, tree: &PassiveTree) -> Allocation {
         let mut a = self.allocation(spec);
         let Some(t) = self.trees.get(spec) else { return a };
-        if let Some(id) = t.class_id
-            && let Some(class) = tree.classes().iter().find(|c| c.integer_id == Some(id)).or_else(|| tree.classes().get(id as usize))
-        {
+        if let Some(class) = t.class_in(tree) {
             a.class = Some(class.name.clone());
-            match t.ascend_class_id {
-                Some(0) => a.ascendancy = None,
-                Some(n) => {
+            let named = t.ascendancy_internal_id.as_deref().and_then(|id| tree.ascendancy(Some(&class.name), id));
+            match (named, t.ascend_class_id) {
+                (Some(asc), _) => a.ascendancy = Some(asc.id.clone()),
+                (None, Some(0)) => a.ascendancy = None,
+                (None, Some(n)) => {
                     if let Some(asc) = class.ascendancies.get(n as usize - 1) {
                         a.ascendancy = Some(asc.id.clone());
                     }
                 }
-                None => {}
+                (None, None) => {}
             }
         }
         if let Some(n) = t.secondary_ascendancy
@@ -3224,380 +3161,8 @@ impl Build {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Characters from the official site and from poe.ninja
+// Characters from poe.ninja
 // ---------------------------------------------------------------------------------------------
-
-/// One row of `character-window/get-characters`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CharacterEntry {
-    /// Character name.
-    pub name: String,
-    /// League.
-    pub league: String,
-    /// Class or ascendancy as the site names it (`Juggernaut`).
-    pub class: String,
-    /// Level.
-    pub level: u32,
-    /// The site's class number.
-    pub class_id: Option<u32>,
-    /// Ascendancy number within the class, 0 for none.
-    pub ascendancy_class: Option<u32>,
-    /// Realm, when the row has one.
-    pub realm: Option<String>,
-}
-
-/// Parses the answer of `https://www.pathofexile.com/character-window/get-characters`: a JSON
-/// array of characters. The field names are those Path of Building's `ImportTab.lua` reads.
-pub fn parse_character_list(json: &str) -> Result<Vec<CharacterEntry>, BuildError> {
-    let value: Value = serde_json::from_str(json.trim()).map_err(|e| BuildError::Json(format!("the character list is not valid JSON ({e})")))?;
-    if let Some(error) = value.get("error") {
-        return Err(BuildError::Json(format!("the site answered with an error: {}", error.get("message").and_then(Value::as_str).unwrap_or("no message"))));
-    }
-    let list = value.as_array().ok_or_else(|| BuildError::Json("the character list is not a list (is the profile private?)".into()))?;
-    Ok(list
-        .iter()
-        .filter_map(Value::as_object)
-        .filter_map(|c| {
-            Some(CharacterEntry {
-                name: json_text(c, "name")?,
-                league: json_text(c, "league").unwrap_or_default(),
-                class: json_text(c, "class").unwrap_or_default(),
-                level: c.get("level").and_then(Value::as_u64).unwrap_or(0) as u32,
-                class_id: c.get("classId").and_then(Value::as_u64).map(|v| v as u32),
-                ascendancy_class: c.get("ascendancyClass").and_then(Value::as_u64).map(|v| v as u32),
-                realm: json_text(c, "realm"),
-            })
-        })
-        .collect())
-}
-
-/// Removes the site's markup from item text: `<<set:MS>><<set:M>><<set:S>>Name` prefixes.
-fn site_text(s: &str) -> String {
-    let mut out = s.to_string();
-    while let (Some(a), Some(b)) = (out.find("<<"), out.find(">>")) {
-        if b < a {
-            break;
-        }
-        out.replace_range(a..b + 2, "");
-    }
-    out.trim().to_string()
-}
-
-fn site_lines(item: &Map<String, Value>, key: &str, flag: Option<&str>) -> Vec<String> {
-    item.get(key)
-        .and_then(Value::as_array)
-        .map(|lines| {
-            lines
-                .iter()
-                .filter_map(Value::as_str)
-                .flat_map(|l| l.split('\n'))
-                .map(|l| match flag {
-                    Some(flag) => format!("{} ({flag})", site_text(l)),
-                    None => site_text(l),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// First value of a named entry in the site's `properties` / `requirements` lists.
-fn site_property(item: &Map<String, Value>, list: &str, name: &str) -> Option<String> {
-    item.get(list)?.as_array()?.iter().find(|p| p.get("name").and_then(Value::as_str) == Some(name))?.get("values")?.get(0)?.get(0)?.as_str().map(str::to_string)
-}
-
-fn site_number(text: Option<String>) -> Option<u32> {
-    text?.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty())?.parse().ok()
-}
-
-/// An item of the official character API as a [`BuildItem`].
-fn site_item(item: &Map<String, Value>) -> BuildItem {
-    let name = site_text(item.get("name").and_then(Value::as_str).unwrap_or_default());
-    let type_line = site_text(item.get("typeLine").and_then(Value::as_str).unwrap_or_default());
-    let base = json_text(item, "baseType").map(|b| site_text(&b)).unwrap_or_else(|| type_line.clone());
-    let rarity = match item.get("frameType").and_then(Value::as_u64) {
-        Some(0) => "Normal",
-        Some(1) => "Magic",
-        Some(2) => "Rare",
-        Some(3) => "Unique",
-        Some(9 | 10) => "Relic",
-        _ => "",
-    };
-    let flag = |key: &str| item.get(key).and_then(Value::as_bool).unwrap_or(false);
-    let mut out = BuildItem {
-        name: if name.is_empty() { type_line.clone() } else { name },
-        base,
-        rarity: rarity.to_string(),
-        unique: matches!(rarity, "Unique" | "Relic"),
-        quality: site_number(site_property(item, "properties", "Quality")),
-        item_level: item.get("ilvl").and_then(Value::as_u64).filter(|l| *l > 0).map(|l| l as u32),
-        level_req: site_number(site_property(item, "requirements", "Level")),
-        corrupted: flag("corrupted"),
-        slot_x: item.get("x").and_then(Value::as_u64).map(|v| v as u32),
-        slot_y: item.get("y").and_then(Value::as_u64).map(|v| v as u32),
-        ..BuildItem::default()
-    };
-    // Enchantments and implicits lead, as in Path of Building's item text.
-    for (key, mark) in [("enchantMods", Some("enchant")), ("scourgeMods", Some("scourge")), ("implicitMods", None)] {
-        out.mods.extend(site_lines(item, key, mark));
-    }
-    out.implicit_count = out.mods.len();
-    for (key, mark) in [
-        ("fracturedMods", Some("fractured")),
-        ("explicitMods", None),
-        ("craftedMods", Some("crafted")),
-        ("crucibleMods", Some("crucible")),
-        ("mutatedMods", Some("mutated")),
-        ("runeMods", Some("rune")),
-        ("desecratedMods", Some("desecrated")),
-        ("utilityMods", None),
-    ] {
-        out.mods.extend(site_lines(item, key, mark));
-    }
-    if let Some(sockets) = item.get("sockets").and_then(Value::as_array).filter(|s| !s.is_empty()) {
-        let mut text = String::new();
-        let mut last_group = None;
-        for socket in sockets {
-            let group = socket.get("group").and_then(Value::as_u64);
-            if !text.is_empty() {
-                text.push(if group == last_group { '-' } else { ' ' });
-            }
-            text.push_str(socket.get("sColour").and_then(Value::as_str).unwrap_or("?"));
-            last_group = group;
-        }
-        out.sockets = Some(text);
-    }
-    if let Some(influences) = item.get("influences").and_then(Value::as_object) {
-        for (name, on) in influences {
-            if on.as_bool() == Some(true) {
-                let mut title: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-                title.push_str(&name[name.chars().next().map_or(0, char::len_utf8)..]);
-                out.influences.push(title);
-            }
-        }
-    }
-    for (key, label) in [("fractured", "Fractured"), ("synthesised", "Synthesised"), ("mirrored", "Mirrored"), ("split", "Split"), ("searing", "Searing Exarch"), ("tangled", "Eater of Worlds")] {
-        if flag(key) {
-            out.influences.push(label.to_string());
-        }
-    }
-    for entry in item.get("properties").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
-        let (Some(label), Some(value)) = (entry.get("name").and_then(Value::as_str), entry.get("values").and_then(|v| v.get(0)).and_then(|v| v.get(0)).and_then(Value::as_str)) else { continue };
-        if label != "Quality" {
-            out.facts.push((site_text(label), site_text(value)));
-        }
-    }
-    if flag("identified") || item.get("identified").is_none() {
-    } else {
-        out.facts.push(("Unidentified".into(), "yes".into()));
-    }
-    out
-}
-
-fn site_slot_name(inventory: &str, x: u32, game: Game, jewel_slots: &[u32]) -> Option<String> {
-    Some(match inventory {
-        "Weapon" => "Weapon 1".to_string(),
-        "Offhand" => "Weapon 2".to_string(),
-        "Weapon2" => "Weapon 1 Swap".to_string(),
-        "Offhand2" => "Weapon 2 Swap".to_string(),
-        "Helm" => "Helmet".to_string(),
-        "BodyArmour" => "Body Armour".to_string(),
-        "Gloves" | "Boots" | "Amulet" | "Belt" => inventory.to_string(),
-        "Ring" => "Ring 1".to_string(),
-        "Ring2" => "Ring 2".to_string(),
-        "Ring3" => "Ring 3".to_string(),
-        "BrequelGrafts" => "Graft 1".to_string(),
-        "BrequelGrafts2" => "Graft 2".to_string(),
-        // Path of Exile 2 keeps its charms in the flask inventory, after the two flasks.
-        "Flask" if game == Game::Poe2 && x > 1 => format!("Charm {}", x - 1),
-        "Flask" => format!("Flask {}", x + 1),
-        "PassiveJewels" => format!("Jewel {}", jewel_slots.get(x as usize)?),
-        _ => return None,
-    })
-}
-
-/// Builds a [`Build`] from the official site's character API, the way Path of Building's
-/// "Import from website" does (`ImportTab.lua`):
-///
-/// * `items_json`: the answer of `character-window/get-items` (`{items: [...], character: {...}}`).
-///   Equipment goes into one item set; the gems socketed in it become one skill group per
-///   group of linked sockets.
-/// * `passives_json`: the answer of `character-window/get-passive-skills`
-///   (`{hashes, hashes_ex, mastery_effects, items, skill_overrides, jewel_data,
-///   alternate_ascendancy, specialisations}`). `hashes_ex` are cluster-jewel passives in the
-///   game's current numbering; `items` are the jewels, whose `x` indexes `jewel_slots`.
-/// * `jewel_slots`: [`PassiveTree::jewel_slots`] of the current tree; without it (empty) the
-///   jewels cannot be placed and are kept in [`BuildExtras::spare_items`].
-///
-/// Either document may be absent. Items in other inventories than the equipment (the bag,
-/// the cursor) are left out, as Path of Building does. This reader was written against Path of
-/// Building's code, not against live answers: the site needs a logged-in session or a public
-/// profile, so it has not been run against the real API.
-pub fn parse_character(game: Game, items_json: Option<&str>, passives_json: Option<&str>, jewel_slots: &[u32]) -> Result<Build, BuildError> {
-    let parse = |text: &str, what: &str| -> Result<Value, BuildError> {
-        let value: Value = serde_json::from_str(text.trim()).map_err(|e| BuildError::Json(format!("the character's {what} are not valid JSON ({e})")))?;
-        if value == Value::Bool(false) {
-            return Err(BuildError::Json(format!("the site has no {what} for this character (the profile or its characters tab may be private)")));
-        }
-        if let Some(error) = value.get("error") {
-            return Err(BuildError::Json(format!("the site answered with an error: {}", error.get("message").and_then(Value::as_str).unwrap_or("no message"))));
-        }
-        Ok(value)
-    };
-    let items = items_json.map(|t| parse(t, "items")).transpose()?;
-    let passives = passives_json.map(|t| parse(t, "passives")).transpose()?;
-    if items.is_none() && passives.is_none() {
-        return Err(BuildError::Empty);
-    }
-    let empty = Map::new();
-    let character = items.as_ref().and_then(|i| i.get("character")).and_then(Value::as_object).unwrap_or(&empty);
-    let class_name = json_text(character, "class").unwrap_or_default();
-    let level = character.get("level").and_then(Value::as_u64).map(|l| l as u32);
-    let mut extras = BuildExtras::default();
-    for (key, value) in character {
-        let text = match value {
-            Value::String(s) => s.clone(),
-            Value::Number(n) => n.to_string(),
-            Value::Bool(b) => b.to_string(),
-            _ => continue,
-        };
-        extras.other.push((format!("character.{key}"), text));
-    }
-    extras.origin = Some(BuildOrigin { league: json_text(character, "league"), realm: json_text(character, "realm"), ..BuildOrigin::default() });
-
-    let mut slots: Vec<(String, BuildItem)> = Vec::new();
-    let mut skill_groups: Vec<SkillGroup> = Vec::new();
-    for entry in items.as_ref().and_then(|i| i.get("items")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
-        let Some(obj) = entry.as_object() else { continue };
-        let inventory = obj.get("inventoryId").and_then(Value::as_str).unwrap_or_default();
-        let x = obj.get("x").and_then(Value::as_u64).unwrap_or(0) as u32;
-        let Some(slot) = site_slot_name(inventory, x, game, jewel_slots).filter(|s| !s.starts_with("Jewel ")) else { continue };
-        let item = site_item(obj);
-        // Gems by group of linked sockets.
-        let socket_groups: Vec<u64> = obj.get("sockets").and_then(Value::as_array).map(|s| s.iter().map(|x| x.get("group").and_then(Value::as_u64).unwrap_or(0)).collect()).unwrap_or_default();
-        let mut groups: Vec<(u64, Vec<Gem>)> = Vec::new();
-        let mut abyss = 0;
-        for socketed in obj.get("socketedItems").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
-            let Some(s) = socketed.as_object() else { continue };
-            if s.get("abyssJewel").and_then(Value::as_bool) == Some(true) {
-                abyss += 1;
-                slots.push((format!("{slot} Abyssal Socket {abyss}"), site_item(s)));
-                continue;
-            }
-            let name = site_text(s.get("typeLine").and_then(Value::as_str).unwrap_or_default());
-            if name.is_empty() {
-                continue;
-            }
-            let group = s.get("socket").and_then(Value::as_u64).and_then(|i| socket_groups.get(i as usize).copied()).unwrap_or(0);
-            let gem = Gem {
-                support: s.get("support").and_then(Value::as_bool).unwrap_or(false) || name.ends_with(" Support"),
-                level: site_number(site_property(s, "properties", "Level")),
-                quality: site_number(site_property(s, "properties", "Quality")).unwrap_or(0),
-                corrupted: s.get("corrupted").and_then(Value::as_bool).unwrap_or(false),
-                enabled: true,
-                name,
-                ..Gem::default()
-            };
-            match groups.iter_mut().find(|(g, _)| *g == group) {
-                Some((_, gems)) => gems.push(gem),
-                None => groups.push((group, vec![gem])),
-            }
-        }
-        for (_, gems) in groups {
-            let label = gems.iter().find(|g| !g.support).unwrap_or(&gems[0]).name.clone();
-            skill_groups.push(SkillGroup { label, active: true, enabled: true, slot: Some(slot.clone()), gems, ..SkillGroup::default() });
-        }
-        slots.push((slot, item));
-    }
-    slots.sort_by_key(|(name, _)| slot_order(name));
-    // The main skill is not recorded; the group with the most links is the best guess.
-    if let Some(main) = skill_groups.iter_mut().filter(|g| g.gems.iter().any(|x| !x.support)).max_by_key(|g| g.gems.len()) {
-        main.main = true;
-    }
-
-    let mut trees = Vec::new();
-    if let Some(p) = passives.as_ref().and_then(Value::as_object) {
-        let ids = |key: &str| -> Vec<String> { p.get(key).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_u64).map(|n| n.to_string()).collect()).unwrap_or_default() };
-        let mut nodes = ids("hashes");
-        nodes.extend(ids("hashes_ex"));
-        let mut spec = TreeSpec { title: "Imported".into(), active: true, cluster_hash_format: Some(2), ..TreeSpec::default() };
-        // `specialisations` (Path of Exile 2): the passives of each weapon set.
-        for (key, list) in p.get("specialisations").and_then(Value::as_object).into_iter().flatten() {
-            let set = site_number(Some(key.clone())).unwrap_or(0);
-            for id in list.as_array().into_iter().flatten().filter_map(Value::as_u64) {
-                spec.weapon_sets.push((id as u32, set));
-                if !nodes.contains(&id.to_string()) {
-                    nodes.push(id.to_string());
-                }
-            }
-        }
-        // Masteries: `{"node": effect}`; older answers list `effect << 16 | node` numbers.
-        match p.get("mastery_effects") {
-            Some(Value::Object(map)) => {
-                for (node, effect) in map {
-                    if let (Ok(node), Some(effect)) = (node.parse::<u32>(), effect.as_u64().or_else(|| effect.as_str()?.parse().ok()))
-                        && effect < 65536
-                    {
-                        spec.mastery_effects.push((node, effect as u32));
-                    }
-                }
-            }
-            Some(Value::Array(list)) => {
-                for packed in list.iter().filter_map(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())) {
-                    spec.mastery_effects.push(((packed & 0xffff) as u32, (packed >> 16) as u32));
-                }
-            }
-            _ => {}
-        }
-        spec.mastery_effects.sort_unstable();
-        // Tattoos.
-        for (node, over) in p.get("skill_overrides").and_then(Value::as_object).into_iter().flatten() {
-            let (Ok(node), Some(over)) = (node.parse::<u32>(), over.as_object()) else { continue };
-            spec.overrides.push((node, json_text(over, "name").unwrap_or_default(), site_lines(over, "stats", None)));
-        }
-        spec.secondary_ascendancy = p.get("alternate_ascendancy").and_then(Value::as_u64).filter(|n| *n > 0).map(|n| n as u32);
-        if let Some(name) = p.get("alternate_ascendancy").and_then(Value::as_str) {
-            spec.other.push(("alternate_ascendancy".into(), name.to_string()));
-        }
-        for jewel in p.get("items").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object) {
-            let item = site_item(jewel);
-            match jewel.get("x").and_then(Value::as_u64).and_then(|x| jewel_slots.get(x as usize)) {
-                Some(socket) => spec.jewels.push((*socket, item)),
-                None => extras.spare_items.push(item),
-            }
-        }
-        // What the game says each socketed jewel does (radius, cluster subgraph), kept verbatim.
-        for (index, data) in p.get("jewel_data").and_then(Value::as_object).into_iter().flatten() {
-            extras.other.push((format!("jewel_data.{index}"), data.to_string()));
-        }
-        spec.node_count = nodes.len();
-        spec.nodes = nodes;
-        trees.push(spec);
-    }
-
-    let who = if class_name.is_empty() { "character".to_string() } else { class_name.clone() };
-    let name = match (json_text(character, "name"), level) {
-        (Some(n), _) => n,
-        (None, Some(l)) => format!("Level {l} {who}"),
-        (None, None) => format!("Imported {who}"),
-    };
-    Ok(Build {
-        game,
-        name,
-        author: None,
-        link: None,
-        // The site names the ascendancy when there is one; the tree data tells which class it belongs to.
-        class: class_name.clone(),
-        ascendancy: None,
-        level,
-        source: BuildSource::PathOfBuilding,
-        notes: String::new(),
-        skill_groups,
-        item_sets: if slots.is_empty() { Vec::new() } else { vec![ItemSet { title: "Imported".into(), active: true, slots, ..ItemSet::default() }] },
-        trees,
-        summary: Vec::new(),
-        extras,
-    })
-}
 
 /// Parses poe.ninja's answer for one character (the JSON behind a character page): the
 /// Path of Building code it carries (`pathOfBuildingExport`) is the build; name, account and
@@ -3628,13 +3193,13 @@ mod tests {
     const TITAN: &str = include_str!("../../../testdata/builds/titan_warrior.build");
     const SOLVED: &str = include_str!("../../../testdata/builds/solved_exile_share.html");
 
-    /// Encodes like Path of Building does: zlib, then URL-safe base64.
     /// The build without its stored source text, to compare two readings of the same build.
     fn sans_raw(mut b: Build) -> Build {
         b.extras.raw = None;
         b
     }
 
+    /// Encodes like Path of Building does: zlib, then URL-safe base64.
     fn encode(xml: &[u8]) -> String {
         let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
         enc.write_all(xml).unwrap();
@@ -3798,7 +3363,7 @@ mod tests {
         assert_eq!(
             helm.mods,
             [
-                "+10% to Fire Resistance (crafted)",
+                "+10% to Fire Resistance (enchant)",
                 "+92 to maximum Life",
                 "+45% to Fire Resistance",
                 "1.8% of Life Regenerated per second",
@@ -3855,7 +3420,7 @@ mod tests {
         assert_eq!(
             bow.mods,
             [
-                "40% increased Physical Damage",
+                "40% increased Physical Damage (rune)",
                 "Adds 15 to 40 Lightning Damage",
                 "+5 to Level of all Projectile Skills",
                 "14% increased Attack Speed (fractured)"
@@ -3874,29 +3439,6 @@ mod tests {
             ("Default", "0_1", 4)
         );
         assert_eq!(b.notes, "Lightning Arrow Deadeye\n\nSwap to Lightning Rod for bosses.");
-    }
-
-    #[test]
-    fn alt_variants_keep_their_lines() {
-        let shako = |has_alt: &str| {
-            let text = format!(
-                "Rarity: UNIQUE\nForbidden Shako\nGreat Crown\nVariant: Added Fire\nVariant: Attributes\nVariant: Faster Attacks\nSelected Variant: 1\n{has_alt}Selected Alt Variant: 3\nImplicits: 0\n\
-                 {{variant:1}}Socketed Gems are Supported by Level 20 Added Fire Damage\n{{variant:2}}+30 to all Attributes\n\
-                 {{variant:3}}Socketed Gems are Supported by Level 20 Faster Attacks\n+25 to all Attributes"
-            );
-            parse_pob_item(&text, &[]).unwrap().mods
-        };
-        assert_eq!(shako("Has Alt Variant: true\n"), ["Socketed Gems are Supported by Level 20 Added Fire Damage", "Socketed Gems are Supported by Level 20 Faster Attacks", "+25 to all Attributes"]);
-        // An alt variant counts only when the item says it has one.
-        assert_eq!(shako(""), ["Socketed Gems are Supported by Level 20 Added Fire Damage", "+25 to all Attributes"]);
-    }
-
-    #[test]
-    fn a_class_restriction_is_not_a_modifier() {
-        let text = "Rarity: RARE\nDoom Coil\nTwo-Stone Ring\nRequires Class Witch\nImplicits: 0\n{range:0.5}+(10-20) to maximum Life";
-        let item = parse_pob_item(text, &[(1, 1.0)]).unwrap();
-        assert_eq!(item.mods, ["+15 to maximum Life"], "the range numbering skips the class line");
-        assert!(item.facts.contains(&("Class".to_string(), "Witch".to_string())), "{:?}", item.facts);
     }
 
     #[test]
@@ -3951,6 +3493,46 @@ Driftwood Wand</Item><Slot name="Weapon 1" itemId="1"/></Items></PathOfBuilding>
         assert_eq!(strip_markup("keep {this} and a < b > c"), "keep {this} and a < b > c");
         assert_eq!(strip_markup("<b>{unclosed"), "unclosed");
         assert_eq!(strip_markup("stray } brace"), "stray } brace");
+    }
+
+    #[test]
+    fn ascendancies_of_build_files_have_names() {
+        assert_eq!(ascendancy_name("Warrior1"), Some("Titan"));
+        assert_eq!(ascendancy_name("Witch3b"), Some("Abyssal Lich"));
+        assert_eq!((ascendancy_name("Titan"), ascendancy_name("Warrior9"), ascendancy_name("")), (None, None, None));
+        let b = parse_build_file(r#"{"name":"L","ascendancy":"Witch3b"}"#).unwrap();
+        assert_eq!((b.class.as_str(), b.ascendancy.as_deref()), ("Witch", Some("Witch3b")));
+    }
+
+    #[test]
+    fn bases_renamed_in_path_of_exile_2_have_their_present_names() {
+        let build = |root: &str| {
+            parse_pob_xml(&format!(
+                "<{root}><Build level=\"1\" className=\"Ranger\"/><Items activeItemSet=\"1\">\
+                 <Item id=\"1\">Rarity: RARE\nDoom Shell\nArmoured Vest\nImplicits: 0</Item>\
+                 <Item id=\"2\">Rarity: NORMAL\nGrand Mitts\nImplicits: 0</Item>\
+                 <Item id=\"3\">Rarity: RARE\nDoom Horn\nGreatbow\nImplicits: 0</Item>\
+                 <ItemSet id=\"1\"><Slot name=\"Body Armour\" itemId=\"1\"/><Slot name=\"Gloves\" itemId=\"2\"/><Slot name=\"Weapon 1\" itemId=\"3\"/></ItemSet></Items></{root}>"
+            ))
+            .unwrap()
+        };
+        let names = |b: &Build| b.item_sets[0].slots.iter().map(|(_, i)| (i.name.clone(), i.base.clone())).collect::<Vec<_>>();
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // `Greatbow` is another bow now, so nothing tells which one is meant.
+        assert_eq!(names(&build("PathOfBuilding2")), [pair("Doom Horn", "Greatbow"), pair("Doom Shell", "Adorned Coat"), pair("Destroyer Mitts", "Destroyer Mitts")]);
+        assert_eq!(names(&build("PathOfBuilding"))[1], pair("Doom Shell", "Armoured Vest"));
+        assert!(RENAMED_BASES.is_sorted(), "one entry for each old name");
+    }
+
+    #[test]
+    fn fields_left_empty_are_not_listed() {
+        let b = parse_pob_xml(
+            r#"<PathOfBuilding2><Build level="1" className="Witch"/><Skills><Skill enabled="true" mainActiveSkillCalcs="nil"><Gem nameSpec="Spark" level="1" quality="0" enabled="true" corruptLevel="nil" enableGlobal1="true"/></Skill></Skills><TreeView searchStr="" zoomLevel="3"/></PathOfBuilding2>"#,
+        )
+        .unwrap();
+        assert_eq!(b.skill_groups[0].other, []);
+        assert_eq!(b.skill_groups[0].gems[0].other, [("enableGlobal1".to_string(), "true".to_string())]);
+        assert!(!b.extras.other.iter().any(|(k, _)| k.contains("searchStr")), "{:?}", b.extras.other);
     }
 
     #[test]
@@ -4037,7 +3619,7 @@ Driftwood Wand</Item><Slot name="Weapon 1" itemId="1"/></Items></PathOfBuilding>
                 .collect::<Vec<_>>(),
             [
                 ("Passives", 1, None, None),
-                ("Passives, weapon set 2, levels 10 to 40", 2, Some((10, 40)), Some(1)),
+                ("Passives, weapon set 1, levels 10 to 40", 2, Some((10, 40)), Some(1)),
                 ("Passives, level 30", 1, Some((30, 30)), None),
             ]
         );
@@ -4471,21 +4053,105 @@ Expert Robe
 Rune: Iron Rune
 Implicits: 0
 +80 to maximum Life</Item>
-                <ItemSet id="1"><Slot name="Body Armour" itemId="1" note="any ES chest"/><RuneSlot slotName="Body Armour Rune 2" runeName="Desert Rune"/><RuneSlot slotName="Helmet Rune 1" runeName="None"/></ItemSet></Items>
+                <ItemSet id="1"><Slot name="Body Armour" itemId="1" note="any ES chest"/><RuneSlot slotName="Body Armour Rune 2" runeName="Desert Rune"/><RuneSlot slotName="Helmet Rune 1" runeName="None"/>
+                    <RuneSlot slotName="Body Armour Rune #1" runeName="Adept Rune"/><RuneSlot slotName="Body Armour Rune #2" runeName="Adept Rune"/><RuneSlot slotName="Boots Rune #1" runeName="None"/></ItemSet></Items>
             <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/><CustomModifierBlock title="Default" enabled="true">10% more Damage</CustomModifierBlock></ConfigSet></Config>
             </PathOfBuilding2>"#;
         let b = parse_pob_xml(xml).unwrap();
         assert_eq!(b.skill_groups.len(), 1);
         let g = &b.skill_groups[0];
-        assert_eq!((g.source.as_deref(), g.weapon_sets), (Some("Some Staff"), Some((true, false))));
+        assert_eq!((g.source.as_deref(), g.weapon_sets.as_deref()), (Some("Some Staff"), Some([true, false, false].as_slice())));
         assert_eq!((g.gems[0].count, g.gems[0].corrupted, g.gems[0].note.as_deref()), (Some(2), true, Some("swap on bosses")));
         let chest = &b.item_sets[0].slots[0].1;
         assert_eq!(chest.runes, vec!["Iron Rune".to_string(), "Desert Rune".to_string()]);
         assert_eq!(chest.note.as_deref(), Some("any ES chest"));
+        // Runes on the character are not the armour's.
+        assert_eq!(b.item_sets[0].other, [1, 2].map(|n| (format!("Runic Meridians · Body Armour {n}"), "Adept Rune".to_string())));
         assert_eq!(b.extras.skill_dps, vec![("2x Spark".to_string(), "250,000".to_string())]);
         assert_eq!(b.extras.buffs, vec!["Arcane Surge".to_string(), "Archmage".to_string(), "Conductivity".to_string()]);
         assert_eq!(b.extras.config, vec![("Enemy is boss".to_string(), "Pinnacle".to_string())]);
         assert_eq!(b.extras.custom_mods, vec!["10% more Damage".to_string()]);
+    }
+
+    /// Path of Building 2 has written the class in three ways: its place in the tree's list, the
+    /// game's number for it, and that number with the class spelled out beside it.
+    #[test]
+    fn the_class_of_a_path_of_exile_2_stage() {
+        let numbered: Value = serde_json::from_str(include_str!("../../../testdata/tree/poe2_pob_0_5_titan_trimmed.json")).unwrap();
+        let mut listed = numbered.clone();
+        for class in listed["classes"].as_array_mut().unwrap() {
+            class.as_object_mut().unwrap().remove("integerId");
+        }
+        let [numbered, listed] = [numbered, listed].map(|tree| PassiveTree::from_json(Game::Poe2, &tree.to_string()).unwrap());
+        let of = |spec: &str, tree: &PassiveTree| {
+            let xml = format!(r#"<PathOfBuilding2><Build level="80" className="Ranger" ascendClassName="Deadeye"/><Tree activeSpec="1"><Spec treeVersion="0_3" {spec} nodes=""/></Tree></PathOfBuilding2>"#);
+            let a = parse_pob_xml(&xml).unwrap().allocation_in(0, tree);
+            (a.class.unwrap(), a.ascendancy)
+        };
+        for (place, class) in listed.classes().iter().enumerate() {
+            let number = numbered.classes()[place].integer_id.unwrap();
+            let ascendancy = &class.ascendancies[1];
+            let expected = (class.name.clone(), Some(ascendancy.id.clone()));
+            assert_eq!(of(&format!(r#"classId="{place}" ascendClassId="2""#), &listed), expected, "up to 0.3: its place in the list");
+            assert_eq!(of(&format!(r#"classId="{number}" ascendClassId="2""#), &numbered), expected, "from 0.4: the game's number");
+            let internal = ascendancy.internal_id.as_deref().unwrap();
+            let both = format!(r#"classId="{number}" classInternalId="{number}" ascendClassId="2" ascendancyInternalId="{internal}""#);
+            assert_eq!((of(&both, &listed), of(&both, &numbered)), (expected.clone(), expected), "the game's number, whatever the tree");
+        }
+        assert_eq!(of(r#"classId="1" classInternalId="1" ascendClassId="0" ascendancyInternalId="""#, &listed), ("Witch".to_string(), None));
+        // The name of the ascendancy stays right when the tree lists them in another order.
+        assert_eq!(of(r#"classId="2" classInternalId="2" ascendClassId="3" ascendancyInternalId="Ranger3""#, &numbered), ("Ranger".to_string(), Some("Pathfinder".to_string())));
+    }
+
+    /// The third weapon set came with Path of Exile 2 1.0.
+    #[test]
+    fn weapon_sets_are_read_from_old_and_new_saves() {
+        let sets = |attributes: &str| {
+            let xml = format!(r#"<PathOfBuilding2><Build level="1" className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" {attributes}><Gem nameSpec="Spark" level="1" quality="0" enabled="true"/></Skill></SkillSet></Skills></PathOfBuilding2>"#);
+            parse_pob_xml(&xml).unwrap().skill_groups[0].weapon_sets.clone()
+        };
+        assert_eq!(sets(""), None);
+        assert_eq!(sets(r#"set1="true" set2="true""#), Some(vec![true, true, true]), "saved before there was a third set: every set");
+        assert_eq!(sets(r#"set1="false" set2="true""#), Some(vec![false, true, false]));
+        assert_eq!(sets(r#"set1="true" set2="true" set3="false""#), Some(vec![true, true, false]));
+        assert_eq!(sets(r#"set1="false" set2="false" set3="true""#), Some(vec![false, false, true]));
+
+        let gear = |set: &str| format!(
+            r#"<PathOfBuilding2><Build level="1" className="Witch"/><Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Iron Ring</Item><Item id="2">Rarity: MAGIC
+Ruby</Item><ItemSet id="1" {set}><Slot name="Charm 2" itemId="1"/><Slot name="Ring 3" itemId="1"/><Slot name="Weapon 2 Set 3" itemId="1"/><Slot name="Weapon 1 Swap" itemId="1"/><Slot name="Ring 1 Jewel Socket 1" itemId="2"/>
+            <Slot name="Weapon 1 Set 3" itemId="1"/><Slot name="Ring 1" itemId="1"/><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+        );
+        let shown = |set: &str| parse_pob_xml(&gear(set)).unwrap().item_sets[0].weapon_set;
+        assert_eq!([shown(""), shown(r#"useSecondWeaponSet="nil""#), shown(r#"useSecondWeaponSet="true""#), shown(r#"weaponSet="3""#), shown(r#"useSecondWeaponSet="false" weaponSet="1""#)], [None, None, Some(2), Some(3), None]);
+        let build = parse_pob_xml(&gear("")).unwrap();
+        let slots: Vec<&str> = build.item_sets[0].slots.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(slots, ["Weapon 1", "Ring 1", "Ring 1 Jewel Socket 1", "Ring 3", "Charm 2", "Weapon 1 Swap", "Weapon 1 Set 3", "Weapon 2 Set 3"]);
+        let ids: Vec<Option<String>> = slots.iter().map(|s| inventory_id_for_slot(s)).collect();
+        assert_eq!(ids.iter().map(Option::as_deref).collect::<Vec<_>>(), [Some("Weapon1"), Some("Ring1"), None, Some("Ring3"), None, Some("Weapon2"), Some("Weapon3"), Some("Offhand3")]);
+    }
+
+    /// Passives with several options: GGG's own export of 1.0 lists them, Path of Building 2
+    /// saves the number of the one that was taken.
+    #[test]
+    fn chosen_options_of_path_of_exile_2_passives() {
+        use crate::tree::TreeLayout;
+        let tree = PassiveTree::from_json(Game::Poe2, include_str!("../../../testdata/tree/poe2_1.0.0_trimmed.json")).unwrap();
+        let options = tree.node(60287).unwrap().mastery_effects.clone();
+        assert!(options.len() > 1);
+        for option in &options {
+            let xml = format!(
+                r#"<PathOfBuilding2><Build level="80" className="Witch"/><Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" nodes="60287,20874">
+                    <Overrides><AttributeOverride strNodes="" dexNodes="20874" intNodes=""><other id="1200" dn="Defences"/></AttributeOverride><VariantOverride nodeId="60287" effectId="{}"/></Overrides></Spec></Tree></PathOfBuilding2>"#,
+                option.effect
+            );
+            let build = parse_pob_xml(&xml).unwrap();
+            assert_eq!(build.trees[0].attributes, [(20874, "Dexterity".to_string()), (1200, "Defences".to_string())]);
+            let layout = TreeLayout::new(&tree, &build.allocation_in(0, &tree));
+            let shown = layout.node(60287).unwrap();
+            assert!(option.stats.iter().all(|line| shown.stats.contains(line)), "{:?} is missing {:?}", shown.stats, option.stats);
+            assert!(options.iter().filter(|o| o.effect != option.effect).flat_map(|o| &o.stats).filter(|line| !option.stats.contains(line)).all(|line| !shown.stats.contains(line)));
+        }
     }
 
     fn tree_3_13() -> PassiveTree {
@@ -4555,7 +4221,7 @@ Implicits: 0
             // their socket before the ascendancy.
             assert_eq!(tree.main_points(&alloc), layout.main_points, "{name}");
             let steps = tree.levelling_order(None, &alloc);
-            assert_eq!(steps.iter().filter(|s| !s.ascendancy && !s.free).count() as u32, layout.main_points, "{name}");
+            assert_eq!(steps.iter().filter(|s| !s.ascendancy && !s.free).count() as u32, layout.main_points.total(), "{name}");
             let main = steps.iter().take_while(|s| !s.ascendancy).count();
             for notable in &layout.summary.cluster_notables {
                 assert!(steps[..main].iter().any(|s| s.id == notable.id), "{name}: {} is not on the route", notable.name);
@@ -4564,7 +4230,7 @@ Implicits: 0
             for pair in build.trees.windows(2).enumerate().map(|(i, _)| (i, i + 1)) {
                 let (from, to) = (build.allocation_in(pair.0, &tree), build.allocation_in(pair.1, &tree));
                 let diff = tree.diff(&from, &to);
-                let (a, b) = (TreeLayout::new(&tree, &from).main_points, TreeLayout::new(&tree, &to).main_points);
+                let (a, b) = (TreeLayout::new(&tree, &from).main_points.total(), TreeLayout::new(&tree, &to).main_points.total());
                 assert_eq!(i64::from(diff.added_points) - i64::from(diff.removed_points), i64::from(b) - i64::from(a), "{name}: stages {pair:?}");
             }
         }
@@ -4650,10 +4316,12 @@ Historic
             ("A10", Game::Poe1, Some((65, Some(67)))),
             ("A1-A3", Game::Poe1, Some((1, Some(32)))),
             ("A1 - A3", Game::Poe1, Some((1, Some(32)))),
-            ("Act 2", Game::Poe2, Some((16, Some(30)))),
-            ("Act 4", Game::Poe2, Some((45, Some(54)))),
+            ("Act 2", Game::Poe2, Some((16, Some(32)))),
+            ("Act 4", Game::Poe2, Some((46, Some(53)))),
+            ("Acts 5-6", Game::Poe2, Some((54, Some(64)))),
+            ("Act 6", Game::Poe2, Some((61, Some(64)))),
             ("Act 7", Game::Poe2, None),
-            ("Interludes", Game::Poe2, Some((55, Some(64)))),
+            ("Interludes", Game::Poe2, Some((54, Some(64)))),
             ("Early Maps", Game::Poe1, Some((68, Some(100)))),
             ("Endgame", Game::Poe2, Some((65, Some(100)))),
             ("Campaign", Game::Poe2, Some((1, Some(64)))),
@@ -4661,6 +4329,10 @@ Historic
             ("Bossing", Game::Poe1, None),
             ("3.25 Settlers", Game::Poe1, None),
             ("6 Link", Game::Poe1, None),
+            ("50+ div", Game::Poe1, None),
+            ("100+ Divines", Game::Poe2, None),
+            ("75+ res", Game::Poe1, None),
+            ("90+ (swap)", Game::Poe1, Some((90, None))),
         ] {
             assert_eq!(one(title, game), want, "{title}");
         }
@@ -4695,16 +4367,16 @@ Forge Maul
         let sets = &build.extras.skill_sets;
         assert_eq!(sets.iter().map(|s| (s.title.as_str(), s.active, s.level_range, s.groups.clone())).collect::<Vec<_>>(), [
             ("Level 1-12", false, Some((1, 12)), vec![0]),
-            ("Act 2", false, Some((16, 30)), vec![1, 2]),
+            ("Act 2", false, Some((16, 32)), vec![1, 2]),
             ("Maps", true, Some((65, 100)), vec![3]),
         ]);
         assert_eq!(build.skill_groups.iter().map(|g| (g.label.as_str(), g.level_range)).collect::<Vec<_>>(), [
             ("Rolling Slam", Some((1, 12))),
-            ("Boneshatter", Some((16, 30))),
-            ("Infernal Cry", Some((16, 30))),
+            ("Boneshatter", Some((16, 32))),
+            ("Infernal Cry", Some((16, 32))),
             ("Earthquake", Some((65, 100))),
         ]);
-        assert_eq!(build.item_sets.iter().map(|s| (s.level_range, s.use_second_weapon_set)).collect::<Vec<_>>(), [(Some((1, 30)), false), (Some((65, 100)), true)]);
+        assert_eq!(build.item_sets.iter().map(|s| (s.level_range, s.weapon_set)).collect::<Vec<_>>(), [(Some((1, 30)), None), (Some((65, 100)), Some(2))]);
         assert_eq!(build.trees.iter().map(|t| t.level_range).collect::<Vec<_>>(), [Some((1, 15)), Some((65, 100))]);
 
         // Written to a `.build` file, every set is a level stage.
@@ -4714,8 +4386,8 @@ Forge Maul
         assert_eq!(v["ascendancy"], "Warrior1");
         assert_eq!(v["skills"].as_array().unwrap().iter().map(|s| (s["id"].as_str().unwrap().rsplit("SkillGem").next().unwrap(), s["level_interval"].clone())).collect::<Vec<_>>(), [
             ("RollingSlam", json!([1, 12])),
-            ("Boneshatter", json!([16, 30])),
-            ("InfernalCry", json!([16, 30])),
+            ("Boneshatter", json!([16, 32])),
+            ("InfernalCry", json!([16, 32])),
             ("Earthquake", json!([65, 100])),
         ]);
         // The passive both stages have runs from the first stage to the end; the later one from maps.
@@ -4778,7 +4450,7 @@ Forge Maul
         // Path of Building 2: sets of the Configuration tab, placeholders, per-document settings.
         let pob2 = load("pob_poe2.xml");
         assert_eq!(pob2.item_sets.iter().map(|s| s.id).collect::<Vec<_>>(), [Some(1), Some(2)]);
-        assert!(pob2.item_sets[1].slots.iter().all(|(_, i)| i.other.contains(&("itemPbURL".to_string(), String::new()))));
+        assert!(pob2.item_sets[1].slots.iter().all(|(_, i)| !i.other.iter().any(|(k, _)| k == "itemPbURL")), "an empty link says nothing");
         assert!(pob2.extras.other.contains(&("Skills.defaultGemLevel".to_string(), "normalMaximum".to_string())));
         let sets = parse_pob_xml(
             r#"<PathOfBuilding><Build level="1" className="Witch"/><Config activeConfigSet="2">
@@ -4804,7 +4476,7 @@ Forge Maul
         let layout = TreeLayout::new(&tree, &alloc);
         assert_eq!(layout.unknown_ids, Vec::<String>::new());
         assert_eq!(layout.order.len(), 34);
-        assert_eq!((layout.main_points, layout.ascendancy_points), (32, 2));
+        assert_eq!((layout.main_points.total(), layout.ascendancy_points), (32, 2));
         // `Warrior1` is the Titan, found through the tree's `internalId`.
         assert_eq!(tree.ascendancy(None, "Warrior1").map(|a| a.name.as_str()), Some("Titan"));
         assert!(layout.summary.ascendancy_notables.iter().any(|n| n.name == "Crushing Impacts"));
@@ -4860,6 +4532,14 @@ Forge Maul
         // The class start is not a passive to take; the rest are written by string id.
         assert_eq!(v["passives"], json!(["crossbow1", "lightning37", "jewel_slot1972"]));
         assert_eq!((export.passives, export.skipped_passives), (3, 0));
+        // The format has numbers for two weapon sets.
+        let mut sets = build.clone();
+        let of = |id: &str| tree.resolve_node(id).unwrap();
+        sets.trees[0].weapon_sets = vec![(of("crossbow1"), 2), (of("lightning37"), 3)];
+        let with_sets = to_build_file_with(&sets, Some(&tree)).unwrap();
+        let passives = serde_json::from_str::<Value>(&with_sets.json).unwrap()["passives"].clone();
+        assert_eq!(passives, json!([{"id": "crossbow1", "weapon_set": 2}, "lightning37", "jewel_slot1972"]));
+        assert!(with_sets.omitted.iter().any(|o| o.starts_with("the weapon set of 1 passive of set 3")), "{:?}", with_sets.omitted);
         // Deadeye's planner id comes from the tree data.
         assert_eq!(v["ascendancy"], "Ranger1");
         assert!(export.assumed.is_empty());
@@ -4910,6 +4590,29 @@ Forge Maul
     }
 
     #[test]
+    fn a_build_is_read_again_from_its_source() {
+        let shared = parse_solved_exile_page(include_str!("../../../testdata/builds/solved_exile_share.html"), Some("https://solvedexile.com/b/abc")).unwrap();
+        assert_eq!(shared.read_again().as_ref(), Some(&shared), "with what its page said");
+        let mut ninja = load("pob_real_occultist_vortex_3_13.xml");
+        ninja.name = "Zapér".into();
+        ninja.extras.origin.get_or_insert_with(BuildOrigin::default).league = Some("Mercenaries".into());
+        assert_eq!(ninja.read_again().as_ref(), Some(&ninja));
+        ninja.extras.raw = None;
+        assert_eq!(ninja.read_again(), None);
+    }
+
+    /// A corrupted timeless jewel has an implicit modifier, which can hold a number too.
+    #[test]
+    fn the_seed_of_a_timeless_jewel() {
+        let jewel = |mods: &[&str]| timeless_seed(&BuildItem { base: "Timeless Jewel".into(), mods: mods.iter().map(|m| m.to_string()).collect(), ..BuildItem::default() });
+        let pride = "Commanded leadership over 14235 warriors under Kaom";
+        assert_eq!(jewel(&[pride, "Passives in radius are Conquered by the Karui"]), Some(14235));
+        assert_eq!(jewel(&["5% increased Damage", pride]), Some(14235));
+        assert_eq!(jewel(&["Historic"]), None);
+        assert_eq!(timeless_seed(&BuildItem { base: "Crimson Jewel".into(), mods: vec![pride.into()], ..BuildItem::default() }), None);
+    }
+
+    #[test]
     fn more_import_sources() {
         let remote = |input: &str| match classify(input).unwrap() {
             BuildInput::Remote(r) => (r.fetch_url, r.page_url, r.format),
@@ -4946,78 +4649,5 @@ Forge Maul
         assert_eq!(build.extras.origin.as_ref().unwrap().league.as_deref(), Some("Mercenaries"));
         assert_eq!(build.ascendancy.as_deref(), Some("Occultist"));
         assert!(parse_ninja_character("{}", None).is_err());
-    }
-
-    /// Shaped after what Path of Building's ImportTab.lua reads from the official site.
-    #[test]
-    fn character_import_from_the_official_site() {
-        let list = parse_character_list(r#"[{"name":"Zap","realm":"pc","class":"Juggernaut","classId":1,"ascendancyClass":1,"level":93,"league":"Standard","experience":1}]"#).unwrap();
-        assert_eq!(list, [CharacterEntry { name: "Zap".into(), league: "Standard".into(), class: "Juggernaut".into(), level: 93, class_id: Some(1), ascendancy_class: Some(1), realm: Some("pc".into()) }]);
-        assert!(parse_character_list(r#"{"error":{"code":6,"message":"Forbidden"}}"#).unwrap_err().to_string().contains("Forbidden"));
-        assert!(parse_character("false".parse::<Value>().map(|_| Game::Poe1).unwrap(), Some("false"), None, &[]).is_err());
-
-        let items = json!({
-            "character": {"name": "Zap", "league": "Standard", "class": "Juggernaut", "classId": 1, "ascendancyClass": 1, "level": 93},
-            "items": [
-                {"inventoryId": "BodyArmour", "x": 0, "y": 0, "frameType": 3, "name": "<<set:MS>><<set:M>><<set:S>>Kaom's Heart", "typeLine": "Glorious Plate", "ilvl": 84, "corrupted": true,
-                 "properties": [{"name": "Quality", "values": [["+20%", 1]]}, {"name": "Armour", "values": [["1500", 1]]}],
-                 "requirements": [{"name": "Level", "values": [["68", 0]]}],
-                 "implicitMods": ["+1 to Level of Socketed Gems"], "explicitMods": ["+500 to maximum Life", "Has no Sockets"], "influences": {"shaper": true}},
-                {"inventoryId": "Weapon", "x": 0, "y": 0, "frameType": 2, "name": "Doom Bite", "typeLine": "Vaal Axe", "ilvl": 80,
-                 "sockets": [{"group": 0, "sColour": "R"}, {"group": 0, "sColour": "R"}, {"group": 1, "sColour": "G"}],
-                 "explicitMods": ["Adds 10 to 20 Physical Damage"], "craftedMods": ["10% increased Attack Speed"],
-                 "socketedItems": [
-                    {"socket": 0, "typeLine": "Cyclone", "support": false, "properties": [{"name": "Level", "values": [["20 (Max)", 0]]}, {"name": "Quality", "values": [["+23%", 1]]}]},
-                    {"socket": 1, "typeLine": "Melee Physical Damage Support", "support": true, "properties": [{"name": "Level", "values": [["20", 0]]}]},
-                    {"socket": 2, "typeLine": "Leap Slam", "support": false, "properties": [{"name": "Level", "values": [["1", 0]]}]}
-                 ]},
-                {"inventoryId": "Flask", "x": 2, "y": 0, "frameType": 1, "name": "", "typeLine": "Seething Divine Life Flask", "ilvl": 70},
-                {"inventoryId": "MainInventory", "x": 3, "y": 1, "frameType": 0, "name": "", "typeLine": "Scroll of Wisdom", "ilvl": 0}
-            ]
-        })
-        .to_string();
-        let passives = json!({
-            "hashes": [47175, 31628], "hashes_ex": [65744],
-            "mastery_effects": {"12345": 777},
-            "skill_overrides": {"31628": {"name": "Tattoo of the Ngamahu Warrior", "stats": ["+1% to maximum Fire Resistance"]}},
-            "alternate_ascendancy": 2,
-            "jewel_data": {"0": {"type": "JewelStr", "radius": 1500}},
-            "items": [{"inventoryId": "PassiveJewels", "x": 1, "frameType": 2, "name": "Soul Cut", "typeLine": "Large Cluster Jewel", "ilvl": 84, "enchantMods": ["Adds 8 Passive Skills"], "explicitMods": ["1 Added Passive Skill is Furious Assault"]}]
-        })
-        .to_string();
-        let build = parse_character(Game::Poe1, Some(&items), Some(&passives), &[26725, 2491]).unwrap();
-        assert_eq!((build.name.as_str(), build.class.as_str(), build.level), ("Zap", "Juggernaut", Some(93)));
-        assert_eq!(build.extras.origin.as_ref().unwrap().league.as_deref(), Some("Standard"));
-        let slots = &build.item_sets[0].slots;
-        assert_eq!(slots.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), ["Weapon 1", "Body Armour", "Flask 3"]);
-        let body = &slots[1].1;
-        assert_eq!((body.name.as_str(), body.base.as_str(), body.rarity.as_str(), body.unique), ("Kaom's Heart", "Glorious Plate", "Unique", true));
-        assert_eq!((body.quality, body.item_level, body.level_req, body.corrupted, body.implicit_count), (Some(20), Some(84), Some(68), true, 1));
-        assert_eq!(body.mods, ["+1 to Level of Socketed Gems", "+500 to maximum Life", "Has no Sockets"]);
-        assert_eq!(body.influences, ["Shaper"]);
-        assert_eq!(body.facts, [("Armour".to_string(), "1500".to_string())]);
-        let axe = &slots[0].1;
-        assert_eq!(axe.sockets.as_deref(), Some("R-R G"));
-        assert_eq!(axe.mods, ["Adds 10 to 20 Physical Damage", "10% increased Attack Speed (crafted)"]);
-        // One skill group per group of linked sockets.
-        assert_eq!(build.skill_groups.iter().map(|g| (g.label.as_str(), g.slot.as_deref(), g.main, g.gems.len())).collect::<Vec<_>>(), [("Cyclone", Some("Weapon 1"), true, 2), ("Leap Slam", Some("Weapon 1"), false, 1)]);
-        let cyclone = &build.skill_groups[0].gems[0];
-        assert_eq!((cyclone.level, cyclone.quality, cyclone.support), (Some(20), 23, false));
-        assert!(build.skill_groups[0].gems[1].support);
-        let spec = &build.trees[0];
-        assert_eq!(spec.nodes, ["47175", "31628", "65744"]);
-        assert_eq!(spec.cluster_hash_format, Some(2));
-        assert_eq!(spec.mastery_effects, [(12345, 777)]);
-        assert_eq!(spec.overrides, [(31628, "Tattoo of the Ngamahu Warrior".to_string(), vec!["+1% to maximum Fire Resistance".to_string()])]);
-        assert_eq!(spec.secondary_ascendancy, Some(2));
-        assert_eq!(spec.jewels.len(), 1);
-        assert_eq!((spec.jewels[0].0, spec.jewels[0].1.name.as_str(), spec.jewels[0].1.base.as_str()), (2491, "Soul Cut", "Large Cluster Jewel"));
-        assert!(build.extras.other.iter().any(|(k, v)| k == "jewel_data.0" && v.contains("JewelStr")));
-        // The game's own numbering of cluster passives is used as it is.
-        assert!(!build.allocation(0).legacy_cluster_ids);
-        // Without the tree's socket list the jewel is kept, unplaced.
-        let unplaced = parse_character(Game::Poe1, None, Some(&passives), &[]).unwrap();
-        assert!(unplaced.trees[0].jewels.is_empty());
-        assert_eq!(unplaced.extras.spare_items.len(), 1);
     }
 }

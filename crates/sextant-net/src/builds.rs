@@ -16,7 +16,7 @@ use crate::error::NetError;
 use crate::http::{DEFAULT_USER_AGENT, HttpRequest, Transport, UreqTransport, url_encode};
 use crate::trade::ClientConfig;
 use serde::{Deserialize, Serialize};
-use crate::ratelimit::RateLimiter;
+use crate::ratelimit::{RateLimiter, retry_after};
 use crate::secrets::{Secret, valid_poesessid};
 use crate::stash::{CHARACTER_ENDPOINT, STASH_ORIGIN, stash_limiter};
 use sextant_core::build::{
@@ -149,13 +149,9 @@ impl BuildFetcher {
         match resp.status {
             200..=299 => String::from_utf8(resp.body).map_err(|_| NetError::Decode(format!("{host} did not answer with text"))),
             429 => {
-                let secs = resp
-                    .headers
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case("retry-after"))
-                    .and_then(|(_, v)| v.trim().parse().ok());
+                let asked = resp.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("retry-after")).and_then(|(_, v)| retry_after(v));
                 Err(NetError::RateLimited {
-                    retry_after: Duration::from_secs(secs.unwrap_or(60)),
+                    retry_after: asked.unwrap_or(Duration::from_secs(60)),
                     policy: Some(host.to_string()),
                     local: false,
                 })
@@ -269,9 +265,9 @@ impl CharacterImporter {
 
     /// One character as a [`Build`]: equipment and socketed gems from `get-items`, the passive
     /// tree and its jewels from `get-passive-skills`. `account` is the account name with its
-    /// discriminator (`Name#1234`); `jewel_slots` is [`PassiveTree::jewel_slots`] of the current
-    /// tree, needed to tell which socket each jewel is in.
-    pub fn import(&self, game: Game, account: &str, character: &str, jewel_slots: &[u32]) -> Result<Build, NetError> {
+    /// discriminator (`Name#1234`); `tree` is the current tree, which tells the class of an
+    /// ascended character and which socket each jewel is in.
+    pub fn import(&self, game: Game, account: &str, character: &str, tree: Option<&PassiveTree>) -> Result<Build, NetError> {
         let (account, character) = (account.trim(), character.trim());
         if account.is_empty() || character.is_empty() {
             return Err(NetError::InvalidInput("account name and character name are required".into()));
@@ -279,7 +275,7 @@ impl CharacterImporter {
         let query = format!("accountName={}&character={}&realm={}", url_encode(account), url_encode(character), url_encode(self.realm_for(game)));
         let items = self.send(&format!("/character-window/get-items?{query}"))?;
         let passives = self.send(&format!("/character-window/get-passive-skills?{query}"))?;
-        let mut build = parse_character(game, Some(&items), Some(&passives), jewel_slots).map_err(build_error)?;
+        let mut build = parse_character(game, Some(&items), Some(&passives), tree).map_err(build_error)?;
         if build.name.is_empty() {
             build.name = character.to_string();
         }
@@ -452,9 +448,8 @@ impl MetaBuilds {
             .transport
             .execute(&HttpRequest::get(self.index_url(game)).header("User-Agent", self.user_agent.clone()))?;
         if resp.status == 429 {
-            let secs = resp.header("retry-after").and_then(|s| s.trim().parse().ok()).unwrap_or(60);
             return Err(NetError::RateLimited {
-                retry_after: Duration::from_secs(secs),
+                retry_after: resp.header("retry-after").and_then(retry_after).unwrap_or(Duration::from_secs(60)),
                 policy: Some("poe.ninja".into()),
                 local: false,
             });
@@ -1438,7 +1433,7 @@ mod tests {
         assert_eq!((list[0].name.as_str(), list[0].level), ("Zap", 93));
         mock.push(200, &[], br#"{"character":{"name":"Zap","league":"Standard","class":"Juggernaut","level":93},"items":[{"inventoryId":"Helm","x":0,"y":0,"frameType":3,"name":"Abyssus","typeLine":"Ezomyte Burgonet","ilvl":80}]}"#);
         mock.push(200, &[], br#"{"hashes":[47175,31628],"hashes_ex":[],"mastery_effects":{},"items":[]}"#);
-        let build = importer.import(Game::Poe1, "Some#1234", "Zap", &[]).unwrap();
+        let build = importer.import(Game::Poe1, "Some#1234", "Zap", None).unwrap();
         assert_eq!((build.name.as_str(), build.level, build.trees[0].nodes.len()), ("Zap", Some(93), 2));
         assert_eq!(build.item_sets[0].slots[0].0, "Helmet");
         let sent = mock.sent();
@@ -1454,7 +1449,7 @@ mod tests {
         assert!(mock.sent().last().unwrap().url.ends_with("realm=poe2"));
         mock.push(200, &[], b"false");
         mock.push(200, &[], b"false");
-        assert!(importer.import(Game::Poe1, "Some#1234", "Zap", &[]).is_err());
-        assert!(matches!(importer.import(Game::Poe1, " ", "Zap", &[]), Err(NetError::InvalidInput(_))));
+        assert!(importer.import(Game::Poe1, "Some#1234", "Zap", None).is_err());
+        assert!(matches!(importer.import(Game::Poe1, " ", "Zap", None), Err(NetError::InvalidInput(_))));
     }
 }

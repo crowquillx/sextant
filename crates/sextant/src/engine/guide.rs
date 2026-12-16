@@ -649,8 +649,8 @@ impl Engine {
             let (note, rewards) = if i == 0 { (merged.note.clone(), reward_lines(&quest_rewards(s.step, &class, &hud.hide_rewards))) } else { (String::new(), Vec::new()) };
             view.steps.push(GuideStep { text, zone: s.step.zone.to_owned(), current: i == 0, done: false, optional: s.step.optional, tags: step_tags(s.step), tasks, note, rewards });
         }
-        if let (Some(level), Some(build)) = (level, self.active_build(game)) {
-            view.gems = super::build::upcoming_gems(build, level);
+        if let Some(level) = level {
+            view.gems = self.upcoming_gems(game, level);
         }
     }
 
@@ -820,8 +820,8 @@ impl Engine {
             view.quests = quest_rewards(cur.step, &class, &self.cfg.hud.hide_rewards);
             view.recipes = cur.step.recipes.iter().map(|r| (*r).to_owned()).collect();
         }
-        if let (Some(level), Some(build)) = (level, self.active_build(game)) {
-            view.build_gems = super::build::upcoming_gems(build, level);
+        if let Some(level) = level {
+            view.build_gems = self.upcoming_gems(game, level);
         }
         view
     }

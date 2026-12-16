@@ -36,7 +36,7 @@ use crate::Game;
 
 /// Version of the reduced JSON written by [`PassiveTree::to_compact_json`]. A cached
 /// document with another version is rejected by [`PassiveTree::from_compact_json`].
-pub const COMPACT_FORMAT: u32 = 2;
+pub const COMPACT_FORMAT: u32 = 3;
 
 /// Error raised when a passive tree document cannot be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -635,8 +635,9 @@ fn text(node: &Value, key: &str) -> Option<String> {
     node.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
+/// The texts of a list, each without the game's markup.
 fn lines(v: Option<&Value>) -> Vec<String> {
-    v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+    v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(plain_text).collect()).unwrap_or_default()
 }
 
 fn ascendancies(v: Option<&Value>) -> Vec<TreeAscendancy> {
@@ -835,13 +836,13 @@ fn is_poe2_export(doc: &Value) -> bool {
 }
 
 /// Plain text out of the export's markup: `[Key|Shown]` links and `<underline>{…}` spans.
-fn plain_text(text: &str) -> String {
+pub(crate) fn plain_text(text: &str) -> String {
     crate::build::strip_markup(&crate::modref::strip_markup(text))
 }
 
 /// Stat lines without markup, one entry per line (the export joins some with a line break).
 fn plain_lines(v: Option<&Value>) -> Value {
-    lines(v).iter().flat_map(|s| s.lines()).map(|l| Value::from(plain_text(l))).collect()
+    lines(v).iter().flat_map(|s| s.lines()).map(Value::from).collect()
 }
 
 /// Connections of one node of the export, as Path of Building 2 writes them (see [`TreeLink::orbit`]).
@@ -1678,9 +1679,10 @@ pub struct Allocation {
     pub ascendancy: Option<String>,
     /// PoE1 bloodline / alternate ascendancy drawn in addition.
     pub secondary_ascendancy: Option<String>,
-    /// PoE1 mastery selections as `(node, effect)`; see [`parse_mastery_effects`].
+    /// What was chosen on passives that offer several effects, as `(node, effect)`: PoE1 masteries
+    /// (see [`parse_mastery_effects`]) and PoE2 options.
     pub mastery_effects: Vec<(u32, u32)>,
-    /// PoE2 attribute choices as `(node, "Strength" | "Dexterity" | "Intelligence")`.
+    /// What PoE2 attribute passives were set to, as `(node, "Strength")`.
     pub attributes: Vec<(u32, String)>,
     /// PoE2 passives bound to a weapon set as `(node, set)`.
     pub weapon_sets: Vec<(u32, u32)>,
@@ -1698,6 +1700,34 @@ pub struct Allocation {
     /// Allocated cluster-jewel passives as the game's character API describes them
     /// (`jewel_data[..].subgraph`), which numbers them differently from Path of Building.
     pub imported_cluster: Vec<ImportedClusterNode>,
+}
+
+/// Passive points spent in the main tree.
+///
+/// PoE2: a weapon set point buys one passive in every weapon set, so of the passives bound to a
+/// set only the set that has the most of them costs points. Path of Building 2 counts the same
+/// way (`EstimatePlayerProgress`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PointsSpent {
+    /// Passives held whichever weapon set is in use.
+    pub shared: u32,
+    /// Passives bound to a weapon set, by set.
+    pub weapon_sets: BTreeMap<u32, u32>,
+}
+
+impl PointsSpent {
+    /// Counts one more passive; `set` is the weapon set it is bound to.
+    pub fn add(&mut self, set: Option<u32>) {
+        match set {
+            Some(set) => *self.weapon_sets.entry(set).or_default() += 1,
+            None => self.shared += 1,
+        }
+    }
+
+    /// The points a character must have earned to hold these passives.
+    pub fn total(&self) -> u32 {
+        self.shared + self.weapon_sets.values().copied().max().unwrap_or(0)
+    }
 }
 
 /// A passive whose name and stats a build replaces.
@@ -1773,6 +1803,11 @@ impl Allocation {
     pub fn mastery_effects(mut self, effects: Vec<(u32, u32)>) -> Self {
         self.mastery_effects = effects;
         self
+    }
+
+    /// The PoE2 weapon set `node` is bound to; `None` when it is held with every set.
+    pub fn weapon_set_of(&self, node: u32) -> Option<u32> {
+        self.weapon_sets.iter().find(|(id, _)| *id == node).map(|(_, set)| *set)
     }
 }
 
@@ -1963,8 +1998,9 @@ impl Bounds {
 ///
 /// **Visibility.** Nodes of ascendancies other than the chosen ones are left out, as are
 /// the start nodes of other classes, PoE2 nodes locked to another ascendancy and PoE1
-/// cluster-jewel placeholders. Anything the build has allocated is always kept, and an
-/// ascendancy with allocated nodes is shown even when it was not named.
+/// cluster-jewel placeholders, except those a Putrid Seed turns into passives. Anything the
+/// build has allocated is always kept, and an ascendancy with allocated nodes is shown even
+/// when it was not named.
 ///
 /// **Ascendancy position.** Both data sources place every ascendancy subtree at fixed
 /// coordinates outside the main tree (where Path of Building and the official web tree
@@ -1975,8 +2011,8 @@ impl Bounds {
 /// **Edges.** Following `PassiveTree.lua` of Path of Building 1 and 2, a connection is
 /// not drawn when either end is a class start or a mastery / cluster emblem, when the
 /// two ends belong to different ascendancies (which covers class start → ascendancy
-/// start), when either end is a cluster-jewel placeholder, or when the data says so
-/// (`hideConnection`).
+/// start), when either end is a cluster-jewel placeholder nothing has grown on, or when the
+/// data says so (`hideConnection`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeLayout {
     /// Visible nodes, sorted by id.
@@ -1990,11 +2026,12 @@ pub struct TreeLayout {
     /// Box around the allocated nodes outside ascendancies.
     pub allocated_main_bounds: Option<Bounds>,
     /// Passive points spent in the main tree (class starts and free nodes excluded).
-    pub main_points: u32,
+    pub main_points: PointsSpent,
     /// Points spent in the class's ascendancy (its start node and free multiple-choice
     /// options excluded).
     pub ascendancy_points: u32,
-    /// PoE1: points spent in a bloodline, which has points of its own.
+    /// PoE1: ascendancy points spent in a bloodline. They come out of the same eight as
+    /// [`TreeLayout::ascendancy_points`], which does not count them.
     pub bloodline_points: u32,
     /// Names of the allocated keystones, sorted.
     pub keystones: Vec<String>,
@@ -2352,20 +2389,71 @@ struct GeneratedNode {
 /// `(from, to, Some((centre, radius)))` for a connection along the ring.
 type ClusterEdge = (u32, u32, Option<([f32; 2], f32)>);
 
+/// Which of the four passives of a Putrid Seed stands at each placeholder around the six outer
+/// sockets. The tree data does not say; this is `blightcoreNotableIndex` of
+/// `src/Data/ClusterJewels.lua` in Path of Building (MIT licence, Copyright (c) 2016 David Gowor).
+const GROWN_PASSIVES: [[u32; 4]; 6] = [
+    [12922, 40214, 39736, 30872],
+    [27715, 63437, 13560, 42461],
+    [45087, 12572, 27212, 25220],
+    [31962, 17936, 2326, 55337],
+    [58887, 23095, 18097, 10198],
+    [11849, 44094, 64935, 58805],
+];
+
 /// What a build has allocated ([`PassiveTree::held`]): tree passives and cluster-jewel
-/// passives, in the build's order, with the connections the cluster jewels add.
+/// passives, in the build's order, with the connections the cluster jewels add and what the
+/// build chose on them.
 struct Held {
     ids: Vec<u32>,
     generated: HashMap<u32, GeneratedNode>,
     links: HashMap<u32, Vec<u32>>,
+    grown: HashMap<u32, Grown>,
+    /// The effect chosen on each passive that offers several ([`PassiveTree::chosen_effects`]).
+    effects: HashMap<u32, u32>,
+    attributes: HashMap<u32, String>,
+}
+
+/// A passive a Putrid Seed put in the place of a placeholder.
+struct Grown {
+    name: String,
+    stats: Vec<String>,
+    icon: Option<String>,
+    jewel: String,
 }
 
 impl Held {
     fn entry(&self, tree: &PassiveTree, id: u32) -> Option<SummaryEntry> {
-        match self.generated.get(&id) {
-            Some(g) => Some(SummaryEntry { id, name: g.name.clone(), stats: g.stats.clone(), kind: g.kind, x: g.x, y: g.y }),
-            None => tree.entry(id),
+        if let Some(g) = self.generated.get(&id) {
+            return Some(SummaryEntry { id, name: g.name.clone(), stats: g.stats.clone(), kind: g.kind, x: g.x, y: g.y });
         }
+        let mut entry = tree.entry(id)?;
+        if let Some(g) = self.grown.get(&id) {
+            (entry.name, entry.stats) = (g.name.clone(), g.stats.clone());
+        }
+        Some(entry)
+    }
+
+    /// What the build chose on a passive that leaves a choice: the attribute, or the lines of
+    /// the effect. Empty for any other passive, and where the build does not say.
+    fn choice(&self, tree: &PassiveTree, id: u32) -> Vec<String> {
+        match self.attributes.get(&id) {
+            Some(attribute) => vec![attribute.clone()],
+            None => self.effects.get(&id).and_then(|e| tree.mastery_effect_text(id, *e)).map(<[String]>::to_vec).unwrap_or_default(),
+        }
+    }
+
+    /// The passive as this build has it: [`Held::entry`] with the choice in its text.
+    fn chosen_entry(&self, tree: &PassiveTree, id: u32) -> Option<SummaryEntry> {
+        let mut entry = self.entry(tree, id)?;
+        let choice = self.choice(tree, id);
+        // A mastery and an attribute passive grant nothing but what was chosen.
+        if entry.kind == NodeKind::Mastery || (!choice.is_empty() && self.attributes.contains_key(&id)) {
+            entry.stats = choice;
+        } else {
+            entry.stats.extend(choice);
+        }
+        Some(entry)
     }
 
     fn neighbours<'a>(&'a self, tree: &'a PassiveTree, id: u32) -> impl Iterator<Item = u32> + 'a {
@@ -2669,36 +2757,79 @@ impl PassiveTree {
         let mut imported: Vec<u32> = generated.values().filter(|n| n.imported && !seen.contains(&n.id)).map(|n| n.id).collect();
         imported.sort_unstable();
         ids.extend(imported);
-        Held { ids, generated, links }
+        Held { ids, generated, links, grown: self.grown_passives(alloc), effects: self.chosen_effects(alloc), attributes: alloc.attributes.iter().cloned().collect() }
+    }
+
+    /// The effect a build chose on each passive that offers several. The choices of a PoE2
+    /// passive have ids like passives do, and a build may list one among its passives.
+    fn chosen_effects(&self, alloc: &Allocation) -> HashMap<u32, u32> {
+        let listed = alloc.nodes.iter().filter_map(|raw| self.resolve_node(raw)).filter_map(|id| Some((self.variant_parent(id)?, id)));
+        alloc.mastery_effects.iter().copied().chain(listed).collect()
+    }
+
+    /// The Putrid Seeds (Mycelium Cores) of a build, each with the name the placeholders around
+    /// its socket share (`proxyKey`).
+    fn seeds<'a>(&'a self, alloc: &'a Allocation) -> impl Iterator<Item = (&'a SocketedJewel, &'a str)> {
+        alloc.jewels.iter().filter(|j| j.base.eq_ignore_ascii_case("Mycelium Core")).filter_map(|jewel| {
+            let linked = |n: &&TreeNode| n.incoming.contains(&jewel.socket) || n.out.iter().any(|l| l.id == jewel.socket);
+            Some((jewel, self.nodes.iter().filter(linked).find_map(|n| n.proxy_key.as_deref())?))
+        })
+    }
+
+    /// The notables Putrid Seeds grow: the anointable ones their texts name (`1 Added Passive
+    /// Skill is Heart of Ice`), at the placeholders around their sockets. A seed that is not
+    /// anointed names none, and its placeholders keep the name Mycelial Growth.
+    fn grown_passives(&self, alloc: &Allocation) -> HashMap<u32, Grown> {
+        let mut out = HashMap::new();
+        for (jewel, layout) in self.seeds(alloc) {
+            let names = jewel.lines.iter().filter_map(|l| l.strip_prefix("1 Added Passive Skill is ")).map(|n| n.split(" (").next().unwrap_or(n).trim());
+            let Some(places) = GROWN_PASSIVES.iter().find(|places| self.node(places[0]).is_some_and(|n| n.proxy_key.as_deref() == Some(layout))) else { continue };
+            for (place, name) in places.iter().zip(names) {
+                let notable = self.nodes.iter().find(|n| n.kind == NodeKind::Notable && !n.recipe.is_empty() && n.name.eq_ignore_ascii_case(name));
+                let (stats, icon) = match (notable, self.loose_node(name)) {
+                    (Some(n), _) => (n.stats.clone(), n.icon.clone()),
+                    (None, Some(n)) => (n.stats.clone(), n.icon.clone()),
+                    (None, None) => (Vec::new(), None),
+                };
+                out.insert(*place, Grown { name: name.to_string(), stats, icon, jewel: jewel.name.clone() });
+            }
+        }
+        out
     }
 
     /// Passive points a build spends in the main tree, cluster-jewel passives included: what a
     /// character must have earned to hold it.
-    pub fn main_points(&self, alloc: &Allocation) -> u32 {
+    pub fn main_points(&self, alloc: &Allocation) -> PointsSpent {
         let held = self.held(alloc);
-        held.ids.iter().filter(|id| held.costs_point(self, **id)).count() as u32
+        self.points_of(&held, alloc, held.ids.iter().copied())
+    }
+
+    /// The main-tree points the passives `ids` of a build cost together.
+    fn points_of(&self, held: &Held, alloc: &Allocation, ids: impl Iterator<Item = u32>) -> PointsSpent {
+        let mut points = PointsSpent::default();
+        ids.filter(|id| held.costs_point(self, *id)).for_each(|id| points.add(alloc.weapon_set_of(id)));
+        points
     }
 
     /// What changes between two stages of a build: the passives `to` has and `from` has not,
-    /// the ones it drops, and the masteries whose chosen effect differs. Each list is in tree
+    /// the ones it drops, and those on which another choice was made. Each list is in tree
     /// order (by id). Cluster-jewel passives are compared too; one whose place holds a
-    /// different passive in the other stage counts as dropped and taken.
+    /// different passive in the other stage counts as dropped and taken, and so does a PoE2
+    /// passive bound to another weapon set. A passive bound to a set says so in its first line.
     pub fn diff(&self, from: &Allocation, to: &Allocation) -> TreeDiff {
         let (a, b) = (self.held(from), self.held(to));
         let a_set: HashSet<u32> = a.ids.iter().copied().collect();
         let b_set: HashSet<u32> = b.ids.iter().copied().collect();
-        let same = |id: u32| a.entry(self, id).map(|e| e.name) == b.entry(self, id).map(|e| e.name);
-        let chosen = |alloc: &Allocation, node: u32| alloc.mastery_effects.iter().rev().find(|(n, _)| *n == node).map(|(_, e)| *e);
-        // A PoE1 mastery has no stats of its own: show the effect the stage chose.
+        let same = |id: u32| a.entry(self, id).map(|e| e.name) == b.entry(self, id).map(|e| e.name) && from.weapon_set_of(id) == to.weapon_set_of(id);
         let listed = |held: &Held, other: &HashSet<u32>, alloc: &Allocation| -> Vec<SummaryEntry> {
             let mut list: Vec<SummaryEntry> = held
                 .ids
                 .iter()
                 .filter(|id| !other.contains(id) || !same(**id))
                 .filter_map(|id| {
-                    let mut entry = held.entry(self, *id)?;
-                    if entry.kind == NodeKind::Mastery {
-                        entry.stats = chosen(alloc, *id).and_then(|e| self.mastery_effect_text(*id, e)).map(<[String]>::to_vec).unwrap_or_default();
+                    let mut entry = held.chosen_entry(self, *id)?;
+                    if let Some(set) = alloc.weapon_set_of(*id) {
+                        entry.stats.insert(0, format!("Weapon set {set} only"));
                     }
                     Some(entry)
                 })
@@ -2710,20 +2841,17 @@ impl PassiveTree {
         let removed = listed(&a, &b_set, from);
         let mut masteries: Vec<SummaryEntry> = a_set
             .intersection(&b_set)
-            .filter(|id| chosen(from, **id) != chosen(to, **id))
-            .filter_map(|id| {
-                let mut entry = self.entry(*id)?;
-                entry.stats = chosen(to, *id).and_then(|e| self.mastery_effect_text(*id, e)).map(<[String]>::to_vec).unwrap_or_default();
-                Some(entry)
-            })
+            .filter(|id| same(**id) && a.choice(self, **id) != b.choice(self, **id))
+            .filter_map(|id| Some(SummaryEntry { stats: b.choice(self, *id), ..b.entry(self, *id)? }))
             .collect();
         masteries.sort_by_key(|e| e.id);
-        // Ascendancy passives come out of their own points.
-        let points = |held: &Held, list: &[SummaryEntry]| list.iter().filter(|e| held.costs_point(self, e.id)).count() as u32;
+        // What a stage costs beyond what both have. Ascendancy passives come out of their own points.
+        let kept: Vec<u32> = a_set.intersection(&b_set).copied().filter(|id| same(*id)).collect();
+        let beyond = |held: &Held, alloc: &Allocation| self.points_of(held, alloc, held.ids.iter().copied()).total() - self.points_of(held, alloc, kept.iter().copied()).total();
         TreeDiff {
-            added_points: points(&b, &added),
-            removed_points: points(&a, &removed),
-            unchanged: a_set.intersection(&b_set).filter(|id| same(**id)).count(),
+            added_points: beyond(&b, to),
+            removed_points: beyond(&a, from),
+            unchanged: kept.len(),
             added,
             removed,
             masteries_changed: masteries,
@@ -2757,7 +2885,7 @@ impl PassiveTree {
         let now = self.held(alloc);
         let target: HashSet<u32> = now.ids.iter().copied().collect();
         let earlier = previous.map(|p| self.held(p));
-        let same = |id: u32| earlier.as_ref().is_some_and(|e| e.entry(self, id).map(|e| e.name) == now.entry(self, id).map(|e| e.name));
+        let same = |id: u32| earlier.as_ref().is_some_and(|e| e.entry(self, id).map(|e| e.name) == now.entry(self, id).map(|e| e.name)) && previous.is_some_and(|p| p.weapon_set_of(id) == alloc.weapon_set_of(id));
         let have: HashSet<u32> = earlier.iter().flat_map(|e| e.ids.iter().copied()).filter(|id| target.contains(id) && same(*id)).collect();
         let step = |held: &Held, id: u32, refund: bool| -> Option<LevellingStep> {
             let e = held.entry(self, id)?;
@@ -2769,6 +2897,8 @@ impl PassiveTree {
                 ascendancy: node.is_some_and(TreeNode::is_ascendancy),
                 refund,
                 free: node.is_some_and(|n| n.free),
+                choice: if refund { Vec::new() } else { held.choice(self, id) },
+                weapon_set: if refund { previous.and_then(|p| p.weapon_set_of(id)) } else { alloc.weapon_set_of(id) },
             })
         };
         let adds: Vec<u32> = if alloc.ordered { now.ids.iter().copied().filter(|id| !have.contains(id)).collect() } else { self.route(&now, &target, &have, alloc) };
@@ -2863,13 +2993,14 @@ impl PassiveTree {
     fn route(&self, held: &Held, target: &HashSet<u32>, have: &HashSet<u32>, alloc: &Allocation) -> Vec<u32> {
         let class = alloc.class.as_deref().map(str::trim).filter(|c| !c.is_empty());
         // An Ascendant's "Path of the …" passive lets the main tree be taken from another
-        // class's start as well.
-        let other_starts: Vec<String> = target
-            .iter()
-            .filter_map(|id| self.node(*id))
-            .filter(|n| n.is_ascendancy())
-            .flat_map(|n| n.stats.iter())
-            .filter_map(|s| s.strip_prefix("Can Allocate Passives from the ")?.strip_suffix("'s starting point").map(str::to_owned))
+        // class's start as well, and so do the Pathfinder's Path Seeker and a PoE2 jewel.
+        let lines = target.iter().filter(|id| self.node(**id).is_some_and(TreeNode::is_ascendancy)).filter_map(|id| held.chosen_entry(self, *id)).flat_map(|e| e.stats);
+        let other_starts: Vec<String> = lines
+            .chain(alloc.jewels.iter().filter(|j| target.contains(&j.socket)).flat_map(|j| j.lines.iter().cloned()))
+            .filter_map(|line| {
+                let rest = line.strip_prefix("Can Allocate Passives from the ").or_else(|| line.strip_prefix("Can Allocate Passive Skills from the "))?;
+                rest.split_once("'s starting point").map(|(class, _)| class.to_owned())
+            })
             .collect();
         let ascendancy_of = |id: u32| self.node(id).is_some_and(TreeNode::is_ascendancy);
         let kind_of = |id: u32| held.generated.get(&id).map(|g| g.kind).or_else(|| self.node(id).map(|n| n.kind));
@@ -2946,9 +3077,11 @@ pub struct TreeDiff {
     pub removed: Vec<SummaryEntry>,
     /// Number of nodes both stages have, class and ascendancy start nodes included.
     pub unchanged: usize,
-    /// Masteries both stages have but with another effect; `stats` is the later stage's choice.
+    /// Passives both stages have with another choice: a mastery's effect, or the option or
+    /// attribute of a PoE2 passive. `stats` is the later stage's choice.
     pub masteries_changed: Vec<SummaryEntry>,
-    /// Passive points the additions cost (start nodes, free nodes and ascendancy passives excluded).
+    /// Passive points the additions cost (start nodes, free nodes and ascendancy passives
+    /// excluded), counted as [`PointsSpent`] does.
     pub added_points: u32,
     /// Passive points the removals give back.
     pub removed_points: u32,
@@ -2969,6 +3102,11 @@ pub struct LevellingStep {
     pub refund: bool,
     /// Taking it costs no point.
     pub free: bool,
+    /// What to choose on it: the attribute, or the lines of the effect. Empty where nothing is
+    /// left to choose, or the build does not say what it chose.
+    pub choice: Vec<String>,
+    /// The PoE2 weapon set the passive is bound to.
+    pub weapon_set: Option<u32>,
 }
 
 impl TreeLayout {
@@ -2980,7 +3118,8 @@ impl TreeLayout {
         let cluster = tree.cluster_build(&raw_ids, alloc);
         let generated: HashMap<u32, &GeneratedNode> = cluster.nodes.iter().map(|n| (n.id, n)).collect();
 
-        let mut selected: HashMap<u32, u32> = alloc.mastery_effects.iter().copied().collect();
+        let selected = tree.chosen_effects(alloc);
+        let grown = tree.grown_passives(alloc);
         let mut unknown_ids: Vec<String> = Vec::new();
         let mut allocated: HashSet<u32> = HashSet::new();
         let mut order: Vec<u32> = Vec::new();
@@ -2993,13 +3132,9 @@ impl TreeLayout {
                         order.push(id);
                     }
                 }
-                // The choices of a PoE2 passive have ids like passives do, and a build may list one.
-                None => match id.and_then(|id| Some((tree.variant_parent(id)?, id))) {
-                    Some((parent, id)) => {
-                        selected.insert(parent, id);
-                    }
-                    None => unknown_ids.push((*raw).clone()),
-                },
+                // A choice, not a passive.
+                None if id.is_some_and(|id| tree.variant_parent(id).is_some()) => {}
+                None => unknown_ids.push((*raw).clone()),
             }
         }
         for node in cluster.nodes.iter().filter(|n| n.imported) {
@@ -3037,6 +3172,9 @@ impl TreeLayout {
         let starts_allocated = tree.nodes().iter().any(|n| n.kind == NodeKind::ClassStart && allocated.contains(&n.id));
         // PoE2 passives that only exist once a choice has been made: the passive and the effect to choose.
         let choices_of = |n: &TreeNode| n.requires_nodes.iter().filter_map(|id| Some((tree.variant_parent(*id)?, *id))).collect::<Vec<_>>().into_iter();
+        // The placeholders a Putrid Seed in an allocated socket has turned into passives.
+        let seeded: HashSet<&str> = tree.seeds(alloc).filter(|(jewel, _)| allocated.contains(&jewel.socket)).map(|(_, layout)| layout).collect();
+        let placeholder = |n: &TreeNode| n.proxy && !n.proxy_key.as_deref().is_some_and(|k| seeded.contains(k));
         let visible = |n: &TreeNode| -> bool {
             if generated.contains_key(&n.id) {
                 // Replaced by the copy placed on its cluster jewel's ring.
@@ -3045,7 +3183,7 @@ impl TreeLayout {
             if allocated.contains(&n.id) {
                 return true;
             }
-            if n.proxy {
+            if placeholder(n) {
                 return false;
             }
             if let Some(a) = &n.ascendancy
@@ -3077,7 +3215,7 @@ impl TreeLayout {
         let jewels: HashMap<u32, &SocketedJewel> = alloc.jewels.iter().map(|j| (cluster.legacy.get(&j.socket).copied().unwrap_or(j.socket), j)).collect();
         let mut nodes: Vec<DrawNode> = Vec::new();
         let mut drawn: HashSet<u32> = HashSet::new();
-        let (mut main_points, mut ascendancy_points, mut bloodline_points) = (0u32, 0u32, 0u32);
+        let (mut main_points, mut ascendancy_points, mut bloodline_points) = (PointsSpent::default(), 0u32, 0u32);
         let mut summary = TreeSummary::default();
         let entry = |n: &DrawNode| SummaryEntry { id: n.id, name: n.name.clone(), stats: n.stats.clone(), kind: n.kind, x: n.x, y: n.y };
         // Those replace placeholders in the same spots (Master at Arms: "Select a Warband to reveal…").
@@ -3127,6 +3265,17 @@ impl TreeLayout {
                 }
                 name = a.clone();
             }
+            // The trees of older PoE2 versions name this one after some passive of the ascendancy.
+            if n.kind == NodeKind::AscendancyStart
+                && option.is_none()
+                && let Some(a) = n.ascendancy.as_deref().and_then(|a| tree.ascendancy(None, a))
+            {
+                name = a.name.clone();
+            }
+            if let Some(g) = grown.get(&n.id) {
+                (name, stats) = (g.name.clone(), g.stats.clone());
+                icon = g.icon.clone().or(icon);
+            }
             // Tattoos and timeless jewels replace the passive outright.
             let changed = overrides.get(&n.id).filter(|_| !matches!(n.kind, NodeKind::ClassStart | NodeKind::AscendancyStart));
             if let Some(o) = changed {
@@ -3134,7 +3283,7 @@ impl TreeLayout {
                 stats = o.stats.clone();
                 icon = o.icon.clone().or(icon);
             }
-            let weapon_set = alloc.weapon_sets.iter().find(|(id, _)| *id == n.id && is_allocated).map(|(_, s)| *s);
+            let weapon_set = alloc.weapon_set_of(n.id).filter(|_| is_allocated);
             let jewel = jewels.get(&n.id).filter(|_| n.kind == NodeKind::JewelSocket);
             let node = DrawNode {
                 id: n.id,
@@ -3152,7 +3301,7 @@ impl TreeLayout {
                 icon,
                 reminder: n.reminder.clone(),
                 flavour: n.flavour.clone(),
-                changed_by: changed.map(|o| o.source.clone()),
+                changed_by: changed.map(|o| o.source.clone()).or_else(|| grown.get(&n.id).map(|g| g.jewel.clone())),
                 generated: false,
                 jewel: jewel.map(|j| j.name.clone()),
             };
@@ -3162,7 +3311,7 @@ impl TreeLayout {
                     _ if n.free => {}
                     _ if n.is_ascendancy() && n.bloodline => bloodline_points += 1,
                     _ if n.is_ascendancy() => ascendancy_points += 1,
-                    _ => main_points += 1,
+                    _ => main_points.add(weapon_set),
                 }
                 match n.kind {
                     NodeKind::Keystone => summary.keystones.push(entry(&node)),
@@ -3219,7 +3368,7 @@ impl TreeLayout {
             };
             if is_allocated {
                 if g.kind != NodeKind::Mastery {
-                    main_points += 1;
+                    main_points.add(None);
                 }
                 match g.kind {
                     NodeKind::Keystone => summary.keystones.push(entry(&node)),
@@ -3257,7 +3406,7 @@ impl TreeLayout {
         let mut seen: HashSet<(u32, u32)> = HashSet::new();
         // PoE2: passives the game draws no line to (the armour bonuses around Smith's Masterwork).
         let unconnected = |n: &TreeNode| n.flags.iter().any(|f| f == "hideConnection");
-        let hidden_end = |n: &TreeNode| matches!(n.kind, NodeKind::ClassStart | NodeKind::Mastery) || n.proxy;
+        let hidden_end = |n: &TreeNode| matches!(n.kind, NodeKind::ClassStart | NodeKind::Mastery) || placeholder(n);
         for from in tree.nodes().iter().filter(|n| drawn.contains(&n.id) && !generated.contains_key(&n.id) && !hidden_end(n)) {
             for link in &from.out {
                 let Some(to) = tree.node(link.id).filter(|t| drawn.contains(&t.id) && !generated.contains_key(&t.id) && !hidden_end(t)) else { continue };
@@ -4037,6 +4186,87 @@ mod tests {
     }
 
     #[test]
+    fn steps_and_comparisons_name_what_was_chosen() {
+        let tree = poe2_export();
+        let gems = |skill: &str| format!("+2 to Level of all Skills with a {skill} requirement");
+        let gemling = |effect: u32, attribute: &str| {
+            let mut a = Allocation::new(["60287", "20874"]).class("Mercenary").ascendancy("Gemling Legionnaire").mastery_effects(vec![(60287, effect)]);
+            a.attributes = vec![(20874, attribute.to_string())];
+            a
+        };
+        let dexterity = gemling(63259, "Dexterity");
+        let step = |id: u32| tree.levelling_order(None, &dexterity).into_iter().find(|s| s.id == id).unwrap();
+        assert_eq!((step(20874).choice, step(60287).choice), (vec!["Dexterity".to_string()], vec![gems("Dexterity")]));
+        // Against a stage with nothing the passives are new, with what to choose on them.
+        let added = tree.diff(&Allocation::default(), &dexterity).added;
+        let stats = |id: u32| &added.iter().find(|e| e.id == id).unwrap().stats;
+        assert_eq!((stats(20874).as_slice(), stats(60287).as_slice()), (["Dexterity".to_string()].as_slice(), [gems("Dexterity")].as_slice()));
+        // Against one that chose otherwise only the choices differ, and no point does.
+        let other = tree.node(60287).unwrap().mastery_effects.iter().find(|e| e.stats == [gems("Strength")]).unwrap().effect;
+        let diff = tree.diff(&gemling(other, "Strength"), &dexterity);
+        assert_eq!((diff.added.len(), diff.removed.len(), diff.added_points, diff.removed_points), (0, 0, 0, 0));
+        assert_eq!(diff.masteries_changed.iter().map(|e| (e.id, e.stats[0].clone())).collect::<Vec<_>>(), [(20874, "Dexterity".to_string()), (60287, gems("Dexterity"))]);
+        assert!(tree.diff(&dexterity, &dexterity).masteries_changed.is_empty());
+    }
+
+    #[test]
+    fn a_jewel_lets_the_tree_be_taken_from_another_start() {
+        let tree = poe2_export();
+        // 3936 is next to the Warrior's start, 4739 next to the Witch's.
+        let mut warrior = Allocation::new(["3936", "4739", "26725", "5852", "9988"]).class("Warrior").ascendancy("Smith of Kitava");
+        let place = |a: &Allocation| tree.levelling_order(None, a).iter().position(|s| s.id == 4739).unwrap();
+        assert!(place(&warrior) > 1, "cut off from everything: last");
+        warrior.jewels = vec![SocketedJewel { socket: 26725, name: "Split Personality".into(), base: "Ruby".into(), lines: vec!["Can Allocate Passive Skills from the Witch's starting point".into()] }];
+        assert!(place(&warrior) <= 1);
+        // Not while its socket is not taken.
+        warrior.nodes.retain(|n| n != "26725");
+        assert!(place(&warrior) > 1);
+    }
+
+    /// The passives around a socket with a Putrid Seed, cut from the 3.30 tree; the allocation and
+    /// the jewel are those of a build Path of Building 2.69.1 saved.
+    #[test]
+    fn a_putrid_seed_grows_the_passives_its_text_names() {
+        let tree = PassiveTree::from_json(Game::Poe1, include_str!("../../../testdata/tree/poe1_3.30.0_putrid_seed_trimmed.json")).unwrap();
+        let names = ["Heart of Ice", "Corruption", "Barbarism", "Dervish"];
+        let mut alloc = Allocation::new(["2491", "17101", "45087", "5428", "14289", "12572", "2062", "5375", "29007", "27212", "20723", "52611", "25220"]);
+        let grown = |alloc: &Allocation| [45087, 12572, 27212, 25220].map(|id| TreeLayout::new(&tree, alloc).node(id).unwrap().clone());
+        assert!(grown(&alloc).iter().all(|n| n.name == "Mycelial Growth" && n.changed_by.is_none()));
+        let lines = names.iter().map(|n| format!("1 Added Passive Skill is {n} (enchant)")).chain(["Grows four random Passive Skills when Anointed".to_string()]).collect();
+        alloc.jewels = vec![SocketedJewel { socket: 2491, name: "Putrid Seed".into(), base: "Mycelium Core".into(), lines }];
+        let now = grown(&alloc);
+        assert_eq!(now.each_ref().map(|n| n.name.as_str()), names);
+        assert_eq!((now[0].stats.as_slice(), now[0].changed_by.as_deref()), (["30% increased Cold Damage".to_string(), "Damage Penetrates 6% Cold Resistance".to_string()].as_slice(), Some("Putrid Seed")));
+        assert_eq!(TreeLayout::new(&tree, &alloc).notables, ["Barbarism", "Corruption", "Dervish", "Heart of Ice"]);
+        let steps = tree.levelling_order(None, &alloc);
+        assert!(names.iter().all(|name| steps.iter().any(|s| s.name == *name)), "{steps:?}");
+        // What it grew is drawn with its lines, taken or not, as in Path of Building.
+        let around = |alloc: &Allocation| {
+            let layout = TreeLayout::new(&tree, alloc);
+            let placeholders = layout.nodes.iter().filter(|n| tree.node(n.id).unwrap().proxy).count();
+            (placeholders, layout.edges.iter().filter(|e| e.allocated).count(), layout.edges.len())
+        };
+        assert_eq!(around(&alloc), (12, 12, 12));
+        let mut partly = alloc.clone();
+        partly.nodes.retain(|n| !["27212", "20723", "52611", "25220"].contains(&n.as_str()));
+        assert_eq!(around(&partly), (12, 8, 12));
+        let barbarism = TreeLayout::new(&tree, &partly).node(27212).unwrap().clone();
+        assert_eq!((barbarism.name.as_str(), barbarism.allocated), ("Barbarism", false));
+        // Not while its socket is not taken. One that is not anointed has no names yet.
+        partly.nodes.retain(|n| n != "2491");
+        assert_eq!(around(&partly), (8, 0, 0));
+        let mut plain = alloc.clone();
+        plain.jewels[0].lines = vec!["Grows four random Passive Skills when Anointed".into()];
+        assert_eq!((around(&plain), grown(&plain)[0].name.as_str()), ((12, 12, 12), "Mycelial Growth"));
+        // The seed of another socket grows nothing here.
+        alloc.jewels[0].socket = 32763;
+        assert_eq!(grown(&alloc)[0].name, "Mycelial Growth");
+        // The same file: texts without the game's links.
+        assert_eq!(tree.node(59766).unwrap().stats, ["Damaging Ailments deal damage 15% Faster"]);
+        assert!(tree.node(59501).unwrap().mastery_effects.iter().flat_map(|e| &e.stats).any(|l| l == "40% increased Blind Effect"));
+    }
+
+    #[test]
     fn export_icons_come_from_its_atlases() {
         let mut tree = poe2_export();
         assert!(tree.sprite_sheets().is_empty());
@@ -4061,7 +4291,7 @@ mod tests {
             assert_eq!(back.node(47175).unwrap().name, "MARAUDER");
             assert_eq!(TreeLayout::new(&back, &Allocation::default()), TreeLayout::new(&tree, &Allocation::default()));
         }
-        let other = poe1().to_compact_json().replacen("\"v\":2", "\"v\":999", 1);
+        let other = poe1().to_compact_json().replacen(&format!("\"v\":{COMPACT_FORMAT}"), "\"v\":999", 1);
         assert!(PassiveTree::from_compact_json(&other).is_err());
         assert!(PassiveTree::from_compact_json("{}").is_err());
     }
@@ -4145,7 +4375,7 @@ mod tests {
         assert!(implied.node(47175).is_some() && implied.node(50459).is_none());
         let empty = TreeLayout::new(&tree, &Allocation::default());
         assert!(empty.node(47175).is_some() && empty.node(50459).is_some() && empty.node(17765).is_none());
-        assert_eq!((empty.main_points, empty.allocated_bounds), (0, None));
+        assert_eq!((empty.main_points.total(), empty.allocated_bounds), (0, None));
         // Allocated placeholders (a socketed cluster jewel) are kept.
         assert!(TreeLayout::new(&tree, &Allocation::new(["36931"])).node(36931).is_some());
     }
@@ -4154,7 +4384,7 @@ mod tests {
     fn layout_counts_and_summary() {
         let layout = TreeLayout::new(&poe1(), &poe1_build());
         assert_eq!(layout.unknown_allocated, 2);
-        assert_eq!(layout.main_points, 4, "31628, 33988, 58449 and the mastery; not the class start");
+        assert_eq!(layout.main_points.total(), 4, "31628, 33988, 58449 and the mastery; not the class start");
         assert_eq!(layout.ascendancy_points, 2, "not the ascendancy start");
         assert_eq!(layout.notables, ["Born to Fight"]);
         assert_eq!(layout.ascendancy_notables, ["Unflinching"]);
@@ -4163,8 +4393,8 @@ mod tests {
         assert_eq!(keystone.keystones, ["Resolute Technique"]);
         // Multiple-choice options are free; their parent costs a point.
         let choice = TreeLayout::new(&poe1(), &Allocation::new(["35754", "15435", "30919"]).class("Scion").ascendancy("Ascendant"));
-        assert_eq!((choice.ascendancy_points, choice.main_points), (1, 0));
-        // A bloodline's points are its own, not the ascendancy's.
+        assert_eq!((choice.ascendancy_points, choice.main_points.total()), (1, 0));
+        // The points of a bloodline are told apart from those of the ascendancy.
         let bloodline = TreeLayout::new(&poe1(), &Allocation::new(["17765", "49153", "41389", "18519", "32216"]).class("Marauder").ascendancy("Juggernaut"));
         assert_eq!((bloodline.ascendancy_points, bloodline.bloodline_points), (1, 2));
     }
@@ -4245,7 +4475,7 @@ mod tests {
         assert!(!has(23710) && !has(59), "Lich");
         assert!(!has(47175) && !has(54447), "other class starts");
         assert!(!has(479) && !has(483), "Oracle-only nodes");
-        assert_eq!((layout.main_points, layout.ascendancy_points, layout.unknown_allocated), (3, 2, 1));
+        assert_eq!((layout.main_points.total(), layout.ascendancy_points, layout.unknown_allocated), (3, 2, 1));
         assert_eq!(layout.ascendancy_notables, ["Gathering Winds"]);
         assert_eq!(layout.node(61419).unwrap().radius_class, RadiusClass::Socket);
 
@@ -4504,6 +4734,43 @@ mod tests {
         assert_eq!(ascendancy.len(), 8);
         assert_eq!(steps.len(), tree.held(&alloc).ids.len() - 2, "all but the two start nodes");
         assert!(steps.iter().any(|s| tree.node(s.id).is_none()), "the cluster-jewel passives are steps too");
+    }
+
+    /// A weapon set point buys a passive in every weapon set, so only the set with the most
+    /// passives costs points: Path of Building 2 shows `used - (set 1 + set 2 - the larger)`.
+    #[test]
+    fn weapon_set_passives_share_their_points() {
+        // A level-90 Infernalist made in Path of Building 2 0.26: 72 passives for both sets, 7 for
+        // the first and 4 for the second. It reports 83 passives and shows "79 / 123".
+        let mut points = PointsSpent { shared: 72, ..PointsSpent::default() };
+        assert_eq!(points.total(), 72);
+        (0..7).for_each(|_| points.add(Some(1)));
+        (0..4).for_each(|_| points.add(Some(2)));
+        assert_eq!(points.total(), 79);
+
+        let tree = poe2_export();
+        let shared = [33556, 55473, 43164, 5710];
+        let (first, second) = ([53443, 59767, 20645], [38323, 6015]);
+        let alloc = |nodes: &[u32], sets: &[(u32, u32)]| Allocation { weapon_sets: sets.to_vec(), ..Allocation::new(nodes.iter().map(u32::to_string)).class("Warrior") };
+        let sets: Vec<(u32, u32)> = first.iter().map(|id| (*id, 1)).chain(second.iter().map(|id| (*id, 2))).collect();
+        let full = alloc(&[&shared[..], &first, &second].concat(), &sets);
+        let spent = tree.main_points(&full);
+        assert_eq!((spent.shared, spent.weapon_sets.get(&1), spent.weapon_sets.get(&2), spent.total()), (4, Some(&3), Some(&2), 7));
+        assert_eq!(TreeLayout::new(&tree, &full).main_points, spent);
+
+        // The second set's two passives cost the later stage nothing more than the first set's.
+        let early = alloc(&[&shared[..], &first[..1]].concat(), &sets[..1]);
+        let diff = tree.diff(&early, &full);
+        assert_eq!((diff.added.len(), diff.added_points, diff.removed_points, diff.unchanged), (4, 2, 0, 5));
+        assert!(diff.added.iter().all(|e| e.stats[0] == if second.contains(&e.id) { "Weapon set 2 only" } else { "Weapon set 1 only" }), "{:?}", diff.added);
+        let steps = tree.levelling_order(Some(&early), &full);
+        let mut step_sets: Vec<(u32, Option<u32>)> = steps.iter().map(|s| (s.id, s.weapon_set)).collect();
+        step_sets.sort_unstable();
+        assert_eq!(step_sets, [(6015, Some(2)), (20645, Some(1)), (38323, Some(2)), (59767, Some(1))]);
+
+        // A passive kept for one set only has to be given up and taken again.
+        let bound = tree.diff(&alloc(&[&shared[..], &first[..1]].concat(), &[]), &early);
+        assert_eq!((bound.added.len(), bound.removed.len(), bound.added_points, bound.removed_points), (1, 1, 1, 1));
     }
 
     /// A PoE1 mastery is reached from a notable but connects nothing: the route may not cross

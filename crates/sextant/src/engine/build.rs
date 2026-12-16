@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sextant_core::Game;
-use sextant_core::build::{Build, BuildFileExport, BuildItem, BuildSource, CharacterEntry, Gem, SkillGroup};
+use sextant_core::build::{Build, BuildFileExport, BuildItem, BuildSource, CharacterEntry, Gem, SkillGroup, ascendancy_name};
+use sextant_core::modref::ModTable;
 use sextant_core::tree::PassiveTree;
 use sextant_net::NetError;
 use sextant_net::builds::{BuildFetcher, CharacterImporter, LeagueMeta, MetaBuilds, PlannerBuildFile, PlannerDir, find_build_planner_dirs_for_user, ninja_builds_url, planner_build_files, write_build_file_with};
@@ -15,6 +16,7 @@ use sextant_net::secrets::Secret;
 use sextant_net::treedata::TreeClient;
 
 use super::price::{Done, spawn};
+use super::reference::Reference;
 use super::{Engine, Msg};
 use crate::bus::{BuildCmd, DuplicateChoice};
 use crate::config::Config;
@@ -48,9 +50,26 @@ pub struct Stored {
     /// the next export may replace that file while it is unchanged.
     #[serde(default)]
     pub exported: Option<(PathBuf, String)>,
+    /// The [`READER`] that made `build` out of its source.
+    #[serde(default)]
+    pub reader: u32,
 }
 
+/// Raised whenever Sextant reads something of a build differently: what is saved is the build as
+/// it was read, so the ones an older version read are read again from their source.
+///
+/// 1: rolls, catalysts and versions of items as Path of Building counts them, Path of Exile 2's
+/// third weapon set and passives with options, modifiers of characters from the official site.
+const READER: u32 = 1;
+
 impl Stored {
+    /// Why this build may show less than its source says, when it does: a character from the
+    /// official site is saved without its source, so it can only be imported again.
+    fn outdated(&self) -> Option<&'static str> {
+        (self.reader < READER && self.build.source_text().is_none())
+            .then_some("Imported by an older version of Sextant, which missed the modifiers of its items. Import the character again to see them.")
+    }
+
     pub fn name(&self) -> String {
         match self.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
             Some(t) => t.to_owned(),
@@ -90,7 +109,19 @@ impl Library {
     }
 
     pub fn load() -> Library {
-        crate::store::load(&Self::path(), "Build library")
+        let mut library: Library = crate::store::load(&Self::path(), "Build library");
+        library.read_again();
+        library
+    }
+
+    /// Brings the builds an older version read up to date (see [`READER`]).
+    fn read_again(&mut self) {
+        for stored in self.builds.iter_mut().chain(self.trash.iter_mut().map(|t| &mut t.stored)).filter(|s| s.reader < READER) {
+            if let Some(build) = stored.build.read_again() {
+                stored.build = build;
+                stored.reader = READER;
+            }
+        }
     }
 
     fn store(&self) -> std::io::Result<()> {
@@ -128,7 +159,7 @@ impl Library {
         let game = build.game;
         let id = self.next_id();
         self.last_id = id;
-        self.builds.insert(0, Stored { id, build, origin, title: None, folder: String::new(), added: now(), exported: None });
+        self.builds.insert(0, Stored { id, build, origin, title: None, folder: String::new(), added: now(), exported: None, reader: READER });
         self.active[game as usize] = Some(id);
         id
     }
@@ -141,6 +172,7 @@ impl Library {
         }
         b.build = build;
         b.added = now();
+        b.reader = READER;
         true
     }
 
@@ -311,9 +343,10 @@ fn stored_source(s: &Stored) -> String {
 }
 
 fn class_line(b: &Build) -> String {
-    match (&b.ascendancy, b.class.is_empty()) {
-        (Some(a), false) if !a.is_empty() && *a != b.class => format!("{} · {a}", b.class),
-        (Some(a), true) if !a.is_empty() => a.clone(),
+    let ascendancy = b.ascendancy.as_deref().map(|a| ascendancy_name(a).unwrap_or(a));
+    match (ascendancy, b.class.is_empty()) {
+        (Some(a), false) if !a.is_empty() && a != b.class => format!("{} · {a}", b.class),
+        (Some(a), true) if !a.is_empty() => a.to_owned(),
         _ => b.class.clone(),
     }
 }
@@ -430,16 +463,20 @@ fn stat_groups(b: &Build) -> Vec<(String, Vec<(String, String)>)> {
 
 /// The set to show: the one chosen by hand, else the one meant for the character's level,
 /// else the one the author left active, else the last (builds usually run from levelling to
-/// end game). The flag says the level decided.
+/// end game). The flag says the level decided, so it is unset where titles that mean the same
+/// levels (`Early Maps`, `Endgame`) leave it to the author's choice.
 fn pick(chosen: Option<usize>, ranges: &[Option<(u32, u32)>], level: Option<u32>, active: Option<usize>) -> (usize, bool) {
     let len = ranges.len();
     if let Some(i) = chosen.filter(|i| *i < len) {
         return (i, false);
     }
-    if let Some(i) = level.and_then(|l| level_index(ranges, l)) {
-        return (i, true);
+    let active = active.filter(|i| *i < len);
+    let Some(i) = level.and_then(|l| level_index(ranges, l)) else { return (active.unwrap_or(len.saturating_sub(1)), false) };
+    let alike = |other: &usize| ranges[*other].is_some_and(|(a, b)| Some(b - a) == ranges[i].map(|(a, b)| b - a) && level.is_some_and(|l| a <= l && l <= b));
+    match active.filter(alike).filter(|a| *a != i) {
+        Some(active) => (active, false),
+        None => (i, true),
     }
-    (active.filter(|i| *i < len).unwrap_or(len.saturating_sub(1)), false)
 }
 
 /// The set whose level range holds `level`; the narrowest when several do.
@@ -475,8 +512,15 @@ fn quality_variant(id: &str) -> String {
     }
 }
 
+/// What the game calls the gem, as far as its data is at hand: a `.build` file holds only an id, and
+/// a Path of Building save may be older than the name. Path of Exile's ids do not tell its
+/// transfigured gems apart, so there the author's name stays.
+fn gem_name<'a>(gem: &'a Gem, data: Option<&'a ModTable>) -> &'a str {
+    gem.id.as_deref().and_then(|id| data?.gem_name(id)).unwrap_or(&gem.name)
+}
+
 /// A gem as name, short detail, is a support; and everything else the source says about it.
-fn gem_view(x: &Gem) -> ((String, String, bool), Vec<String>) {
+fn gem_view(x: &Gem, data: Option<&ModTable>) -> ((String, String, bool), Vec<String>) {
     let mut d = match (x.level, x.quality) {
         (Some(l), q) if q > 0 => format!("{l} / {q}"),
         (Some(l), _) => l.to_string(),
@@ -505,10 +549,10 @@ fn gem_view(x: &Gem) -> ((String, String, bool), Vec<String>) {
     for e in extra {
         d = if d.is_empty() { e } else { format!("{d} · {e}") };
     }
-    let mut name = match x.quality_id.as_deref() {
-        Some(q) => format!("{} {}", quality_variant(q), x.name),
-        None => x.name.clone(),
-    };
+    let mut name = gem_name(x, data).to_owned();
+    if let Some(q) = x.quality_id.as_deref() {
+        name = format!("{} {name}", quality_variant(q));
+    }
     if let Some(n) = x.count {
         name = format!("{name} ×{n}");
     }
@@ -536,17 +580,25 @@ fn gem_view(x: &Gem) -> ((String, String, bool), Vec<String>) {
     ((name, d, x.support), details)
 }
 
-fn group_view(g: &SkillGroup) -> BuildSkillView {
+/// `third_set`: the build has a third weapon set, as a Master at Arms can.
+fn group_view(g: &SkillGroup, third_set: bool, data: Option<&ModTable>) -> BuildSkillView {
     let first = g.gems.iter().find(|x| !x.support).or(g.gems.first());
-    let label = if g.label.trim().is_empty() { first.map(|x| x.name.clone()).unwrap_or_default() } else { g.label.clone() };
+    let label = match first {
+        Some(gem) if g.label.trim().is_empty() || g.label == gem.name => gem_name(gem, data).to_owned(),
+        _ => g.label.clone(),
+    };
     let mut detail: Vec<String> = g.slot.clone().into_iter().collect();
     if let Some(src) = g.source.as_deref().filter(|s| g.slot.as_deref() != Some(*s)) {
         detail.push(format!("from {src}"));
     }
-    match g.weapon_sets {
-        Some((true, false)) => detail.push("weapon set 1".into()),
-        Some((false, true)) => detail.push("weapon set 2".into()),
-        _ => {}
+    if let Some(sets) = &g.weapon_sets {
+        let on: Vec<String> = sets.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| (i + 1).to_string()).collect();
+        match on.as_slice() {
+            [] => detail.push("in no weapon set".into()),
+            [one] => detail.push(format!("weapon set {one}")),
+            [a, b] if third_set => detail.push(format!("weapon sets {a} and {b}")),
+            _ => {}
+        }
     }
     if let Some(n) = g.count {
         detail.push(format!("×{n}"));
@@ -564,7 +616,7 @@ fn group_view(g: &SkillGroup) -> BuildSkillView {
     if let Some(n) = g.main_active_skill {
         // Only worth a line when there is a choice.
         match actives.get(n.saturating_sub(1) as usize) {
-            Some(gem) if actives.len() > 1 => tags.push(format!("calculates {}", gem.name)),
+            Some(gem) if actives.len() > 1 => tags.push(format!("calculates {}", gem_name(gem, data))),
             Some(_) => {}
             None => details.push(format!("Calculates active skill {n}")),
         }
@@ -573,13 +625,13 @@ fn group_view(g: &SkillGroup) -> BuildSkillView {
         details.push(format!("Skill set: {set}"));
     }
     details.extend(pairs("", &g.other));
-    let (gems, gem_details): (Vec<_>, Vec<_>) = g.gems.iter().map(gem_view).unzip();
+    let (gems, gem_details): (Vec<_>, Vec<_>) = g.gems.iter().map(|x| gem_view(x, data)).unzip();
     BuildSkillView {
         label,
         detail: detail.join(" · "),
         main: g.main,
         gems,
-        notes: g.gems.iter().filter_map(|x| x.note.as_deref().filter(|n| !n.trim().is_empty()).map(|n| format!("{}: {}", x.name, n.trim()))).collect(),
+        notes: g.gems.iter().filter_map(|x| x.note.as_deref().filter(|n| !n.trim().is_empty()).map(|n| format!("{}: {}", gem_name(x, data), n.trim()))).collect(),
         tags,
         gem_details,
         details,
@@ -601,11 +653,11 @@ fn shown_groups(b: &Build, set: usize) -> Vec<&SkillGroup> {
 
 /// The Build tab's picture of one build, showing what its author left active.
 pub fn build_view(b: &Build, set: Option<usize>) -> BuildView {
-    build_view_with(b, &Shown { set, ..Shown::default() })
+    build_view_with(b, &Shown { set, ..Shown::default() }, None)
 }
 
-/// The Build tab's picture of one build.
-pub fn build_view_with(b: &Build, shown: &Shown) -> BuildView {
+/// The Build tab's picture of one build. `data` is the game's own, once it is downloaded.
+pub fn build_view_with(b: &Build, shown: &Shown, data: Option<&ModTable>) -> BuildView {
     let mut subtitle = vec![class_line(b)];
     if let Some(l) = b.level {
         subtitle.push(format!("level {l}"));
@@ -614,7 +666,8 @@ pub fn build_view_with(b: &Build, shown: &Shown) -> BuildView {
     subtitle.retain(|s| !s.is_empty());
 
     let (skill_set, skills_by_level) = skill_set(b, shown);
-    let mut skills: Vec<BuildSkillView> = shown_groups(b, skill_set).into_iter().filter(|g| !g.gems.is_empty() || !g.label.trim().is_empty()).map(group_view).collect();
+    let third_set = b.item_sets.iter().any(|s| s.weapon_set == Some(3) || s.slots.iter().any(|(slot, _)| slot.contains(" Set 3"))) || b.trees.iter().any(|t| t.weapon_sets.iter().any(|(_, set)| *set == 3));
+    let mut skills: Vec<BuildSkillView> = shown_groups(b, skill_set).into_iter().filter(|g| !g.gems.is_empty() || !g.label.trim().is_empty()).map(|g| group_view(g, third_set, data)).collect();
     // The main skill first, then the biggest link groups; what is switched off goes last.
     skills.sort_by_key(|k| (k.disabled, !k.main, std::cmp::Reverse(k.gems.len())));
 
@@ -696,8 +749,8 @@ pub fn build_view_with(b: &Build, shown: &Shown) -> BuildView {
             .iter()
             .map(|s| {
                 let mut d: Vec<String> = range(s.level_range).into_iter().collect();
-                if s.use_second_weapon_set {
-                    d.push("uses weapon set 2".into());
+                if let Some(n) = s.weapon_set {
+                    d.push(format!("uses weapon set {n}"));
                 }
                 if s.active {
                     d.push("the author's choice".into());
@@ -711,8 +764,7 @@ pub fn build_view_with(b: &Build, shown: &Shown) -> BuildView {
             .trees
             .iter()
             .map(|t| {
-                let nodes = t.node_count.max(t.nodes.len());
-                let mut detail = vec![format!("{nodes} {}", if nodes == 1 { "passive" } else { "passives" })];
+                let mut detail = vec![super::tree::nodes_allocated(t)];
                 detail.extend(range(t.level_range));
                 if let Some(w) = t.weapon_set {
                     detail.push(format!("weapon set {w}"));
@@ -746,7 +798,7 @@ pub fn build_view_with(b: &Build, shown: &Shown) -> BuildView {
         config_set,
         level: shown.level,
         level_note,
-        upcoming: shown.level.map(|l| upcoming_gems(b, l)).unwrap_or_default(),
+        upcoming: shown.level.map(|l| upcoming_gems(b, l, data)).unwrap_or_default(),
         pob_code: b.pob_code().unwrap_or_default().to_owned(),
         can_refresh: b.refresh_source().is_some(),
         source,
@@ -767,14 +819,15 @@ fn gem_from(b: &Build, group: usize, gem: &Gem) -> Option<u32> {
 /// buy now. The game's own `.build` files say when each gem is used; for Path of Building the
 /// levels come from skill sets titled by level (`Level 12`, `Act 3`, `Maps`), and a gem counts
 /// as new when no earlier set has it.
-pub fn upcoming_gems(b: &Build, level: u32) -> Vec<String> {
+pub fn upcoming_gems(b: &Build, level: u32, data: Option<&ModTable>) -> Vec<String> {
     let mut starts: Vec<(u32, &str)> = Vec::new();
     for (i, g) in b.skill_groups.iter().enumerate().filter(|(_, g)| g.enabled) {
         for gem in g.gems.iter().filter(|x| x.enabled) {
             let Some(from) = gem_from(b, i, gem) else { continue };
-            match starts.iter_mut().find(|(_, name)| *name == gem.name) {
+            let name = gem_name(gem, data);
+            match starts.iter_mut().find(|(_, known)| *known == name) {
                 Some(entry) => entry.0 = entry.0.min(from),
-                None => starts.push((from, &gem.name)),
+                None => starts.push((from, name)),
             }
         }
     }
@@ -926,18 +979,31 @@ impl Engine {
         self.cfg.builds.planner_dir.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(crate::os::expand_home).into_iter().collect()
     }
 
+    /// The game's own data for the gem names of the active build, when they need it.
+    fn gem_data(&mut self, game: Game) -> Option<Arc<Reference>> {
+        let ids = |b: &Build| b.skill_groups.iter().any(|g| g.gems.iter().any(|x| x.id.is_some()));
+        if game == Game::Poe2 && self.active_build(game).is_some_and(ids) { self.reference(game) } else { None }
+    }
+
+    /// The gems the active build starts using at about `level`.
+    pub(super) fn upcoming_gems(&self, game: Game, level: u32) -> Vec<String> {
+        let data = self.reference_if_loaded(game).map(Reference::table);
+        self.active_build(game).map(|b| upcoming_gems(b, level, data)).unwrap_or_default()
+    }
+
     pub(super) fn refresh_build_view(&mut self) {
         // The tree lists shown in the tab come from the same layout the viewer draws.
         self.refresh_tree();
         self.follow_active_build();
         let game = self.active;
+        let data = self.gem_data(game);
         let i = game as usize;
         let shown = self.build_shown(game);
         let league = self.league(game);
         let st = &self.builds;
         let mut view = match st.library.active(game) {
             Some(s) => {
-                let mut v = build_view_with(&s.build, &shown);
+                let mut v = build_view_with(&s.build, &shown, data.as_deref().map(Reference::table));
                 v.id = s.id;
                 v.name = s.name();
                 if let Some(name) = s.origin.strip_prefix("character:") {
@@ -973,7 +1039,7 @@ impl Engine {
                     active: active == Some(b.id),
                     folder: b.folder.clone(),
                     can_refresh: b.build.refresh_source().is_some(),
-                    refresh_note: if st.refreshing == Some(b.id) { "Checking for an update…".into() } else { note.map(|n| n.1.clone()).unwrap_or_default() },
+                    refresh_note: if st.refreshing == Some(b.id) { "Checking for an update…".into() } else { note.map(|n| n.1.as_str()).or(b.outdated()).unwrap_or_default().to_owned() },
                     refresh_failed: note.is_some_and(|n| n.2),
                 }
             })
@@ -1391,12 +1457,12 @@ impl Engine {
         let (cfg, cache, bus) = (self.net_config(), self.cache.clone(), self.bus.clone());
         let loaded = self.loaded_tree(game, "");
         spawn("character", move || {
-            // Which socket a jewel is in is told by the current tree's socket list.
+            // The current tree tells which class an ascendancy belongs to and which socket a jewel is in.
             let tree = loaded.map(Ok).unwrap_or_else(|| TreeClient::new(&cfg).and_then(|c| c.fetch(game, None, &cache)).map(|(t, _)| Arc::new(t)));
             let result = match tree {
-                Err(e) => Err(format!("The passive tree is needed to place the character's jewels and could not be loaded: {}", net_text(&e))),
+                Err(e) => Err(format!("The passive tree is needed to read the character's class and place its jewels, and could not be loaded: {}", net_text(&e))),
                 Ok(tree) => CharacterImporter::new(&cfg, session.clone())
-                    .and_then(|c| c.import(game, &account, &name, tree.jewel_slots()))
+                    .and_then(|c| c.import(game, &account, &name, Some(&tree)))
                     .map(|b| (Box::new(b), format!("character:{name}")))
                     .map_err(|e| scrub(net_text(&e), &session)),
             };
@@ -1486,15 +1552,28 @@ impl Engine {
     }
 }
 
-/// How many of the listed passives a character of `level` has points for: one per level after
-/// the first, plus an estimate of the campaign's quest rewards in Path of Exile.
-pub fn points_at(game: Game, level: u32) -> u32 {
-    let from_levels = level.saturating_sub(1);
-    match game {
-        // 22 quest points come over the ten acts, which end around level 68.
-        Game::Poe1 => from_levels + (22 * level.min(68)) / 68,
-        Game::Poe2 => from_levels,
-    }
+/// Path of Exile's passive points from quests, as `(level, all points by then)`: the levels an
+/// act usually ends at, as Path of Building estimates progress (`Build.lua`, `acts`). Killing all
+/// three bandits gives one more.
+const POE1_QUEST_POINTS: &[(u32, u32)] = &[(12, 2), (22, 4), (32, 6), (40, 7), (44, 9), (50, 12), (54, 15), (60, 18), (64, 20), (67, 23)];
+
+/// The same for the six acts of Path of Exile 2 1.0: twelve books of two weapon set passive
+/// points each, at the level of the area they are found in (the sheet `permanent-bonuses`).
+const POE2_QUEST_POINTS: &[(u32, u32)] = &[(10, 2), (12, 4), (21, 6), (28, 8), (34, 10), (44, 12), (47, 16), (56, 18), (59, 20), (63, 22), (64, 24)];
+
+/// About how many passive points a character of `level` has: one per level after the first, and
+/// the quest rewards a campaign usually has given by then. `bandit` is the build's choice in Path
+/// of Exile ([`BuildExtras::bandit`](sextant_core::build::BuildExtras::bandit)); a build that names
+/// none is taken to kill all three.
+pub fn points_at(game: Game, level: u32, bandit: Option<&str>) -> u32 {
+    let quests = match game {
+        Game::Poe1 => POE1_QUEST_POINTS,
+        Game::Poe2 => POE2_QUEST_POINTS,
+    };
+    let from_quests = quests.iter().rev().find(|(from, _)| *from <= level).map_or(0, |(_, points)| *points);
+    let helped = bandit.is_some_and(|b| ["Alira", "Kraityn", "Oak"].iter().any(|name| b.eq_ignore_ascii_case(name)));
+    let bandits = u32::from(game == Game::Poe1 && level >= POE1_QUEST_POINTS[1].0 && !helped);
+    level.saturating_sub(1) + from_quests + bandits
 }
 
 /// The path in a `file://` link (given without that prefix), as file managers copy one: `%20`
@@ -1629,8 +1708,25 @@ mod tests {
         let b = parse_build_file(&fixture("titan_warrior.build")).unwrap();
         assert_eq!(b.game, Game::Poe2);
         let v = build_view(&b, None);
-        assert!(v.subtitle.contains(".build file"));
+        assert_eq!(v.subtitle, "Warrior · Titan · from .build file");
         assert!(!v.skills.is_empty());
+    }
+
+    #[test]
+    fn gems_of_a_build_file_have_the_names_of_the_game() {
+        let mut b = parse_build_file(&fixture("titan_warrior.build")).unwrap();
+        let names = |v: &BuildView| v.skills.iter().find(|s| s.label == "Boneshatter").map(|s| s.gems.iter().map(|g| g.0.clone()).collect::<Vec<_>>()).unwrap();
+        assert_eq!(names(&build_view(&b, None)), ["Boneshatter", "Impact Shockwave", "Magnified Effect"], "all the file says are the ids");
+        let bases = r#"{"Metadata/Items/Gems/SupportGemMagnifiedEffect": {"name": "Magnified Area I"}, "Metadata/Items/Gems/SkillGemShockwaveTotem": {"name": "Shockwave Totem of Tests"}, "Ring": {"name": "Ring", "domain": "item"}}"#;
+        let data = ModTable::from_repoe(Game::Poe2, bases, "{}", &[]).unwrap();
+        let v = build_view_with(&b, &Shown::default(), Some(&data));
+        assert_eq!(names(&v), ["Boneshatter", "Impact Shockwave", "Magnified Area I"]);
+        assert!(v.skills.iter().any(|s| s.label == "Shockwave Totem of Tests"), "a group is called after its gem");
+        assert!(v.skills.iter().flat_map(|s| &s.notes).any(|n| n.starts_with("Magnified Area I: ")));
+        for gem in b.skill_groups.iter_mut().flat_map(|g| &mut g.gems) {
+            gem.level_range = gem.name.starts_with("Shockwave Totem").then_some((10, 100));
+        }
+        assert_eq!(upcoming_gems(&b, 10, Some(&data)), ["Shockwave Totem of Tests"]);
     }
 
     #[test]
@@ -1682,6 +1778,39 @@ mod tests {
         assert_eq!(lib.active(Game::Poe2).map(|s| s.id), Some(second));
         assert_eq!(lib.folders(Game::Poe1), vec!["League start".to_owned()]);
         assert!(lib.folders(Game::Poe2).is_empty());
+    }
+
+    #[test]
+    fn builds_an_older_version_read_are_read_again() {
+        let mut lib = Library::default();
+        let right = Build { name: "Ice Shot".into(), link: Some("https://pobb.in/abc".into()), ..parse_pob_xml(&fixture("pob_poe2.xml")).unwrap() };
+        let file = parse_build_file(&fixture("titan_warrior.build")).unwrap();
+        let character = Build { extras: Default::default(), ..parse_pob_xml(&fixture("pob_poe1.xml")).unwrap() };
+        // As an older version saved them: something is missing from each.
+        let wrong = |b: &Build| Build { item_sets: Vec::new(), ..b.clone() };
+        let ids = [&right, &file, &character].map(|b| lib.add(wrong(b), String::new()));
+        let removed = lib.add(wrong(&right), String::new());
+        lib.rename(ids[0], "Mine");
+        lib.remove(removed);
+        let mut saved = serde_json::to_value(&lib).unwrap();
+        for stored in saved["builds"].as_array_mut().unwrap() {
+            stored.as_object_mut().unwrap().remove("reader");
+        }
+        saved["trash"][0]["stored"].as_object_mut().unwrap().remove("reader");
+        let mut lib: Library = serde_json::from_value(saved).unwrap();
+        lib.read_again();
+        let build = |id: u64| &lib.get(id).unwrap().build;
+        assert_eq!((build(ids[0]), build(ids[1])), (&right, &file));
+        assert_eq!((lib.get(ids[0]).unwrap().name(), &lib.trash[0].stored.build), ("Mine".to_owned(), &right));
+        // Nothing to read a character from again: the player is told.
+        assert!(build(ids[2]).item_sets.is_empty() && lib.get(ids[2]).unwrap().outdated().is_some());
+        assert!(lib.get(ids[0]).unwrap().outdated().is_none());
+        lib.replace(ids[2], character, String::new());
+        assert!(lib.get(ids[2]).unwrap().outdated().is_none());
+        // What this version read stays as it is.
+        let id = lib.add(wrong(&right), String::new());
+        lib.read_again();
+        assert!(lib.get(id).unwrap().build.item_sets.is_empty());
     }
 
     #[test]
@@ -1793,7 +1922,7 @@ mod tests {
         assert_eq!(listed("Jewels"), layout.summary.jewels.len());
         assert_eq!(listed("Cluster jewels"), layout.clusters.len());
         // The Build tab shows the same stage.
-        let v = build_view_with(&stored.build, &shown);
+        let v = build_view_with(&stored.build, &shown, None);
         assert_eq!(v.spec, spec);
         assert_eq!(v.trees.len(), stored.build.trees.len());
     }
@@ -1825,7 +1954,7 @@ mod tests {
         assert_eq!(at(Some(5), Some(2)), (2, false));
         assert_eq!(at(Some(5), Some(9)), (0, true));
         // The view shows that set's groups and says the level chose it.
-        let v = build_view_with(&b, &Shown { level: Some(20), ..Default::default() });
+        let v = build_view_with(&b, &Shown { level: Some(20), ..Default::default() }, None);
         assert_eq!(v.skill_set, 1);
         assert_eq!(v.skill_sets.len(), 3);
         assert_eq!(v.skill_sets[1].0, "Level 12-37");
@@ -1834,7 +1963,7 @@ mod tests {
         assert_eq!(v.skills[0].gems.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), vec!["Lacerate", "Chance to Bleed Support", "Maim Support"]);
         assert_eq!(v.level, Some(20));
         assert!(v.level_note.contains("20"), "{}", v.level_note);
-        let picked = build_view_with(&b, &Shown { level: Some(20), skill_set: Some(0), ..Default::default() });
+        let picked = build_view_with(&b, &Shown { level: Some(20), skill_set: Some(0), ..Default::default() }, None);
         assert_eq!(picked.skill_set, 0);
         assert!(picked.level_note.starts_with("Showing the sets you picked"), "{}", picked.level_note);
     }
@@ -1843,13 +1972,13 @@ mod tests {
     fn upcoming_gems_follow_the_level() {
         let b = levelled();
         // A gem counts from the first set that has it: the bleed support is not new at 12.
-        assert_eq!(upcoming_gems(&b, 10), vec!["Lacerate (level 12)".to_owned(), "Maim Support (level 12)".to_owned()]);
-        assert_eq!(upcoming_gems(&b, 12), vec!["Lacerate".to_owned(), "Maim Support".to_owned()]);
-        assert_eq!(upcoming_gems(&b, 36), vec!["Brutality Support (level 38)".to_owned()]);
-        assert!(upcoming_gems(&b, 50).is_empty());
-        let v = build_view_with(&b, &Shown { level: Some(36), ..Default::default() });
+        assert_eq!(upcoming_gems(&b, 10, None), vec!["Lacerate (level 12)".to_owned(), "Maim Support (level 12)".to_owned()]);
+        assert_eq!(upcoming_gems(&b, 12, None), vec!["Lacerate".to_owned(), "Maim Support".to_owned()]);
+        assert_eq!(upcoming_gems(&b, 36, None), vec!["Brutality Support (level 38)".to_owned()]);
+        assert!(upcoming_gems(&b, 50, None).is_empty());
+        let v = build_view_with(&b, &Shown { level: Some(36), ..Default::default() }, None);
         assert_eq!(v.upcoming, vec!["Brutality Support (level 38)".to_owned()]);
-        assert!(build_view_with(&b, &Shown::default()).upcoming.is_empty(), "nothing is claimed without a level");
+        assert!(build_view_with(&b, &Shown::default(), None).upcoming.is_empty(), "nothing is claimed without a level");
     }
 
     #[test]
@@ -1857,8 +1986,8 @@ mod tests {
         let gem = |name: &str, from: u32| Gem { name: name.into(), id: None, level: None, quality: 0, support: false, enabled: true, note: None, level_range: Some((from, 100)), ..Default::default() };
         let mut b = parse_build_file(&fixture("titan_warrior.build")).unwrap();
         b.skill_groups = vec![SkillGroup { label: String::new(), set: None, active: true, slot: None, enabled: true, main: true, gems: vec![gem("Boneshatter", 1), gem("Leap Slam", 10), gem("Earthquake", 11), gem("Hammer of the Gods", 41)], level_range: None, ..Default::default() }];
-        assert_eq!(upcoming_gems(&b, 10), vec!["Leap Slam".to_owned(), "Earthquake (level 11)".to_owned()]);
-        assert!(upcoming_gems(&b, 20).is_empty());
+        assert_eq!(upcoming_gems(&b, 10, None), vec!["Leap Slam".to_owned(), "Earthquake (level 11)".to_owned()]);
+        assert!(upcoming_gems(&b, 20, None).is_empty());
     }
 
     #[test]
@@ -1873,6 +2002,16 @@ mod tests {
         assert_eq!(level_index(&ranges, 35), Some(1));
         assert_eq!(level_index(&ranges, 50), Some(0));
         assert_eq!(pick(None, &ranges, Some(35), Some(2)), (1, true));
+        // Titles that mean the same levels leave it to the author.
+        let titled = |titles: &[&str], level, active| {
+            let ranges = sextant_core::build::title_level_ranges(titles, Game::Poe1);
+            titles[pick(None, &ranges, Some(level), Some(active)).0].to_owned()
+        };
+        assert_eq!(titled(&["Leveling", "Early Maps", "Endgame"], 95, 2), "Endgame");
+        assert_eq!(titled(&["Leveling", "Early Maps", "Endgame"], 95, 0), "Early Maps");
+        assert_eq!(titled(&["Leveling", "Early Maps", "Endgame"], 20, 2), "Leveling");
+        assert_eq!(titled(&["Act 1-5", "Mapping", "Final (Mageblood)"], 98, 2), "Final (Mageblood)");
+        assert_eq!(titled(&["Budget", "50+ div", "Mageblood"], 93, 2), "Mageblood");
         assert_eq!(level_index(&none, 35), None);
     }
 
@@ -1949,11 +2088,22 @@ mod tests {
 
     #[test]
     fn passive_points_by_level() {
-        assert_eq!(points_at(Game::Poe2, 1), 0);
-        assert_eq!(points_at(Game::Poe2, 40), 39);
-        assert_eq!(points_at(Game::Poe1, 1), 0);
-        assert_eq!(points_at(Game::Poe1, 68), 67 + 22);
-        assert_eq!(points_at(Game::Poe1, 100), 99 + 22);
+        let poe1 = |level| points_at(Game::Poe1, level, None);
+        assert_eq!([1, 11, 12, 40, 68, 100].map(poe1), [0, 10, 11 + 2, 39 + 7 + 1, 67 + 24, 99 + 24]);
+        // Helping a bandit costs the point that killing all three gives.
+        assert_eq!(points_at(Game::Poe1, 100, Some("Kill all")), 123);
+        assert_eq!(["Alira", "Kraityn", "Oak"].map(|b| points_at(Game::Poe1, 100, Some(b))), [122; 3]);
+        // The official tree states the same total.
+        let tree = PassiveTree::from_json(Game::Poe1, include_str!("../../../../testdata/tree/poe1_3.30.0_trimmed.json")).unwrap();
+        assert_eq!(tree.points().unwrap().total, poe1(100));
+
+        let poe2 = |level| points_at(Game::Poe2, level, None);
+        assert_eq!([1, 9, 10, 40, 64, 100].map(poe2), [0, 8, 9 + 2, 39 + 10, 63 + 24, 99 + 24]);
+        // As many as the sheet of campaign rewards lists (a build without the wiki sheets has none).
+        if let Some(sheet) = sextant_core::sheets::sheet(Game::Poe2, "permanent-bonuses") {
+            let books = sheet.rows.iter().filter(|r| r.cells.iter().any(|c| c == "+2 Weapon Set Passive Skill Points")).count();
+            assert_eq!(2 * books as u32, poe2(100) - 99);
+        }
     }
 
     /// Answers each request with the next canned body.

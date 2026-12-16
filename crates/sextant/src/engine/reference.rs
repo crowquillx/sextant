@@ -70,6 +70,10 @@ impl Reference {
         let (maps, background) = maps_and_background(&table);
         Self { table, maps, background, stale_days, loaded: Instant::now() }
     }
+
+    pub(super) fn table(&self) -> &ModTable {
+        &self.table
+    }
 }
 
 impl BuiltFrom {
@@ -231,7 +235,8 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
 }
 
 impl Engine {
-    fn reference(&mut self, game: Game) -> Option<Arc<Reference>> {
+    /// The game's modifier table, if it is there; asking for it brings it.
+    pub(super) fn reference(&mut self, game: Game) -> Option<Arc<Reference>> {
         let i = game as usize;
         if let Some(r) = self.reference.tables[i].clone() {
             // A table past its time (the download failed) serves until a new one arrives.
@@ -245,6 +250,10 @@ impl Engine {
             self.load_reference(game);
         }
         None
+    }
+
+    pub(super) fn reference_if_loaded(&self, game: Game) -> Option<&Reference> {
+        self.reference.tables[game as usize].as_deref()
     }
 
     /// Loads the game's modifier table on a worker: from the cache, or downloaded.
@@ -288,6 +297,10 @@ impl Engine {
         if game == self.active {
             self.refresh_modref();
             self.refresh_tools_view();
+            // The names of a build's gems, there and in the overlay.
+            self.refresh_build_view();
+            self.refresh_hud();
+            self.refresh_log_panel();
         }
     }
 
