@@ -1,9 +1,5 @@
 # Sextant
 
-> [!WARNING]
-> Sextant is in early development and may not be ready for daily use yet. Expect
-> rough edges, missing features and breaking changes between releases.
-
 Sextant is an in-game overlay for **Path of Exile** and **Path of Exile 2** on Linux.
 Hover over an item and press **Ctrl+D** to compare it with listings in your league.
 You can also answer trade whispers, follow a build through the campaign and flag map
