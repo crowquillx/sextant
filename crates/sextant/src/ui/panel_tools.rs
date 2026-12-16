@@ -853,7 +853,10 @@ fn regex_section(s: &PanelState) -> El {
                     .child(text(n.label.clone()).font(theme::SMALL).color(if n.min > 0 { p.text } else { p.muted }))
                     .child(el().h(22.0).w(44.0).px(6.0).well().center_y().child(input))
                     .child(text("%").font(theme::SMALL).color(p.faint))
-                    .help(format!("Only maps whose {} is at least this many percent", n.line)),
+                    .help(match n.old {
+                        false => format!("Only maps whose {} is at least this many percent", n.line),
+                        true => format!("Only maps whose {} is at least this many percent. Maps of the current version no longer show this line, so a minimum here leaves only old ones", n.line),
+                    }),
             );
         }
         body = body.child(mins);
@@ -956,7 +959,12 @@ fn sheets_section(s: &PanelState) -> El {
     if !v.sheets.is_empty() {
         body = body.child(row().w_full().child(field(&s.local.sheet_search, "sheet-search", "Search every sheet", |s| &mut s.local.sheet_search, search_sheets, Some(search_sheets))));
         if !v.sheet_query.trim().is_empty() {
-            let mut hits = col().key("sheet-hits").w_full().gap(6.0).child(theme::caption(&if v.sheet_hits.is_empty() { format!("Nothing found for “{}”", v.sheet_query.trim()) } else { format!("{} found for “{}”", v.sheet_hits.len(), v.sheet_query.trim()) }));
+            let (listed, query) = (v.sheet_hits.len(), v.sheet_query.trim());
+            let mut hits = col().key("sheet-hits").w_full().gap(6.0).child(theme::caption(&match v.sheet_found {
+                0 => format!("Nothing found for “{query}”"),
+                n if n > listed => format!("{n} found for “{query}”, the first {listed} are listed"),
+                n => format!("{n} found for “{query}”"),
+            }));
             if !v.sheet_hits.is_empty() {
                 let mut list = list_box();
                 for (i, h) in v.sheet_hits.iter().enumerate() {

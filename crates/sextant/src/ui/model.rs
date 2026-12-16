@@ -75,7 +75,7 @@ pub struct MapLineView {
 /// Everything the map check found on one item: nothing is left out.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapCheckView {
-    /// `Deadly: 2 modifiers this build cannot run`, `Nothing dangerous`.
+    /// `2 deadly modifiers, and 1 warning`, `Nothing dangerous`.
     pub headline: String,
     pub tone: Tone,
     pub dangers: Vec<MapLineView>,
@@ -1349,15 +1349,17 @@ pub struct RegexView {
     pub numbers_rev: u64,
 }
 
-/// A number of the map (`Item Quantity`) and the minimum asked of it.
+/// A number of the map (`Atlas Drops`) and the minimum asked of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RegexNumber {
-    /// `quantity`, `pack-size`...
+    /// `atlas-drops`, `pack-size`...
     pub id: String,
-    /// Short name: `Quantity`.
+    /// Short name: `Atlas drops`.
     pub label: String,
-    /// The line as the map shows it, for the tooltip: `Item Quantity`.
+    /// The line as the map shows it, for the tooltip: `Atlas Drops`.
     pub line: String,
+    /// Only maps from before the game renamed the line carry it.
+    pub old: bool,
     /// 0 when none is asked.
     pub min: u32,
 }
@@ -1452,6 +1454,8 @@ pub struct ToolsView {
     /// The search across sheets: what was asked and what was found.
     pub sheet_query: String,
     pub sheet_hits: Vec<SheetHitView>,
+    /// How many the search found; only the first are listed.
+    pub sheet_found: usize,
     pub profile: MapProfileView,
 }
 

@@ -1,7 +1,7 @@
 {
  "license": "CC BY-NC-SA 3.0",
  "license_url": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
- "attribution": "Facts and wording adapted from the Path of Exile Wiki (https://www.poewiki.net) and the Path of Exile 2 Wiki (https://www.poe2wiki.net), whose text is available under the Creative Commons Attribution-NonCommercial-ShareAlike 3.0 licence. This file is distributed under the same licence. Each sheet names the page it comes from. The text was shortened and reworded into table rows.",
+ "attribution": "Facts and wording adapted from the Path of Exile Wiki (https://www.poewiki.net) and the Path of Exile 2 Wiki (https://www.poe2wiki.net), whose text is available under the Creative Commons Attribution-NonCommercial-ShareAlike 3.0 licence. This file is distributed under the same licence. Each sheet names the page it comes from, and what it was checked against. The text was shortened and reworded into table rows.",
  "sheets": [
   {
    "id": "bandits",
@@ -237,7 +237,7 @@
    "title": "Vendor recipes for levelling",
    "source": "Path of Exile Wiki (poewiki.net), \"Vendor recipe system\"",
    "source_url": "https://www.poewiki.net/wiki/Vendor_recipe_system",
-   "version_note": "Wiki revision of 2026-11-19; the page's own history records changes up to game version 3.30.0c.",
+   "version_note": "Wiki revision of 2026-11-19; the page's own history records changes up to game version 3.30.0c. The spell damage of two-handed weapons follows the modifier tiers of 3.30, not the page's older ones.",
    "columns": [
     "Result",
     "Sell to a vendor",
@@ -262,7 +262,7 @@
      "label": "Magic weapon with increased Spell Damage",
      "cells": [
       "Rune Dagger, Sceptre, Wand or Staff + Chain Belt + Blacksmith's Whetstone",
-      "10 to 39% on a one-handed weapon, 15 to 59% on a two-handed one; a rare or unique Chain Belt gives a higher tier. The result is always magic."
+      "10 to 39% on a one-handed weapon, 18 to 69% on a two-handed one: the three lowest tiers of the modifier; a rare or unique Chain Belt gives a higher one. The result is always magic."
      ]
     },
     {
@@ -309,9 +309,9 @@
    "id": "permanent-bonuses",
    "game": "poe2",
    "title": "Permanent bonuses from the campaign",
-   "source": "Path of Exile 2 Wiki (poe2wiki.net), \"List of quest rewards\" and \"Quest item\"",
-   "source_url": "https://www.poe2wiki.net/wiki/List_of_quest_rewards",
-   "version_note": "Wiki revisions of 2026-05-30 and 2026-06-16; the pages do not name a game version. The first page is flagged for cleanup by the wiki, so check in game when in doubt.",
+   "source": "Path of Exile 2 Wiki (poe2wiki.net), \"List of quest rewards\" and \"Quest item\"; brought up to version 1.0 with poe2db (poe2db.tw), \"Quest\" and its area pages",
+   "source_url": "https://poe2db.tw/us/Quest",
+   "version_note": "Checked on 2026-12-15 against poe2db's pages for game version 1.0.",
    "columns": [
     "Area",
     "Act",
@@ -323,7 +323,7 @@
      "label": "Clearfell",
      "cells": [
       "Act 1",
-      "Kill Beira of the Rotten Pack",
+      "Kill Beira of the Rotten Pack, use the Head of the Winter Wolf",
       "+10% to Cold Resistance"
      ],
      "tone": "good"
@@ -332,7 +332,7 @@
      "label": "Hunting Grounds",
      "cells": [
       "Act 1",
-      "Kill The Crowbell",
+      "Kill The Crowbell, read the book",
       "+2 Weapon Set Passive Skill Points"
      ],
      "tone": "good"
@@ -341,7 +341,7 @@
      "label": "Freythorn",
      "cells": [
       "Act 1",
-      "Kill The King in the Mists",
+      "Cleanse the ritual altars, kill The King in the Mists, use the Gembloom Skull",
       "+30 to Spirit"
      ],
      "tone": "good"
@@ -350,7 +350,7 @@
      "label": "Ogham Farmlands",
      "cells": [
       "Act 1",
-      "Find Una's Lute and bring it to Una",
+      "Find Una's Lute and bring it to Una in the Clearfell Encampment (quest The Lost Lute)",
       "+2 Weapon Set Passive Skill Points"
      ],
      "tone": "good"
@@ -359,7 +359,7 @@
      "label": "Ogham Manor",
      "cells": [
       "Act 1",
-      "Kill Candlemass, the Living Rite",
+      "Kill Candlemass, the Living Rite, use Candlemass' Essence",
       "+20 to maximum Life"
      ],
      "tone": "good"
@@ -368,7 +368,7 @@
      "label": "Keth",
      "cells": [
       "Act 2",
-      "Kill Kabala, Constrictor Queen",
+      "Kill Kabala, Constrictor Queen, read the book",
       "+2 Weapon Set Passive Skill Points"
      ],
      "tone": "good"
@@ -377,8 +377,8 @@
      "label": "Valley of the Titans",
      "cells": [
       "Act 2",
-      "Bring the Kabala Clan Relic and the Sun Clan Relic to the altar",
-      "+1 Charm Slot, and one of two smaller bonuses"
+      "Put the Kabala Clan Relic (drops in Keth) and the Sun Clan Relic (drops in the Bone Pits) into the altar (quest Ancient Vows)",
+      "+1 Charm Slot, and one of: 30% increased Charm Charges gained / 30% increased Charm Effect Duration"
      ],
      "tone": "neutral",
      "tag": "choice, can be changed"
@@ -387,7 +387,7 @@
      "label": "Deshar",
      "cells": [
       "Act 2",
-      "Find the Final Letter and bring it to Shambrin",
+      "Find the Final Letter and bring it to Shambrin (quest Tradition's Toll)",
       "+2 Weapon Set Passive Skill Points"
      ],
      "tone": "good"
@@ -396,7 +396,7 @@
      "label": "The Spires of Deshar",
      "cells": [
       "Act 2",
-      "Interact with the Sisters of Garukhan monument",
+      "Use the Sisters of Garukhan shrine",
       "+10% to Lightning Resistance"
      ],
      "tone": "good"
@@ -405,17 +405,8 @@
      "label": "Jungle Ruins",
      "cells": [
       "Act 3",
-      "Kill Mighty Silverfist",
+      "Kill Mighty Silverfist, read the book",
       "+2 Weapon Set Passive Skill Points"
-     ],
-     "tone": "good"
-    },
-    {
-     "label": "The Azak Bog",
-     "cells": [
-      "Act 3",
-      "Kill Ignagduk, the Bog Witch",
-      "+30 to Spirit"
      ],
      "tone": "good"
     },
@@ -423,18 +414,27 @@
      "label": "The Venom Crypts",
      "cells": [
       "Act 3",
-      "Find the Corpse-snake Venom and bring it to Servi",
+      "Find the Corpse-snake Venom and bring it to Servi (quest The Slithering Dead)",
       "One of: 25% increased Stun Threshold / 30% increased Elemental Ailment Threshold / 25% increased Mana Regeneration Rate"
      ],
-     "tone": "caution",
-     "tag": "permanent choice"
+     "tone": "neutral",
+     "tag": "choice, can be changed"
     },
     {
      "label": "Jiquani's Machinarium",
      "cells": [
       "Act 3",
-      "Kill Blackjaw, the Remnant",
+      "Kill Blackjaw, the Remnant, use the Flame Core",
       "+10% to Fire Resistance"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "The Azak Bog",
+     "cells": [
+      "Act 3",
+      "Kill Ignagduk, the Bog Witch, use the Gemrot Skull",
+      "+30 to Spirit"
      ],
      "tone": "good"
     },
@@ -442,8 +442,17 @@
      "label": "Aggorat",
      "cells": [
       "Act 3",
-      "Get the Sacrificial Heart from enemies and sacrifice it at the altar",
+      "Get a Sacrificial Heart from enemies in Utzaal or Aggorat and sacrifice it at the Blood Sacrifice altar",
       "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Isle of Kin",
+     "cells": [
+      "Act 4",
+      "Kill The Blind Beast, then finish its quest and drink the Sulphite Potion (quest The Blind Beast)",
+      "+10% to Lightning Resistance"
      ],
      "tone": "good"
     },
@@ -451,7 +460,7 @@
      "label": "Journey's End",
      "cells": [
       "Act 4",
-      "Kill Captain Hartlin, then free Freya Hartlin",
+      "Kill Captain Hartlin, free Freya Hartlin with the Verisium Spikes, kill Omniphobia, Fear Manifest, take the Mist-shrouded Tome from Tujen (quest Dark Mists)",
       "+2 Weapon Set Passive Skill Points"
      ],
      "tone": "good"
@@ -460,17 +469,17 @@
      "label": "Whakapanu Island",
      "cells": [
       "Act 4",
-      "Kill the Great White One and give the Shark Fin to Kaimana",
-      "One of: 30% increased Armour, Evasion and Energy Shield / 15% of Armour also applies to Elemental Damage, Deflection Rating equal to 12% of Evasion Rating and 12% faster start of Energy Shield Recharge"
+      "Kill the Great White One, bring the Shark Fin to Kaimana (quest Tribal Medicine)",
+      "One of: Kaom's Lesson, 30% increased Global Armour, Evasion and Energy Shield / Rakiata's Lesson, +15% of Armour also applies to Elemental Damage, Deflection Rating equal to 12% of Evasion Rating and 12% faster start of Energy Shield Recharge"
      ],
-     "tone": "caution",
-     "tag": "permanent choice"
+     "tone": "neutral",
+     "tag": "choice, can be changed"
     },
     {
      "label": "Eye of Hinekora",
      "cells": [
       "Act 4",
-      "Navali's Rest",
+      "Pay your respects at Navali's Rest (the Silent Hall, near the end of the area)",
       "5% increased maximum Mana"
      ],
      "tone": "good"
@@ -479,17 +488,37 @@
      "label": "Halls of the Dead",
      "cells": [
       "Act 4",
-      "Get the three Ancestral Tattoos",
-      "Three choices: +5% to Cold Resistance or +5 Intelligence / +5% to Fire Resistance or +5 Strength / +5% to Lightning Resistance or +5 Dexterity"
+      "Pass Tawhoa's Test",
+      "One of: +5 to Dexterity / +5% to Lightning Resistance"
      ],
-     "tone": "caution",
-     "tag": "choice"
+     "tone": "neutral",
+     "tag": "choice, can be changed"
     },
     {
      "label": "Halls of the Dead",
      "cells": [
       "Act 4",
-      "Kill Yama the White",
+      "Pass Tasalio's Test",
+      "One of: +5 to Intelligence / +5% to Cold Resistance"
+     ],
+     "tone": "neutral",
+     "tag": "choice, can be changed"
+    },
+    {
+     "label": "Halls of the Dead",
+     "cells": [
+      "Act 4",
+      "Pass Ngamahu's Test",
+      "One of: +5 to Strength / +5% to Fire Resistance"
+     ],
+     "tone": "neutral",
+     "tag": "choice, can be changed"
+    },
+    {
+     "label": "Halls of the Dead",
+     "cells": [
+      "Act 4",
+      "Kill Yama the White, hand over the Silver Coin in the Trial of the Ancestors, use the Tattoo of Hinekora (quest Trial of the Ancestors)",
       "+2 Weapon Set Passive Skill Points"
      ],
      "tone": "good"
@@ -498,80 +527,71 @@
      "label": "Abandoned Prison",
      "cells": [
       "Act 4",
-      "Goddess of Justice",
+      "Find the Chapel Key, use the Goddess of Justice statue in the chapel",
       "One of: 30% increased Life Recovery from Flasks / 30% increased Mana Recovery from Flasks"
      ],
      "tone": "neutral",
      "tag": "choice, can be changed"
     },
     {
-     "label": "Wolvenhold",
+     "label": "The Cisterns",
      "cells": [
-      "Interlude",
-      "Kill Oswin, the Dread Warden",
-      "+2 Weapon Set Passive Skill Points"
-     ],
-     "tone": "good"
-    },
-    {
-     "label": "The Khari Crossing",
-     "cells": [
-      "Interlude",
-      "Molten Shrine",
+      "Act 5",
+      "Talk to Elwynian, destroy the Roach Nests on the Waterwheel, drink the Mysterious Vial (quest Restoring the Supply)",
       "5% increased maximum Life"
      ],
      "tone": "good"
     },
     {
-     "label": "The Khari Crossing",
+     "label": "The Grand Arena",
      "cells": [
-      "Interlude",
-      "Kill Akthi, the Final Sting and Anundr, the Sandworm",
+      "Act 5",
+      "Summon Cedrus in the Plaza of Patrons, kill Thrax, Cyclops of Trarthus, pick up Veronica, take the book in The Hideaway (quest Dear Veronica)",
       "+2 Weapon Set Passive Skill Points"
      ],
      "tone": "good"
     },
     {
-     "label": "Qimah",
+     "label": "Blighted Crypt",
      "cells": [
-      "Interlude",
-      "Seven Pillars",
-      "One of: +5 to all Attributes / 15% increased Global Defences / 20% increased Presence Area of Effect / 12% increased Cooldown Recovery Rate / 3% increased Movement Speed / +5% to all Elemental Resistances / 5% increased Experience Gain with a penalty to all of the others"
-     ],
-     "tone": "neutral",
-     "tag": "choice, can be changed"
-    },
-    {
-     "label": "Kriar Village",
-     "cells": [
-      "Interlude",
-      "Kill Lythara, the Wayward Spear",
+      "Act 5",
+      "Destroy the Heart of the Blight, use the Gemcrust Skull (quest The Blighted)",
       "+40 to Spirit"
      ],
      "tone": "good"
     },
     {
-     "label": "Howling Caves",
+     "label": "Den of Pleasure",
      "cells": [
-      "Interlude",
-      "Kill The Abominable Yeti",
+      "Act 5",
+      "Kill Armando, the Showman, read the book (quest Pleasure and Pain)",
       "+2 Weapon Set Passive Skill Points"
      ],
      "tone": "good"
     },
     {
-     "label": "Kingsmarch",
+     "label": "Oriana's Dream",
      "cells": [
-      "Interlude",
-      "Complete all Interludes",
+      "Act 6",
+      "Kill Oriana, the Fractured, wait for the book to drop",
+      "+2 Weapon Set Passive Skill Points"
+     ],
+     "tone": "good"
+    },
+    {
+     "label": "Nexus of Nightmare",
+     "cells": [
+      "Act 6",
+      "Kill The Beast, then speak to Doryani in The Ziggurat Refuge",
       "+2 Weapon Set Passive Skill Points"
      ],
      "tone": "good"
     }
    ],
    "notes": [
-    "The two wiki pages disagree about the second Valley of the Titans option, so the options are not listed.",
-    "Whether the tattoo choices can be changed later is not stated by the source."
+    "All of them together: 24 Weapon Set Passive Skill Points, +100 to Spirit, 1 Charm Slot, +10% to Cold, +20% to Lightning and +10% to Fire Resistance, +20 to maximum Life, 5% increased maximum Life and 5% increased maximum Mana, plus the choices.",
+    "Since version 1.0 the Passive Skill screen lists these bonuses, and a \"one of\" choice can be changed there later.",
+    "Version 1.0 removed the Interludes together with their rewards, and added Acts 5 and 6."
    ]
   }
  ]

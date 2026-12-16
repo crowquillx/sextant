@@ -426,37 +426,53 @@ pub fn map_background(table: &ModTable) -> Vec<String> {
     names.into_iter().chain(unlisted.iter().filter(|line| !known.contains(&searchable(line))).map(|line| line.to_string())).collect()
 }
 
-/// A number a map or waystone shows above its modifiers (`Item Quantity: +110%`) that a
+/// A number a map or waystone shows above its modifiers (`Atlas Drops: +52%`) that a
 /// search can ask a minimum of; see [`at_least_term`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapNumber {
-    /// Stable key, for settings: `quantity`, `rarity`, `pack-size`...
+    /// Stable key, for settings: `atlas-drops`, `rarity`, `pack-size`...
     pub id: &'static str,
     /// The line's name as the map shows it.
     pub label: &'static str,
     /// The end of that name, as the term spells it: unique to the line on every map.
     term: &'static str,
+    /// Only maps made before the game renamed the line carry it, such as those of Standard
+    /// stashes: a minimum finds no map of the current version.
+    pub old: bool,
 }
 
+const fn number(id: &'static str, label: &'static str, term: &'static str) -> MapNumber {
+    MapNumber { id, label, term, old: false }
+}
+
+/// PoE1 3.30 shows `Atlas Drops` where maps had `Item Quantity`: no modifier of its maps
+/// gives quantity any more.
 const POE1_NUMBERS: &[MapNumber] = &[
-    MapNumber { id: "quantity", label: "Item Quantity", term: "quantity" },
-    MapNumber { id: "rarity", label: "Item Rarity", term: "item rarity" },
-    MapNumber { id: "pack-size", label: "Monster Pack Size", term: "pack size" },
-    MapNumber { id: "currency", label: "More Currency", term: "more currency" },
-    MapNumber { id: "maps", label: "More Maps", term: "more maps" },
-    MapNumber { id: "cards", label: "More Divination Cards", term: "divination cards" },
+    number("atlas-drops", "Atlas Drops", "atlas drops"),
+    number("rarity", "Item Rarity", "item rarity"),
+    number("pack-size", "Monster Pack Size", "pack size"),
+    number("currency", "More Currency", "more currency"),
+    number("maps", "More Maps", "more maps"),
+    number("threads", "More Threads", "more threads"),
+    number("cards", "More Divination Cards", "divination cards"),
+    MapNumber { old: true, ..number("quantity", "Item Quantity", "quantity") },
 ];
 
+/// PoE2 1.0 shows `Monster Rarity` and `Monster Effectiveness` where waystones had
+/// `Rare Monsters` and `Magic Monsters` (the trade site's filters changed names the same
+/// way). `Pack Size` was `Monster Pack Size`; the term fits both.
 const POE2_NUMBERS: &[MapNumber] = &[
-    MapNumber { id: "rarity", label: "Item Rarity", term: "item rarity" },
-    MapNumber { id: "pack-size", label: "Monster Pack Size", term: "pack size" },
-    MapNumber { id: "waystones", label: "Waystone Drop Chance", term: "drop chance" },
-    MapNumber { id: "rare-monsters", label: "Rare Monsters", term: "rare monsters" },
-    MapNumber { id: "magic-monsters", label: "Magic Monsters", term: "magic monsters" },
+    number("rarity", "Item Rarity", "item rarity"),
+    number("pack-size", "Pack Size", "pack size"),
+    number("monster-rarity", "Monster Rarity", "monster rarity"),
+    number("effectiveness", "Monster Effectiveness", "monster effectiveness"),
+    number("waystones", "Waystone Drop Chance", "drop chance"),
+    MapNumber { old: true, ..number("rare-monsters", "Rare Monsters", "rare monsters") },
+    MapNumber { old: true, ..number("magic-monsters", "Magic Monsters", "magic monsters") },
 ];
 
 /// The numbers of `game`'s maps or waystones a search can ask a minimum of: those seen on
-/// maps copied from the game (`testdata/items`).
+/// maps copied from the game (`testdata/items`), the ones only old maps carry last.
 pub fn map_numbers(game: Game) -> &'static [MapNumber] {
     match game {
         Game::Poe1 => POE1_NUMBERS,
@@ -492,8 +508,8 @@ fn at_least_pattern(min: u32) -> String {
 }
 
 /// The search term asking for `number` to be at least `min` percent:
-/// `"quantity: \+([8-9]\d|[1-9]\d\d+)%"`. `None` for a minimum of 0, which every map meets.
-/// A map without the line (a white map has no quantity) does not match.
+/// `"atlas drops: \+([8-9]\d|[1-9]\d\d+)%"`. `None` for a minimum of 0, which every map meets.
+/// A map without the line (a white map has no atlas drops) does not match.
 pub fn at_least_term(number: &MapNumber, min: u32) -> Option<String> {
     (min > 0).then(|| format!("\"{}: \\+{}%\"", number.term, at_least_pattern(min)))
 }
@@ -1179,6 +1195,47 @@ mod tests {
         assert!(!search_matches(&at_least_term(quantity, 111).unwrap(), &cruel));
         let rarity = map_numbers(Game::Poe1).iter().find(|n| n.id == "rarity").unwrap();
         assert!(search_matches(&at_least_term(rarity, 111).unwrap(), &cruel) && !search_matches(&at_least_term(rarity, 112).unwrap(), &cruel));
+        // The lines of the current versions: PoE1 3.30 and PoE2 1.0 renamed some of them.
+        let passes = |game: Game, id: &str, min: u32, file: &str| {
+            let number = map_numbers(game).iter().find(|n| n.id == id).unwrap_or_else(|| panic!("{id}"));
+            search_matches(&at_least_term(number, min).unwrap(), &item(file))
+        };
+        for (game, id, file, value) in [
+            (Game::Poe1, "atlas-drops", "poe1/map_torture_direction.txt", 52),
+            (Game::Poe1, "atlas-drops", "poe1/map_pernicious_solitude.txt", 75),
+            (Game::Poe1, "rarity", "poe1/map_pernicious_solitude.txt", 45),
+            (Game::Poe1, "pack-size", "poe1/map_pernicious_solitude.txt", 29),
+            (Game::Poe1, "quantity", "poe1/map_malevolent_secrets.txt", 101),
+            (Game::Poe1, "maps", "poe1/map_malevolent_secrets.txt", 110),
+            (Game::Poe1, "threads", "poe1/map_malevolent_secrets.txt", 35),
+            (Game::Poe1, "currency", "poe1/map_malevolent_secrets.txt", 45),
+            (Game::Poe2, "monster-rarity", "poe2/waystone_barren_frontier.txt", 103),
+            (Game::Poe2, "waystones", "poe2/waystone_barren_frontier.txt", 120),
+            (Game::Poe2, "effectiveness", "poe2/waystone_barren_resolve.txt", 42),
+            (Game::Poe2, "pack-size", "poe2/waystone_barren_resolve.txt", 22),
+            (Game::Poe2, "rarity", "poe2/waystone_barren_resolve.txt", 26),
+        ] {
+            assert!(passes(game, id, value, file) && !passes(game, id, value + 1, file), "{file}: {id} {value}");
+        }
+        // The old names match none of those maps, and say so.
+        for (game, id, file) in [
+            (Game::Poe1, "quantity", "poe1/map_torture_direction.txt"),
+            (Game::Poe1, "quantity", "poe1/map_pernicious_solitude.txt"),
+            (Game::Poe2, "rare-monsters", "poe2/waystone_barren_frontier.txt"),
+            (Game::Poe2, "magic-monsters", "poe2/waystone_barren_resolve.txt"),
+        ] {
+            assert!(!passes(game, id, 1, file), "{file}: {id}");
+        }
+        let old = |game| map_numbers(game).iter().filter(|n| n.old).map(|n| n.id).collect::<Vec<_>>();
+        assert_eq!((old(Game::Poe1), old(Game::Poe2)), (vec!["quantity"], vec!["rare-monsters", "magic-monsters"]));
+        // No term fits two of the lines a map shows.
+        for game in Game::ALL {
+            let lines: Vec<String> = map_numbers(game).iter().map(|n| format!("{}: +99% (augmented)", n.label)).collect();
+            for n in map_numbers(game) {
+                let term = at_least_term(n, 1).unwrap();
+                assert_eq!(lines.iter().filter(|l| search_matches(&term, l)).count(), 1, "{term}");
+            }
+        }
         // A map without the line, or with another line ending the same way, does not pass.
         assert!(!search_matches(&term, "Item Rarity: +110% (augmented)\nMore Currency: +110% (augmented)"));
         // Required terms stay whole; the modifier terms make way for them.

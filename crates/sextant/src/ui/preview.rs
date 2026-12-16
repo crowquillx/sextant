@@ -452,7 +452,7 @@ pub fn mock_panel_map() -> PanelState {
 pub fn mock_map_check() -> MapCheckView {
     let line = |text: &str, label: &str, note: &str, tone: Tone, rule: &str| MapLineView { text: text.into(), label: label.into(), note: note.into(), tone, rule: rule.into() };
     MapCheckView {
-        headline: "Deadly: 1 modifier you cannot run, and 1 warning · 1 you want · 1 not checked".into(),
+        headline: "1 deadly modifier, and 1 warning · 1 you want · 1 not checked".into(),
         tone: Tone::Bad,
         dangers: vec![
             line("Monsters reflect 18% of Elemental Damage", "Elemental reflect", "Your own hits kill you unless the build is reflect-immune", Tone::Bad, "reflect-elemental"),
@@ -718,13 +718,22 @@ pub fn mock_tools() -> ToolsView {
                 m(4, "Monsters have 100% increased Area of Effect", 0, false),
                 m(5, "Players are Cursed with Temporal Chains", 0, false),
             ],
-            result: "\"!f el|gen\" \"two u\" \"quantity: \\+([8-9]\\d|[1-9]\\d\\d+)%\"".into(),
-            len: 59,
+            result: "\"!f el|gen\" \"two u\" \"atlas drops: \\+([5-9]\\d|[1-9]\\d\\d+)%\"".into(),
+            len: 58,
             limit: 250,
             note: String::new(),
-            numbers: [("quantity", "Quantity", "Item Quantity", 80), ("rarity", "Rarity", "Item Rarity", 0), ("pack-size", "Pack size", "Monster Pack Size", 0), ("currency", "Currency", "More Currency", 0), ("maps", "Maps", "More Maps", 0), ("cards", "Cards", "More Divination Cards", 0)]
+            numbers: [
+                ("atlas-drops", "Atlas drops", "Atlas Drops", 50),
+                ("rarity", "Rarity", "Item Rarity", 0),
+                ("pack-size", "Pack size", "Monster Pack Size", 0),
+                ("currency", "Currency", "More Currency", 0),
+                ("maps", "Maps", "More Maps", 0),
+                ("threads", "Threads", "More Threads", 0),
+                ("cards", "Cards", "More Divination Cards", 0),
+                ("quantity", "Quantity (old maps)", "Item Quantity", 0),
+            ]
                 .into_iter()
-                .map(|(id, label, line, min)| RegexNumber { id: id.into(), label: label.into(), line: line.into(), min })
+                .map(|(id, label, line, min)| RegexNumber { id: id.into(), label: label.into(), line: line.into(), old: id == "quantity", min })
                 .collect(),
             numbers_rev: 0,
         },
@@ -752,6 +761,7 @@ pub fn mock_tools() -> ToolsView {
         sheet_groups: vec![("League mechanics".into(), vec![(0, "Betrayal".into())]), ("Campaign".into(), vec![(1, "Bandits".into())]), ("Crafting".into(), vec![(2, "Vendor recipes".into())])],
         sheet_query: String::new(),
         sheet_hits: Vec::new(),
+        sheet_found: 0,
         profile: mock_profile(),
     }
 }
@@ -760,6 +770,7 @@ pub fn mock_tools() -> ToolsView {
 pub fn mock_tools_search() -> ToolsView {
     let mut v = mock_tools();
     v.sheet_query = "scarab".into();
+    v.sheet_found = 57;
     v.sheet_hits = vec![
         SheetHitView { sheet_id: "betrayal".into(), sheet: "Betrayal".into(), poe2: false, other_game: false, row: Some(1), label: "Gravicius".into(), column: "Intervention".into(), snippet: "Divination scarabs".into() },
         SheetHitView { sheet_id: "betrayal".into(), sheet: "Betrayal".into(), poe2: false, other_game: false, row: Some(0), label: "Aisling".into(), column: "Intervention".into(), snippet: "Torment scarabs".into() },

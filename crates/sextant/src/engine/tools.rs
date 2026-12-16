@@ -144,7 +144,7 @@ pub fn map_check_view(item: &ParsedItem, check: &MapCheck) -> MapCheckView {
     let deadly = check.dangers.iter().filter(|w| w.severity == Severity::Deadly).count();
     let warnings = check.dangers.iter().filter(|w| w.severity == Severity::Warning).count();
     let (mut headline, tone) = match check.worst {
-        Some(Severity::Deadly) => (format!("Deadly: {}", count(deadly, "modifier you cannot run", "modifiers you cannot run")), Tone::Bad),
+        Some(Severity::Deadly) => (count(deadly, "deadly modifier", "deadly modifiers"), Tone::Bad),
         Some(Severity::Warning) => (count(warnings, "modifier to watch out for", "modifiers to watch out for"), Tone::Warn),
         Some(_) => (count(check.dangers.len(), "modifier worth knowing about", "modifiers worth knowing about"), Tone::Info),
         None if !check.unknown.is_empty() => ("No known danger".to_owned(), Tone::Neutral),
@@ -365,18 +365,24 @@ pub fn sheet_groups(all: &[sextant_core::Sheet]) -> Vec<(String, Vec<(usize, Str
     groups
 }
 
-/// What a search across the sheets found, the active game's sheets first.
-pub fn sheet_hits(active: Game, query: &str) -> Vec<SheetHitView> {
+/// What a search across the sheets of the games that are `shown` found, the active game's
+/// sheets first: the ones to list, and how many there are in all.
+pub fn sheet_hits(active: Game, query: &str, shown: impl Fn(Game) -> bool) -> (Vec<SheetHitView>, usize) {
     if query.trim().is_empty() {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
-    search_all_sheets(active, query, SHEET_HITS)
+    let mut hits = search_all_sheets(active, query, usize::MAX);
+    hits.retain(|h| shown(h.game));
+    let found = hits.len();
+    let listed = hits
         .into_iter()
+        .take(SHEET_HITS)
         .map(|h| {
             let column = sextant_core::sheet(h.game, &h.sheet_id).and_then(|s| s.columns.get(h.column)).cloned().unwrap_or_default();
             SheetHitView { sheet_id: h.sheet_id, sheet: h.sheet_title, poe2: h.game == Game::Poe2, other_game: h.game != active, row: h.row, label: h.label, column, snippet: h.snippet }
         })
-        .collect()
+        .collect();
+    (listed, found)
 }
 
 /// A stopwatch that keeps its time while stopped.
@@ -733,6 +739,8 @@ impl Engine {
         let strings = self.tools_strings();
         let (sheets, sheet, current, links) = self.sheets_view();
         let regex = self.regex_view();
+        // The other game's sheets only when both games are shown.
+        let (sheet_hits, sheet_found) = sheet_hits(self.active, &self.tools.sheet_query, |g| self.shows(g));
         ToolsView {
             regex,
             strings,
@@ -742,8 +750,8 @@ impl Engine {
             links,
             sheet_groups: sheet_groups(sextant_core::sheets(self.active)),
             sheet_query: self.tools.sheet_query.clone(),
-            // The other game's sheets only when both games are shown.
-            sheet_hits: sheet_hits(self.active, &self.tools.sheet_query).into_iter().filter(|h| self.shows(if h.poe2 { Game::Poe2 } else { Game::Poe1 })).collect(),
+            sheet_hits,
+            sheet_found,
             profile: self.profile_section(),
         }
     }
@@ -853,7 +861,7 @@ mod tests {
         assert_eq!(good.tone, Tone::Good, "good is not a warning");
         assert!(good.rule.is_empty(), "the player's own rule has no built-in id");
         assert!(view.dangers.iter().any(|l| l.label == "Never" && l.tone == Tone::Bad), "{name}: {view:?}");
-        assert!(view.headline.starts_with("Deadly"), "{}", view.headline);
+        assert!(view.headline.contains("deadly modifier"), "{}", view.headline);
     }
 
     #[test]
@@ -987,7 +995,7 @@ mod tests {
                 .iter()
                 .find_map(|s| s.rows.iter().position(|r| r.label.len() >= 5 && s.rows.iter().filter(|o| o.label.to_lowercase().contains(&r.label.to_lowercase())).count() == 1).map(|row| (s, row)))
                 .unwrap();
-            let hits = sheet_hits(active, &sheet.rows[row].label);
+            let (hits, _) = sheet_hits(active, &sheet.rows[row].label, |_| true);
             assert!(hits.len() <= SHEET_HITS);
             let hit = hits.iter().find(|h| h.sheet_id == sheet.id && h.poe2 == (other == Game::Poe2) && h.row == Some(row)).unwrap_or_else(|| panic!("{} / {}: {hits:?}", sheet.id, sheet.rows[row].label));
             assert!(hit.other_game && hit.sheet == sheet.title && !hit.snippet.is_empty());
@@ -997,8 +1005,13 @@ mod tests {
             assert_eq!(v.highlight, Some(row));
             assert!(v.other_game);
         }
-        assert!(sheet_hits(Game::Poe1, "  ").is_empty());
-        assert!(sheet_hits(Game::Poe1, "zzzz no such thing qqqq").is_empty());
+        assert_eq!(sheet_hits(Game::Poe1, "  ", |_| true), (Vec::new(), 0));
+        assert_eq!(sheet_hits(Game::Poe1, "zzzz no such thing qqqq", |_| true), (Vec::new(), 0));
+        // More than fit are counted, and a game that is not shown takes no place in the list.
+        let (both, all) = sheet_hits(Game::Poe1, "life", |_| true);
+        let (one, own) = sheet_hits(Game::Poe2, "life", |g| g == Game::Poe1);
+        assert!(both.len() == SHEET_HITS && one.len() == SHEET_HITS && all > own && own > SHEET_HITS, "{all} {own}");
+        assert!(one.iter().all(|h| !h.poe2));
         // A row index past the end (an old hit) highlights nothing rather than something wrong.
         let s = &sextant_core::sheets(Game::Poe1)[0];
         assert_eq!(sheet_view(s, Some(s.rows.len()), false).highlight, None);

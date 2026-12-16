@@ -3,10 +3,14 @@
 //! None of the game data here was written from memory. Every sheet names where it comes
 //! from, under which licence, and which game version or source revision it reflects:
 //!
-//! * The Immortal Syndicate (Betrayal) rewards, anoints, essences, timeless jewels, relic
-//!   modifiers, eldritch altars, Vaal side areas, PoE2 map bosses and unique drop tiers are
-//!   read from unmodified copies of [Exile UI](https://github.com/Lailloken/Exile-UI)'s
-//!   data files (MIT); see the `exile_ui` submodule.
+//! * The amulet anoints, essences, timeless jewels, eldritch altars and PoE2 map bosses are
+//!   the game's own data, put into tables by `tools/gen_sheets.py` from the passive trees
+//!   Grinding Gear Games publishes, RePoE's export and Path of Building
+//!   (`sheets/game_data.json`). Run the script again for every new game version.
+//! * The Immortal Syndicate (Betrayal) rewards, ring anoints, relic modifiers, Vaal side
+//!   areas and unique drop tiers are read from unmodified copies of
+//!   [Exile UI](https://github.com/Lailloken/Exile-UI)'s data files (MIT); see the
+//!   `exile_ui` submodule.
 //! * The other sheets are tables written from pages of the Path of Exile Wiki and the
 //!   Path of Exile 2 Wiki, whose text is **CC BY-NC-SA 3.0**. They live in their own
 //!   file under that licence (`sheets/wiki_cc_by_nc_sa.json`) and are only compiled in
@@ -51,7 +55,7 @@ pub struct SheetRow {
     /// Optional emphasis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<SheetTone>,
-    /// Optional short marker to show beside the row (`permanent choice`, …).
+    /// Optional short marker to show beside the row (`choice, can be changed`, …).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
 }
@@ -72,7 +76,7 @@ pub struct Sheet {
     pub source: String,
     /// Link to the source.
     pub source_url: String,
-    /// Licence of the sheet's data (`MIT`, `CC BY-NC-SA 3.0`).
+    /// Licence of the sheet's data (`MIT`, `CC BY-NC-SA 3.0`), or whose it is.
     #[serde(default)]
     pub license: String,
     /// Which game version or source revision the data reflects.
@@ -85,6 +89,9 @@ pub struct Sheet {
     #[serde(default)]
     pub notes: Vec<String>,
 }
+
+/// Tables of the game's own data, written by `tools/gen_sheets.py`.
+const GAME_SHEETS: &str = include_str!("sheets/game_data.json");
 
 /// Copy of Exile UI's `data/english/Betrayal.json` (MIT).
 const EXILE_UI_BETRAYAL: &str = include_str!("sheets/exile_ui_betrayal.json");
@@ -151,25 +158,26 @@ fn betrayal_sheet(json: &str, variant: usize) -> Option<Sheet> {
     })
 }
 
-#[cfg(feature = "wiki-sheets")]
-fn wiki_sheets() -> Vec<Sheet> {
+/// The sheets of a file that holds whole tables. One licence for the file goes for all of them.
+fn sheets_of(json: &str) -> Vec<Sheet> {
     #[derive(Deserialize)]
-    struct WikiFile {
-        license: String,
+    struct SheetFile {
+        license: Option<String>,
         sheets: Vec<Sheet>,
     }
-    match serde_json::from_str::<WikiFile>(WIKI_SHEETS) {
-        Ok(file) => file
-            .sheets
-            .into_iter()
-            .map(|mut sheet| {
-                sheet.license = file.license.clone();
-                sheet
-            })
-            .collect(),
-        // The embedded file is checked by the tests; a broken one simply yields no sheets.
-        Err(_) => Vec::new(),
+    // The embedded files are checked by the tests; a broken one simply yields no sheets.
+    let Ok(mut file) = serde_json::from_str::<SheetFile>(json) else { return Vec::new() };
+    if let Some(license) = file.license {
+        for sheet in &mut file.sheets {
+            sheet.license = license.clone();
+        }
     }
+    file.sheets
+}
+
+#[cfg(feature = "wiki-sheets")]
+fn wiki_sheets() -> Vec<Sheet> {
+    sheets_of(WIKI_SHEETS)
 }
 
 #[cfg(not(feature = "wiki-sheets"))]
@@ -210,9 +218,9 @@ fn all_sheets() -> &'static [Vec<Sheet>; 2] {
     static SHEETS: OnceLock<[Vec<Sheet>; 2]> = OnceLock::new();
     SHEETS.get_or_init(|| {
         let mut poe1: Vec<Sheet> = (0..2).filter_map(|variant| betrayal_sheet(EXILE_UI_BETRAYAL, variant)).collect();
-        poe1.extend(exile_ui::all(Game::Poe1));
-        let mut poe2 = exile_ui::all(Game::Poe2);
-        for sheet in wiki_sheets() {
+        let mut poe2 = Vec::new();
+        let exile_ui = Game::ALL.into_iter().flat_map(exile_ui::all);
+        for sheet in sheets_of(GAME_SHEETS).into_iter().chain(exile_ui).chain(wiki_sheets()) {
             match sheet.game {
                 Game::Poe1 => poe1.push(sheet),
                 Game::Poe2 => poe2.push(sheet),
@@ -295,6 +303,18 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    /// The app's own dependency decides whether the wiki sheets, whose licence forbids commercial
+    /// use, are built in. Another crate asking for the default features would put them back.
+    #[test]
+    fn no_other_crate_asks_for_the_wiki_sheets() {
+        for name in ["sextant-log", "sextant-net", "sextant-platform"] {
+            let manifest = std::fs::read_to_string(format!("{}/../{name}/Cargo.toml", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            for line in manifest.lines().filter(|l| l.starts_with("sextant-core")) {
+                assert!(line.contains("default-features = false") && !line.contains("wiki-sheets"), "{name}: {line}");
+            }
+        }
+    }
+
     #[test]
     fn every_sheet_is_well_formed() {
         for game in Game::ALL {
@@ -375,13 +395,13 @@ mod tests {
                 "betrayal",
                 "betrayal-ruthless",
                 "anoints",
-                "anoints-rings",
                 "essences",
                 "timeless-keystones",
                 "timeless-notables",
                 "timeless-sockets",
-                "sanctum-relics",
                 "eldritch-altars",
+                "anoints-rings",
+                "sanctum-relics",
                 "vaal-side-areas",
                 "unique-tiers",
                 "bandits",
@@ -390,16 +410,25 @@ mod tests {
             ]
         );
         let poe2: Vec<&str> = sheets(Game::Poe2).iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(poe2, ["anoints", "trial-relics", "maps", "unique-tiers", "permanent-bonuses"]);
+        assert_eq!(poe2, ["anoints", "maps", "trial-relics", "unique-tiers", "permanent-bonuses"]);
         const WIKI: [&str; 4] = ["bandits", "lab-trials", "vendor-recipes", "permanent-bonuses"];
-        // Everything that is not from the wikis is MIT, so a build without the feature has no CC data.
+        // Nothing but the wikis' sheets is under their licence, so a build without the feature has no CC data.
         for s in Game::ALL.iter().flat_map(|g| sheets(*g)).filter(|s| !WIKI.contains(&s.id.as_str())) {
-            assert_eq!(s.license, "MIT", "{}", s.id);
-            assert!(s.source.starts_with("Exile UI by Lailloken, data/") && s.source_url == "https://github.com/Lailloken/Exile-UI", "{}", s.id);
+            if s.source.starts_with("Exile UI by Lailloken, data/") {
+                assert_eq!((s.license.as_str(), s.source_url.as_str()), ("MIT", "https://github.com/Lailloken/Exile-UI"), "{}", s.id);
+            } else if s.source.starts_with("Path of Building Community, ") {
+                assert!(s.license == "MIT" && s.source_url.starts_with("https://github.com/PathOfBuildingCommunity/"), "{}", s.id);
+            } else {
+                assert_eq!(s.license, "© Grinding Gear Games", "{}", s.id);
+                assert!(s.version_note.contains(if s.game == Game::Poe1 { "3.30" } else { "1.0" }), "{}: {}", s.id, s.version_note);
+            }
         }
         for s in Game::ALL.iter().flat_map(|g| sheets(*g)).filter(|s| WIKI.contains(&s.id.as_str())) {
             assert_eq!(s.license, "CC BY-NC-SA 3.0", "{}", s.id);
-            assert!(s.source.contains("Wiki") && s.source_url.contains("wiki.net/wiki/"), "{}", s.id);
+            assert!(s.source.contains("Wiki"), "{}", s.id);
+            // "Open source" leads to the page that has the numbers of the current version.
+            let page = if s.id == "permanent-bonuses" { "https://poe2db.tw/us/Quest" } else { "wiki.net/wiki/" };
+            assert!(s.source_url.contains(page), "{}", s.id);
         }
         // The file itself states its licence and attribution.
         let file: Value = serde_json::from_str(WIKI_SHEETS).unwrap();
@@ -412,127 +441,206 @@ mod tests {
         let trials = sheet(Game::Poe1, "lab-trials").unwrap();
         let per_lab = |lab: &str| trials.rows.iter().filter(|r| r.cells[0] == lab).count();
         assert_eq!((per_lab("Normal"), per_lab("Cruel"), per_lab("Merciless"), per_lab("Eternal")), (6, 3, 3, 6));
+        // The three lowest tiers of `SpellDamageOnWeapon` and `SpellDamageOnTwoHandWeapon` in 3.30.
+        let vendor = sheet(Game::Poe1, "vendor-recipes").unwrap();
+        let spell = vendor.row("Magic weapon with increased Spell Damage").unwrap();
+        assert!(spell.cells[1].starts_with("10 to 39% on a one-handed weapon, 18 to 69% on a two-handed one"), "{:?}", spell.cells);
         let bonuses = sheet(Game::Poe2, "permanent-bonuses").unwrap();
         let spirit: Vec<&str> = bonuses.rows.iter().filter(|r| r.cells[2].contains("Spirit")).map(|r| r.cells[2].as_str()).collect();
         assert_eq!(spirit, ["+30 to Spirit", "+30 to Spirit", "+40 to Spirit"]);
-        assert_eq!(bonuses.rows.iter().filter(|r| r.cells[2].contains("Resistance") && r.tone == Some(SheetTone::Good)).count(), 3);
-        assert!(bonuses.rows.iter().any(|r| r.tone == Some(SheetTone::Caution) && r.tag.as_deref() == Some("permanent choice")));
+        assert_eq!(bonuses.rows.iter().filter(|r| r.cells[2].contains("Resistance") && r.tone == Some(SheetTone::Good)).count(), 4);
+        // Version 1.0: two rewards of two points in each of the six acts, no Interludes, and no
+        // choice that is final.
+        let points = |act: &str| bonuses.rows.iter().filter(|r| r.cells[0] == act && r.cells[2] == "+2 Weapon Set Passive Skill Points").count();
+        assert_eq!(["Act 1", "Act 2", "Act 3", "Act 4", "Act 5", "Act 6", "Interlude"].map(points), [2, 2, 2, 2, 2, 2, 0]);
+        assert_eq!(bonuses.rows.len(), 29);
+        for r in &bonuses.rows {
+            let choice = r.cells[2].to_lowercase().contains("one of:");
+            assert_eq!((choice, choice.then_some("choice, can be changed")), (r.tone == Some(SheetTone::Neutral), r.tag.as_deref()), "{}", r.label);
+        }
+        // Every row names an area of the current version, in its act.
+        for r in &bonuses.rows {
+            assert!(r.cells[0].starts_with("Act ") && !r.cells[1].is_empty(), "{}", r.label);
+        }
     }
 
     fn source(json: &str) -> Value {
         serde_json::from_str(json.trim_start_matches('\u{feff}')).unwrap()
     }
 
-    #[test]
-    fn anoints_keep_every_source_entry() {
-        let src = source(exile_ui::ANOINTS);
-        let s = sheet(Game::Poe1, "anoints").unwrap();
-        assert_eq!(s.rows.len(), src["amulets"].as_object().unwrap().len());
-        assert_eq!(s.rows.len(), 472);
-        assert_eq!(s.columns, ["Notable", "Oils", "Grants"]);
-        assert!(s.version_note.contains("2026-11-12"));
-        // Recipe numbers are positions in Exile UI's oil list, starting at 1.
-        assert_eq!(s.row("Acrimony").unwrap().cells, ["Clear + Black + Black", "+15% to Damage-over-Time Multiplier"]);
-        assert_eq!(s.row("adaptive steel").unwrap().cells[0], "Prismatic + Black + Black");
-        assert_eq!(s.row("Acuity").unwrap().cells[1], "6% increased Attack Speed; +100 to Accuracy; 20% increased Accuracy");
-        // Every stat line of every notable is in its row.
-        for (name, entry) in src["amulets"].as_object().unwrap() {
-            let row = s.row(name.trim()).unwrap();
-            for stat in entry["stats"].as_array().unwrap() {
-                let stat = stat.as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
-                assert!(row.cells[1].contains(&stat), "{name}: {stat}");
-            }
-            assert_eq!(row.cells[0].split(" + ").count(), 3, "{name}");
-        }
-
-        let rings = sheet(Game::Poe1, "anoints-rings").unwrap();
-        assert_eq!(rings.rows.len(), src["rings"].as_array().unwrap().len());
-        assert_eq!(rings.row("your Chilling Towers deal 25% increased Damage").unwrap().cells, ["Clear + Clear"]);
-        assert!(rings.rows.iter().all(|r| r.cells[0].split(" + ").count() == 2));
-
-        let src2 = source(exile_ui::ANOINTS_2);
-        let poe2 = sheet(Game::Poe2, "anoints").unwrap();
-        assert_eq!(poe2.rows.len(), src2.as_object().unwrap().len() - 1);
-        assert_eq!(poe2.rows.len(), 873);
-        assert_eq!(poe2.row("Abasement").unwrap().cells[0], "Paranoia + Despair + Fear");
-        assert_eq!(poe2.row("Acceleration").unwrap().cells, ["Fear + Envy + Disgust", "3% increased Movement Speed; 10% increased Skill Speed"]);
-        assert!(poe2.version_note.contains("2026-06-22"));
-        // A recipe number outside the list is refused rather than guessed.
-        assert!(exile_ui::anoints_amulet(r#"{"amulets":{"X":{"recipe":"1, 15, 2","stats":["s"]}}}"#).is_none());
-        assert!(exile_ui::anoints_amulet(r#"{"amulets":{"X":{"recipe":"0, 1, 2","stats":["s"]}}}"#).is_none());
-        assert!(exile_ui::anoints_poe2("[]").is_none());
+    /// The row of a sheet with this label and first cell.
+    fn row<'a>(s: &'a Sheet, label: &str, first: &str) -> &'a SheetRow {
+        s.rows.iter().find(|r| r.label == label && r.cells[0] == first).unwrap_or_else(|| panic!("{}: {label} / {first}", s.id))
     }
 
     #[test]
-    fn essences_keep_every_tier_and_item_kind() {
-        let src = source(exile_ui::ESSENCES);
+    fn every_anoint_of_the_passive_trees() {
+        let s = sheet(Game::Poe1, "anoints").unwrap();
+        assert_eq!((s.rows.len(), s.columns.as_slice()), (472, &["Notable".to_string(), "Oils".into(), "Grants".into()][..]));
+        assert_eq!(s.row("Acrimony").unwrap().cells, ["Clear + Black + Black", "+15% to Damage over Time Multiplier"]);
+        assert_eq!(s.row("adaptive steel").unwrap().cells[0], "Prismatic + Black + Black");
+        assert_eq!(s.row("Acuity").unwrap().cells[1], "6% increased Attack Speed; +100 to Accuracy Rating; 20% increased Accuracy Rating");
+        // A sentence the tree wraps over two lines is one sentence.
+        assert!(s.row("Longshot").unwrap().cells[1].ends_with("; Projectiles gain Damage as they travel farther, dealing up to 60% increased Damage with Hits to targets"));
+        let keystones: Vec<&str> = s.rows.iter().filter(|r| r.tag.as_deref() == Some("keystone")).map(|r| r.label.as_str()).collect();
+        assert_eq!(keystones, ["Worship the Blightheart"]);
+        for r in &s.rows {
+            let oils: Vec<&str> = r.cells[0].split(" + ").collect();
+            assert!(oils.len() == 3 && oils.iter().all(|o| exile_ui::OILS.contains(o)) && !r.cells[1].is_empty(), "{}", r.label);
+        }
+
+        let rings = sheet(Game::Poe1, "anoints-rings").unwrap();
+        assert_eq!(rings.rows.len(), source(exile_ui::ANOINTS)["rings"].as_array().unwrap().len());
+        assert_eq!(rings.row("your Chilling Towers deal 25% increased Damage").unwrap().cells, ["Clear + Clear"]);
+        assert!(rings.rows.iter().all(|r| r.cells[0].split(" + ").count() == 2));
+
+        // Version 1.0, which renamed the emotions and changed half of the recipes.
+        let s = sheet(Game::Poe2, "anoints").unwrap();
+        assert_eq!(s.rows.len(), 960);
+        for (name, emotions) in [
+            ("Arsonist", "Concentrated Liquid Isolation + Diluted Liquid Greed + Liquid Despair"),
+            ("Momentum", "Liquid Envy + Diluted Liquid Guilt + Concentrated Liquid Suffering"),
+        ] {
+            assert_eq!(s.row(name).unwrap().cells[0], emotions);
+        }
+        assert_eq!(s.row("Acceleration").unwrap().cells[1], "3% increased Movement Speed; 6% increased Skill Speed");
+        assert_eq!(s.row("Crystallised Immunities").unwrap().cells[1].rsplit(": ").next(), Some("Chill"));
+        // Two passives may share a name: both recipes are there.
+        for (name, count) in [("Devastation", 2), ("Strike True", 2)] {
+            let recipes: HashSet<&str> = s.rows.iter().filter(|r| r.label == name).map(|r| r.cells[0].as_str()).collect();
+            assert_eq!(recipes.len(), count, "{name}");
+        }
+        // The order counts: no recipe is listed twice, but many use the same three emotions.
+        let recipes: Vec<Vec<&str>> = s.rows.iter().map(|r| r.cells[0].split(" + ").collect()).collect();
+        assert_eq!(recipes.iter().collect::<HashSet<_>>().len(), 960);
+        let sorted: HashSet<Vec<&str>> = recipes.iter().cloned().map(|mut r| { r.sort(); r }).collect();
+        assert!(sorted.len() < 300 && s.notes.iter().any(|n| n.starts_with("The order counts")));
+        let emotion = |name: &str| {
+            let (strength, name) = name.split_once("Liquid ").expect("a liquid emotion");
+            ["", "Diluted ", "Concentrated ", "Potent "].contains(&strength) && !name.contains(' ')
+        };
+        assert!(recipes.iter().all(|r| r.len() == 3 && r.iter().all(|e| emotion(e))));
+    }
+
+    #[test]
+    fn every_essence_on_every_item() {
         let s = sheet(Game::Poe1, "essences").unwrap();
-        let tiers: Vec<&str> = src["_tiers"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
-        assert_eq!(tiers.len(), 7);
-        let mut pairs = 0;
-        for (essence, per_tier) in src.as_object().unwrap().iter().filter(|(k, _)| !k.starts_with('_')) {
-            for (tier, entry) in tiers.iter().zip(per_tier.as_array().unwrap()) {
-                let kinds = entry[0].as_array().unwrap();
-                if kinds.len() == 1 && kinds[0] == "0" {
-                    continue;
-                }
-                let prefix = format!("{tier} essence of {essence}");
-                let rows: Vec<&SheetRow> = s.rows.iter().filter(|r| r.label.eq_ignore_ascii_case(&prefix)).collect();
-                for (kind, modifier) in kinds.iter().zip(entry[1].as_array().unwrap()) {
-                    let (kind, modifier) = (kind.as_str().unwrap(), modifier.as_str().unwrap());
-                    assert!(rows.iter().any(|r| r.cells[1] == modifier && r.cells[0].split(", ").any(|k| k == kind)), "{prefix}: {kind} / {modifier}");
-                    pairs += 1;
+        assert!(s.version_note.contains("3.30"));
+        let names: HashSet<&str> = s.rows.iter().map(|r| r.label.as_str()).collect();
+        // Twenty families in five to seven tiers, and the six that have one.
+        assert_eq!((names.len(), names.iter().filter(|n| n.starts_with("Essence of ")).count()), (106, 6));
+        // Every essence but the one for belts guarantees something on each of the 22 kinds of item.
+        let kinds = |cell: &str| {
+            let (mut count, mut rest) = (0, cell.to_string());
+            for (group, size) in [
+                ("One-handed weapons (Axe, Claw, Dagger, Mace, Sceptre, Sword, Wand)", 8),
+                ("One-handed melee weapons (Axe, Claw, Dagger, Mace, Sceptre, Sword)", 7),
+                ("Two-handed weapons (Axe, Bow, Mace, Staff, Sword)", 5),
+                ("Two-handed melee weapons (Axe, Mace, Staff, Sword)", 4),
+            ] {
+                if rest.contains(group) {
+                    count += size;
+                    rest = rest.replace(group, "");
                 }
             }
+            count + rest.split(", ").filter(|k| !k.is_empty()).count()
+        };
+        for name in &names {
+            let on = s.rows.iter().filter(|r| r.label == *name).map(|r| kinds(&r.cells[0])).sum::<usize>();
+            assert_eq!(on, if *name == "Essence of Trickery" { 1 } else { 22 }, "{name}");
         }
-        assert!(pairs > 700, "{pairs}");
-        // Item kinds with the same modifier share a row, so no pair is counted twice.
-        assert_eq!(s.rows.iter().map(|r| r.cells[0].split(", ").count()).sum::<usize>(), pairs);
-        let anger: Vec<&SheetRow> = s.rows.iter().filter(|r| r.label == "Muttering Essence of Anger").collect();
-        assert_eq!(anger.len(), 4);
-        assert_eq!(anger[0].cells, ["bow, 2h-melee weapon", "adds (14-20) to (29-33) fire damage"]);
-        // Tiers the source marks as missing produce no rows.
-        assert!(!s.rows.iter().any(|r| r.label == "Whispering Essence of Anger"));
-        assert!(s.rows.iter().any(|r| r.label == "Deafening Essence of Zeal"));
+        let greed: Vec<&SheetRow> = s.rows.iter().filter(|r| r.label == "Deafening Essence of Greed").collect();
+        assert!(greed[0].cells[0].starts_with("One-handed weapons (") && greed[0].cells[0].contains("Two-handed weapons ("));
+        assert_eq!(greed[0].cells[1], "(4.1-4.4)% of Physical Attack Damage Leeched as Life");
+        assert_eq!(row(s, "Deafening Essence of Hatred", "Amulet, Ring").cells[1], "(31-34)% increased Cold Damage");
+        assert_eq!(row(s, "Essence of Hysteria", "Boots").tag.as_deref(), Some("by corruption only"));
+        assert_eq!(row(s, "Essence of Desolation", "Body Armour").tag, None);
+        // The tiers of a family stand together, from weak to strong.
+        let anger: Vec<&str> = s.rows.iter().map(|r| r.label.as_str()).filter(|l| l.ends_with(" of Anger")).collect::<Vec<_>>().chunk_by(|a, b| a == b).map(|c| c[0]).collect();
+        assert_eq!(anger, ["Muttering", "Weeping", "Wailing", "Screaming", "Shrieking", "Deafening"].map(|t| format!("{t} Essence of Anger")));
     }
 
     #[test]
     fn timeless_jewel_sheets() {
-        let src = source(exile_ui::TIMELESS);
-        let jewels = src["jewels"].as_object().unwrap();
         let keystones = sheet(Game::Poe1, "timeless-keystones").unwrap();
-        assert_eq!(keystones.rows.len(), 15);
-        assert_eq!(keystones.row("Divine Flesh").unwrap().cells, ["Glorious Vanity", "Xibaqua", "all damage taken bypasses energy shield; 50% of elemental damage taken as chaos damage; +5% to maximum chaos resistance"]);
+        assert_eq!(keystones.row("Divine Flesh").unwrap().cells, ["Glorious Vanity", "Xibaqua", "All Damage taken bypasses Energy Shield; 50% of Elemental Damage taken as Chaos Damage; +5% to maximum Chaos Resistance"]);
         assert_eq!(keystones.row("The Traitor").unwrap().cells[..2], ["Brutal Restraint", "Balbala"]);
+        assert_eq!(keystones.row("Immortal Ambition").unwrap().cells[..2], ["Glorious Vanity", "Mazcotl"]);
+        assert!(keystones.row("Chainbreaker").unwrap().cells[2].starts_with("Mana Recovery from Regeneration is not applied; 1 Rage Regenerated for every 25 Mana Regeneration"));
+        // Every conqueror the trade site can search for, except the one whose jewel has no keystone.
+        let trade: Value = serde_json::from_str(include_str!("../../../testdata/api/trade_data_stats.json")).unwrap();
+        let mut conquerors: Vec<&str> = trade["result"].as_array().unwrap().iter().flat_map(|g| g["entries"].as_array().unwrap()).filter(|e| e["id"].as_str().unwrap().contains(".pseudo_timeless_jewel_")).map(|e| e["text"].as_str().unwrap().rsplit(' ').next().unwrap()).collect();
+        conquerors.retain(|c| *c != "Zorath");
+        conquerors.sort();
+        let mut listed: Vec<&str> = keystones.rows.iter().map(|r| r.cells[1].as_str()).collect();
+        listed.sort();
+        assert_eq!(listed, conquerors);
+        // Those that came with the jewels of 3.7 and went in 3.11.
+        let old: Vec<&str> = keystones.rows.iter().filter(|r| r.tag.is_some()).map(|r| r.cells[1].as_str()).collect();
+        assert_eq!(old, ["Deshret", "Chitus", "Zerphi", "Kiloava", "Venarius"]);
 
         let notables = sheet(Game::Poe1, "timeless-notables").unwrap();
-        let decoded: usize = jewels.iter().filter(|(k, _)| *k != "descriptions").map(|(_, v)| v["_decoder"].as_array().unwrap().len()).sum();
-        assert_eq!(notables.rows.len(), decoded);
-        assert_eq!(decoded, 145);
-        assert_eq!(notables.row("automaton studies").unwrap().cells, ["Glorious Vanity", "(30-40)% increased armour; (3-4)% additional physical damage reduction"]);
-        assert_eq!(notables.row("maximum life: 4%").unwrap().cells, ["Brutal Restraint", ""]);
-        // Every description of the source is shown by one of the two sheets.
-        for (name, lines) in jewels["descriptions"].as_object().unwrap() {
-            let last = lines.as_array().unwrap().last().unwrap().as_str().unwrap();
-            let shown = notables.rows.iter().any(|r| r.label == *name && r.cells[1].ends_with(last)) || keystones.rows.iter().any(|r| r.label.eq_ignore_ascii_case(name));
-            assert!(shown, "{name}");
-        }
+        assert_eq!(notables.row("automaton studies").unwrap().cells, ["Glorious Vanity", "(30-40)% increased Armour; (3-4)% additional Physical Damage Reduction"]);
+        assert!(notables.rows.iter().any(|r| r.label == "Added to the notable" && r.cells == ["Brutal Restraint, Lethal Pride", "4% increased maximum Life"]));
+        assert_eq!(notables.row("Starborn Birth").unwrap().cells, ["Heroic Tragedy", "25% increased Ward"]);
+        let of = |jewel: &str| notables.rows.iter().filter(|r| r.cells[0].split(", ").any(|j| j == jewel)).count();
+        assert_eq!(["Glorious Vanity", "Lethal Pride", "Brutal Restraint", "Militant Faith", "Elegant Hubris", "Heroic Tragedy"].map(of), [36, 25, 25, 15, 45, 24]);
 
+        // The sockets outside the cluster jewels, each with what the jewel's radius reaches.
         let sockets = sheet(Game::Poe1, "timeless-sockets").unwrap();
-        assert_eq!(sockets.rows.len(), src["sockets"].as_object().unwrap().len());
-        let acrobatics = sockets.row("Acrobatics").unwrap();
-        assert!(acrobatics.cells[0].starts_with("Burst of Energy; Careful Conservationist") && acrobatics.cells[1] == "18" && acrobatics.cells[2] == "0.93, 0.475");
-        for (socket, entry) in src["sockets"].as_object().unwrap() {
-            let row = sockets.row(socket).unwrap();
-            assert_eq!(row.cells[1], entry["nodes"].as_array().unwrap().len().to_string(), "{socket}");
-            for node in entry["nodes"].as_array().unwrap() {
-                assert!(row.cells[0].contains(node.as_str().unwrap()), "{socket}: {node}");
-            }
+        assert_eq!(sockets.rows.len(), 21);
+        let agony = sockets.row("Perfect Agony").unwrap();
+        assert!(agony.cells[0].starts_with("Burst of Energy; Careful Conservationist") && agony.cells[1] == "Acrobatics; Perfect Agony", "{agony:?}");
+        assert_eq!((agony.cells[0].split("; ").count(), agony.tag.as_deref()), (18, Some("83% from the left, 50% from the top")));
+        // Anoint-only notables have a place in the tree's file but none on the tree.
+        assert!(!sockets.rows.iter().any(|r| r.cells[0].contains("Vengeant Cascade") || r.cells[0].contains("Persistence")));
+    }
+
+    #[test]
+    fn eldritch_altars_tell_rewards_from_downsides() {
+        let s = sheet(Game::Poe1, "eldritch-altars").unwrap();
+        assert_eq!(s.columns, ["Applies to", "Modifier", "Altar"]);
+        assert_eq!(row(s, "Map boss", "Final Boss drops (2-4) additional Divine Orbs").cells[1], "Eater of Worlds");
+        assert_eq!(row(s, "Player", "Take 600 Chaos Damage per second during any Flask Effect").cells[1], "Searing Exarch");
+        assert_eq!(row(s, "Player", "(10-20)% increased Rarity of Items found in this Area").cells[1], "Eater of Worlds and Searing Exarch");
+        for r in &s.rows {
+            let text = &r.cells[0];
+            let gives = ["drop", "Duplicated", "Rarity of Items"].iter().any(|w| text.contains(w)) && !text.contains("Ground");
+            let expected = if gives { (SheetTone::Good, "reward") } else { (SheetTone::Caution, "downside") };
+            assert_eq!((r.tone, r.tag.as_deref()), (Some(expected.0), Some(expected.1)), "{text}");
+            // What 3.30 took out.
+            assert!(!["Scarab", "Chisel", "increased Quantity"].iter().any(|w| text.contains(w)), "{text}");
         }
     }
 
     #[test]
-    fn relics_altars_side_areas_maps_and_tiers() {
+    fn poe2_maps_name_the_bosses_of_the_current_version() {
+        let s = sheet(Game::Poe2, "maps").unwrap();
+        for (area, boss) in [
+            ("Academy", "Mortin, the Sworn Guardian"),
+            ("Alpine Ridge", "Ignatia, the Flame-Sworn + Gelida, the Frost-Tongue"),
+            ("Cenotes", "Bahlak, the Sky Seer"),
+            ("Mortuary", "Micata, the Remade"),
+            ("Swarm", "Gorian, the Moving Earth"),
+            ("The Burning Monolith", "The Arbiter of Ash"),
+            ("Twisted Domain", "Xesht, We That Are One"),
+        ] {
+            assert_eq!(s.row(area).unwrap().cells, [boss], "{area}");
+        }
+        assert_eq!(s.row("Outlands").unwrap().cells, ["none listed"]);
+        // Several layouts with one fight are one row; one name with two fights is two.
+        assert_eq!(s.rows.iter().filter(|r| r.label == "Decay").count(), 1);
+        assert_eq!(s.rows.iter().filter(|r| r.label == "Precursor Tower").count(), 2);
+        assert!(s.rows.windows(2).all(|w| w[0].label <= w[1].label));
+        // Nothing to fight, or only left over in the game's files.
+        for word in ["Hideout", "Campsite", "Karst", "Terrace", "DNT"] {
+            assert!(!s.rows.iter().any(|r| r.label.contains(word) || r.cells[0].contains(word)), "{word}");
+        }
+        assert!(sheet(Game::Poe1, "maps").is_none());
+    }
+
+    #[test]
+    fn relics_side_areas_and_tiers() {
         let relics = sheet(Game::Poe1, "sanctum-relics").unwrap();
         assert_eq!(relics.rows.len(), source(exile_ui::RELICS).as_object().unwrap().len());
         let row = relics.row("#% increased resolve recovered").unwrap();
@@ -542,67 +650,44 @@ mod tests {
         assert_eq!(trial.rows.len(), source(exile_ui::RELICS_2).as_object().unwrap().len());
         assert_eq!(trial.row("+#% to honour resistance").unwrap().cells, ["resistance", "honor", "%"]);
 
-        let tldr = source(exile_ui::TLDR);
-        let altars = sheet(Game::Poe1, "eldritch-altars").unwrap();
-        let groups = tldr["eldritch altars"].as_object().unwrap();
-        assert_eq!(altars.rows.len(), groups.values().map(|g| g.as_array().unwrap().len()).sum::<usize>());
-        assert_eq!(altars.rows.len(), 208);
-        // Player downsides come first and are marked.
-        assert_eq!(altars.rows[0].cells[1], "Player");
-        assert!(altars.rows.iter().filter(|r| r.tone == Some(SheetTone::Caution)).count() == groups["player"].as_array().unwrap().len());
-        let pdr = altars.rows.iter().find(|r| r.label == "additional physical damage reduction" && r.tag.as_deref() == Some("map boss")).unwrap();
-        assert_eq!(pdr.cells, ["additional pdr", "Map boss"]);
-        assert!(altars.rows.iter().any(|r| r.label == "to maximum cold resistance; to cold resistance; to maximum lightning resistance; to lightning resistance"));
-
         let vaal = sheet(Game::Poe1, "vaal-side-areas").unwrap();
-        assert_eq!(vaal.rows.len(), tldr["vaal side areas"].as_object().unwrap().len());
+        assert_eq!(vaal.rows.len(), source(exile_ui::TLDR)["vaal side areas"].as_object().unwrap().len());
         let row = vaal.row("monsters cannot be leeched from").unwrap();
         assert_eq!((row.cells.as_slice(), row.tone), (&["no leech".to_string(), "player".to_string()][..], Some(SheetTone::Caution)));
         assert_eq!(vaal.row("monsters reflect hexes").unwrap().cells[0], "curse immune / hex reflect");
         assert_eq!(vaal.row("vaal vessel contains additional vaal orbs").unwrap().tone, Some(SheetTone::Good));
-        assert!(vaal.has_emphasis() && !sheet(Game::Poe1, "anoints").unwrap().has_emphasis());
-
-        let maps = sheet(Game::Poe2, "maps").unwrap();
-        assert_eq!(maps.rows.len(), source(exile_ui::MAPS_2)["maps"].as_object().unwrap().len());
-        assert_eq!(maps.rows.len(), 141);
-        assert_eq!(maps.row("Alpine Ridge").unwrap().cells, ["Beira + Ignagduk", "alpineridge"]);
-        assert_eq!(maps.row("Sacred Reservoir").unwrap().cells, ["Azmadi", "caverncity"]);
-        let cenotes = maps.row("Cenotes").unwrap();
-        assert_eq!((cenotes.cells[0].as_str(), cenotes.tag.as_deref()), ("none listed", None));
-        assert_eq!(maps.rows.iter().filter(|r| r.tag.is_some()).count(), 117);
-        assert!(maps.rows.windows(2).all(|w| w[0].label <= w[1].label));
-        assert!(sheet(Game::Poe1, "maps").is_none());
+        assert!(vaal.has_emphasis() && !sheet(Game::Poe1, "timeless-notables").unwrap().has_emphasis());
 
         for (game, json, count) in [(Game::Poe1, exile_ui::DROP_TIERS, 1377), (Game::Poe2, exile_ui::DROP_TIERS_2, 456)] {
             let tiers = sheet(game, "unique-tiers").unwrap();
             assert_eq!(tiers.rows.len(), source(json).as_object().unwrap().len());
             assert_eq!(tiers.rows.len(), count);
+            assert!(tiers.notes.iter().any(|n| n.starts_with("Not complete")));
         }
         let tiers = sheet(Game::Poe1, "unique-tiers").unwrap();
         assert_eq!(tiers.row("Abyssus").unwrap().cells, ["T3"]);
         assert_eq!(tiers.row("Aegis Aurora").unwrap().tag.as_deref(), Some("T2"));
         assert!(tiers.rows.iter().any(|r| r.cells[0] == "Retired" && r.tone == Some(SheetTone::Caution)));
+        // Under the name the item has, not the one the source gives it.
+        let tiers = sheet(Game::Poe2, "unique-tiers").unwrap();
+        assert!(tiers.row("Horns of Brynden").is_some() && tiers.row("Horns of Bynden").is_none());
     }
 
     #[test]
-    fn malformed_exile_ui_data_yields_no_sheet() {
-        for json in ["", "nope", "{}", "[]", r#"{"jewels":{}}"#, r#"{"_tiers":["a"],"anger":[]}"#] {
-            assert!(exile_ui::anoints_amulet(json).is_none());
+    fn malformed_data_yields_no_sheet() {
+        for json in ["", "nope", "{}", "[]", r#"{"rings":{}}"#, r#"{"vaal side areas":[]}"#] {
             assert!(exile_ui::anoints_ring(json).is_none());
-            assert!(exile_ui::anoints_poe2(json).is_none());
-            assert!(exile_ui::essences(json).is_none(), "{json}");
-            assert!(exile_ui::timeless_keystones(json).is_none());
-            assert!(exile_ui::timeless_notables(json).is_none());
-            assert!(exile_ui::timeless_sockets(json).is_none());
-            assert!(exile_ui::relics(json, Game::Poe1).is_none());
-            assert!(exile_ui::maps_poe2(json).is_none());
-            assert!(exile_ui::eldritch_altars(json).is_none());
             assert!(exile_ui::vaal_side_areas(json).is_none());
-            assert!(exile_ui::drop_tiers(json, Game::Poe2).is_none());
+            assert!(sheets_of(json).is_empty());
         }
-        // Kinds and modifiers that do not line up are a broken file, not a shorter row.
-        assert!(exile_ui::essences(r#"{"_tiers":["a"],"anger":[[["bow","belt"],["x"]]]}"#).is_none());
-        assert_eq!(exile_ui::essences(r#"{"_tiers":["a","b"],"anger":[[["0"],["0"]],[["bow","belt"],["x","x"]]]}"#).unwrap().rows[0].cells, ["bow, belt", "x"]);
+        for json in ["", "nope", "{}", "[]", r#"{"a":[]}"#, r#"{"a":1}"#] {
+            assert!(exile_ui::relics(json, Game::Poe1).is_none(), "{json}");
+            assert!(exile_ui::drop_tiers(json, Game::Poe2).is_none(), "{json}");
+        }
+        // A recipe number outside the list of oils is refused rather than guessed.
+        assert!(exile_ui::anoints_ring(r#"{"rings":[{"recipe":"1, 14","stats":["s"]}]}"#).is_some());
+        assert!(exile_ui::anoints_ring(r#"{"rings":[{"recipe":"1, 15","stats":["s"]}]}"#).is_none());
+        assert!(exile_ui::anoints_ring(r#"{"rings":[{"recipe":"0, 1","stats":["s"]}]}"#).is_none());
     }
 
     #[test]
@@ -645,7 +730,7 @@ mod tests {
         assert_eq!(both.iter().map(|h| (h.game, h.label.as_str())).collect::<Vec<_>>(), [(Game::Poe2, "Headhunter"), (Game::Poe1, "Headhunter"), (Game::Poe1, "Replica Headhunter")]);
         assert!(both.iter().all(|h| h.sheet_id == "unique-tiers"));
         // A boss finds its map.
-        assert!(ids(Game::Poe2, "tor gul").contains(&("maps".to_string(), "Abyss".to_string())));
+        assert!(ids(Game::Poe2, "mortin").contains(&("maps".to_string(), "Academy".to_string())));
         // Limits and empty queries.
         assert_eq!(search_sheets(Game::Poe1, "increased", 7).len(), 7);
         assert!(search_sheets(Game::Poe1, "increased", 0).is_empty());

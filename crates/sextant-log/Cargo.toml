@@ -5,7 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-sextant-core = { path = "../sextant-core" }
+# Without its default features: whether the wiki sheets are built in is the app's choice alone.
+sextant-core = { path = "../sextant-core", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 notify = "8"

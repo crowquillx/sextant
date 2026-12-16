@@ -78,7 +78,7 @@
    "group": "monsters",
    "severity": "deadly",
    "pattern": "reflect #% of physical damage|physical thorns reflecting",
-   "note": "Physical hit damage is reflected back at the attacker.",
+   "note": "Hitting a rare monster with physical damage starts its Thorns for 5 seconds: each such hit then deals the amount shown back to you, at most every 0.1 seconds. “Reflect 18%” on older maps is a share of your own hit.",
    "examples": [
     "Monsters reflect 18% of Physical Damage",
     "Rare Monsters have Physical Thorns reflecting 1500 Physical Damage"
@@ -90,7 +90,7 @@
    "group": "monsters",
    "severity": "deadly",
    "pattern": "reflect #% of elemental damage|elemental thorns reflecting",
-   "note": "Elemental hit damage is reflected back at the attacker.",
+   "note": "Hitting a rare monster with elemental damage starts its Thorns for 5 seconds: each such hit then deals the amount shown back to you, at most every 0.1 seconds. “Reflect 18%” on older maps is a share of your own hit.",
    "examples": [
     "Monsters reflect 18% of Elemental Damage",
     "Rare Monsters have Elemental Thorns reflecting 1500 Elemental Damage"
@@ -358,7 +358,7 @@
    "label": "Buffs expire faster",
    "group": "player",
    "severity": "warning",
-   "pattern": "buffs on players expire",
+   "pattern": "(^|[^e])buffs on players expire",
    "note": "Flask effects and other buffs run out sooner.",
    "examples": [
     "Buffs on Players expire 50% faster"
@@ -412,6 +412,271 @@
    "pattern": "less effect of flasks applied to them",
    "examples": [
     "Players have 40% less effect of Flasks applied to them"
+   ]
+  },
+  {
+   "id": "debuffs-last",
+   "label": "Debuffs last longer",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "debuffs on players expire #% slower",
+   "note": "Curses, ailments and other harmful effects stay on you longer.",
+   "examples": [
+    "Debuffs on players expire 50% slower"
+   ]
+  },
+  {
+   "id": "no-flask-charges",
+   "label": "No flask charges",
+   "group": "player",
+   "severity": "deadly",
+   "pattern": "players cannot gain flask charges",
+   "note": "Flasks work until the charges they start with are used up.",
+   "examples": [
+    "Players cannot gain Flask Charges"
+   ]
+  },
+  {
+   "id": "no-evasion",
+   "label": "No evasion",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players cannot evade",
+   "examples": [
+    "Players cannot Evade"
+   ]
+  },
+  {
+   "id": "no-travel-skills",
+   "label": "No travel skills",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "travel skills are disabled",
+   "examples": [
+    "Players' Travel Skills are Disabled"
+   ]
+  },
+  {
+   "id": "slower-players",
+   "label": "Slower movement",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players have #% reduced movement speed",
+   "examples": [
+    "Players have 50% reduced Movement Speed"
+   ]
+  },
+  {
+   "id": "monsters-cull",
+   "label": "Monsters cull",
+   "group": "monsters",
+   "severity": "deadly",
+   "pattern": "monsters kill things with #% or lower life on hit",
+   "note": "Any hit kills you below that share of your life.",
+   "examples": [
+    "Monsters Kill things with 20% or lower Life on Hit"
+   ]
+  },
+  {
+   "id": "petrification",
+   "label": "Petrification on hit",
+   "group": "monsters",
+   "severity": "deadly",
+   "pattern": "monsters inflict petrification",
+   "note": "You cannot act while petrified.",
+   "examples": [
+    "Monsters inflict Petrification for 4 seconds on hit"
+   ]
+  },
+  {
+   "id": "area-fatal",
+   "label": "The area kills with time",
+   "group": "area",
+   "severity": "deadly",
+   "pattern": "area becomes (fatal after|increasingly lethal)",
+   "examples": [
+    "Area becomes fatal after some time",
+    "Area becomes increasingly lethal"
+   ]
+  },
+  {
+   "id": "lost-on-death",
+   "label": "Death loses the character",
+   "group": "area",
+   "severity": "deadly",
+   "pattern": "players who die in area are sent to the void",
+   "note": "A character that dies here is lost for good.",
+   "examples": [
+    "Players who Die in area are sent to the Void"
+   ]
+  },
+  {
+   "id": "invitation-bosses",
+   "label": "Invitation bosses",
+   "group": "boss",
+   "severity": "warning",
+   "pattern": "area contains the (feared|formed|forgotten|hidden|twisted|remembered|elderslayers)$",
+   "note": "The group of bosses of that Maven invitation.",
+   "examples": [
+    "Area contains The Feared",
+    "Area contains The Formed",
+    "Area contains The Elderslayers"
+   ]
+  },
+  {
+   "id": "assaulted",
+   "label": "Attackers follow you",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players are assaulted by (many dangerous |ruinous )?(apparitions|ghosts)",
+   "examples": [
+    "Players are assaulted by apparitions of The Shaper",
+    "Players are assaulted by many dangerous Apparitions",
+    "Players are assaulted by Ruinous Ghosts"
+   ]
+  },
+  {
+   "id": "random-meteors",
+   "label": "Meteors on you",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players are randomly targeted by meteors",
+   "examples": [
+    "Players are randomly targeted by Meteors"
+   ]
+  },
+  {
+   "id": "damage-per-item-worn",
+   "label": "Less damage per item worn",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "less damage per (equipped item|item equipped)",
+   "examples": [
+    "Players deal 5% less Damage per Equipped Item",
+    "Players' Minions deal 5% less Damage per Item Equipped by their Master"
+   ]
+  },
+  {
+   "id": "rising-skill-costs",
+   "label": "Rising skill costs",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "increased cost of skills for each skill they've used",
+   "examples": [
+    "Players have 20% increased Cost of Skills for each Skill they've used Recently"
+   ]
+  },
+  {
+   "id": "recovery-cap",
+   "label": "Recovery capped",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players cannot recover life or energy shield above",
+   "examples": [
+    "Players cannot Recover Life or Energy Shield above 50% during Rituals in Area"
+   ]
+  },
+  {
+   "id": "maddening",
+   "label": "Maddening",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players in area are driven mad|maddening tentacles",
+   "examples": [
+    "Players in Area are driven mad",
+    "Area is infested with Maddening Tentacles"
+   ]
+  },
+  {
+   "id": "instability",
+   "label": "Instability",
+   "group": "player",
+   "severity": "warning",
+   "pattern": "players gain instability|unstable players eventually detonate",
+   "examples": [
+    "Players gain Instability on Kill",
+    "Unstable Players eventually detonate"
+   ]
+  },
+  {
+   "id": "malediction",
+   "label": "Malediction on hit",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "monsters inflict malediction",
+   "examples": [
+    "Monsters inflict Malediction on hit"
+   ]
+  },
+  {
+   "id": "damage-only-near",
+   "label": "Damage only up close",
+   "group": "monsters",
+   "severity": "warning",
+   "pattern": "monsters can only be damaged while within",
+   "examples": [
+    "Monsters can only be Damaged while within 2 metres of a Player"
+   ]
+  },
+  {
+   "id": "detonation-totems",
+   "label": "Detonation Totems",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "detonation totems",
+   "examples": [
+    "Area contains many Detonation Totems"
+   ]
+  },
+  {
+   "id": "roaming-hazards",
+   "label": "Roaming hazards",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "roaming hexfields|deatomisation storms",
+   "examples": [
+    "Area contains roaming Hexfields",
+    "Area contains Sirus' Deatomisation Storms"
+   ]
+  },
+  {
+   "id": "portals-close",
+   "label": "Portals close",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "portals to area close over time",
+   "examples": [
+    "Portals to Area close over time"
+   ]
+  },
+  {
+   "id": "solo-only",
+   "label": "One player only",
+   "group": "area",
+   "severity": "info",
+   "pattern": "maximum number of players in area is one",
+   "examples": [
+    "Maximum number of Players in Area is one"
+   ]
+  },
+  {
+   "id": "no-drops",
+   "label": "No drops",
+   "group": "area",
+   "severity": "warning",
+   "pattern": "monsters drop no items",
+   "examples": [
+    "Monsters drop no Items"
+   ]
+  },
+  {
+   "id": "no-experience",
+   "label": "No experience",
+   "group": "area",
+   "severity": "info",
+   "pattern": "players do not gain experience",
+   "examples": [
+    "Players do not gain Experience"
    ]
   },
   {
@@ -1099,9 +1364,10 @@
    "label": "Volatile cores",
    "group": "monsters",
    "severity": "warning",
-   "pattern": "volatile cores",
+   "pattern": "volatile cores?",
    "examples": [
-    "Rare Monsters have Volatile Cores"
+    "Rare Monsters have Volatile Cores",
+    "Monsters have 10% chance to have a Volatile Core"
    ]
   },
   {

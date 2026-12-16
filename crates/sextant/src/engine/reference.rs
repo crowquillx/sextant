@@ -90,18 +90,23 @@ fn minimums_path() -> PathBuf {
     Config::state_dir().join("map-regex-minimums.json")
 }
 
-/// The short name the regex builder shows for a number of the map.
+/// The short name the regex builder shows for a number of the map. The names only old maps
+/// carry say so: a minimum on them finds no map of the current version.
 fn number_label(id: &str, line: &str) -> String {
     match id {
-        "quantity" => "Quantity".to_owned(),
+        "atlas-drops" => "Atlas drops".to_owned(),
+        "quantity" => "Quantity (old maps)".to_owned(),
         "rarity" => "Rarity".to_owned(),
         "pack-size" => "Pack size".to_owned(),
         "currency" => "Currency".to_owned(),
         "maps" => "Maps".to_owned(),
+        "threads" => "Threads".to_owned(),
         "cards" => "Cards".to_owned(),
+        "monster-rarity" => "Monster rarity".to_owned(),
+        "effectiveness" => "Effectiveness".to_owned(),
         "waystones" => "Waystones".to_owned(),
-        "rare-monsters" => "Rare".to_owned(),
-        "magic-monsters" => "Magic".to_owned(),
+        "rare-monsters" => "Rare monsters (old)".to_owned(),
+        "magic-monsters" => "Magic monsters (old)".to_owned(),
         _ => line.to_owned(),
     }
 }
@@ -411,7 +416,7 @@ impl Engine {
         let minimums = &self.reference.minimums[game as usize];
         let numbers: Vec<RegexNumber> = map_numbers(game)
             .iter()
-            .map(|n| RegexNumber { id: n.id.to_owned(), label: number_label(n.id, n.label), line: n.label.to_owned(), min: minimums.get(n.id).copied().unwrap_or(0) })
+            .map(|n| RegexNumber { id: n.id.to_owned(), label: number_label(n.id, n.label), line: n.label.to_owned(), old: n.old, min: minimums.get(n.id).copied().unwrap_or(0) })
             .collect();
         let required: Vec<String> = map_numbers(game).iter().zip(&numbers).filter_map(|(n, v)| at_least_term(n, v.min)).collect();
         let from = BuiltFrom { table: r.clone(), avoid: avoid.clone(), want: want.clone(), required, limit };

@@ -649,7 +649,24 @@ pub struct ProfileSuggestion {
 }
 
 fn number(build: &Build, label: &str) -> Option<f64> {
-    build.extras.stats.iter().find(|(l, _)| l == label).and_then(|(_, v)| v.replace([',', '%'], "").trim().parse().ok())
+    let stated = build.extras.stats.iter().find(|(l, _)| l == label).and_then(|(_, v)| v.replace([',', '%'], "").trim().parse().ok());
+    stated.or_else(|| build.extras.zero_stats.iter().any(|l| l == label).then_some(0.0))
+}
+
+/// Skills that place totems without saying so in their name.
+const TOTEM_SKILLS: [&str; 4] = ["Ancestral Protector", "Ancestral Warchief", "Earthbreaker", "Searing Bond"];
+
+/// Curses that are hexes, of both games.
+const HEXES: [&str; 11] = [
+    "Bane", "Conductivity", "Despair", "Elemental Weakness", "Enfeeble", "Flammability", "Frostbite", "Hypothermia", "Punishment", "Temporal Chains", "Vulnerability",
+];
+
+/// Whether a gem is one of these skills, its Vaal version, its support or a transfigured one
+/// (`Searing Bond of Detonation`).
+fn is_skill(gem: &str, names: &[&str]) -> bool {
+    let gem = gem.to_ascii_lowercase();
+    let gem = gem.strip_prefix("vaal ").unwrap_or(&gem);
+    names.iter().any(|n| gem.strip_prefix(n.to_ascii_lowercase().as_str()).is_some_and(|rest| rest.is_empty() || rest == " support" || rest.starts_with(" of ")))
 }
 
 /// Suggests a [`MapProfile`] from what a build says about itself.
@@ -670,7 +687,8 @@ fn number(build: &Build, label: &str) -> Option<f64> {
 /// * a Righteous Fire build needs its regeneration;
 /// * Path of Building's saved numbers, when present, tell whether the build leeches,
 ///   blocks or crits at all, and whether it leans on block or spell suppression;
-/// * hexes among the gems decide whether curse immunity matters.
+/// * curses among the gems and items decide whether less curse effect matters, and whether
+///   any of them is a hex decides about immunity to hexes.
 ///
 /// What is **not** inferred, because the build data does not say it reliably: whether the
 /// main skill's hit damage is physical or elemental (so reflect is left at the default
@@ -709,9 +727,7 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
     let active_set = build.item_sets.iter().find(|s| s.active).or(build.item_sets.first());
     let item_mods: Vec<String> = active_set.iter().flat_map(|s| s.slots.iter()).flat_map(|(_, item)| item.mods.iter()).map(|m| m.trim().to_string()).collect();
     let keystone = |name: &str| keystones.iter().any(|k| k.eq_ignore_ascii_case(name)) || item_mods.iter().any(|m| m.eq_ignore_ascii_case(name));
-    // Totem skills whose names do not say so.
-    const TOTEM_SKILLS: [&str; 4] = ["Ancestral Warchief", "Vaal Ancestral Warchief", "Ancestral Protector", "Searing Bond"];
-    let is_totem = |name: &str| word(name, "totem") || word(name, "ballista") || TOTEM_SKILLS.iter().any(|t| name.eq_ignore_ascii_case(t));
+    let is_totem = |name: &str| word(name, "totem") || word(name, "ballista") || is_skill(name, &TOTEM_SKILLS);
 
     // Who deals the main skill's damage.
     let main = gems(true);
@@ -762,6 +778,9 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
         for id in ["poison", "extra-chaos", "wither", "desecrated-ground"] {
             set(&mut profile, id, None, "Chaos Inoculation: immune to chaos damage.".to_string());
         }
+        if game == Game::Poe2 {
+            set(&mut profile, "bleed", None, "Chaos Inoculation: immune to bleeding.".to_string());
+        }
     }
     if keystone("Blood Magic") {
         set(&mut profile, "blood-magic", None, "The build already has Blood Magic.".to_string());
@@ -771,6 +790,7 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
     }
     if keystone("Elemental Equilibrium") {
         set(&mut profile, "elemental-equilibrium", None, "The build already has Elemental Equilibrium.".to_string());
+        set(&mut profile, "no-exposure", Some(Severity::Warning), "Elemental Equilibrium works by inflicting Exposure.".to_string());
     }
     for name in ["Elemental Overload", "Resolute Technique"] {
         if keystone(name) {
@@ -787,10 +807,12 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
 
     // Path of Building's numbers, when the build carries them.
     let life = number(build, "Life").filter(|l| *l > 0.0);
-    // The build reader drops stats whose value is zero, and Path of Building has saved
-    // these two since long before any build one could still import, so with the life
-    // total present a missing one means zero.
-    let zero = |label: &str| life.is_some() && number(build, label).is_none();
+    // Only what it says is zero: a missing stat may be one this version saves under another name,
+    // as newer ones do with the chance to block ("effective").
+    let first = |labels: &[&str]| labels.iter().find_map(|l| number(build, l));
+    let zero = |labels: &[&str]| first(labels) == Some(0.0);
+    let block = first(&["Block chance % (effective)", "Block chance %"]);
+    let spell_block = first(&["Spell block chance % (effective)", "Spell block chance %"]);
     if let (Some(life), Some(life_leech)) = (life, number(build, "Life leech / s"))
         && life_leech >= life * 0.1
     {
@@ -798,25 +820,27 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
         set(&mut profile, "no-leech", Some(Severity::Deadly), reason.clone());
         set(&mut profile, "less-leech", Some(Severity::Warning), reason);
     }
-    if zero("Life leech / s") && zero("Energy shield leech / s") && zero("Mana leech / s") {
+    if zero(&["Life leech / s"]) && zero(&["Energy shield leech / s"]) && zero(&["Mana leech / s"]) {
         for id in ["no-leech", "less-leech"] {
             set(&mut profile, id, None, "Path of Building counts no life, mana or energy shield leech.".to_string());
         }
     }
-    if zero("Block chance %") && zero("Spell block chance %") {
+    if block == Some(0.0) && spell_block == Some(0.0) {
         for id in ["less-block", "no-block"] {
             set(&mut profile, id, None, "The build has no chance to block.".to_string());
         }
-    } else if let Some(block) = number(build, "Block chance %").filter(|b| *b >= 50.0) {
+    } else if let Some((much, what)) = [(block, "block"), (spell_block, "spell block")].into_iter().find_map(|(b, what)| Some((b.filter(|b| *b >= 50.0)?, what))) {
         for id in ["less-block", "no-block"] {
-            set(&mut profile, id, Some(Severity::Deadly), format!("The build relies on {block:.0}% block chance."));
+            set(&mut profile, id, Some(Severity::Deadly), format!("The build relies on {much:.0}% {what} chance."));
         }
     }
-    // No conclusion from a missing suppression stat: older Path of Building versions never saved it.
-    if let Some(s) = number(build, "Spell suppression chance %").filter(|s| *s >= 75.0) {
+    if let Some(s) = first(&["Spell suppression chance % (effective)", "Spell suppression chance %"]).filter(|s| *s >= 75.0) {
         set(&mut profile, "no-suppression", Some(Severity::Deadly), format!("The build relies on {s:.0}% spell suppression."));
     }
-    if let Some(crit) = number(build, "Critical hit chance %") {
+    // The chance after accuracy and luck can be far below or above the skill's own; a build that
+    // scales critical strikes is high on one of the two.
+    let crits = ["Critical hit chance %", "Critical hit chance % (before accuracy and luck)", "Critical hit chance % (before luck)"];
+    if let Some(crit) = crits.iter().filter_map(|l| number(build, l)).reduce(f64::max) {
         if crit < 10.0 {
             set(&mut profile, "crit-resist", None, format!("The main skill's critical strike chance is {crit:.1}%."));
         } else if crit >= 40.0 {
@@ -824,21 +848,23 @@ pub fn suggest_profile(build: &Build, keystones: &[String]) -> ProfileSuggestion
         }
     }
 
-    // Curses.
-    const HEXES: [&str; 15] = [
-        "Despair", "Elemental Weakness", "Enfeeble", "Flammability", "Frostbite", "Conductivity", "Vulnerability", "Temporal Chains", "Punishment", "Assassin's Mark",
-        "Poacher's Mark", "Sniper's Mark", "Warlord's Mark", "Bane", "Hypothermia",
-    ];
-    let curse_gem = all.iter().find(|g| HEXES.iter().any(|h| g.name.eq_ignore_ascii_case(h) || g.name.eq_ignore_ascii_case(&format!("Vaal {h}"))));
-    let curse_item = item_mods.iter().find(|m| lower(m).starts_with("curse enemies with"));
-    match (curse_gem, curse_item) {
-        (Some(gem), _) => {
+    // Curses. Marks are curses in the first game, and only hexes are stopped by immunity to hexes.
+    // In the second game curse effect has nothing to do with marks.
+    let curses = |line: &str| {
+        let line = lower(line);
+        line.contains("curse") && !line.starts_with("you are") && HEXES.iter().any(|h| line.contains(&h.to_ascii_lowercase()))
+    };
+    let hex_gem = all.iter().find(|g| !g.support && is_skill(&g.name, &HEXES));
+    let mark_gem = all.iter().find(|g| !g.support && word(&g.name, "mark"));
+    let hex_item = item_mods.iter().find(|m| curses(m));
+    match (hex_gem, hex_item, mark_gem) {
+        (Some(gem), ..) => set(&mut profile, "less-curse-effect", Some(Severity::Warning), format!("The build curses with {}.", gem.name)),
+        (None, Some(line), _) => set(&mut profile, "less-curse-effect", Some(Severity::Warning), format!("An item curses ({line}).")),
+        (None, None, Some(gem)) if game == Game::Poe1 => {
             set(&mut profile, "less-curse-effect", Some(Severity::Warning), format!("The build curses with {}.", gem.name));
+            set(&mut profile, "hexproof", None, format!("{} is a mark, not a hex.", gem.name));
         }
-        (None, Some(line)) => {
-            set(&mut profile, "less-curse-effect", Some(Severity::Warning), format!("An item curses on hit ({line})."));
-        }
-        (None, None) if !all.is_empty() && !item_mods.is_empty() => {
+        (None, None, None) if !all.is_empty() && !item_mods.is_empty() => {
             for id in ["hexproof", "less-curse-effect"] {
                 set(&mut profile, id, None, "The build applies no curses.".to_string());
             }
@@ -1125,6 +1151,39 @@ mod tests {
         assert!(!vortex.profile.ignore.contains("reflect-elemental"));
     }
 
+    /// Path of Building saves the chance to block under another name than it used to. What it does
+    /// not save is not taken for zero.
+    #[test]
+    fn block_and_crit_are_read_from_either_name() {
+        let with = |stats: &str| {
+            let xml = format!(r#"<PathOfBuilding><Build level="95" targetVersion="3_0" className="Duelist" ascendClassName="Gladiator"><PlayerStat stat="Life" value="5000"/>{stats}</Build><Skills/><Tree activeSpec="1"><Spec treeVersion="3_28" classId="4" ascendClassId="2" nodes="1,2"/></Tree><Items/><Config/></PathOfBuilding>"#);
+            suggest_profile(&crate::parse_pob_xml(&xml).unwrap(), &[])
+        };
+        let stat = |name: &str, value: &str| format!(r#"<PlayerStat stat="{name}" value="{value}"/>"#);
+        let reason = |s: &ProfileSuggestion, id: &str| s.reasons.iter().find(|r| r.rule_id == id).map(|r| (r.severity, r.reason.clone()));
+        for (block, spell, suppress) in [("EffectiveBlockChance", "EffectiveSpellBlockChance", "EffectiveSpellSuppressionChance"), ("BlockChance", "SpellBlockChance", "SpellSuppressionChance")] {
+            let blocks = with(&[stat(block, "68"), stat(spell, "30"), stat(suppress, "100")].concat());
+            for id in ["less-block", "no-block"] {
+                assert_eq!(reason(&blocks, id), Some((Some(Severity::Deadly), "The build relies on 68% block chance.".into())), "{block}");
+            }
+            assert_eq!(reason(&blocks, "no-suppression").unwrap().0, Some(Severity::Deadly));
+            let spells = with(&[stat(block, "20"), stat(spell, "70")].concat());
+            assert_eq!(reason(&spells, "no-block").unwrap().1, "The build relies on 70% spell block chance.");
+            let some = with(&[stat(block, "9"), stat(spell, "0")].concat());
+            assert_eq!((reason(&some, "no-block"), reason(&some, "less-block")), (None, None), "{block}");
+            let none = with(&[stat(block, "0"), stat(spell, "0"), stat(suppress, "0")].concat());
+            assert_eq!(reason(&none, "no-block"), Some((None, "The build has no chance to block.".into())), "{block}");
+            assert_eq!(reason(&none, "no-suppression"), None);
+        }
+        assert!(with("").reasons.is_empty(), "{:?}", with("").reasons);
+        // Bad accuracy makes the effective chance small; the skill still crits.
+        let crits = |stats: &[(&str, &str)]| reason(&with(&stats.iter().map(|(n, v)| stat(n, v)).collect::<String>()), "crit-resist").map(|r| r.0);
+        assert_eq!(crits(&[("PreEffectiveCritChance", "22"), ("CritChance", "1.32")]), None);
+        assert_eq!(crits(&[("PreEffectiveCritChance", "5"), ("CritChance", "4.5")]), Some(None));
+        assert_eq!(crits(&[("PreEffectiveCritChance", "30"), ("CritChance", "51")]), Some(Some(Severity::Warning)));
+        assert_eq!(crits(&[("CritChance", "0")]), Some(None));
+    }
+
     #[test]
     fn suggestion_follows_keystones_and_skills() {
         use crate::build::{Gem, SkillGroup};
@@ -1164,6 +1223,30 @@ mod tests {
         assert!(s.profile.ignore.contains("reflect-elemental"));
         assert_eq!(s.profile.severities.get("minion-speed"), Some(&Severity::Warning));
         assert_eq!(s.profile.severities.get("damage-per-ally"), Some(&Severity::Warning));
+
+        // Transfigured gems and supports that summon totems; a mark is no hex.
+        for (gems, totem) in [(vec![gem("Searing Bond of Detonation", false)], true), (vec![gem("Ground Slam", false), gem("Earthbreaker Support", true)], true), (vec![gem("Ground Slam", false)], false)] {
+            let s = suggest_profile(&build(gems), &[]);
+            assert_eq!(s.profile.severities.contains_key("fewer-totems"), totem, "{:?}", s.reasons);
+            assert_eq!(s.profile.ignore.contains("reflect-physical"), totem);
+        }
+        assert!(poacher.profile.ignore.contains("hexproof"));
+        let hexes = suggest_profile(&build(vec![gem("Bane of Condemnation", false), gem("Alchemist's Mark", false)]), &[]);
+        assert!(hexes.profile.severities.contains_key("less-curse-effect") && !hexes.profile.ignore.contains("hexproof"), "{:?}", hexes.reasons);
+        let mut geared = build(vec![gem("Lightning Arrow", false)]);
+        let wears = |line: &str| crate::build::ItemSet { active: true, slots: vec![("Gloves".into(), crate::build::BuildItem { mods: vec![line.into()], ..Default::default() })], ..Default::default() };
+        for (line, curses) in [("Curse Enemies with Despair on Hit", true), ("Curse non-Cursed Enemies with Enfeeble on Block", true), ("You are Cursed with Vulnerability", false), ("+40 to maximum Life", false)] {
+            geared.item_sets = vec![wears(line)];
+            let s = suggest_profile(&geared, &[]);
+            assert_eq!((s.profile.severities.contains_key("less-curse-effect"), s.profile.ignore.contains("hexproof")), (curses, !curses), "{line}");
+        }
+        // Elemental Equilibrium inflicts Exposure.
+        let ee = suggest_profile(&build(vec![gem("Fireball", false)]), &["Elemental Equilibrium".to_string()]);
+        assert_eq!(ee.profile.severities.get("no-exposure"), Some(&Severity::Warning));
+        // In the second game Chaos Inoculation also stops bleeding.
+        let mut ci = build(vec![gem("Fireball", false)]);
+        ci.game = Game::Poe2;
+        assert!(suggest_profile(&ci, &["Chaos Inoculation".to_string()]).profile.ignore.contains("bleed"));
 
         // Nothing known about the build: nothing suggested.
         let empty = suggest_profile(&build(Vec::new()), &[]);
