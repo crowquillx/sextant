@@ -4,7 +4,7 @@
 //! test data is parsed with many of its values swapped, one at a time.
 
 use serde_json::Value;
-use sextant_net::{PriceIndex, parse_build_index, parse_character_items, parse_characters, parse_estimate, parse_exchange, parse_fetch, parse_history, parse_stash_page, value_items};
+use sextant_net::{PriceIndex, parse_character_items, parse_characters, parse_estimate, parse_exchange, parse_fetch, parse_history, parse_stash_page, value_items};
 use sextant_net::Game;
 
 fn read(dir: &str, name: &str) -> String {
@@ -148,9 +148,5 @@ fn account_answers() {
     }
     for (name, json) in fixtures("net", "poeprices_") {
         never_panics(&name, 60, &json, |t| drop(parse_estimate(t)));
-    }
-    for (name, json) in fixtures("builds", "ninja_") {
-        let game = if name.contains("poe2") { Game::Poe2 } else { Game::Poe1 };
-        never_panics(&name, 120, &json, |t| drop(parse_build_index(game, t)));
     }
 }

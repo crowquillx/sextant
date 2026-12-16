@@ -37,7 +37,7 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("build-duplicate", |s| { s.tab = Tab::Build; s.build = BuildView { duplicate: Some(DuplicateView { name: "Ice Shot Deadeye".into(), existing: "My league starter".into() }), ..mock_build() }; }),
                     ("build-export", |s| { s.switch_game(true); s.tab = Tab::Build; s.build = BuildView { export: Some(mock_export()), can_export: true, ..mock_build() }; }),
                     ("build-real-clusters", |s| { s.tab = Tab::Build; s.build = real_cluster_build(); s.build_section = 2; }),
-                    ("build-empty", |s| { s.tab = Tab::Build; s.build = BuildView { library: mock_build().library.into_iter().take(1).map(|r| LibraryRow { active: false, ..r }).collect(), import_hint: mock_build().import_hint, meta: mock_build().meta, meta_note: "poe.ninja · Covens · 124,452 characters".into(), ..Default::default() }; }),
+                    ("build-empty", |s| { s.tab = Tab::Build; s.build = BuildView { library: mock_build().library.into_iter().take(1).map(|r| LibraryRow { active: false, ..r }).collect(), import_hint: mock_build().import_hint, ..Default::default() }; }),
                     ("regex", |s| { s.tab = Tab::Tools; s.adopt_tools(mock_tools()); }),
                     ("strings", |s| { s.tab = Tab::Tools; s.tools = mock_tools(); s.tools_section = 1; }),
                     ("sheets", |s| { s.tab = Tab::Tools; s.tools = mock_tools(); s.tools_section = 2; }),
@@ -697,12 +697,6 @@ pub fn mock_build() -> BuildView {
         tree_notes: vec!["A Lethal Pride is socketed in this tree. The passives it changes are only known for builds saved by Path of Building; here it is shown on its socket only.".into()],
         source: vec![("Imported from".into(), "Solved Exile".into()), ("Made for".into(), "3.30".into())],
         other: vec![("Build.viewMode".into(), "TREE".into()), ("Calcs.Input.misc_buffMode".into(), "EFFECTIVE".into())],
-        meta: vec![
-            MetaRow { class: "Elementalist".into(), skill: "Ethereal Knives of the Massacre".into(), share: 5.5, trend: 1, url: "https://poe.ninja".into() },
-            MetaRow { class: "Chieftain".into(), skill: "Righteous Fire".into(), share: 4.1, trend: -1, url: "https://poe.ninja".into() },
-            MetaRow { class: "Deadeye".into(), skill: "Lightning Arrow".into(), share: 3.7, trend: 0, url: "https://poe.ninja".into() },
-        ],
-        meta_note: "poe.ninja · Covens · 124,452 characters".into(),
         ..Default::default()
     }
 }

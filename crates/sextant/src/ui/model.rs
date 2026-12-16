@@ -1245,18 +1245,7 @@ pub struct ConfigSetView {
     pub custom_mods: Vec<String>,
 }
 
-/// One row of "what people are playing".
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct MetaRow {
-    pub class: String,
-    pub skill: String,
-    pub share: f32,
-    /// Rising (1), falling (-1) or steady.
-    pub trend: i8,
-    pub url: String,
-}
-
-/// The Build tab: the active build of this game, the saved ones, and what is popular.
+/// The Build tab: the active build of this game and the saved ones.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildView {
     /// Empty when no build is active.
@@ -1324,8 +1313,6 @@ pub struct BuildView {
     pub tree_lists: Vec<TreeList>,
     /// Why there are no lists yet, or what the tree could not show.
     pub tree_notes: Vec<String>,
-    pub meta: Vec<MetaRow>,
-    pub meta_note: String,
     /// `Importing…`, or empty.
     pub progress: String,
     pub error: String,

@@ -42,8 +42,8 @@ pub use build::{
     decode_pob_code, parse_build, parse_build_file, parse_pob_code, parse_pob_xml, parse_remote, parse_solved_exile_page, to_build_file,
 };
 pub use build::{
-    BuildExtras, BuildOrigin, CharacterEntry, ConfigSet, NINJA_VERSION_PLACEHOLDER, SkillSet, TimelessEdit, encode_pob_code, ninja_snapshot_version, parse_character,
-    parse_character_list, parse_ninja_character, title_level_range, title_level_ranges, to_build_file_with,
+    BuildExtras, BuildOrigin, CharacterEntry, ConfigSet, SkillSet, TimelessEdit, encode_pob_code, parse_character,
+    parse_character_list, title_level_range, title_level_ranges, to_build_file_with,
 };
 pub use category::{category_table, trade_category};
 pub use data::{DataError, GameData, ItemEntry, StatEntry, StaticEntry};

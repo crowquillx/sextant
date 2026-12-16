@@ -6,8 +6,7 @@
 //!   documented at <https://www.pathofexile.com/developer/docs/game> ("Build Planner (PoE2 only)",
 //!   version 1, experimental);
 //! * Solved Exile share pages ([`parse_solved_exile_page`]);
-//! * poe.ninja character documents ([`parse_ninja_character`]) and the official site's
-//!   character API ([`parse_character`], [`parse_character_list`]).
+//! * the official site's character API ([`parse_character`], [`parse_character_list`]).
 //!
 //! Nothing a source says is dropped: what has no field of its own is kept verbatim in the
 //! `other` lists ([`BuildExtras::other`], [`Gem::other`], [`SkillGroup::other`], …), and the
@@ -46,7 +45,7 @@ pub const MAX_POB_CODE_CHARS: usize = 4 * 1024 * 1024;
 
 /// One line naming every source [`classify`] accepts; used in error messages.
 pub const SUPPORTED_SOURCES: &str = "a Path of Building code, a PoE 2 .build file, or an HTTPS link to pobb.in, pastebin.com, poe.ninja/pob, \
-     poe.ninja/poe2/pob, a poe.ninja character page, maxroll.gg/poe/pob, maxroll.gg/poe2/pob, pob.codes, rentry.co, poedb.tw/pob or app.solvedexile.com/b";
+     poe.ninja/poe2/pob, maxroll.gg/poe/pob, maxroll.gg/poe2/pob, pob.codes, rentry.co, poedb.tw/pob or app.solvedexile.com/b";
 
 /// Why a build could not be read or written. The `Display` text is meant for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -556,28 +555,6 @@ pub enum RemoteFormat {
     PobCode,
     /// The body is a Solved Exile share page (HTML).
     SolvedExilePage,
-    /// The body is poe.ninja's JSON for one character ([`parse_ninja_character`]).
-    /// [`RemoteBuild::fetch_url`] contains the placeholder [`NINJA_VERSION_PLACEHOLDER`], to be
-    /// replaced by the snapshot version of the league (see [`ninja_snapshot_version`]).
-    NinjaCharacter,
-}
-
-/// Stands in [`RemoteBuild::fetch_url`] for the snapshot version poe.ninja's character API wants.
-pub const NINJA_VERSION_PLACEHOLDER: &str = "{version}";
-
-/// The snapshot version of a league in poe.ninja's `index-state` document
-/// (`https://poe.ninja/poe1/api/data/index-state`, `…/poe2/api/data/index-state`):
-/// `snapshotVersions[].{url, version}`. `league` is the league's URL name (`mercenaries`).
-pub fn ninja_snapshot_version(index_state_json: &str, league: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(index_state_json).ok()?;
-    let versions = value.get("snapshotVersions")?.as_array()?;
-    let wanted = league.trim().to_ascii_lowercase();
-    versions
-        .iter()
-        .find(|v| ["url", "snapshotName", "name"].iter().any(|k| v.get(*k).and_then(Value::as_str).is_some_and(|s| s.to_ascii_lowercase() == wanted)))
-        .and_then(|v| v.get("version"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
 }
 
 /// A build link accepted by [`classify`].
@@ -639,7 +616,6 @@ fn looks_like_code(s: &str) -> bool {
 /// | `pastebinp.com/<id>` | `https://pastebinp.com/raw/<id>` |
 /// | `rentry.co/<id>` | `https://rentry.co/paste/<id>/raw` |
 /// | `poedb.tw/pob/<id>` | `https://poedb.tw/pob/<id>/raw` |
-/// | `poe.ninja/[poe1/\|poe2/]builds/<league>/character/<account>/<character>` | `https://poe.ninja/<game>/api/builds/{version}/character?account=…&name=…&overview=<league>` ([`RemoteFormat::NinjaCharacter`]) |
 /// | `pob://<site>/<id>` (Path of Building's own link scheme) | as the site above |
 ///
 /// The poe.ninja and Maxroll endpoints are the ones Path of Building itself downloads from
@@ -718,10 +694,10 @@ fn classify_url(rest: &str) -> Result<RemoteBuild, BuildError> {
     let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let segs: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-    // poe.ninja character pages carry account and character names, which may be percent-encoded.
-    let is_name = |s: &str| !s.is_empty() && s.len() <= 256 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'%' | b'.' | b'~'));
-    let ninja_character = host == "poe.ninja" && segs.contains(&"character");
-    if segs.iter().any(|p| if ninja_character { !is_name(p) } else { !is_id(p) }) {
+    if host == "poe.ninja" && segs.contains(&"character") {
+        return Err(bad("poe.ninja does not let other programs read its character pages: use the page's Path of Building export and paste that code here"));
+    }
+    if !segs.iter().all(|p| is_id(p)) {
         return Err(bad("this link is malformed"));
     }
     let remote = |fetch_url: String, page_url: String, format: RemoteFormat| RemoteBuild {
@@ -754,19 +730,6 @@ fn classify_url(rest: &str) -> Result<RemoteBuild, BuildError> {
             )),
             _ => Err(no_build()),
         },
-        "poe.ninja" if ninja_character => {
-            // poe.ninja/builds/<league>/character/<account>/<character> and the same under /poe1, /poe2.
-            let (game, league, account, character) = match segs.as_slice() {
-                ["builds", league, "character", account, character] | ["poe1", "builds", league, "character", account, character] => ("poe1", *league, *account, *character),
-                ["poe2", "builds", league, "character", account, character] => ("poe2", *league, *account, *character),
-                _ => return Err(no_build()),
-            };
-            Ok(remote(
-                format!("https://poe.ninja/{game}/api/builds/{NINJA_VERSION_PLACEHOLDER}/character?account={account}&name={character}&overview={league}"),
-                format!("https://poe.ninja/{game}/builds/{league}/character/{account}/{character}"),
-                RemoteFormat::NinjaCharacter,
-            ))
-        }
         "pob.codes" | "api.pob.codes" => match segs.as_slice() {
             ["b", id] | [id, "raw"] | [id] if *id != "b" => Ok(remote(format!("https://api.pob.codes/{id}/raw"), format!("https://pob.codes/b/{id}"), RemoteFormat::PobCode)),
             _ => Err(no_build()),
@@ -837,7 +800,6 @@ pub fn parse_remote(remote: &RemoteBuild, body: &str) -> Result<Build, BuildErro
             Ok(build)
         }
         RemoteFormat::SolvedExilePage => parse_solved_exile_page(body, Some(&remote.page_url)),
-        RemoteFormat::NinjaCharacter => parse_ninja_character(body, Some(&remote.page_url)),
     }
 }
 
@@ -3160,29 +3122,6 @@ impl Build {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Characters from poe.ninja
-// ---------------------------------------------------------------------------------------------
-
-/// Parses poe.ninja's answer for one character (the JSON behind a character page): the
-/// Path of Building code it carries (`pathOfBuildingExport`) is the build; name, account and
-/// league come from the page's own fields.
-pub fn parse_ninja_character(json: &str, page_url: Option<&str>) -> Result<Build, BuildError> {
-    let value: Value = serde_json::from_str(json.trim()).map_err(|e| BuildError::Page(format!("poe.ninja's answer is not valid JSON ({e})")))?;
-    let obj = value.as_object().ok_or_else(|| BuildError::Page("poe.ninja's answer is not an object".into()))?;
-    let code = json_text(obj, "pathOfBuildingExport").ok_or_else(|| BuildError::Page("poe.ninja's answer carries no Path of Building code".into()))?;
-    let mut build = parse_pob_code(&code)?;
-    build.link = page_url.map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
-    build.author = json_text(obj, "account");
-    if let Some(name) = json_text(obj, "name") {
-        build.name = name;
-    }
-    if let Some(league) = json_text(obj, "league") {
-        build.extras.origin.get_or_insert_with(BuildOrigin::default).league.get_or_insert(league);
-    }
-    Ok(build)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4626,28 +4565,10 @@ Forge Maul
         assert_eq!(remote("pob://pobbin/abc123").0, "https://pobb.in/abc123/raw");
         assert_eq!(remote("pob:\\\\poeninja\\abc123").0, "https://poe.ninja/poe1/pob/raw/abc123");
         assert!(classify("pob://elsewhere/abc").is_err());
-        // poe.ninja character pages, as "Most played" links to them.
-        let (fetch, page, format) = remote("https://poe.ninja/poe1/builds/mercenaries/character/Some-1234/Zap%C3%A9r?i=3&search=class%3DSlayer");
-        assert_eq!(format, RemoteFormat::NinjaCharacter);
-        assert_eq!(fetch, "https://poe.ninja/poe1/api/builds/{version}/character?account=Some-1234&name=Zap%C3%A9r&overview=mercenaries");
-        assert_eq!(page, "https://poe.ninja/poe1/builds/mercenaries/character/Some-1234/Zap%C3%A9r");
-        assert_eq!(remote("https://poe.ninja/builds/settlers/character/A-1/B").0, "https://poe.ninja/poe1/api/builds/{version}/character?account=A-1&name=B&overview=settlers");
-        assert!(remote("https://poe.ninja/poe2/builds/dawn/character/A-1/B").0.starts_with("https://poe.ninja/poe2/api/builds/{version}/character?"));
-        assert!(classify("https://poe.ninja/poe1/builds/mercenaries").is_err());
-        assert!(classify("https://poe.ninja/poe1/builds/x/character/a/b/c").is_err());
-        assert!(classify("https://poe.ninja/poe1/builds/x/character/a&b=1/c").is_err());
-
-        let state = r#"{"economyLeagues":[],"snapshotVersions":[{"url":"mercenaries","type":"exp","name":"Mercenaries","version":"0712-20250801-11111","snapshotName":"mercenaries"},{"url":"settlers","version":"2","name":"Settlers"}]}"#;
-        assert_eq!(ninja_snapshot_version(state, "Mercenaries").as_deref(), Some("0712-20250801-11111"));
-        assert_eq!(ninja_snapshot_version(state, "nope"), None);
-
-        // The character document carries a Path of Building code.
-        let code = load("pob_real_occultist_vortex_3_13.xml").pob_code().unwrap().to_string();
-        let body = json!({"account": "Some-1234", "name": "Zapér", "league": "Mercenaries", "pathOfBuildingExport": code}).to_string();
-        let build = parse_remote(&RemoteBuild { host: "poe.ninja".into(), fetch_url: fetch, page_url: page.clone(), format }, &body).unwrap();
-        assert_eq!((build.name.as_str(), build.author.as_deref(), build.link.as_deref()), ("Zapér", Some("Some-1234"), Some(page.as_str())));
-        assert_eq!(build.extras.origin.as_ref().unwrap().league.as_deref(), Some("Mercenaries"));
-        assert_eq!(build.ascendancy.as_deref(), Some("Occultist"));
-        assert!(parse_ninja_character("{}", None).is_err());
+        // poe.ninja keeps its character pages to itself: the message says what to do instead.
+        for page in ["https://poe.ninja/poe1/builds/mercenaries/character/Some-1234/Zap%C3%A9r?i=3", "https://poe.ninja/poe2/builds/dawn/character/A-1/B"] {
+            let err = classify(page).unwrap_err().to_string();
+            assert!(err.contains("Path of Building export"), "{err}");
+        }
     }
 }

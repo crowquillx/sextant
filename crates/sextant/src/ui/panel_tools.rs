@@ -340,40 +340,6 @@ fn library(s: &PanelState) -> El {
         }
         body = body.child(section);
     }
-    if !v.meta.is_empty() {
-        let mut list = list_box();
-        for (i, m) in v.meta.iter().enumerate() {
-            let url = m.url.clone();
-            let (arrow, color) = match m.trend {
-                1 => ("▲", p.good),
-                -1 => ("▼", p.bad),
-                _ => ("", p.faint),
-            };
-            list = list.child(
-                row().key(format!("meta-{i}"))
-                    .w_full()
-                    .h(28.0)
-                    .px(8.0)
-                    .gap(8.0)
-                    .center_y()
-                    .fill(stripe(i))
-                    .hover_fill(p.surface)
-                    .cursor(rune::Cursor::Pointer)
-                    .role("link")
-                    .label(format!("{} {} on poe.ninja", m.skill, m.class))
-                    .help("Open on poe.ninja in your browser")
-                    .on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenUrl(url.clone())))
-                    .child(text(m.skill.clone()).font(theme::BODY).color(p.text).truncate().grow(1.0).shrink())
-                    .child(text(m.class.clone()).font(theme::SMALL).color(p.muted).truncate())
-                    .child(text(arrow).font(theme::SMALL).color(color).w(10.0))
-                    .child(text(format!("{:.1}%", m.share)).font(theme::NUM).color(p.text).w(44.0).align(rune::Align::End)),
-            );
-        }
-        body = body.child(col().w_full().gap(6.0).child(theme::caption("Most played")).child(list));
-    }
-    if !v.meta_note.is_empty() {
-        body = body.child(text(v.meta_note.clone()).font(theme::SMALL).color(p.faint).wrap());
-    }
     body
 }
 

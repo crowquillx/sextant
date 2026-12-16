@@ -63,7 +63,7 @@ pub enum Cmd {
     /// Settings: store the account name and, when given, a new session cookie.
     SignIn { account: String, session: Option<sextant_net::secrets::Secret> },
     SignOut,
-    /// Build tab: refresh it (library, popular builds).
+    /// Build tab opened: refresh it.
     BuildOpen,
     /// Import a build from a link, a Path of Building code or a .build document.
     BuildImport(String),

@@ -1,17 +1,15 @@
-//! Importing builds: one download per pasted link, poe.ninja's "what is popular" index, and the
-//! PoE2 Build Planner directory on disk.
+//! Importing builds: one download per pasted link, the user's own characters, and the PoE2 Build
+//! Planner directory on disk.
 //!
 //! * [`BuildFetcher`] turns a pasted string into a [`Build`]. Codes and `.build` documents are
 //!   parsed locally; a link to a known site (see [`sextant_core::build::classify`]) costs exactly
 //!   one document. Requests carry a `User-Agent` and an `Accept` header and nothing else: no
 //!   cookie, no session.
-//! * [`MetaBuilds`] reads `https://poe.ninja/{poe1|poe2}/api/data/build-index-state`.
 //! * [`find_build_planner_dirs_for_user`], [`planner_build_files`] and [`write_build_file_with`]
 //!   handle the game's `BuildPlanner` directory, which PoE2 watches for `*.build` files.
 //! * [`CharacterImporter`] reads the user's own characters from the official site (the only
 //!   part that sends a session cookie, and only to that site).
 
-use crate::cache::DataCache;
 use crate::error::NetError;
 use crate::http::{DEFAULT_USER_AGENT, HttpRequest, Transport, UreqTransport, url_encode};
 use crate::trade::ClientConfig;
@@ -20,7 +18,7 @@ use crate::ratelimit::{RateLimiter, retry_after};
 use crate::secrets::{Secret, valid_poesessid};
 use crate::stash::{CHARACTER_ENDPOINT, STASH_ORIGIN, stash_limiter};
 use sextant_core::build::{
-    Build, BuildError, BuildFileExport, BuildInput, CharacterEntry, NINJA_VERSION_PLACEHOLDER, RemoteBuild, RemoteFormat, classify, ninja_snapshot_version, parse_build_file,
+    Build, BuildError, BuildFileExport, BuildInput, CharacterEntry, RemoteBuild, classify, parse_build_file,
     parse_character, parse_character_list, parse_pob_code, parse_pob_xml, parse_remote, to_build_file_with,
 };
 use sextant_core::tree::PassiveTree;
@@ -92,21 +90,7 @@ impl BuildFetcher {
 
     /// Downloads the document behind a classified link and parses it.
     pub fn fetch_remote(&self, remote: &RemoteBuild) -> Result<Build, NetError> {
-        let mut url = remote.fetch_url.clone();
-        if remote.format == RemoteFormat::NinjaCharacter && url.contains(NINJA_VERSION_PLACEHOLDER) {
-            // poe.ninja's character API is addressed by the snapshot version of the league.
-            let game = if url.contains("/poe2/") { "poe2" } else { "poe1" };
-            let league = url.split("overview=").nth(1).and_then(|l| l.split('&').next()).unwrap_or_default().to_string();
-            let index = self.download(&format!("https://poe.ninja/{game}/api/data/index-state"), &remote.host)?;
-            let version = ninja_snapshot_version(&index, &league).ok_or_else(|| {
-                NetError::InvalidInput(format!(
-                    "poe.ninja does not say which snapshot its character pages of \"{league}\" are served from, so this page cannot be imported directly; \
-                     use the page's Path of Building export and paste that link or code instead"
-                ))
-            })?;
-            url = url.replace(NINJA_VERSION_PLACEHOLDER, &url_encode(&version));
-        }
-        let body = self.download(&url, &remote.host)?;
+        let body = self.download(&remote.fetch_url, &remote.host)?;
         parse_remote(remote, &body).map_err(build_error)
     }
 
@@ -280,216 +264,6 @@ impl CharacterImporter {
             build.name = character.to_string();
         }
         Ok(build)
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// poe.ninja build index
-// ---------------------------------------------------------------------------------------------
-
-/// One popular archetype of a league on poe.ninja.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MetaEntry {
-    /// Class or ascendancy as poe.ninja names it (`Elementalist`, `Gemling Legionnaire`).
-    pub class: String,
-    /// Main skill. poe.ninja lists it for PoE1 only; PoE2 entries are per class.
-    pub skill: Option<String>,
-    /// Share of the league's indexed characters, in percent.
-    pub share_percent: f64,
-    /// poe.ninja's trend marker: `1` rising, `-1` falling, `0` steady.
-    pub trend: i32,
-}
-
-/// The builds overview of one league on poe.ninja.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LeagueMeta {
-    /// Which game the league belongs to.
-    pub game: Game,
-    /// League name (`Hardcore Covens`).
-    pub league: String,
-    /// poe.ninja's URL slug of the league (`covenshc`).
-    pub url: String,
-    /// Number of indexed characters.
-    pub total: u64,
-    /// Whether it is a hardcore league.
-    pub hardcore: bool,
-    /// poe.ninja's league category: `0` for the current challenge leagues, `1` for permanent
-    /// leagues and `2` for private or event leagues, as observed in the live data.
-    pub category: i64,
-    /// Most played archetypes, most popular first. Empty for leagues poe.ninja gives no statistics for.
-    pub entries: Vec<MetaEntry>,
-}
-
-/// Parses a `build-index-state` document.
-pub fn parse_build_index(game: Game, json: &str) -> Result<Vec<LeagueMeta>, NetError> {
-    #[derive(Deserialize)]
-    struct State {
-        #[serde(default, rename = "leagueBuilds")]
-        league_builds: Option<Vec<League>>,
-    }
-    #[derive(Deserialize)]
-    struct League {
-        #[serde(default, rename = "leagueName")]
-        league_name: String,
-        #[serde(default, rename = "leagueUrl")]
-        league_url: String,
-        #[serde(default)]
-        total: u64,
-        #[serde(default)]
-        hardcore: bool,
-        #[serde(default)]
-        category: i64,
-        #[serde(default)]
-        statistics: Option<Vec<Stat>>,
-    }
-    #[derive(Deserialize)]
-    struct Stat {
-        #[serde(default)]
-        class: String,
-        #[serde(default)]
-        skill: Option<String>,
-        #[serde(default)]
-        percentage: f64,
-        #[serde(default)]
-        trend: i32,
-    }
-    let state: State = serde_json::from_str(json)?;
-    let leagues = state
-        .league_builds
-        .ok_or_else(|| NetError::Decode("the poe.ninja build index has no \"leagueBuilds\"".into()))?;
-    Ok(leagues
-        .into_iter()
-        .filter(|l| !l.league_name.is_empty())
-        .map(|l| LeagueMeta {
-            game,
-            league: l.league_name,
-            url: l.league_url,
-            total: l.total,
-            hardcore: l.hardcore,
-            category: l.category,
-            entries: l
-                .statistics
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|s| !s.class.is_empty() || s.skill.is_some())
-                .map(|s| MetaEntry {
-                    class: s.class,
-                    skill: s.skill.filter(|k| !k.trim().is_empty()),
-                    share_percent: s.percentage,
-                    trend: s.trend,
-                })
-                .collect(),
-        })
-        .collect())
-}
-
-/// The poe.ninja builds page of a league, optionally filtered to one archetype:
-/// `https://poe.ninja/poe1/builds/covens?class=Elementalist&skills=Ethereal%20Knives`.
-///
-/// The league page itself is confirmed to exist; the `class` and `skills` filter parameters are
-/// the ones poe.ninja's own build pages use, but the page is rendered in the browser, so their
-/// effect could not be checked from here. An unknown parameter only leaves the list unfiltered.
-pub fn ninja_builds_url(league: &LeagueMeta, entry: Option<&MetaEntry>) -> String {
-    let slug = if league.url.is_empty() {
-        url_encode(&league.league.to_lowercase().replace(' ', ""))
-    } else {
-        url_encode(&league.url)
-    };
-    let mut url = format!("https://poe.ninja/{}/builds/{slug}", league.game.short());
-    let mut params = Vec::new();
-    if let Some(entry) = entry {
-        if !entry.class.is_empty() {
-            params.push(format!("class={}", url_encode(&entry.class)));
-        }
-        if let Some(skill) = &entry.skill {
-            params.push(format!("skills={}", url_encode(skill)));
-        }
-    }
-    if !params.is_empty() {
-        url.push('?');
-        url.push_str(&params.join("&"));
-    }
-    url
-}
-
-/// Client for poe.ninja's build index: which classes and skills are popular in each league.
-#[derive(Clone)]
-pub struct MetaBuilds {
-    transport: Arc<dyn Transport>,
-    user_agent: String,
-    base_url: String,
-}
-
-impl MetaBuilds {
-    /// Client on the real network (uses `cfg.user_agent`, `cfg.proxy`, `cfg.timeout`; no cookie is sent).
-    pub fn new(cfg: &ClientConfig) -> Result<Self, NetError> {
-        let transport = Arc::new(UreqTransport::new(cfg.proxy.as_deref(), cfg.timeout)?);
-        Ok(Self::with_transport(transport, &cfg.user_agent))
-    }
-
-    /// Client on a custom transport.
-    pub fn with_transport(transport: Arc<dyn Transport>, user_agent: &str) -> Self {
-        let user_agent = if user_agent.is_empty() { DEFAULT_USER_AGENT } else { user_agent };
-        Self {
-            transport,
-            user_agent: user_agent.to_string(),
-            base_url: "https://poe.ninja".into(),
-        }
-    }
-
-    /// URL of the build index of a game.
-    pub fn index_url(&self, game: Game) -> String {
-        format!("{}/{}/api/data/build-index-state", self.base_url, game.short())
-    }
-
-    /// Raw build index JSON of a game.
-    pub fn index_raw(&self, game: Game) -> Result<String, NetError> {
-        let resp = self
-            .transport
-            .execute(&HttpRequest::get(self.index_url(game)).header("User-Agent", self.user_agent.clone()))?;
-        if resp.status == 429 {
-            return Err(NetError::RateLimited {
-                retry_after: resp.header("retry-after").and_then(retry_after).unwrap_or(Duration::from_secs(60)),
-                policy: Some("poe.ninja".into()),
-                local: false,
-            });
-        }
-        if !resp.is_success() {
-            return Err(NetError::Http {
-                status: resp.status,
-                message: resp.body.chars().take(200).collect(),
-            });
-        }
-        Ok(resp.body)
-    }
-
-    /// Popular builds of every league poe.ninja indexes for a game.
-    pub fn leagues(&self, game: Game) -> Result<Vec<LeagueMeta>, NetError> {
-        parse_build_index(game, &self.index_raw(game)?)
-    }
-
-    /// Like [`MetaBuilds::leagues`] but cached on disk under `cache`'s maximum age. Returns the
-    /// leagues and whether they are stale (served from an expired copy because refreshing failed).
-    pub fn leagues_cached(&self, cache: &DataCache, game: Game) -> Result<(Vec<LeagueMeta>, bool), NetError> {
-        let key = format!("ninja_{}_build_index", game.short());
-        let cached = cache.get_or_fetch(&key, || {
-            let body = self.index_raw(game)?;
-            // Never store a document that does not parse.
-            parse_build_index(game, &body)?;
-            Ok(body)
-        })?;
-        match parse_build_index(game, &cached.body) {
-            Ok(leagues) => Ok((leagues, cached.stale)),
-            Err(_) if cached.from_cache => {
-                // Corrupt cache file: download once more.
-                cache.invalidate(&key);
-                let body = self.index_raw(game)?;
-                let leagues = parse_build_index(game, &body)?;
-                let _ = cache.write(&key, &body);
-                Ok((leagues, false))
-            }
-            Err(e) => Err(e),
-        }
     }
 }
 
@@ -894,8 +668,6 @@ mod tests {
     const POB2_CODE: &str = include_str!("../../../testdata/builds/pob_poe2.code.txt");
     const TITAN: &str = include_str!("../../../testdata/builds/titan_warrior.build");
     const SOLVED: &str = include_str!("../../../testdata/builds/solved_exile_share.html");
-    const POE1_INDEX: &str = include_str!("../../../testdata/builds/ninja_poe1_build_index_state.json");
-    const POE2_INDEX: &str = include_str!("../../../testdata/builds/ninja_poe2_build_index_state.json");
 
     /// Scripted transport that also serves bytes and enforces the size cap.
     #[derive(Default)]
@@ -1075,93 +847,6 @@ mod tests {
             matches!(f.fetch("https://pobb.in/AbC").unwrap_err(), NetError::Http { status: 302, message } if message.contains("keeps redirecting"))
         );
         assert_eq!(mock.sent().len(), 3);
-    }
-
-    #[test]
-    fn parses_the_build_index_of_both_games() {
-        let poe1 = parse_build_index(Game::Poe1, POE1_INDEX).unwrap();
-        assert_eq!(poe1.len(), 4);
-        let covens = &poe1[0];
-        assert_eq!(
-            (
-                covens.league.as_str(),
-                covens.url.as_str(),
-                covens.total,
-                covens.hardcore,
-                covens.category
-            ),
-            ("Covens", "covens", 124452, false, 0)
-        );
-        assert_eq!(covens.entries.len(), 4);
-        let top = &covens.entries[0];
-        assert_eq!(
-            (top.class.as_str(), top.skill.as_deref(), top.trend),
-            ("Elementalist", Some("Ethereal Knives of the Massacre"), 1)
-        );
-        assert!((top.share_percent - 5.5306).abs() < 0.001);
-        assert!(poe1[1].hardcore);
-
-        // PoE2 statistics carry no skill.
-        let poe2 = parse_build_index(Game::Poe2, POE2_INDEX).unwrap();
-        let rites = &poe2[0];
-        assert_eq!((rites.game, rites.league.as_str()), (Game::Poe2, "Forbidden Rites"));
-        assert_eq!(
-            (rites.entries[0].class.as_str(), rites.entries[0].skill.as_deref()),
-            ("Gemling Legionnaire", None)
-        );
-        assert!(poe2.iter().any(|l| l.entries.is_empty()));
-
-        assert!(matches!(
-            parse_build_index(Game::Poe1, "{\"economyLeagues\":[]}"),
-            Err(NetError::Decode(_))
-        ));
-        assert!(matches!(parse_build_index(Game::Poe1, "<html>"), Err(NetError::Decode(_))));
-    }
-
-    #[test]
-    fn builds_urls() {
-        let poe1 = parse_build_index(Game::Poe1, POE1_INDEX).unwrap();
-        assert_eq!(ninja_builds_url(&poe1[0], None), "https://poe.ninja/poe1/builds/covens");
-        assert_eq!(
-            ninja_builds_url(&poe1[0], Some(&poe1[0].entries[0])),
-            "https://poe.ninja/poe1/builds/covens?class=Elementalist&skills=Ethereal%20Knives%20of%20the%20Massacre"
-        );
-        let poe2 = parse_build_index(Game::Poe2, POE2_INDEX).unwrap();
-        assert_eq!(
-            ninja_builds_url(&poe2[0], Some(&poe2[0].entries[0])),
-            "https://poe.ninja/poe2/builds/forbiddenrites?class=Gemling%20Legionnaire"
-        );
-    }
-
-    #[test]
-    fn build_index_is_cached() {
-        let mock = Arc::new(Mock::default());
-        let meta = MetaBuilds::with_transport(mock.clone(), "");
-        let dir = tempfile::tempdir().unwrap();
-        let cache = DataCache::new(dir.path());
-        mock.push(200, &[], POE2_INDEX.as_bytes());
-        let (first, stale) = meta.leagues_cached(&cache, Game::Poe2).unwrap();
-        assert!(!stale && !first.is_empty());
-        let (second, stale) = meta.leagues_cached(&cache, Game::Poe2).unwrap();
-        assert!(!stale);
-        assert_eq!(second, first);
-        let sent = mock.sent();
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].url, "https://poe.ninja/poe2/api/data/build-index-state");
-        assert_eq!(sent[0].headers, [("User-Agent".to_string(), DEFAULT_USER_AGENT.to_string())]);
-
-        // An error page is never stored; the other game has its own entry.
-        mock.push(200, &[], b"<html>maintenance</html>");
-        assert!(meta.leagues_cached(&cache, Game::Poe1).is_err());
-        mock.push(200, &[], POE1_INDEX.as_bytes());
-        assert_eq!(meta.leagues_cached(&cache, Game::Poe1).unwrap().0[0].league, "Covens");
-        mock.push(429, &[("Retry-After", "30")], b"");
-        assert_eq!(meta.leagues(Game::Poe1).unwrap_err().retry_after(), Some(Duration::from_secs(30)));
-
-        // A corrupt cache file is replaced by a fresh download.
-        cache.write("ninja_poe2_build_index", "garbage").unwrap();
-        mock.push(200, &[], POE2_INDEX.as_bytes());
-        assert_eq!(meta.leagues_cached(&cache, Game::Poe2).unwrap().0, first);
     }
 
     #[test]
@@ -1393,27 +1078,6 @@ mod tests {
         let pasted = parse_pob_code(POB2_CODE).unwrap();
         assert!(matches!(fetcher.refresh(&pasted), Err(NetError::InvalidInput(_))));
         assert_eq!(mock.sent().len(), 2);
-    }
-
-    #[test]
-    fn poe_ninja_character_pages() {
-        let page = "https://poe.ninja/poe2/builds/dawn/character/Some-1234/Zap";
-        // The snapshot version comes from the index; then one request for the character.
-        let (mock, first) = fetcher();
-        mock.push(200, &[], br#"{"snapshotVersions":[{"url":"dawn","version":"0412-20261201-1","name":"Dawn"}]}"#);
-        mock.push(200, &[], serde_json::json!({"account": "Some-1234", "name": "Zap", "league": "Dawn", "pathOfBuildingExport": POB2_CODE.trim()}).to_string().as_bytes());
-        let build = first.fetch(page).unwrap();
-        assert_eq!((build.name.as_str(), build.author.as_deref(), build.link.as_deref()), ("Zap", Some("Some-1234"), Some(page)));
-        let sent = mock.sent();
-        assert_eq!(sent[0].url, "https://poe.ninja/poe2/api/data/index-state");
-        assert_eq!(sent[1].url, "https://poe.ninja/poe2/api/builds/0412-20261201-1/character?account=Some-1234&name=Zap&overview=dawn");
-        assert!(sent.iter().all(|r| !r.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("cookie"))));
-        // An index that does not name the snapshot: explained, and no guess is requested.
-        let (mock, second) = fetcher();
-        mock.push(200, &[], br#"{"economyLeagues":[],"buildLeagues":[{"name":"Dawn","url":"dawn"}]}"#);
-        let err = second.fetch(page).unwrap_err();
-        assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("Path of Building export")), "{err:?}");
-        assert_eq!(mock.sent().len(), 1);
     }
 
     #[test]
