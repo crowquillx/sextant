@@ -32,8 +32,10 @@ minutes may differ, and no longer does on the next run.
 |---|---|
 | `/v1/{poe1\|poe2}/leagues` | poe.ninja's league list, unchanged |
 | `/v1/{poe1\|poe2}/prices?league={id}` | all price lists of the league in one answer |
+| `/v1/counts` | nothing; takes a day's anonymous report by `POST` ([What it counts](#what-it-counts)) |
+| `/numbers?key={key}` | a page with the totals, for whoever runs the service |
 
-The second one starts with a line of JSON, ended by a line feed:
+The prices start with a line of JSON, ended by a line feed:
 
 ```json
 {"game":"poe1","league":"Covens","lists":[
@@ -55,7 +57,38 @@ renewed for over an hour has `failed` with poe.ninja's status; what is sent is t
 Errors are `{"error": "…"}`: 404 for a league poe.ninja does not have, 502 when poe.ninja does not
 answer and there is no copy, 503 when the service itself fails.
 
-The service keeps no record of who asks for what.
+## What it counts
+
+Totals per day (UTC), in one row of storage each. Rows are deleted after 760 days, about 25 months.
+[`src/counts.js`](src/counts.js) does it, and [`src/page.js`](src/page.js) shows the totals.
+
+| From | Totals |
+|---|---|
+| Requests for leagues and prices, and reports | how often the Durable Object was called, which is what nears Cloudflare's daily limit first |
+| Price requests of Sextant | how many there were for each game, and in each quarter of an hour. An open copy asks once in that time, so this is about how many were open at once |
+| The service itself | requests to poe.ninja: something new, nothing new, failed |
+| Players who share their counts | reports by day, how many were a player's first of the week and of the month, and requests to each site |
+
+A report is what `Report` in
+[`crates/sextant-net/src/usage.rs`](../crates/sextant-net/src/usage.rs) makes:
+
+```json
+{"week":false,"month":false,"sites":{"www.pathofexile.com":112,"web.poecdn.com":9}}
+```
+
+`week` and `month` say whether it is the first one of the week or month. Sextant works that out, so
+there is no ID to recognise a player by. The first report ever has no `sites`, as it doesn't cover a
+whole day. Anything that isn't a report in exactly this form is refused.
+
+The service keeps no record of who asks for what. It never looks at the sender's IP address, and
+Cloudflare's request logs are off for it. Anyone can send a made-up report or call itself Sextant,
+so the totals are estimates.
+
+`/numbers` only exists once a key is set, and answers 404 without the right one:
+
+```sh
+npx wrangler secret put NUMBERS_KEY
+```
 
 ## Working on it
 

@@ -1,27 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import { Storage } from '../fake-storage.js';
 import { Prices } from '../src/prices.js';
 import { KNOWN, documentedTypes } from '../src/types.js';
 
 const MINUTE = 60_000;
-
-/** The parts of a Durable Object's storage used here. Like the real one it keeps copies. */
-class Storage {
-  kept = new Map();
-  async get(key) {
-    return structuredClone(this.kept.get(key));
-  }
-  async put(key, value) {
-    for (const [k, v] of typeof key === 'string' ? [[key, value]] : Object.entries(key)) this.kept.set(k, structuredClone(v));
-  }
-  async delete(keys) {
-    for (const k of [keys].flat()) this.kept.delete(k);
-  }
-  async list({ prefix }) {
-    return new Map([...this.kept].filter(([k]) => k.startsWith(prefix)).sort());
-  }
-}
 
 /** A poe.ninja whose lists, leagues and moods the test sets. */
 class Ninja {
