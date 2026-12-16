@@ -7,12 +7,12 @@ Durable Object that holds copies of poe.ninja's price lists.
 
 ## Staying in step with poe.ninja
 
-- **Each list follows its own clock.** poe.ninja says with every answer how long it holds
-  (`max-age` less `age`; five minutes where it names no time). Once that is over, the list is
-  asked for again before anyone gets an answer with it. So an answer holds what poe.ninja
-  itself would give at that moment.
+- **No list is sent out unchecked for more than five minutes.** When someone asks for a league,
+  poe.ninja is first asked whether it has anything newer, unless that was done in the last five
+  minutes, the time its documentation names. Its caches state up to 30 minutes, but they run out
+  at different times, so one of them can have new prices long before another does.
 - **Nobody asks, nothing is fetched.** There is no timer. However many players ask, poe.ninja
-  gets one request for a list each time its copy has run out.
+  gets at most one request for a list in five minutes.
 - **Unchanged lists cost nothing.** Requests carry the tag of the copy held, and poe.ninja
   answers "not modified".
 - **Leagues** are poe.ninja's own list, so a new one works minutes after poe.ninja has it, and
@@ -23,7 +23,8 @@ Durable Object that holds copies of poe.ninja's price lists.
   Sextant then shows how old its prices are.
 
 `node compare.js <address> poe1` checks all of it: it downloads a league from the service and from
-poe.ninja and compares every list byte by byte.
+poe.ninja and compares every list byte by byte. A list that poe.ninja renewed in the last five
+minutes may differ, and no longer does on the next run.
 
 ## Addresses
 

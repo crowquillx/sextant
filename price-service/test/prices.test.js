@@ -85,7 +85,7 @@ function read(pack) {
   return { manifest, texts };
 }
 
-test('a league is fetched once, and again only when the copies run out', async () => {
+test('a league is fetched once, and poe.ninja asked for news every five minutes at most', async () => {
   const { ninja, prices } = setUp();
   const first = await whole(prices, 'poe1', 'Covens');
   assert.equal(first.calls, 2, 'fifty lists do not fit into one call');
@@ -99,12 +99,12 @@ test('a league is fetched once, and again only when the copies run out', async (
   assert.equal(asked[0], 'poe1/api/economy/exchange/current/overview?league=Covens&type=Currency');
   assert.ok(asked.includes('poe1/api/economy/stash/current/item/overview?league=Covens&type=UniqueArmour'));
 
-  // The copies were ten minutes old and hold for thirty.
+  // The cache they are from would keep them for another twenty minutes: others may not.
   ninja.revision.Currency = 2;
-  ninja.now += 19 * MINUTE;
+  ninja.now += 4 * MINUTE;
   assert.equal((await whole(prices, 'poe1', 'Covens')).tag, first.tag);
   assert.deepEqual(ninja.lists(), []);
-  ninja.now += 2 * MINUTE;
+  ninja.now += 1 * MINUTE;
   const second = await whole(prices, 'poe1', 'Covens');
   assert.equal(second.texts.Currency, 'Covens Currency 2');
   assert.equal(second.texts.SkillGem, 'Covens SkillGem 1');
@@ -112,7 +112,7 @@ test('a league is fetched once, and again only when the copies run out', async (
   assert.equal(ninja.lists().length, 50);
 
   // Nothing new: asked again, and the answer keeps its tag.
-  ninja.now += 21 * MINUTE;
+  ninja.now += 5 * MINUTE;
   assert.equal((await whole(prices, 'poe1', 'Covens')).tag, second.tag);
   assert.equal(ninja.lists().length, 50);
 });
@@ -127,7 +127,7 @@ test('copies outlive the object that fetched them', async () => {
   assert.deepEqual(after.texts, before.texts);
   // And a changed list is stored with its new tag.
   ninja.revision.Runes = 2;
-  ninja.now += 21 * MINUTE;
+  ninja.now += 5 * MINUTE;
   const changed = await whole(prices, 'poe2', 'Dawn');
   assert.deepEqual((await whole(setUp(storage, ninja).prices, 'poe2', 'Dawn')).texts, changed.texts);
   assert.equal(changed.texts.Runes, 'Dawn Runes 2');
@@ -145,7 +145,7 @@ test('when poe.ninja is down the copies stay, with how long that has been so', a
   const before = await whole(prices, 'poe1', 'Covens');
   ninja.news();
   ninja.instead['poe.ninja'] = () => new Response('', { status: 502 });
-  ninja.now += 25 * MINUTE;
+  ninja.now += 10 * MINUTE;
   const down = await whole(prices, 'poe1', 'Covens');
   assert.deepEqual([down.tag, down.behind, down.problem], [before.tag, 5 * 60, 502]);
   assert.deepEqual(ninja.lists(), ['poe1/api/economy/exchange/current/overview?league=Covens&type=Currency'], 'one request shows it');
@@ -181,8 +181,8 @@ test('a wait poe.ninja asks for is kept', async () => {
   const { ninja, prices } = setUp();
   ninja.instead['type=Oil'] = () => new Response('', { status: 429, headers: { 'retry-after': '300' } });
   const limited = await whole(prices, 'poe1', 'Covens');
-  const before = ninja.lists().length;
-  assert.ok(before < 20, `${before} requests`);
+  const asked = ninja.lists().length;
+  assert.ok(asked < 20, `${asked} requests`);
   // What was not reached is said to be missing for a reason, and is fetched after the wait.
   assert.equal(limited.manifest.lists.find((l) => l.type === 'Oil').failed, 429);
   assert.equal(limited.manifest.lists.find((l) => l.type === 'SkillGem').failed, 503);
@@ -193,7 +193,7 @@ test('a wait poe.ninja asks for is kept', async () => {
   ninja.now += 2 * MINUTE;
   const rest = await whole(prices, 'poe1', 'Covens');
   assert.ok(rest.manifest.lists.every((l) => l.size && !l.failed));
-  assert.equal(ninja.lists().length, 50 - before + 1);
+  assert.equal(ninja.lists().length, 50);
 });
 
 test('one list that fails costs nothing else, and is named when it has failed for long', async () => {
@@ -202,7 +202,7 @@ test('one list that fails costs nothing else, and is named when it has failed fo
   ninja.instead['type=Beast'] = () => new Response('', { status: 500 });
   const beast = (a) => a.manifest.lists.find((l) => l.type === 'Beast');
   ninja.revision.Map = 2;
-  ninja.now += 21 * MINUTE;
+  ninja.now += 5 * MINUTE;
   const soon = await whole(prices, 'poe1', 'Covens');
   assert.deepEqual([soon.texts.Beast, soon.texts.Map, beast(soon).failed, soon.behind], ['Covens Beast 1', 'Covens Map 2', undefined, 0]);
   ninja.now += 61 * MINUTE;
@@ -222,23 +222,30 @@ test('a list poe.ninja does not have is empty, and no failure', async () => {
   const { ninja, prices } = setUp();
   const before = await whole(prices, 'poe2', 'Dawn');
   ninja.instead['type=Idols'] = () => new Response('', { status: 404 });
-  ninja.now += 21 * MINUTE;
+  ninja.now += 5 * MINUTE;
   const after = await whole(prices, 'poe2', 'Dawn');
   assert.deepEqual(after.manifest.lists.find((l) => l.type === 'Idols'), { type: 'Idols', endpoint: 'exchange', size: 0 });
   assert.notEqual(after.tag, before.tag);
 });
 
-test('answers without a lifetime are asked for again after a few minutes', async () => {
-  const { ninja, prices } = setUp();
-  ninja.cache = { 'cache-control': 'no-cache' };
-  await whole(prices, 'poe2', 'Dawn');
-  ninja.news();
-  ninja.now += 4 * MINUTE;
-  await whole(prices, 'poe2', 'Dawn');
-  assert.equal(ninja.lists().length, 0);
-  ninja.now += 7 * MINUTE;
-  await whole(prices, 'poe2', 'Dawn');
-  assert.equal(ninja.lists().length, 24);
+test('a copy poe.ninja is about to renew is asked for again sooner', async () => {
+  // Seconds between two requests for a list, by what the cache says about its copy.
+  const pause = async (cache) => {
+    const { ninja, prices } = setUp();
+    ninja.cache = cache;
+    await whole(prices, 'poe2', 'Dawn');
+    ninja.news();
+    for (let waited = 10; ; waited += 10) {
+      ninja.now += MINUTE / 6;
+      await whole(prices, 'poe2', 'Dawn');
+      if (ninja.lists().length) return waited;
+    }
+  };
+  assert.equal(await pause({ 'cache-control': 'public, max-age=1800', age: '1680' }), 120);
+  assert.equal(await pause({ 'cache-control': 'public, max-age=1800', age: '1795' }), 60);
+  assert.equal(await pause({ 'cache-control': 'public, max-age=1800', age: '1950' }), 60, 'out of date already');
+  assert.equal(await pause({ 'cache-control': 'public, max-age=1800' }), 300);
+  assert.equal(await pause({ 'cache-control': 'no-cache' }), 300);
 });
 
 test('leagues come and go with poe.ninja', async () => {

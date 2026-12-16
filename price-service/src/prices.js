@@ -1,10 +1,9 @@
 // Copies of poe.ninja's price lists, kept equal to what poe.ninja serves.
 //
-// Every list is asked for again once the copy poe.ninja's own cache hands out has run out
-// (`max-age` less `age`), and only when somebody wants the league: an answer is therefore
-// never older than what poe.ninja itself would have given, and nobody's absence costs it a
-// request. The request names the copy held (`If-None-Match`), so an unchanged list costs
-// nothing. Lists are packed once, when they change, and are not read.
+// Before anyone gets a list, poe.ninja is asked whether it has a newer one, unless that was
+// done in the last few minutes (`TRUSTED`). Nobody's absence costs it a request. The request
+// names the copy held (`If-None-Match`), so an unchanged list costs nothing. Lists are packed
+// once, when they change, and are not read.
 
 import { ENDPOINTS, KNOWN, documentedTypes } from './types.js';
 
@@ -16,8 +15,13 @@ const MINUTE = 60 * SECOND;
 const STEP = 25;
 /** Requests to poe.ninja at the same time. */
 const PARALLEL = 4;
-/** poe.ninja says its answers hold for about this long where it sends no `max-age`. */
-const UNSTATED_LIFETIME = 5 * MINUTE;
+/**
+ * For how long a list is sent out without asking poe.ninja again. Its caches state up to 30
+ * minutes, but that is how long one of them keeps its copy: they run out at different times, so
+ * another one already has the next version. Its documentation says to expect about 5 minutes, and
+ * that asking more often than every few is of no use.
+ */
+const TRUSTED = 5 * MINUTE;
 /** A list that cannot be renewed is reported as failing once its copy has been out of date this long. */
 const TOLERATED = 60 * MINUTE;
 
@@ -40,7 +44,7 @@ export class Prices {
     const held = await this.storage.get(key);
     if (held && (held.due > this.now() || this.#holding())) return held;
     const answer = await this.#ask(`/${game}/api/economy/leagues`, held?.tag);
-    const due = this.now() + Math.max(lifetime(answer.headers), MINUTE);
+    const due = this.now() + trusted(answer.headers);
     if (answer.status === 304) return this.#keep(key, { ...held, due });
     const text = answer.status === 200 ? new TextDecoder().decode(answer.body) : '';
     const names = leagueNames(text);
@@ -136,7 +140,7 @@ export class Prices {
       return;
     }
     list.fails = 0;
-    list.until = list.due = now + Math.max(lifetime(answer.headers), MINUTE);
+    list.until = list.due = now + trusted(answer.headers);
     if (answer.status === 304) return;
     // 404: poe.ninja has no such list for this league (any more).
     const body = answer.status === 200 ? await gzip(answer.body) : null;
@@ -210,10 +214,11 @@ export class Prices {
   }
 }
 
-/** For how long poe.ninja's caches will go on giving the same answer, in milliseconds. */
-function lifetime(headers) {
+/** For how long an answer is trusted, in milliseconds: less if the cache it is from renews it sooner. */
+function trusted(headers) {
   const stated = headers.get('cache-control')?.match(/max-age=(\d+)/);
-  return stated ? (stated[1] - (Number(headers.get('age')) || 0)) * SECOND : UNSTATED_LIFETIME;
+  const left = stated ? (stated[1] - (Number(headers.get('age')) || 0)) * SECOND : TRUSTED;
+  return Math.min(Math.max(left, MINUTE), TRUSTED);
 }
 
 function leagueNames(text) {
