@@ -1344,6 +1344,9 @@ impl NinjaTypes {
     }
 }
 
+/// After this many kinds without a single price the league is taken to have none.
+const EMPTY_TYPES_TO_GIVE_UP: usize = 4;
+
 /// Blocking poe.ninja client.
 #[derive(Clone)]
 pub struct NinjaClient {
@@ -1404,8 +1407,8 @@ impl NinjaClient {
     fn get(&self, url: String) -> Result<String, NetError> {
         let resp = self.transport.execute(&HttpRequest::get(url).header("User-Agent", self.user_agent.clone()))?;
         if resp.status == 429 {
-            let secs = resp.header("retry-after").and_then(|s| s.trim().parse().ok()).unwrap_or(60);
-            return Err(NetError::RateLimited { retry_after: Duration::from_secs(secs), policy: Some("poe.ninja".into()), local: false });
+            let wait = resp.header("retry-after").and_then(crate::ratelimit::retry_after).unwrap_or(Duration::from_secs(60));
+            return Err(NetError::RateLimited { retry_after: wait, policy: Some("poe.ninja".into()), local: false });
         }
         if !resp.is_success() {
             return Err(http_error(&resp));
@@ -1484,6 +1487,11 @@ impl NinjaClient {
                 }
                 Err(e) => return Err(e),
             }
+            // A league poe.ninja does not have (mistyped, over, not started) has nothing of any
+            // kind: some fifty more requests would only say the same.
+            if index.is_empty() && index.requested_types.len() >= EMPTY_TYPES_TO_GIVE_UP {
+                break;
+            }
         }
         if index.is_empty() && !index.requested_types.is_empty() {
             return Err(NetError::InvalidInput(format!(
@@ -1505,11 +1513,11 @@ impl NinjaClient {
     /// [`DataCache`] is passed. A cached copy that lacks some of the requested types
     /// is rebuilt.
     ///
-    /// Returns the index and whether it is stale: when refreshing fails and an old
-    /// copy exists, that copy comes back with `stale = true` (also
-    /// [`PriceIndex::stale`]) and the failure in [`PriceIndex::refresh_error`]; its
-    /// true age is [`PriceIndex::age`].
-    pub fn price_index_cached(&self, cache: &DataCache, game: Game, league: &str, types: &NinjaTypes) -> Result<(PriceIndex, bool), NetError> {
+    /// When refreshing fails and an old copy exists, that copy comes back with
+    /// [`PriceIndex::stale`] and [`PriceIndex::refresh_error`] set, and the failure itself
+    /// beside it: it says how long to wait ([`NetError::retry_after`]). The copy's true age is
+    /// [`PriceIndex::age`].
+    pub fn price_index_cached(&self, cache: &DataCache, game: Game, league: &str, types: &NinjaTypes) -> Result<(PriceIndex, Option<NetError>), NetError> {
         let key = format!("ninja_{}_{}", game.short(), league);
         let max_age = cache.max_age().min(DEFAULT_PRICE_MAX_AGE);
         // A copy in an older format fails to parse and is simply rebuilt.
@@ -1518,7 +1526,7 @@ impl NinjaClient {
             && !idx.is_older_than(max_age)
             && idx.covers(types)
         {
-            return Ok((old.unwrap_or_else(|| unreachable!()), false));
+            return Ok((old.unwrap_or_else(|| unreachable!()), None));
         }
         match self.price_index(game, league, types) {
             Ok(idx) => {
@@ -1526,13 +1534,13 @@ impl NinjaClient {
                 if let Ok(json) = idx.to_json() {
                     let _ = cache.write(&key, &json);
                 }
-                Ok((idx, false))
+                Ok((idx, None))
             }
             Err(e) => match old {
                 Some(mut idx) => {
                     idx.stale = true;
                     idx.refresh_error = Some(e.to_string());
-                    Ok((idx, true))
+                    Ok((idx, Some(e)))
                 }
                 None => Err(e),
             },
@@ -1690,8 +1698,8 @@ mod tests {
         t.push(404, &[], r#"{"title":"Not Found","status":404}"#);
         let dir = tempfile::tempdir().unwrap();
         let cache = DataCache::new(dir.path()).with_max_age(DEFAULT_PRICE_MAX_AGE);
-        let (idx, stale) = c.price_index_cached(&cache, Game::Poe1, "Hardcore Covens", &types).unwrap();
-        assert!(!stale);
+        let (idx, failed) = c.price_index_cached(&cache, Game::Poe1, "Hardcore Covens", &types).unwrap();
+        assert!(failed.is_none());
         assert_eq!(idx.missing_types, vec!["Scarab".to_string(), "DivinationCard".to_string()]);
         assert!(idx.lookup("Tabula Rasa", None, &LookupHints::default()).is_some());
         let sent = t.sent();
@@ -1714,6 +1722,10 @@ mod tests {
         assert_eq!(err.retry_after(), Some(Duration::from_secs(30)));
         assert_eq!(t.sent().len(), 1);
         assert_eq!(t.sent()[0].url, "https://poe.ninja/poe2/api/economy/exchange/current/overview?league=Standard&type=Currency");
+        // A broken answer must not become a time no clock can hold.
+        t.push(429, &[("Retry-After", "18446744073709551615")], "");
+        let err = c.price_index(Game::Poe2, "Standard", &NinjaTypes::defaults(Game::Poe2)).unwrap_err();
+        assert_eq!(err.retry_after(), Some(Duration::from_secs(6 * 3600)));
     }
 
     #[test]
@@ -2089,23 +2101,27 @@ mod tests {
         // The 24 h reference cache is passed on purpose: prices must not inherit its age.
         let cache = DataCache::new(dir.path());
         t.push(200, &[], COVENS_CURRENCY);
-        let (idx, stale) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
-        assert!(!stale && !idx.stale);
+        let (idx, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        assert!(failed.is_none() && !idx.stale);
         // Age the stored copy by 31 minutes.
         let mut aged = idx.clone();
         aged.fetched_at -= 31 * 60;
         cache.write("ninja_poe1_Covens", &aged.to_json().unwrap()).unwrap();
         t.push(200, &[], COVENS_CURRENCY);
-        let (fresh, stale) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
-        assert!(!stale && fresh.age() < Duration::from_secs(5));
+        let (fresh, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        assert!(failed.is_none() && fresh.age() < Duration::from_secs(5));
         assert_eq!(t.sent().len(), 2);
         // Offline with an old copy: it is returned, marked, with its true age and the reason.
         cache.write("ninja_poe1_Covens", &aged.to_json().unwrap()).unwrap();
         t.push_err(NetError::Offline("no route".into()));
-        let (old, stale) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
-        assert!(stale && old.stale);
+        let (old, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        assert!(failed.is_some_and(|e| e.is_offline()) && old.stale);
         assert!(old.age() >= Duration::from_secs(31 * 60));
         assert!(old.refresh_error.as_deref().unwrap().contains("no route"));
+        // Refused by the server: how long it wants to be left alone comes along.
+        t.push(429, &[("Retry-After", "600")], "");
+        let (_, failed) = c.price_index_cached(&cache, Game::Poe1, "Covens", &types).unwrap();
+        assert_eq!(failed.and_then(|e| e.retry_after()), Some(Duration::from_secs(600)));
         // A fresh copy that lacks a requested type is rebuilt rather than reused.
         cache.write("ninja_poe1_Covens", &idx.to_json().unwrap()).unwrap();
         let more = NinjaTypes { exchange: vec!["Currency".into(), "Fossil".into()], items: Vec::new() };
@@ -2158,6 +2174,16 @@ mod tests {
         t.push(200, &[], empty_overview());
         let err = c.price_index(Game::Poe1, "Covenz", &NinjaTypes::currency_only()).unwrap_err();
         assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("no price data") && m.contains("Covenz")));
+        // It is not asked for every one of the fifty kinds first, whichever way it says no.
+        for (status, body) in [(200, empty_overview()), (404, "")] {
+            let before = t.sent().len();
+            for _ in 0..EMPTY_TYPES_TO_GIVE_UP {
+                t.push(status, &[], body);
+            }
+            let err = c.price_index(Game::Poe1, "Covenz", &NinjaTypes::defaults(Game::Poe1)).unwrap_err();
+            assert!(matches!(&err, NetError::InvalidInput(m) if m.contains("Covenz")));
+            assert_eq!(t.sent().len() - before, EMPTY_TYPES_TO_GIVE_UP);
+        }
     }
 
     #[test]

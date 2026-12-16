@@ -191,8 +191,8 @@ impl PoePricesClient {
         let req = HttpRequest::get(self.url(league, item_text)).header("User-Agent", self.user_agent.clone());
         let resp = self.transport.execute(&req)?;
         if resp.status == 429 {
-            let secs = resp.header("retry-after").and_then(|s| s.trim().parse().ok()).unwrap_or(60);
-            return Err(NetError::RateLimited { retry_after: std::time::Duration::from_secs(secs), policy: Some("poeprices".into()), local: false });
+            let wait = resp.header("retry-after").and_then(crate::ratelimit::retry_after).unwrap_or(std::time::Duration::from_secs(60));
+            return Err(NetError::RateLimited { retry_after: wait, policy: Some("poeprices".into()), local: false });
         }
         if !resp.is_success() {
             return Err(http_error(&resp));

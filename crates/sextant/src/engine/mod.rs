@@ -29,7 +29,7 @@ mod value;
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rune::{Align, OverlayPlacement, ScreenEdge};
 use sextant_core::{Game, GameData};
@@ -59,6 +59,8 @@ const DATA_REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
 /// …or this old, when an item has a modifier they do not list or the league changed: a new
 /// league's modifiers are added to the site over its first hours.
 const DATA_REFRESH_WANTED: Duration = Duration::from_secs(30 * 60);
+/// Time the computer slept that is worth making up for, see [`slept`].
+const SLEPT: Duration = Duration::from_secs(30);
 /// The inventory panel's width as a fraction of the game window's height (both games).
 const INVENTORY_ASPECT: f32 = 0.6155;
 
@@ -67,6 +69,12 @@ fn core_game(g: sextant_platform::Game) -> Game {
         sextant_platform::Game::Poe1 => Game::Poe1,
         sextant_platform::Game::Poe2 => Game::Poe2,
     }
+}
+
+/// How long the computer slept between two moments, each read from the wall clock and from the
+/// clock the timers run on: on Linux that one stands still meanwhile.
+fn slept(before: (SystemTime, Instant), after: (SystemTime, Instant)) -> Duration {
+    after.0.duration_since(before.0).unwrap_or_default().saturating_sub(after.1.saturating_duration_since(before.1))
 }
 
 /// Everything kept per game.
@@ -82,6 +90,8 @@ pub struct GameCtx {
     pub prices: Option<Arc<PriceIndex>>,
     prices_loading: bool,
     prices_at: Option<Instant>,
+    /// Until when a failed load is not repeated.
+    prices_hold: price::PriceHold,
     pub tracker: TradeTracker,
     pub session: SessionTracker,
     pub campaign: CampaignProgress,
@@ -104,6 +114,7 @@ struct Parked {
     market_last: Option<(String, price::Body)>,
     trends_query: crate::ui::model::TrendsQuery,
     retry: [Option<Instant>; 2],
+    pending: [Option<price::Pending>; 2],
 }
 
 /// How soon the same line typed again counts as a duplicate delivery (see [`Engine::paste`]).
@@ -216,6 +227,8 @@ pub struct Engine {
     cache: Arc<DataCache>,
     /// When the current league was last looked up while running.
     league_checked: Instant,
+    /// When the last tick was, on both clocks.
+    ticked: (SystemTime, Instant),
     ninja: Option<Arc<NinjaClient>>,
     poeprices: Option<Arc<PoePricesClient>>,
     pub generation: u64,
@@ -226,6 +239,9 @@ pub struct Engine {
     px: price::PriceState,
     /// When the trade site lets us search again: price tab, market tab.
     retry: [Option<Instant>; 2],
+    /// The latest search of each, kept until its answer is in: one the trade site's limits
+    /// refused is sent again when the wait is over.
+    pending: [Option<price::Pending>; 2],
     /// The last line typed into the game and when, so a hotkey delivered twice does not send
     /// it twice (see [`Engine::paste`]).
     last_typed: Option<(String, Instant)>,
@@ -323,6 +339,7 @@ impl Engine {
             prices: None,
             prices_loading: false,
             prices_at: None,
+            prices_hold: price::PriceHold::default(),
             tracker: TradeTracker::with_history(history(game)),
             session: SessionTracker::new(game),
             campaign: CampaignProgress::new(game),
@@ -413,6 +430,7 @@ impl Engine {
             ctx,
             cache,
             league_checked: Instant::now(),
+            ticked: (SystemTime::now(), Instant::now()),
             ninja: NinjaClient::new(&net).ok().map(Arc::new),
             poeprices: PoePricesClient::new(&net).ok().map(Arc::new),
             generation: 0,
@@ -421,6 +439,7 @@ impl Engine {
             market_generation: 0,
             px: price::PriceState::new(Config::cache_dir()),
             retry: [None, None],
+            pending: [None, None],
             last_typed: None,
             paste_reads: PasteReads::default(),
             last_portal: None,
@@ -1080,8 +1099,26 @@ impl Engine {
         self.toast_until = Some(Instant::now() + Duration::from_secs(secs));
     }
 
+    /// Counts the time the computer slept: what was loaded before is that much older, and so is
+    /// the newest log line. Without it half an hour of prices could last from one day to the next.
+    fn count_sleep(&mut self, now: Instant) {
+        let clocks = (SystemTime::now(), now);
+        let slept = slept(std::mem::replace(&mut self.ticked, clocks), clocks);
+        if slept < SLEPT {
+            return;
+        }
+        crate::status::log(&format!("the computer slept for {} min", slept.as_secs() / 60));
+        let earlier = |at: &mut Instant| *at = at.checked_sub(slept).unwrap_or(*at);
+        earlier(&mut self.league_checked);
+        for game in Game::ALL {
+            let ctx = self.g_mut(game);
+            [&mut ctx.prices_at, &mut ctx.data_at, &mut ctx.last_log_at].into_iter().flatten().for_each(earlier);
+        }
+    }
+
     fn tick(&mut self) {
         let now = Instant::now();
+        self.count_sleep(now);
         if self.toast_until.is_some_and(|t| now >= t) {
             self.toast_until = None;
             self.ui.hide_toast();
@@ -1099,7 +1136,7 @@ impl Engine {
         self.tick_accounts();
         self.tick_live();
         let active = self.active;
-        if self.g(active).prices_at.is_some_and(|t| now.duration_since(t) > PRICE_REFRESH) {
+        if self.g_mut(active).prices_hold.take_due(now) || self.g(active).prices_at.is_some_and(|t| now.duration_since(t) > PRICE_REFRESH) {
             self.refresh_prices(active);
         }
         if self.game_settled && now.duration_since(self.league_checked) > LEAGUE_RECHECK {
@@ -1142,6 +1179,7 @@ impl Engine {
     fn set_config(&mut self, mut cfg: Config) {
         cfg.sanitize();
         let leagues_changed = cfg.leagues != self.cfg.leagues;
+        let leagues_before = Game::ALL.map(|game| self.league(game));
         let logs_changed = cfg.general.poe1_log != self.cfg.general.poe1_log || cfg.general.poe2_log != self.cfg.general.poe2_log;
         let game_changed = cfg.general.game != self.cfg.general.game;
         self.cfg = cfg;
@@ -1171,6 +1209,9 @@ impl Engine {
         }
         self.apply_log_config();
         self.apply_config();
+        for (game, before) in Game::ALL.into_iter().zip(leagues_before) {
+            self.league_changed(game, &before);
+        }
         self.refresh_trades();
         self.refresh_hud();
         self.adopt_telegram_token();
@@ -1300,14 +1341,18 @@ impl Engine {
         }
         let Some(ninja) = self.ninja.clone() else { return };
         let ctx = self.g_mut(game);
-        if ctx.prices_loading {
+        // Every view that finds no prices asks for them, also the one that shows a failed load.
+        if ctx.prices_loading || !ctx.prices_hold.allows(&league, Instant::now()) {
             return;
         }
         ctx.prices_loading = true;
         let (cache, bus) = (self.px.price_cache.clone(), self.bus.clone());
         price::spawn("prices", move || {
-            let result = ninja.price_index_cached(&cache, game, &league, &NinjaTypes::defaults(game)).map(|(index, _)| Box::new(index)).map_err(|e| e.to_string());
-            bus.post(Msg::Done(Done::Prices { game, league, result }));
+            let (result, wait) = match ninja.price_index_cached(&cache, game, &league, &NinjaTypes::defaults(game)) {
+                Ok((index, failed)) => (Ok(Box::new(index)), failed.as_ref().map(price::price_wait)),
+                Err(e) => (Err(e.to_string()), Some(price::price_wait(&e))),
+            };
+            bus.post(Msg::Done(Done::Prices { game, league, result, wait }));
         });
     }
 
@@ -1315,6 +1360,7 @@ impl Engine {
         self.g_mut(game).data_loading = false;
         match result {
             Ok((data, stale)) => {
+                crate::status::clear(&format!("data.{}", game.label()));
                 let before = self.g_mut(game).data.replace(Arc::new(*data));
                 let after = self.g(game).data.as_ref().map_or(0, |d| d.stats.len());
                 // Said only to someone looking at an item these may be on.
@@ -1333,7 +1379,7 @@ impl Engine {
                     self.preload_icons();
                 }
                 if stale {
-                    self.toast("Offline: using cached game data", Tone::Warn, 4);
+                    self.toast("The trade site's lists could not be refreshed: using the last copy", Tone::Warn, 4);
                 }
             }
             Err(e) => {
@@ -1343,17 +1389,19 @@ impl Engine {
         }
     }
 
-    fn on_prices(&mut self, game: Game, league: String, result: Result<Box<PriceIndex>, String>) {
+    fn on_prices(&mut self, game: Game, league: String, result: Result<Box<PriceIndex>, String>, wait: Option<Duration>) {
         let current = self.league(game) == league;
         let ctx = self.g_mut(game);
         ctx.prices_loading = false;
         ctx.prices_at = Some(Instant::now());
+        ctx.prices_hold.note(&league, wait, Instant::now());
         match result {
-            Ok(index) if current => {
+            // The league was changed meanwhile: neither its prices nor its failure matter now.
+            _ if !current => self.refresh_prices(game),
+            Ok(index) => {
                 ctx.prices = Some(Arc::new(*index));
                 self.prices_changed(game, None);
             }
-            Ok(_) => self.refresh_prices(game),
             Err(e) => self.prices_changed(game, Some(e)),
         }
     }
@@ -1581,6 +1629,22 @@ impl Engine {
 
     fn save_history(&self, game: Game) {
         trade::save_history(game, self.g(game).tracker.history(), self.cfg.trade.history_days);
+    }
+}
+
+#[cfg(test)]
+mod sleep_tests {
+    use std::time::{Duration, Instant, SystemTime};
+
+    use super::slept;
+
+    #[test]
+    fn time_asleep_is_what_the_timers_clock_missed() {
+        let (wall, timer) = (SystemTime::now(), Instant::now());
+        let after = |wall_secs: u64, timer_secs: u64| slept((wall, timer), (wall + Duration::from_secs(wall_secs), timer + Duration::from_secs(timer_secs)));
+        assert_eq!(after(28_801, 1), Duration::from_secs(28_800), "a night");
+        assert_eq!(after(1, 1), Duration::ZERO);
+        assert_eq!(after(1, 90), Duration::ZERO, "the clock was put back");
     }
 }
 

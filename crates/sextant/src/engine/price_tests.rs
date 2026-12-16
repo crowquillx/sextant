@@ -12,6 +12,54 @@ use super::*;
 use crate::engine::listing::{RowOpts, exchange_rows, listing_rows, offer_row, row_action};
 use crate::engine::translate::{self, ViewCtx};
 
+/// What the engine does after a failed load of poe.ninja's prices: a view that finds none asks
+/// for them again, which without a hold went round without end.
+#[test]
+fn a_failed_price_load_is_not_repeated_at_once() {
+    let at = Instant::now();
+    let limited = NetError::RateLimited { retry_after: Duration::from_secs(3600), policy: None, local: false };
+    let unknown = NetError::InvalidInput("poe.ninja has no price data for league \"Covenz\"".into());
+    let offline = NetError::Offline("no route".into());
+    let half = crate::engine::PRICE_REFRESH;
+    assert_eq!((price_wait(&limited), price_wait(&unknown), price_wait(&offline)), (Duration::from_secs(3600), half, Duration::from_secs(120)));
+    let short = NetError::RateLimited { retry_after: Duration::from_secs(5), policy: None, local: false };
+    assert_eq!(price_wait(&short), half, "never sooner than an ordinary refresh");
+
+    let mut hold = PriceHold::default();
+    assert!(hold.allows("Covens", at) && !hold.take_due(at));
+    hold.note("Covenz", Some(price_wait(&unknown)), at);
+    let second = at + Duration::from_secs(1);
+    assert!(!hold.allows("Covenz", second) && !hold.take_due(second));
+    // Another league is another question.
+    assert!(hold.allows("Covens", second));
+    assert_eq!(hold.note_text(), "Sextant tries again in 30 minutes.");
+    // When the time is up it is tried once more, by the clock or by whoever asks first.
+    let later = at + half;
+    assert!(hold.allows("Covenz", later) && hold.take_due(later) && !hold.take_due(later));
+    hold.note("Covenz", Some(price_wait(&offline)), later);
+    assert_eq!(hold.note_text(), "Sextant tries again in 2 minutes.");
+    hold.note("Covenz", None, later);
+    assert!(hold.allows("Covenz", later), "after a success nothing is held back");
+}
+
+/// A search the trade site's limits refuse is sent when the wait is over, not forgotten, and
+/// never a moment too early.
+#[test]
+fn a_refused_search_is_sent_when_the_wait_is_over() {
+    let now = Instant::now();
+    let after = |ms: u64| Some(now + Duration::from_millis(ms));
+    assert_eq!((secs_left(now + Duration::from_millis(1), now), secs_left(now + Duration::from_secs(3), now), secs_left(now, now)), (1, 3, 0));
+    assert_eq!(hold_step(after(900), true, true, now), HoldStep::Left(1), "under a second is still too early");
+    assert_eq!(hold_step(after(0), true, true, now), HoldStep::Send);
+    // With the panel hidden it waits, and goes out once somebody looks again.
+    assert_eq!(hold_step(after(0), true, false, now), HoldStep::Wait);
+    assert_eq!(hold_step(None, true, false, now), HoldStep::Wait);
+    assert_eq!(hold_step(None, true, true, now), HoldStep::Send);
+    // A list cut short by the limits: nothing is sent, the rest comes with "Load more".
+    assert_eq!(hold_step(after(0), false, true, now), HoldStep::Over);
+    assert_eq!(hold_step(None, false, true, now), HoldStep::Free);
+}
+
 fn root() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }

@@ -90,6 +90,36 @@ impl DataKind {
             DataKind::Filters => "filters",
         }
     }
+
+    /// Whether `body` is this document and lists anything. The site, or a proxy or sign-in
+    /// page on the way, can answer 200 with something else (a maintenance page, an error, an
+    /// empty list), which must never replace a copy that works.
+    pub fn check(self, body: &str) -> Result<(), NetError> {
+        #[derive(Deserialize)]
+        struct Document {
+            result: Vec<Group>,
+        }
+        #[derive(Deserialize)]
+        struct Group {
+            id: Option<serde::de::IgnoredAny>,
+            entries: Option<Vec<Entry>>,
+            filters: Option<Vec<Entry>>,
+        }
+        #[derive(Deserialize)]
+        struct Entry {
+            id: Option<serde::de::IgnoredAny>,
+            #[serde(rename = "type")]
+            base_type: Option<serde::de::IgnoredAny>,
+        }
+        let groups = serde_json::from_str::<Document>(body).map_err(|e| NetError::Decode(format!("the trade site's {} list: {e}", self.as_str())))?.result;
+        let found = match self {
+            DataKind::Leagues => groups.iter().any(|g| g.id.is_some()),
+            DataKind::Stats | DataKind::Static => groups.iter().flat_map(|g| g.entries.iter().flatten()).any(|e| e.id.is_some()),
+            DataKind::Items => groups.iter().flat_map(|g| g.entries.iter().flatten()).any(|e| e.base_type.is_some()),
+            DataKind::Filters => groups.iter().flat_map(|g| g.filters.iter().flatten()).any(|e| e.id.is_some()),
+        };
+        if found { Ok(()) } else { Err(NetError::Decode(format!("the trade site's {} list is empty", self.as_str()))) }
+    }
 }
 
 /// A trade league.

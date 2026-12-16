@@ -105,7 +105,8 @@ impl DataCache {
 
     /// Returns the cached entry when it is fresh; otherwise calls `fetch`, stores and
     /// returns its result. When `fetch` fails and an old copy exists, the old copy is
-    /// returned with `stale = true` (stale-while-offline).
+    /// returned with `stale = true` (stale-while-offline). What `fetch` returns is stored as
+    /// it is: a caller that can tell a wrong document fails in `fetch`.
     pub fn get_or_fetch(&self, key: &str, fetch: impl FnOnce() -> Result<String, NetError>) -> Result<Cached, NetError> {
         let existing = self.read(key);
         if let Some(c) = &existing
@@ -130,9 +131,20 @@ impl DataCache {
     }
 
     /// Cached download of one trade reference document (`poe1_stats`, `poe2_static`, …).
+    ///
+    /// An answer that is not the document ([`DataKind::check`]) counts as a failed refresh: it
+    /// is not stored, an older copy is returned as stale, and the next call asks again.
     pub fn trade_data(&self, client: &TradeClient, kind: DataKind) -> Result<Cached, NetError> {
         let key = format!("{}_{}", client.game().short(), kind.as_str());
-        self.get_or_fetch(&key, || client.data_raw(kind))
+        // A stored copy that cannot be read is as good as none.
+        if self.read(&key).is_some_and(|c| kind.check(&c.body).is_err()) {
+            self.invalidate(&key);
+        }
+        self.get_or_fetch(&key, || {
+            let body = client.data_raw(kind)?;
+            kind.check(&body)?;
+            Ok(body)
+        })
     }
 }
 
@@ -181,6 +193,59 @@ mod tests {
         let fresh = cache.get_or_fetch("k", || Ok("new".into())).unwrap();
         assert!(!fresh.stale && !fresh.from_cache);
         assert_eq!(cache.read("k").unwrap().body, "new");
+    }
+
+    /// Each trade document, trimmed to one entry.
+    const DOCUMENTS: [(DataKind, &str); 5] = [
+        (DataKind::Leagues, r#"{"result":[{"id":"Covens","realm":"pc","text":"Covens"}]}"#),
+        (DataKind::Stats, r#"{"result":[{"id":"explicit","label":"Explicit","entries":[{"id":"explicit.stat_1","text":"Cannot be Frozen","type":"explicit"}]}]}"#),
+        (DataKind::Items, r#"{"result":[{"id":"armour","label":"Armour","entries":[{"type":"Astral Plate"}]}]}"#),
+        (DataKind::Static, r#"{"result":[{"id":"Misc","label":null,"entries":[]},{"id":"Currency","label":"Currency","entries":[{"id":"chaos","text":"Chaos Orb"}]}]}"#),
+        (DataKind::Filters, r#"{"result":[{"id":"type_filters","filters":[{"id":"category"}]}]}"#),
+    ];
+
+    #[test]
+    fn a_wrong_answer_never_replaces_the_trade_data() {
+        use crate::http::testing::MockTransport;
+        use crate::{ClientConfig, RateLimiter};
+        use std::sync::Arc;
+        let mock = Arc::new(MockTransport::default());
+        let client = TradeClient::with_parts(sextant_core::Game::Poe1, ClientConfig::default(), mock.clone(), Arc::new(RateLimiter::new(Default::default())));
+        // Maintenance page, nothing at all, an error object, the right shape without content.
+        let wrong = ["<html>maintenance</html>", "", r#"{"error":{"code":1,"message":"x"}}"#, r#"{"result":[]}"#, r#"{"result":[{"id":"a","label":"A","entries":[],"filters":[]}]}"#];
+        for (kind, good) in DOCUMENTS {
+            kind.check(good).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let expired = DataCache::new(dir.path()).with_max_age(Duration::ZERO);
+            for body in wrong {
+                // The last one lists a league, which is all that document has to do.
+                if kind == DataKind::Leagues && body.contains("label") {
+                    continue;
+                }
+                // Without a copy the failure is told, and nothing is kept.
+                mock.push(200, &[], body);
+                let sent = mock.sent().len();
+                assert!(matches!(expired.trade_data(&client, kind), Err(NetError::Decode(_))), "{kind:?} {body:?}");
+                assert!(expired.read(&format!("poe1_{}", kind.as_str())).is_none());
+                // With one, the copy is returned as stale, and the next call asks again.
+                mock.push(200, &[], good);
+                assert!(!expired.trade_data(&client, kind).unwrap().stale);
+                std::thread::sleep(Duration::from_millis(5));
+                mock.push(200, &[], body);
+                let kept = expired.trade_data(&client, kind).unwrap();
+                assert!(kept.stale && kept.from_cache && kept.body == good, "{kind:?} {body:?}: {kept:?}");
+                mock.push(200, &[], good);
+                assert!(!expired.trade_data(&client, kind).unwrap().from_cache);
+                assert_eq!(mock.sent().len(), sent + 4);
+                // A copy stored by an earlier version that kept such answers is replaced at once.
+                let day = DataCache::new(dir.path());
+                day.write(&format!("poe1_{}", kind.as_str()), body).unwrap();
+                mock.push(200, &[], good);
+                assert_eq!(day.trade_data(&client, kind).unwrap().body, good);
+                assert!(day.trade_data(&client, kind).unwrap().from_cache);
+                day.invalidate(&format!("poe1_{}", kind.as_str()));
+            }
+        }
     }
 
     #[test]

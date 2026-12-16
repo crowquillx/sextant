@@ -145,7 +145,7 @@ fn connect(target: &LiveTarget) -> Result<(TcpStream, tungstenite::WebSocket<tun
         Err(HandshakeError::Failure(tungstenite::Error::Http(response))) => Err(match response.status().as_u16() {
             401 | 403 => LiveEnd::SessionRefused,
             404 => LiveEnd::SearchGone,
-            429 => LiveEnd::RateLimited(response.headers().get("retry-after").and_then(|v| v.to_str().ok()?.trim().parse().ok()).map(Duration::from_secs)),
+            429 => LiveEnd::RateLimited(response.headers().get("retry-after").and_then(|v| crate::ratelimit::retry_after(v.to_str().ok()?))),
             status @ 500..=599 => LiveEnd::Unreachable(format!("the trade site answered HTTP {status}")),
             status => fail(format!("the trade site answered HTTP {status}")),
         }),
@@ -279,6 +279,8 @@ mod tests {
             ("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", LiveEnd::SessionRefused),
             ("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", LiveEnd::SearchGone),
             ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n", LiveEnd::RateLimited(Some(Duration::from_secs(30)))),
+            // A broken answer must not become a time no clock can hold.
+            ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 18446744073709551615\r\nContent-Length: 0\r\n\r\n", LiveEnd::RateLimited(Some(Duration::from_secs(6 * 3600)))),
             // A site that is down is waited out like a network that is.
             ("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n", LiveEnd::Unreachable("the trade site answered HTTP 503".into())),
             // A redirect is an answer like any other: the cookie does not follow it.

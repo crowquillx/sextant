@@ -435,8 +435,11 @@ pub enum SearchStatus {
     Idle,
     Loading,
     Done,
-    /// Wait this many seconds before the next request is allowed.
+    /// The list is incomplete: this many seconds until the next request is allowed.
     RateLimited(u32),
+    /// The trade site's limits refused the search; it is sent in this many seconds. What is
+    /// listed meanwhile is the search before.
+    Waiting(u32),
     Error(String),
 }
 

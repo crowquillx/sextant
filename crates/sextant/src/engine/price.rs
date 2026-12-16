@@ -3,7 +3,7 @@
 //! done with a listing (travel, whisper), and how fresh the price data is.
 
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, TradeLinkError, parse_item, parse_trade_link};
@@ -25,7 +25,9 @@ use crate::ui::panel::Tab;
 /// A finished background job.
 pub enum Done {
     Data { game: Game, result: Result<(Box<GameData>, bool), String> },
-    Prices { game: Game, league: String, result: Result<Box<PriceIndex>, String> },
+    /// `wait`: poe.ninja did not answer (old prices may have been used instead); how long to
+    /// leave it alone.
+    Prices { game: Game, league: String, result: Result<Box<PriceIndex>, String>, wait: Option<Duration> },
     /// A search came back. `serial` tells the searches of one check apart (see [`Check::serial`]).
     Found { market: bool, generation: u64, serial: u64, result: Result<Found, NetError> },
     /// More listings of the search `search`: how many ids were asked for, and what came back.
@@ -78,6 +80,48 @@ pub enum Acted {
 pub fn spawn(name: &str, job: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new().name(format!("sextant-{name}")).spawn(job) {
         crate::status::error("threads", "Background work", format!("A worker thread could not be started: {e}"), "");
+    }
+}
+
+/// A search as it was asked for, until its answer is in.
+pub struct Pending {
+    pub generation: u64,
+    pub game: Game,
+    pub league: String,
+    pub body: Body,
+    /// Not sent, or refused: the trade site's limits have to let it through first.
+    pub waiting: bool,
+}
+
+/// Whole seconds until `until`, rounded up so that nothing is sent before its time; 0 when it
+/// has come.
+pub(super) fn secs_left(until: Instant, now: Instant) -> u32 {
+    let left = until.saturating_duration_since(now);
+    (left.as_secs() + u64::from(left.subsec_nanos() > 0)).min(u64::from(u32::MAX)) as u32
+}
+
+/// What a second brings for a list the trade site's limits hold up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HoldStep {
+    /// Not held up.
+    Free,
+    /// So many seconds are left.
+    Left(u32),
+    /// The time is up for the search that waited.
+    Send,
+    /// The same with the panel hidden: it waits until somebody looks.
+    Wait,
+    /// The time is up, and no search waits for it.
+    Over,
+}
+
+/// `until`: when the trade site lets us search again; `waiting`: a search was refused.
+pub(super) fn hold_step(until: Option<Instant>, waiting: bool, shown: bool, now: Instant) -> HoldStep {
+    match until.map_or(0, |until| secs_left(until, now)) {
+        0 if waiting => if shown { HoldStep::Send } else { HoldStep::Wait },
+        0 if until.is_some() => HoldStep::Over,
+        0 => HoldStep::Free,
+        secs => HoldStep::Left(secs),
     }
 }
 
@@ -157,8 +201,9 @@ pub struct Check {
     pub test_pending: bool,
     /// What items a little worse go for, when next to nothing matched the search itself.
     pub similar: Option<(Money, u64)>,
-    /// Counts the searches sent for this item. Only the answer to the latest is shown: a profile
-    /// switch or a second press of Search while one is out makes the earlier answer stale.
+    /// Counts the searches asked for on this item. Only the answer to the latest is shown: a
+    /// profile switch or a second press of Search while one is out makes the earlier answer
+    /// stale, also when the later one still waits for the trade site's limits.
     pub serial: u64,
 }
 
@@ -623,6 +668,41 @@ pub fn price_footer(index: &PriceIndex) -> (String, Tone) {
     (parts.join(" · "), tone)
 }
 
+/// How long poe.ninja is left alone after this failure: as long as it asks for, and no less than
+/// between two ordinary refreshes. Without a network nothing reaches it, so that is tried again
+/// soon.
+pub(super) fn price_wait(e: &NetError) -> Duration {
+    if e.is_offline() { Duration::from_secs(2 * 60) } else { super::PRICE_REFRESH.max(e.retry_after().unwrap_or_default()) }
+}
+
+/// Keeps a failed price load from being started again by the next view that finds no prices.
+#[derive(Default)]
+pub(super) struct PriceHold(Option<(String, Instant, Duration)>);
+
+impl PriceHold {
+    /// Notes how a load of `league` ended: `wait` is [`price_wait`] of its failure.
+    pub(super) fn note(&mut self, league: &str, wait: Option<Duration>, now: Instant) {
+        self.0 = wait.map(|w| (league.to_owned(), now, w));
+    }
+
+    /// Whether prices of `league` may be asked for.
+    pub(super) fn allows(&self, league: &str, now: Instant) -> bool {
+        self.0.as_ref().is_none_or(|(l, at, wait)| l != league || now.saturating_duration_since(*at) >= *wait)
+    }
+
+    /// Whether a failed load is due again. Says so once.
+    pub(super) fn take_due(&mut self, now: Instant) -> bool {
+        self.0.take_if(|(_, at, wait)| now.saturating_duration_since(*at) >= *wait).is_some()
+    }
+
+    /// `Sextant tries again in 30 minutes.`
+    pub(super) fn note_text(&self) -> String {
+        let wait = self.0.as_ref().map_or(super::PRICE_REFRESH, |(_, _, wait)| *wait);
+        let minutes = wait.as_secs().div_ceil(60).max(1);
+        format!("Sextant tries again in {minutes} {}.", if minutes == 1 { "minute" } else { "minutes" })
+    }
+}
+
 impl Engine {
     pub(super) fn on_done(&mut self, done: Done) {
         match done {
@@ -630,7 +710,7 @@ impl Engine {
                 self.on_data(game, result);
                 self.ensure_filters(game);
             }
-            Done::Prices { game, league, result } => self.on_prices(game, league, result),
+            Done::Prices { game, league, result, wait } => self.on_prices(game, league, result, wait),
             Done::Live(news) => self.on_live(news),
             Done::Icons(got) => self.on_icons(got),
             Done::Secrets(opened) => {
@@ -873,6 +953,7 @@ impl Engine {
                     if game == self.active {
                         self.sync_game();
                     }
+                    self.league_changed(game, &current);
                 }
                 // Offline or the sites are down: keep what was found last time.
                 Err(_) => {}
@@ -935,16 +1016,17 @@ impl Engine {
         let key = format!("prices.{}", game.label());
         let league = self.league(game);
         let prices = self.g(game).prices.clone();
+        let again = self.g(game).prices_hold.note_text();
         match (&error, &prices) {
             (Some(e), _) => {
-                crate::status::warn(&key, "poe.ninja prices", format!("{} ({league}): {e}", game.label()), "Price estimates, market history and stash values are unavailable until this succeeds. Sextant retries every 30 minutes.");
+                crate::status::warn(&key, "poe.ninja prices", format!("{} ({league}): {e}", game.label()), format!("Price estimates, market history and stash values are unavailable until this succeeds. {again}"));
                 self.px.price_error[game as usize] = Some(format!("poe.ninja prices could not be loaded: {e}"));
             }
             (None, Some(index)) => {
                 self.px.price_error[game as usize] = None;
                 let (text, tone) = price_footer(index);
                 if tone == Tone::Warn {
-                    crate::status::warn(&key, "poe.ninja prices", format!("{}: {text}", game.label()), "Cached prices are still shown, marked as out of date. Sextant retries every 30 minutes.");
+                    crate::status::warn(&key, "poe.ninja prices", format!("{}: {text}", game.label()), format!("Cached prices are still shown, marked as out of date. {again}"));
                 } else {
                     crate::status::ok(&key, "poe.ninja prices", format!("{}: {text}", game.label()));
                 }
@@ -1215,7 +1297,8 @@ impl Engine {
 
     /// Starts a search unless the trade site told us to wait.
     fn start_search(&mut self, market: bool, generation: u64, game: Game, league: String, body: Body) {
-        // A search that is not sent leaves an answer still out the latest one.
+        let slot = usize::from(market);
+        self.pending[slot] = None;
         let serial = match self.check.as_mut().filter(|_| !market) {
             Some(c) => {
                 c.serial += 1;
@@ -1231,12 +1314,11 @@ impl Engine {
         if is_private_league(&league) && !self.g(game).client.has_session() {
             return self.set_status(market, generation, SearchStatus::Error(format!("{league} is a private league: the trade site only shows it to a signed-in member. {SIGN_IN_HINT}.")));
         }
-        let slot = usize::from(market);
-        if let Some(until) = self.retry[slot] {
-            let secs = until.saturating_duration_since(Instant::now()).as_secs() as u32;
-            if secs > 0 {
-                return self.set_status(market, generation, SearchStatus::RateLimited(secs));
-            }
+        let hold = self.retry[slot].map_or(0, |until| secs_left(until, Instant::now()));
+        self.pending[slot] = Some(Pending { generation, game, league: league.clone(), body: body.clone(), waiting: hold > 0 });
+        if hold > 0 {
+            // `tick_retry` sends it when the time is up.
+            return self.set_status(market, generation, SearchStatus::Waiting(hold));
         }
         self.set_status(market, generation, SearchStatus::Loading);
         let count = self.fetch_count();
@@ -1392,7 +1474,7 @@ impl Engine {
         }
         if let Some(wait) = wait {
             self.retry[usize::from(market)] = Some(Instant::now() + wait);
-            view.status = SearchStatus::RateLimited(wait.as_secs().max(1) as u32);
+            view.status = SearchStatus::RateLimited(u32::try_from(wait.as_secs()).unwrap_or(u32::MAX).max(1));
         }
         self.ui.update_panel(move |s| {
             if market {
@@ -1422,10 +1504,17 @@ impl Engine {
             Err(e) => {
                 let status = match e.retry_after() {
                     Some(wait) => {
-                        self.retry[usize::from(market)] = Some(Instant::now() + wait);
-                        SearchStatus::RateLimited(wait.as_secs().max(1) as u32)
+                        let now = Instant::now();
+                        self.retry[usize::from(market)] = Some(now + wait);
+                        if let Some(p) = &mut self.pending[usize::from(market)] {
+                            p.waiting = true;
+                        }
+                        SearchStatus::Waiting(secs_left(now + wait, now).max(1))
                     }
-                    None => SearchStatus::Error(self.net_text(&e)),
+                    None => {
+                        self.pending[usize::from(market)] = None;
+                        SearchStatus::Error(self.net_text(&e))
+                    }
                 };
                 if matches!(e, NetError::SessionExpired) {
                     self.trade_session_refused();
@@ -1436,8 +1525,10 @@ impl Engine {
                 return self.set_status(market, generation, status);
             }
         };
+        self.pending[usize::from(market)] = None;
         let (game, league) = match (&self.check, market) {
             (Some(c), false) => (c.game, c.league.clone()),
+            // A change of game or league makes the Market tab's search another generation.
             _ => (self.active, self.league(self.active)),
         };
         let wait = found.fetch_error.as_ref().and_then(NetError::retry_after);
@@ -1555,26 +1646,85 @@ impl Engine {
             }
         }
         for slot in 0..2 {
-            let Some(until) = self.retry[slot] else { continue };
-            let secs = until.saturating_duration_since(now).as_secs() as u32;
             let market = slot == 1;
             let generation = self.check.as_ref().map(|c| c.generation).unwrap_or(0);
-            if secs == 0 {
+            // A search for an item that was closed or replaced waits for nothing.
+            let waiting = self.pending[slot].as_ref().is_some_and(|p| p.waiting && (market || p.generation == generation));
+            let shown = self.ui.panel_shown();
+            let step = hold_step(self.retry[slot], waiting, shown, now);
+            if matches!(step, HoldStep::Send | HoldStep::Wait | HoldStep::Over) {
                 self.retry[slot] = None;
-                let has_results = if market { self.market.is_some() } else { self.check.as_ref().is_some_and(|c| c.results.is_some()) };
-                self.ui.update_panel(move |s| {
-                    let search = if market { &mut s.market } else { &mut s.search };
-                    if matches!(search.status, SearchStatus::RateLimited(_)) {
-                        search.status = if has_results { SearchStatus::Done } else { SearchStatus::Idle };
+            }
+            match step {
+                HoldStep::Free | HoldStep::Wait => {}
+                HoldStep::Send => {
+                    if let Some(p) = self.pending[slot].take() {
+                        let generation = if market { self.market_generation } else { generation };
+                        self.start_search(market, generation, p.game, p.league, p.body);
                     }
-                });
-            } else if self.ui.panel_shown() {
-                self.ui.update_panel(move |s| {
-                    let search = if market { &mut s.market } else { &mut s.search };
-                    if matches!(search.status, SearchStatus::RateLimited(_)) && (market || s.generation == generation) {
-                        search.status = SearchStatus::RateLimited(secs);
+                }
+                HoldStep::Over => {
+                    let has_results = if market { self.market.is_some() } else { self.check.as_ref().is_some_and(|c| c.results.is_some()) };
+                    self.ui.update_panel(move |s| {
+                        let search = if market { &mut s.market } else { &mut s.search };
+                        if matches!(search.status, SearchStatus::RateLimited(_) | SearchStatus::Waiting(_)) {
+                            search.status = if has_results { SearchStatus::Done } else { SearchStatus::Idle };
+                        }
+                    });
+                }
+                HoldStep::Left(secs) if shown => self.ui.update_panel(move |s| {
+                    let same = market || s.generation == generation;
+                    match if market { &mut s.market.status } else { &mut s.search.status } {
+                        SearchStatus::RateLimited(left) | SearchStatus::Waiting(left) if same => *left = secs,
+                        _ => {}
                     }
-                });
+                }),
+                HoldStep::Left(_) => {}
+            }
+        }
+    }
+
+    /// Takes what was found in `before` off the screen when `game` is played in another league
+    /// now: the panel names the new one. An open check is searched again there.
+    pub(super) fn league_changed(&mut self, game: Game, before: &str) {
+        let league = self.league(game);
+        if league == before || league.trim().is_empty() {
+            return;
+        }
+        let active = game == self.active;
+        // The other game's searches are put aside (see `swap_workspace`).
+        let (check, market, pending) = if active { (&mut self.check, &mut self.market, &mut self.pending) } else { (&mut self.parked.check, &mut self.parked.market, &mut self.parked.pending) };
+        *pending = [None, None];
+        let market_cleared = market.take().is_some();
+        let check_cleared = check.as_mut().filter(|c| c.league != league && !c.league.trim().is_empty()).map(|c| {
+            c.league = league.clone();
+            (c.results, c.searched, c.similar) = (None, None, None);
+            c.test = Default::default();
+            c.test_pending = false;
+            c.serial += 1;
+            c.generation
+        });
+        if active {
+            self.market_generation += 1;
+        }
+        self.ui.update_panel(move |s| {
+            let Some(s) = s.of_game(game == Game::Poe2) else { return };
+            if market_cleared || s.market.status != SearchStatus::Idle {
+                s.market = SearchView::default();
+                s.market_title.clear();
+                s.clear_open_row(true);
+            }
+            if check_cleared.is_some_and(|generation| s.generation == generation) {
+                s.league = league;
+                s.search = SearchView::default();
+                s.estimates.clear();
+                s.clear_open_row(false);
+            }
+        });
+        if active && check_cleared.is_some() {
+            self.push_value();
+            if self.cfg.price_check.auto_search && self.ui.panel_shown() {
+                self.run_check_search();
             }
         }
     }
@@ -1800,6 +1950,7 @@ impl Engine {
         self.market_generation += 1;
         self.market = Some(results);
         self.retry[1] = None;
+        self.pending[1] = None;
         self.ui.update_panel(move |s| {
             s.market_title = title;
             s.clear_open_row(true);

@@ -79,7 +79,8 @@ pub struct LimiterConfig {
     pub mode: LimitMode,
     /// Hits kept in reserve per window (a `5:10` window is used as `4:10` with margin 1).
     pub hit_margin: u32,
-    /// Extra time added to every window, covering clock skew and latency.
+    /// Extra time added to every window, for a server that counts in whole seconds: its
+    /// windows can hold a hit up to a second longer than they say.
     pub time_margin: Duration,
 }
 
@@ -88,7 +89,7 @@ impl Default for LimiterConfig {
         Self {
             mode: LimitMode::Wait { max_wait: Duration::from_secs(12) },
             hit_margin: 1,
-            time_margin: Duration::from_millis(750),
+            time_margin: Duration::from_secs(1),
         }
     }
 }
@@ -149,7 +150,7 @@ impl RateLimitHeaders {
     pub fn parse(resp: &HttpResponse) -> Self {
         let mut out = RateLimitHeaders {
             policy: resp.header("x-rate-limit-policy").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-            retry_after: resp.header("retry-after").and_then(|s| s.trim().parse::<u64>().ok()).map(header_secs),
+            retry_after: resp.header("retry-after").and_then(retry_after),
             ..Default::default()
         };
         let Some(rule_names) = resp.header("x-rate-limit-rules") else {
@@ -171,18 +172,26 @@ impl RateLimitHeaders {
     }
 }
 
-/// The longest period, penalty or wait a header is believed to name: GGG's longest penalty is
-/// half an hour, and a larger number (a broken or hostile answer) must not overflow the clock.
+/// The longest period, penalty or wait a header is believed to name: GGG's longest windows are
+/// six hours with penalties up to an hour (`testdata/net/headers_search.txt`), and a larger
+/// number (a broken or hostile answer) must not overflow the clock.
 const MAX_HEADER_SECS: u64 = 6 * 3600;
 
-/// The most hits a header is believed to allow or report in one window: GGG's windows hold a
-/// few dozen at most, and each hit believed to be in a window is kept in memory, so a larger
-/// number (a broken or hostile answer) must not become billions of entries.
-const MAX_HEADER_HITS: u32 = 1000;
+/// The most hits a header is believed to allow or report in one window: GGG's largest window
+/// allows 1000 (`testdata/net/headers_fetch.txt`), and each hit believed to be in a window is
+/// kept in memory, so a much larger number (a broken or hostile answer) must not become
+/// billions of entries.
+const MAX_HEADER_HITS: u32 = 5000;
 
 /// Seconds from a header, capped at [`MAX_HEADER_SECS`].
 fn header_secs(secs: u64) -> Duration {
     Duration::from_secs(secs.min(MAX_HEADER_SECS))
+}
+
+/// The wait a `Retry-After` header asks for, in seconds and within reason ([`MAX_HEADER_SECS`]).
+/// `None` for the date form, which none of the sites used here sends.
+pub(crate) fn retry_after(header: &str) -> Option<Duration> {
+    header.trim().parse().ok().map(header_secs)
 }
 
 fn parse_triples(v: &str) -> Vec<(u32, Duration, Duration)> {
@@ -203,6 +212,13 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// How long the requests after the first one wait for its answer ([`Policy::answered`]): on a
+/// connection that does not answer at all, they are let go rather than refused.
+const FIRST_ANSWER_WAIT: Duration = Duration::from_secs(5);
+
+/// How often a request held back for the first answer looks again.
+const FIRST_ANSWER_POLL: Duration = Duration::from_millis(100);
+
 struct Window {
     rule: RateRule,
     /// Times of hits believed to be inside the server's window (ours plus
@@ -213,6 +229,16 @@ struct Window {
 #[derive(Default)]
 struct Policy {
     windows: Vec<Window>,
+    /// Requests sent and not answered yet. The server counts one when it arrives, which on a
+    /// slow connection is later than it was sent: until the answer is here, it takes up room
+    /// in every window as if it arrived this instant.
+    under_way: usize,
+    /// When the request that is (or was last) alone under way was sent.
+    sent_alone: Duration,
+    /// Whether the server has answered since this limiter was made. Until then the requests
+    /// of an earlier run of Sextant, or a lockout it ran into, are unknown: the first request
+    /// goes out alone, and its answer says how full the windows are.
+    answered: bool,
     blocked_until: Option<Duration>,
 }
 
@@ -245,10 +271,15 @@ impl Policy {
     fn wait(&mut self, now: Duration, cfg: &LimiterConfig) -> Duration {
         self.prune(now, cfg.time_margin);
         let mut wait = self.blocked_until.map(|t| t.saturating_sub(now)).unwrap_or_default();
+        if !self.answered && self.under_way > 0 && now < self.sent_alone + FIRST_ANSWER_WAIT {
+            wait = wait.max(FIRST_ANSWER_POLL);
+        }
         for w in &self.windows {
             let limit = w.rule.max_hits.saturating_sub(cfg.hit_margin).max(1) as usize;
-            if w.hits.len() >= limit {
-                let release = w.hits[w.hits.len() - limit] + w.rule.period + cfg.time_margin;
+            let used = w.hits.len() + self.under_way;
+            if used >= limit {
+                let leaves = w.hits.get(used - limit).copied().unwrap_or(now);
+                let release = leaves + w.rule.period + cfg.time_margin;
                 wait = wait.max(release.saturating_sub(now));
             }
         }
@@ -261,13 +292,11 @@ impl Policy {
         }
     }
 
-    /// Takes back the hit recorded at `at`, for a request that never reached the server.
-    fn unrecord(&mut self, at: Duration) {
-        for w in &mut self.windows {
-            if let Some(i) = w.hits.iter().rposition(|t| *t == at) {
-                w.hits.remove(i);
-            }
+    fn send(&mut self, now: Duration) {
+        if self.under_way == 0 {
+            self.sent_alone = now;
         }
+        self.under_way += 1;
     }
 }
 
@@ -387,14 +416,16 @@ impl RateLimiter {
     }
 
     /// Reserves one request slot for `endpoint`, blocking or failing according to the
-    /// configured [`LimitMode`]. Must be called before every request.
+    /// configured [`LimitMode`]. Counts the request as arriving at once: requests that can
+    /// take a while go through [`RateLimiter::run`].
     pub fn acquire(&self, endpoint: &str) -> Result<(), NetError> {
-        self.take(endpoint).map(|_| ())
+        self.take(endpoint, |p, now| p.record(now)).map(|_| ())
     }
 
-    /// [`RateLimiter::acquire`], saying which policy the slot was taken from and when (`None`
-    /// when nothing is known of the endpoint yet, and nothing was taken).
-    fn take(&self, endpoint: &str) -> Result<Option<(String, Duration)>, NetError> {
+    /// Waits for (or is refused) a free slot of `endpoint` and takes it with `book`. Returns
+    /// the policy the slot belongs to (`None` when nothing is known of the endpoint yet, and
+    /// nothing was taken).
+    fn take(&self, endpoint: &str, book: impl Fn(&mut Policy, Duration)) -> Result<Option<String>, NetError> {
         let cfg = self.config();
         let mut waited = Duration::ZERO;
         loop {
@@ -407,8 +438,8 @@ impl RateLimiter {
                 let p = inner.policies.entry(name.clone()).or_default();
                 let wait = p.wait(now, &cfg);
                 if wait.is_zero() {
-                    p.record(now);
-                    return Ok(Some((name, now)));
+                    book(p, now);
+                    return Ok(Some(name));
                 }
                 (wait, name)
             };
@@ -424,19 +455,37 @@ impl RateLimiter {
         }
     }
 
-    /// Takes a slot for `endpoint` ([`RateLimiter::acquire`]) and runs the request, giving the
-    /// slot back when the request never reached the server ([`NetError::never_sent`]): the
-    /// server did not count it, and on a flaky connection such slots would otherwise hold later
-    /// requests back.
+    /// Takes a slot for `endpoint` (as [`RateLimiter::acquire`] does) and runs the request. The
+    /// hit is dated when the answer is in, which is never before the server counted it: dated
+    /// when the request was sent, it would leave the windows here before it leaves the
+    /// server's, and a slow connection would run into the limits.
+    ///
+    /// The slot is given back when the request never reached the server
+    /// ([`NetError::never_sent`]): the server did not count it, and on a flaky connection such
+    /// slots would otherwise hold later requests back.
     pub fn run<T>(&self, endpoint: &str, request: impl FnOnce() -> Result<T, NetError>) -> Result<T, NetError> {
-        let slot = self.take(endpoint)?;
-        let result = request();
-        if result.as_ref().is_err_and(NetError::never_sent)
-            && let Some((name, at)) = slot
-            && let Some(p) = lock(&self.inner).policies.get_mut(&name)
-        {
-            p.unrecord(at);
+        /// Ends the request's time under way, also when its thread panics.
+        struct UnderWay<'a> {
+            limiter: &'a RateLimiter,
+            policy: Option<String>,
+            counted: bool,
         }
+        impl Drop for UnderWay<'_> {
+            fn drop(&mut self) {
+                let Some(name) = self.policy.take() else { return };
+                let now = self.limiter.clock.now();
+                if let Some(p) = lock(&self.limiter.inner).policies.get_mut(&name) {
+                    p.under_way = p.under_way.saturating_sub(1);
+                    if self.counted {
+                        p.record(now);
+                    }
+                }
+            }
+        }
+        let policy = self.take(endpoint, Policy::send)?;
+        let mut slot = UnderWay { limiter: self, policy, counted: true };
+        let result = request();
+        slot.counted = !result.as_ref().is_err_and(NetError::never_sent);
         result
     }
 
@@ -474,13 +523,15 @@ impl RateLimiter {
         if !h.rules.is_empty() {
             p.set_rules(&h.rules);
         }
+        p.answered = true;
         p.prune(now, cfg.time_margin);
         let mut block = Duration::ZERO;
         for s in &h.states {
             if let Some(w) = p.windows.iter_mut().find(|w| w.rule.rule == s.rule && w.rule.period == s.period) {
                 // Hits we did not send (another tool or a browser on the same IP/account); more
-                // than the window holds says no more than a full window does.
-                for _ in w.hits.len()..(s.hits.min(w.rule.max_hits) as usize) {
+                // than the window holds says no more than a full window does. A request of ours
+                // still under way may be among those counted.
+                for _ in (w.hits.len() + p.under_way)..(s.hits.min(w.rule.max_hits) as usize) {
                     w.hits.push_back(now);
                 }
             }
@@ -515,7 +566,7 @@ impl RateLimiter {
                     windows: p
                         .windows
                         .iter()
-                        .map(|w| WindowSnapshot { rule: w.rule.clone(), used: w.hits.len() as u32 })
+                        .map(|w| WindowSnapshot { rule: w.rule.clone(), used: (w.hits.len() + p.under_way) as u32 })
                         .collect(),
                     blocked_for: p.blocked_until.map(|t| t.saturating_sub(now)),
                 }
@@ -823,6 +874,7 @@ mod tests {
         // Only its own slot: another request that went out meanwhile keeps its own.
         let (clock, l) = limiter(LimitMode::Refuse);
         l.seed_trade_defaults();
+        l.update("search", &search_resp("0:10:0,0:60:0,0:300:0"));
         let other = || {
             clock.advance(S(1));
             l.acquire("search").unwrap();
@@ -841,6 +893,99 @@ mod tests {
             assert!(l.run("search", || Err::<(), _>(NetError::Offline("connection reset".into()))).is_err());
         }
         assert!(matches!(l.acquire("search"), Err(NetError::RateLimited { local: true, .. })));
+    }
+
+    #[test]
+    fn a_slow_request_counts_from_its_answer() {
+        let (clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        let used = || l.snapshot().iter().find(|p| p.policy == "trade-search-request-limit").unwrap().windows[0].used;
+        // Four searches whose answers take 3 s each fill the 10 s window (5 less the margin)...
+        let slow = |secs: u64| {
+            l.run("search", || {
+                clock.advance(S(secs));
+                Ok(())
+            })
+        };
+        slow(3).unwrap();
+        assert_eq!((clock.now(), used()), (S(3), 1));
+        for _ in 0..3 {
+            l.acquire("search").unwrap();
+        }
+        // ...and the first leaves it 10 s (and the margin) after its answer, not after it was sent.
+        assert_eq!(l.acquire("search").unwrap_err().retry_after(), Some(Duration::from_millis(10_500)));
+        clock.advance(S(10));
+        assert!(l.acquire("search").is_err(), "the server may still count the first search");
+        clock.advance(Duration::from_millis(500));
+        l.acquire("search").unwrap();
+    }
+
+    #[test]
+    fn a_request_under_way_keeps_its_place_however_long_it_takes() {
+        let (clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        let windows = || l.snapshot().into_iter().find(|p| p.policy == "trade-search-request-limit").unwrap().windows;
+        l.run("search", || {
+            // Longer than the window: the server may count it at any moment until it answers.
+            clock.advance(S(15));
+            assert_eq!(windows()[0].used, 1);
+            for _ in 0..3 {
+                l.acquire("search").unwrap();
+            }
+            assert_eq!(l.acquire("search").unwrap_err().retry_after(), Some(Duration::from_millis(10_500)));
+            // The others leave first; the one under way is taken to arrive now.
+            clock.advance(Duration::from_millis(10_500));
+            assert_eq!(windows()[0].used, 1);
+            // An answer to another request tells of two hits: this one's may be among them.
+            l.update("search", &search_resp("1:10:0,4:60:0,4:300:0"));
+            assert_eq!(windows().iter().map(|w| w.used).collect::<Vec<_>>(), [1, 4, 4]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(windows().iter().map(|w| w.used).collect::<Vec<_>>(), [1, 4, 4]);
+        clock.advance(Duration::from_millis(10_400));
+        assert_eq!(windows()[0].used, 1);
+        clock.advance(Duration::from_millis(100));
+        assert_eq!(windows()[0].used, 0);
+        // A request whose thread panicked does not stay under way for ever.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| l.run("search", || -> Result<(), NetError> { panic!("in the transport") })));
+        assert!(panicked.is_err());
+        assert_eq!(windows()[0].used, 1);
+        clock.advance(S(11));
+        assert_eq!(windows()[0].used, 0);
+    }
+
+    #[test]
+    fn the_first_request_goes_out_alone() {
+        // Restarted right after four searches, or into a lockout: only the server knows.
+        let (clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        let first = |l: &RateLimiter, answer: &HttpResponse| {
+            l.run("search", || {
+                assert_eq!(l.acquire("search").unwrap_err().retry_after(), Some(FIRST_ANSWER_POLL));
+                l.acquire("fetch").unwrap();
+                Ok(())
+            })
+            .unwrap();
+            l.update("search", answer)
+        };
+        assert_eq!(first(&l, &search_resp("5:10:0,5:60:0,5:300:0")), None);
+        assert_eq!(l.acquire("search").unwrap_err().retry_after(), Some(Duration::from_millis(10_500)));
+        clock.advance(Duration::from_millis(10_500));
+        // From then on requests go out together again.
+        l.run("search", || l.acquire("search")).unwrap();
+        let (_clock, l) = limiter(LimitMode::Refuse);
+        l.seed_trade_defaults();
+        assert_eq!(first(&l, &search_resp("1:10:0,1:60:0,31:300:900")), Some(S(900)));
+        assert_eq!(l.acquire("search").unwrap_err().retry_after(), Some(Duration::from_millis(900_500)));
+        // Waiting callers go as soon as the answer is there, and do not wait for ever.
+        let (clock, l) = limiter(LimitMode::Wait { max_wait: S(12) });
+        l.seed_trade_defaults();
+        l.run("search", || l.acquire("search")).unwrap();
+        assert_eq!(clock.now(), FIRST_ANSWER_WAIT);
+        // Without an answer the next request is alone again.
+        l.run("search", || l.acquire("search")).unwrap();
+        assert_eq!(clock.now(), FIRST_ANSWER_WAIT * 2);
     }
 
     #[test]

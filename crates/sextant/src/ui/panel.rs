@@ -251,6 +251,11 @@ impl PanelState {
         self.parked = Some(Box::new(old));
     }
 
+    /// This panel if it shows that game, or the one put aside while the other game is played.
+    pub fn of_game(&mut self, poe2: bool) -> Option<&mut PanelState> {
+        if self.poe2 == poe2 { Some(self) } else { self.parked.as_deref_mut().filter(|p| p.poe2 == poe2) }
+    }
+
     /// Takes a new Tools view. The regex builder's minimum fields are filled again only when
     /// their numbers or a clear changed them, so what is being typed is never overwritten.
     pub fn adopt_tools(&mut self, view: ToolsView) {
@@ -980,11 +985,12 @@ fn actions(s: &PanelState) -> El {
             n => format!("{n} listings"),
         },
         SearchStatus::RateLimited(secs) => format!("Rate limited · retry in {secs}s"),
+        SearchStatus::Waiting(secs) => format!("Rate limited · searching in {secs}s"),
         SearchStatus::Error(e) => e.clone(),
     };
     let status_color = match &s.search.status {
         SearchStatus::Error(_) => p.bad,
-        SearchStatus::RateLimited(_) => p.warn,
+        SearchStatus::RateLimited(_) | SearchStatus::Waiting(_) => p.warn,
         _ => p.muted,
     };
     row()
@@ -1165,6 +1171,7 @@ fn market_tab(s: &PanelState) -> El {
         }
         SearchStatus::Loading => body = body.child(text("Searching…").font(theme::SMALL).color(p.muted)),
         SearchStatus::RateLimited(secs) => body = body.child(text(format!("Rate limited · retry in {secs}s")).font(theme::SMALL).color(p.warn)),
+        SearchStatus::Waiting(secs) => body = body.child(text(format!("Rate limited · searching in {secs}s")).font(theme::SMALL).color(p.warn)),
         SearchStatus::Error(e) => body = body.child(text(e.clone()).font(theme::SMALL).color(p.bad).wrap()),
         SearchStatus::Done => {
             let summary = match s.market.total {
@@ -1336,6 +1343,8 @@ mod game_tests {
         assert!(!s.poe2);
         assert_eq!((s.tab, s.market_title.as_str()), (Tab::Trends, "Headhunter"));
         assert!(matches!(s.search.status, SearchStatus::Error(_)), "an interrupted search does not spin forever");
+        let shown = s.poe2;
+        assert!(s.of_game(shown).is_some_and(|p| p.poe2 == shown) && s.of_game(!shown).is_some_and(|p| p.poe2 != shown), "each game's panel is found, shown or not");
         assert!(s.value.test.progress.is_none() && s.value.test.note.contains("switched games"), "nor does an interrupted market test");
 
         s.switch_game(true);
