@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sextant-prices",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-10",
+  // Installed copies of Sextant ask this address (PRICE_SERVICE in crates/sextant-net/src/ninja.rs).
+  "routes": [{ "pattern": "prices.sextant.crowquill.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  // Nothing about who asked is kept.
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "PRICES", "class_name": "Prices" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Prices"] }],
+  "vars": {
+    // poe.ninja asks programs to say who they are and how to reach their author. The same
+    // contact as in Sextant's own requests (crates/sextant-net/src/http.rs).
+    "USER_AGENT": "sextant-prices/1 (+https://github.com/crowquillx/sextant; contact: tancodes@proton.me)"
+  }
+}
