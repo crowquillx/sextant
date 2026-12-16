@@ -6,7 +6,7 @@ use crate::Game;
 use crate::category::{is_armour_category, is_weapon_category, trade_category};
 use crate::data::GameData;
 use crate::pseudo::{PseudoStat, compute_item_pseudos};
-use crate::stats::{MatchContext, StatMatch, match_lines, match_stat};
+use crate::stats::{MatchContext, Seg, StatMatch, match_lines, match_stat, tokenize};
 
 /// Why a clipboard text could not be parsed as an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +82,7 @@ pub enum ModKind {
     Scourge,
     Crucible,
     Veiled,
-    /// PoE1 Foulborn (mutated) unique modifier.
+    /// A modifier that replaced one of a unique's own: PoE1 Foulborn, PoE2 Vaal cultivation.
     Mutated,
 }
 
@@ -200,8 +200,13 @@ pub struct ModInfo {
     pub eldritch: Option<Influence>,
     /// Eldritch implicit tier name (`Greater`, `Perfect`...).
     pub eldritch_tier: Option<String>,
-    /// Trailing note such as `22% Increased` (catalyst / quality scaling).
+    /// What else the header says after the tags.
     pub note: Option<String>,
+    /// `22% Increased` at the end of the header: how much catalysts and modifiers such as
+    /// "increased Explicit Resistance Modifier magnitudes" add to what was rolled. The numbers
+    /// under the header come without it.
+    #[serde(default)]
+    pub increased: Option<f64>,
     /// The header text without braces.
     pub header: String,
 }
@@ -211,12 +216,16 @@ pub struct ModInfo {
 pub struct Modifier {
     /// Source of the modifier.
     pub kind: ModKind,
-    /// Text as shown by the simple copy format (roll ranges removed); multi-line stats use `\n`.
+    /// Text as shown by the simple copy format (roll ranges removed, see [`ModInfo::increased`]);
+    /// multi-line stats use `\n`.
     pub text: String,
     /// Every number in `text`, in order.
     pub values: Vec<f64>,
     /// Roll range for each entry of `values`, when the advanced format provided one.
     pub ranges: Vec<Option<RollRange>>,
+    /// The text with the numbers that were rolled, where something on the item increases them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolled: Option<String>,
     /// Advanced-format annotation, shared by all modifiers under the same `{ ... }` line.
     pub info: Option<ModInfo>,
     /// Index of the annotation group (or section line group) this modifier came from.
@@ -229,6 +238,12 @@ impl Modifier {
     /// True when a trade stat id was found.
     pub fn matched(&self) -> bool {
         self.stat.is_some()
+    }
+
+    /// The stat a search for this modifier asks for. None when the site does not list it, or only for
+    /// other kinds of modifiers.
+    pub fn searched(&self) -> Option<&StatMatch> {
+        self.stat.as_ref().filter(|s| !s.foreign)
     }
 }
 
@@ -374,6 +389,9 @@ pub struct GemInfo {
     pub vaal: bool,
     /// Experience text as written, e.g. `127,372/554,379`.
     pub experience: Option<String>,
+    /// PoE1 `Imbued`: the gem carries a support of its own (`Supported by Level 1 Knockback`).
+    #[serde(default)]
+    pub imbued: bool,
 }
 
 impl GemInfo {
@@ -407,6 +425,8 @@ pub struct MapInfo {
     pub monster_level: Option<u32>,
     /// `Map Area: Necropolis` on blighted maps.
     pub area: Option<String>,
+    /// The unique a Valdo map pays out, from `Reward: Foil The Dancing Dervish`.
+    pub reward: Option<String>,
     pub blighted: bool,
     pub blight_ravaged: bool,
 }
@@ -431,8 +451,11 @@ pub struct ItemFlags {
     pub veiled: bool,
     /// PoE2 `Sanctified`.
     pub sanctified: bool,
-    /// PoE1 Foulborn unique.
+    /// PoE1 Foulborn unique, PoE2 cultivated Vaal unique: some of its modifiers were replaced.
     pub foulborn: bool,
+    /// PoE1 `Vestigial` item: its implicit modifier was replaced.
+    #[serde(default)]
+    pub vestigial: bool,
     /// Name carried the `Superior` prefix.
     pub superior: bool,
     /// Relic / foil unique.
@@ -675,16 +698,34 @@ impl ParsedItem {
     /// find worse items. Above 1 only for items under 20% quality.
     ///
     /// Checked against the site's own numbers (`extended` of a listing) in December 2026:
-    /// Path of Exile does it to corrupted items too, Path of Exile 2 does not.
+    /// Path of Exile does it to corrupted items too, Path of Exile 2 does not. Sanctified items
+    /// were not checked; they cannot be changed either, and a bound too low still finds them.
     pub fn max_quality_factor(&self) -> f64 {
         const MAX: f64 = 20.0;
-        let fixed = self.game == Game::Poe2 && (self.flags.corrupted || self.flags.mirrored);
+        let fixed = self.game == Game::Poe2 && (self.flags.corrupted || self.flags.mirrored || self.flags.sanctified);
         let unaffected = self.modifiers.iter().any(|m| m.text.starts_with("Quality does not increase"));
         let quality = f64::from(self.quality.unwrap_or(0).max(0));
         if fixed || unaffected || quality >= MAX || self.quality_type.is_some() || !(self.is_armour() || self.is_weapon()) {
             return 1.0;
         }
         (1.0 + MAX / 100.0) / (1.0 + quality / 100.0)
+    }
+
+    /// The item level a buyer asks for: above the level of the highest modifier of its class it
+    /// makes no difference.
+    pub fn useful_item_level(&self) -> Option<u32> {
+        let cat = self.category.as_deref().unwrap_or("");
+        let equipment = ["weapon", "armour", "accessory", "jewel"].iter().any(|c| cat.starts_with(c));
+        let top = match self.game {
+            Game::Poe1 if cat == "jewel.cluster" => 84,
+            Game::Poe1 if cat == "flask" => 85,
+            Game::Poe1 if equipment => 86,
+            Game::Poe2 if cat.starts_with("flask") => 83,
+            Game::Poe2 if matches!(cat, "weapon.wand" | "weapon.staff") => 80,
+            Game::Poe2 if equipment => 82,
+            _ => u32::MAX,
+        };
+        self.item_level.map(|l| l.min(top))
     }
 
     /// Name to show: unique/rare name, magic name, or the base type.
@@ -748,10 +789,13 @@ fn is_dash(c: char) -> bool {
     matches!(c, '—' | '–' | '\u{FFFD}')
 }
 
+/// How the advanced format marks a line whose numbers nothing on the item increases.
+const UNSCALABLE: &str = "Unscalable Value";
+
 /// Removes the ` — Unscalable Value` marker and empty `()` pairs of the advanced format.
 fn clean_mod_line(line: &str) -> String {
     let mut s = line.trim().to_string();
-    if let Some(pos) = s.find("Unscalable Value") {
+    if let Some(pos) = s.find(UNSCALABLE) {
         let head = s[..pos].trim_end();
         let head = head.trim_end_matches(is_dash).trim_end();
         s = head.to_string();
@@ -837,16 +881,42 @@ fn between<'a>(s: &'a str, open: &str, close: &str) -> Option<&'a str> {
     Some(&s[start..end])
 }
 
+/// `22% Increased`, the last part of some modifier headers.
+fn increase(part: &str) -> Option<f64> {
+    let (number, word) = part.split_once("% ")?;
+    let percent: f64 = number.trim().parse().ok().filter(|p: &f64| p.is_finite())?;
+    match word.trim() {
+        "Increased" => Some(percent),
+        "Reduced" => Some(-percent),
+        _ => None,
+    }
+}
+
+/// A rolled number once `percent` is added. The game cuts off what is left over: 33 increased by
+/// 22% is 40. Numbers with decimals keep two, which is as many as it shows.
+fn increase_roll(value: f64, percent: f64, decimals: bool) -> f64 {
+    let step = if decimals { 100.0 } else { 1.0 };
+    let exact = value * (100.0 + percent) / 100.0 * step;
+    (exact + 1e-6 * exact.signum()).trunc() / step
+}
+
 /// Parses a `{ ... }` annotation line. Returns the modifier kind it implies and its details.
 fn parse_header(line: &str) -> (ModKind, ModInfo) {
     let inner = line.trim().trim_start_matches('{').trim_end_matches('}').trim();
     let mut parts = inner.split(is_dash).map(str::trim);
     let main = parts.next().unwrap_or("");
     let mut info = ModInfo { header: inner.to_string(), ..ModInfo::default() };
-    if let Some(tags) = parts.next() {
-        info.tags = tags.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    let mut tagged = false;
+    for part in parts.filter(|p| !p.is_empty()) {
+        if let Some(percent) = increase(part) {
+            info.increased = Some(percent);
+        } else if !tagged {
+            tagged = true;
+            info.tags = part.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+        } else if info.note.is_none() {
+            info.note = Some(part.to_string());
+        }
     }
-    info.note = parts.next().map(str::to_string).filter(|s| !s.is_empty());
     info.name = between(main, "\"", "\"").map(str::to_string);
     info.tier = between(main, "(Tier: ", ")").and_then(uint);
     info.rank = between(main, "(Rank: ", ")").and_then(uint);
@@ -881,7 +951,8 @@ fn parse_header(line: &str) -> (ModKind, ModInfo) {
         ModKind::Scourge
     } else if descr.contains("Crucible") {
         ModKind::Crucible
-    } else if descr.contains("Foulborn") || descr.contains("Mutated") {
+    } else if descr.contains("Foulborn") || descr.contains("Mutated") || descr.contains("Vaal Unique") {
+        // What a Vaal Cultivation Orb put on a unique is headed `Vaal Unique Modifier`.
         ModKind::Mutated
     } else {
         ModKind::Explicit
@@ -964,8 +1035,21 @@ fn strip_tier(name: &str) -> (String, Option<u32>) {
     (name.to_string(), None)
 }
 
-/// Consecutive modifier lines sharing a kind and annotation: kind, annotation, plain lines, roll ranges per line.
-type Run = (ModKind, Option<ModInfo>, Vec<String>, Vec<Vec<(usize, RollRange)>>);
+/// Consecutive modifier lines sharing a kind and annotation.
+struct Run {
+    kind: ModKind,
+    info: Option<ModInfo>,
+    lines: Vec<RunLine>,
+}
+
+struct RunLine {
+    /// The line without roll ranges and markers.
+    text: String,
+    /// The range of some of its numbers, counted from 0.
+    ranges: Vec<(usize, RollRange)>,
+    /// Marked `Unscalable Value`: nothing increases it.
+    fixed: bool,
+}
 
 struct Builder<'a> {
     data: &'a GameData,
@@ -977,6 +1061,8 @@ struct Builder<'a> {
 /// Both the simple (Ctrl+C) and advanced (Ctrl+Alt+C) formats are accepted. Unknown sections are
 /// kept in [`ParsedItem::other_text`] and never fail the parse.
 pub fn parse_item(text: &str, game: Game, data: &GameData) -> Result<ParsedItem, ParseError> {
+    // The game hides a zero-width space in some names (`Supported by Level 1 \u{200b}Bloodlust`).
+    let text = text.replace('\u{200b}', "");
     let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r').trim()).collect();
     if lines.iter().all(|l| l.is_empty()) {
         return Err(ParseError::Empty);
@@ -1068,11 +1154,11 @@ pub fn parse_item(text: &str, game: Game, data: &GameData) -> Result<ParsedItem,
     };
     let mut b = Builder { data, item };
 
-    // Flags first: the name handling needs to know about `Unidentified`.
-    for section in &sections[1..] {
-        for line in section {
-            b.flag_line(line);
-        }
+    // Flags first: the name handling needs to know about `Unidentified`. What a divination card
+    // says about corruption or influence is about its reward.
+    let card = b.item.rarity == Rarity::DivinationCard;
+    for line in sections[1..].iter().flatten().filter(|l| !card || l.starts_with("Note: ")) {
+        b.flag_line(line);
     }
     b.names(&names);
     let zone_end = b.structure(&sections);
@@ -1126,6 +1212,7 @@ impl Builder<'_> {
             }
             "Foulborn Item" => f.foulborn = true,
             "Transfigured" => self.item.gem.get_or_insert_with(GemInfo::default).transfigured = true,
+            "Imbued" => self.item.gem.get_or_insert_with(GemInfo::default).imbued = true,
             _ => {
                 if let Some(inf) = Influence::from_flag_line(line) {
                     if !self.item.influences.contains(&inf) {
@@ -1149,7 +1236,7 @@ impl Builder<'_> {
         let (name, base_line) = if names.len() >= 2 { (Some(first), names[names.len() - 1]) } else { (None, first) };
 
         let mut base = base_line.to_string();
-        for (prefix, flag) in [("Superior ", 0), ("Synthesised ", 1)] {
+        for (prefix, flag) in [("Superior ", 0), ("Synthesised ", 1), ("Vestigial ", 2)] {
             // Only strip when the full line is not itself a known base type.
             if let Some(rest) = base.strip_prefix(prefix).map(str::to_string)
                 && self.data.base_type(&base).is_none()
@@ -1157,7 +1244,8 @@ impl Builder<'_> {
                 base = rest;
                 match flag {
                     0 => item.flags.superior = true,
-                    _ => item.flags.synthesised = true,
+                    1 => item.flags.synthesised = true,
+                    _ => item.flags.vestigial = true,
                 }
             }
         }
@@ -1452,6 +1540,15 @@ impl Builder<'_> {
             "Reward" if item.ultimatum.is_some() || item.item_class.as_deref().is_some_and(|c| c.contains("Ultimatum")) => {
                 item.ultimatum.get_or_insert_with(UltimatumInfo::default).reward = Some(value.to_string());
             }
+            // `Mercenary Warrant` with `Build: Warpriest`: the site lists every build as a type.
+            "Build" if item.base_type == "Mercenary Warrant" => {
+                if let Some(entry) = self.data.item_by_text(&format!("Mercenary Warrant ({value})")) {
+                    item.magic_name = entry.text.clone();
+                    item.base_type = entry.base_type.clone();
+                    item.discriminator = entry.disc.clone();
+                }
+            }
+            "Reward" if value.starts_with("Foil ") => item.map.get_or_insert_with(MapInfo::default).reward = value.strip_prefix("Foil ").map(str::to_string),
             "Resolve" => {
                 let s = item.sanctum.get_or_insert_with(SanctumInfo::default);
                 match parse_fraction(value) {
@@ -1481,6 +1578,8 @@ impl Builder<'_> {
                 Some("sanctum")
             } else if class.contains("Ultimatum") {
                 Some("ultimatum")
+            } else if self.item.discriminator.as_deref() == Some("mercenary_warrant") {
+                Some("mercenary")
             } else {
                 None
             },
@@ -1503,7 +1602,11 @@ impl Builder<'_> {
             }
             let marked = section.iter().any(|l| l.starts_with("{ ") || split_suffix(l).1.is_some());
             let explicit_ctx = self.context(ModKind::Explicit);
-            let matches_data = || section.iter().any(|l| !is_reminder(l) && match_stat(self.data, &clean_mod_line(&strip_ranges(l).0), &explicit_ctx).is_some());
+            // Some modifiers are only known as the several lines they take.
+            let matches_data = || {
+                let lines: Vec<String> = section.iter().filter(|l| !is_reminder(l)).map(|l| clean_mod_line(&strip_ranges(l).0)).collect();
+                match_lines(self.data, &lines, &explicit_ctx).iter().any(|(_, found)| found.is_some())
+            };
             // Identified magic / rare equipment always has an explicit section right after the
             // structural zone, even when none of its lines is in the stats document.
             let must_be_mods = !any_explicit
@@ -1556,43 +1659,76 @@ impl Builder<'_> {
                 if plain.is_empty() {
                     continue;
                 }
+                let line = RunLine { text: plain, ranges, fixed: body.contains(UNSCALABLE) };
                 let kind = suffix.or(header.as_ref().map(|h| h.0)).unwrap_or(ModKind::Explicit);
                 let info = header.as_ref().map(|h| h.1.clone());
-                let extend = !fresh_header && runs.last().is_some_and(|r| r.0 == kind && r.1 == info);
-                if extend {
-                    let run = runs.last_mut().expect("checked above");
-                    run.2.push(plain);
-                    run.3.push(ranges);
-                } else {
-                    runs.push((kind, info, vec![plain], vec![ranges]));
+                match runs.last_mut() {
+                    Some(run) if !fresh_header && run.kind == kind && run.info == info => run.lines.push(line),
+                    _ => runs.push(Run { kind, info, lines: vec![line] }),
                 }
                 fresh_header = false;
             }
 
-            for (kind, info, texts, ranges) in runs {
-                let ctx = self.context(kind);
-                for (span, stat) in match_lines(self.data, &texts, &ctx) {
-                    let text = texts[span.clone()].join("\n");
-                    let mut values = Vec::new();
-                    let mut value_ranges = Vec::new();
-                    for i in span {
-                        let nums: Vec<f64> = crate::stats::tokenize(&texts[i])
-                            .into_iter()
-                            .filter_map(|s| match s {
-                                crate::stats::Seg::Num { value, .. } => Some(value),
-                                _ => None,
-                            })
-                            .collect();
-                        for (n, v) in nums.into_iter().enumerate() {
-                            values.push(v);
-                            value_ranges.push(ranges[i].iter().find(|(idx, _)| *idx == n).map(|(_, r)| *r));
-                        }
-                    }
-                    self.item.modifiers.push(Modifier { kind, text, values, ranges: value_ranges, info: info.clone(), group, stat });
-                }
+            for run in runs {
+                self.run_modifiers(run, group);
                 group += 1;
             }
         }
+    }
+
+    /// The modifiers of one run, one for each trade stat its lines make up.
+    fn run_modifiers(&mut self, run: Run, group: usize) {
+        let Run { kind, info, lines } = run;
+        let mut ctx = self.context(kind);
+        // `10% increased Armour` from the Eater of Worlds is for the character, not for the
+        // armour piece it is on.
+        let eldritch = |i: &Influence| matches!(i, Influence::SearingExarch | Influence::EaterOfWorlds);
+        if kind == ModKind::Implicit && self.item.influences.iter().any(eldritch) {
+            (ctx.weapon, ctx.armour) = (false, false);
+        }
+        let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
+        let percent = info.as_ref().and_then(|i| i.increased).filter(|p| *p != 0.0);
+        let mut out = Vec::new();
+        for (span, found) in match_lines(self.data, &texts, &ctx) {
+            let rolled = texts[span.clone()].join("\n");
+            let (mut text, mut values, mut ranges) = (String::with_capacity(rolled.len()), Vec::new(), Vec::new());
+            for i in span.clone() {
+                if i > span.start {
+                    text.push('\n');
+                }
+                let mut n = 0;
+                for seg in tokenize(&texts[i]) {
+                    let (raw, mut value) = match seg {
+                        Seg::Text(literal) => {
+                            text.push_str(&literal);
+                            continue;
+                        }
+                        Seg::Num { raw, value } => (raw, value),
+                    };
+                    let mut range = lines[i].ranges.iter().find(|(at, _)| *at == n).map(|(_, r)| *r);
+                    // Of a known stat the numbers that were rolled grow, not those of its wording
+                    // ("for 4 seconds"); of any other, those that have a range.
+                    let grows = found.as_ref().map_or(range.is_some(), |f| f.holds_place(values.len()));
+                    match percent.filter(|_| grows && !lines[i].fixed) {
+                        Some(p) => {
+                            let decimals = raw.contains('.') || range.is_some_and(|r| r.min.fract() != 0.0 || r.max.fract() != 0.0);
+                            value = increase_roll(value, p, decimals);
+                            range = range.map(|r| RollRange { min: increase_roll(r.min, p, decimals), max: increase_roll(r.max, p, decimals) });
+                            let plus = if raw.starts_with('+') && value >= 0.0 { "+" } else { "" };
+                            text.push_str(&format!("{plus}{value}"));
+                        }
+                        None => text.push_str(&raw),
+                    }
+                    values.push(value);
+                    ranges.push(range);
+                    n += 1;
+                }
+            }
+            let changed = text != rolled;
+            let stat = if changed { match_stat(self.data, &text, &ctx) } else { found.map(|f| f.stat) };
+            out.push(Modifier { kind, text, values, ranges, rolled: changed.then_some(rolled), info: info.clone(), group, stat });
+        }
+        self.item.modifiers.extend(out);
     }
 
     /// Sections with a fixed shape that are neither properties nor modifiers. Returns true when consumed.
@@ -1625,7 +1761,7 @@ impl Builder<'_> {
         matches!(
             line,
             "Corrupted" | "Twice Corrupted" | "Mirrored" | "Unidentified" | "Split" | "Synthesised Item" | "Fractured Item" | "Veiled" | "Sanctified"
-                | "Unmodifiable" | "Scourged" | "Relic Unique" | "Foil Unique" | "Foulborn Item" | "Transfigured"
+                | "Unmodifiable" | "Scourged" | "Relic Unique" | "Foil Unique" | "Foulborn Item" | "Transfigured" | "Imbued"
         ) || foil_line(line).is_some()
             || unidentified_tier(line).is_some()
             || Influence::from_flag_line(line).is_some()
@@ -1641,6 +1777,7 @@ impl Builder<'_> {
         if item.modifiers.iter().any(|m| m.kind == ModKind::Mutated) {
             item.flags.foulborn = true;
         }
+        item.flags.vestigial |= item.modifiers.iter().filter_map(|m| m.info.as_ref()).any(|i| i.header.starts_with("Vestigial "));
         item.flags.crafted = item.modifiers.iter().any(|m| m.kind == ModKind::Crafted);
         item.flags.desecrated = item.modifiers.iter().any(|m| m.kind == ModKind::Desecrated);
         item.flags.crucible = item.modifiers.iter().any(|m| m.kind == ModKind::Crucible);

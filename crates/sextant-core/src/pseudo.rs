@@ -410,18 +410,26 @@ fn templated(line: &str) -> (String, Vec<f64>) {
     (out, values)
 }
 
-/// How many prefixes (and suffixes) an item of this kind can hold, when this crate is sure of it.
-fn affix_limit(item: &ParsedItem) -> Option<u32> {
+/// How many prefixes and suffixes the item can hold, when this crate is sure of it.
+fn affix_limits(item: &ParsedItem) -> Option<[f64; 2]> {
     let cat = item.category.as_deref().unwrap_or("");
     let equipment = cat.starts_with("weapon") || cat.starts_with("armour") || cat.starts_with("accessory");
     let jewel = cat.starts_with("jewel");
     let map = cat == "map" || cat == "map.waystone";
-    match item.rarity {
-        Rarity::Rare if equipment || map => Some(3),
-        Rarity::Rare if jewel => Some(2),
-        Rarity::Magic if equipment || jewel || map || cat.starts_with("flask") => Some(1),
-        _ => None,
+    let mut limits = match item.rarity {
+        Rarity::Rare if equipment || map => [3.0; 2],
+        Rarity::Rare if jewel => [2.0; 2],
+        Rarity::Magic if equipment || jewel || map || cat.starts_with("flask") => [1.0; 2],
+        _ => return None,
+    };
+    // Some bases and modifiers change them: "+3 Prefix Modifiers allowed", "-1 Suffix Modifier allowed".
+    for line in item.modifiers.iter().flat_map(|m| m.text.split('\n')) {
+        let Some(rest) = line.strip_suffix(" Modifier allowed").or_else(|| line.strip_suffix(" Modifiers allowed")) else { continue };
+        for (limit, affix) in limits.iter_mut().zip([" Prefix", " Suffix"]) {
+            *limit += rest.strip_suffix(affix).and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.0);
+        }
     }
+    Some(limits.map(|n| n.max(0.0)))
 }
 
 /// Computes every pseudo stat of `item`: summed totals, modifier counts, and the properties, rooms,
@@ -483,9 +491,8 @@ pub fn compute_item_pseudos(data: &GameData, item: &ParsedItem) -> Vec<PseudoSta
             push("pseudo.pseudo_number_of_prefix_mods", prefixes, None, PseudoKind::Count, p_idx, None);
             push("pseudo.pseudo_number_of_suffix_mods", suffixes, None, PseudoKind::Count, s_idx, None);
             push("pseudo.pseudo_number_of_affix_mods", prefixes + suffixes, None, PseudoKind::Count, both, None);
-            if let Some(limit) = affix_limit(item) {
-                let limit = limit as f64;
-                let (ep, es) = ((limit - prefixes).max(0.0), (limit - suffixes).max(0.0));
+            if let Some([p, s]) = affix_limits(item) {
+                let (ep, es) = ((p - prefixes).max(0.0), (s - suffixes).max(0.0));
                 push("pseudo.pseudo_number_of_empty_prefix_mods", ep, None, PseudoKind::Count, Vec::new(), None);
                 push("pseudo.pseudo_number_of_empty_suffix_mods", es, None, PseudoKind::Count, Vec::new(), None);
                 push("pseudo.pseudo_number_of_empty_affix_mods", ep + es, None, PseudoKind::Count, Vec::new(), None);
@@ -567,6 +574,14 @@ pub fn compute_item_pseudos(data: &GameData, item: &ParsedItem) -> Vec<PseudoSta
         if let Some(entry) = pseudo_entry(data, &format!("Has Room: {}: {state}", room.name)) {
             let text = format!("Has Room: {}{}", room.name, if room.open { "" } else { " (obstructed)" });
             push(&entry.id, entry.option.unwrap_or(1) as f64, entry.option, PseudoKind::Flag, Vec::new(), Some(&text));
+        }
+    }
+    // The support an imbued gem carries: "Supported by Level 1 Knockback".
+    if item.gem.as_ref().is_some_and(|g| g.imbued) {
+        for line in item.other_text.iter().flat_map(|s| s.split('\n')) {
+            if let Some(entry) = data.stats.iter().find(|s| s.group == "imbued" && s.text.eq_ignore_ascii_case(line)) {
+                push(&entry.id, 1.0, None, PseudoKind::Flag, Vec::new(), None);
+            }
         }
     }
     // Mirrored Tablet reflections, Blood-Filled Vessel monster counts: lines the stats document lists

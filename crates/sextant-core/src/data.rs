@@ -298,7 +298,12 @@ impl GameData {
 
     /// Looks a stat up by its full trade id.
     pub fn stat(&self, id: &str) -> Option<&StatEntry> {
-        self.by_id.get(id).map(|&i| &self.stats[i as usize])
+        self.stat_index(id).map(|i| &self.stats[i as usize])
+    }
+
+    /// Place in `stats` of the first entry with this id.
+    pub(crate) fn stat_index(&self, id: &str) -> Option<u32> {
+        self.by_id.get(id).copied()
     }
 
     /// The entry of `id` with `option` (a stat such as "Allocates #" has one per notable);

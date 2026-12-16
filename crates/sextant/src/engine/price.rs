@@ -7,7 +7,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, TradeLinkError, parse_item, parse_trade_link};
-use sextant_core::query::ExchangeQuery;
+use sextant_core::query::{ExchangeQuery, RangeFilter};
 use sextant_core::{FilterSchema, resolve_exchange_paying};
 use sextant_net::ninja::Unpriced;
 use sextant_net::secrets::Secret;
@@ -378,12 +378,12 @@ fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) ->
 /// The estimate card of the trade search.
 const TRADE: &str = "Trade";
 
-/// The stash price note that asks `m`: buyout, in the trade site's currency id.
 /// The headline of the first estimate, for the Recent list.
 fn estimates_value(estimates: &[Estimate]) -> String {
     estimates.first().map(|e| e.value.clone()).unwrap_or_default()
 }
 
+/// The stash price note that asks `m`: buyout, in the trade site's currency id.
 pub(super) fn price_note(m: &Money) -> String {
     format!("~b/o {} {}", fmt_amount(m.amount), m.currency)
 }
@@ -451,6 +451,24 @@ pub(super) fn start_profile(pc: &crate::config::PriceCheck, item: &ParsedItem) -
         .find_map(|k| pc.kind_profiles.get(k.id()).filter(|p| !p.trim().is_empty()))
         .map(|p| translate::profile_from(p))
         .unwrap_or_else(|| translate::profile_from(&pc.default_profile))
+}
+
+/// What the settings add to a fresh search.
+pub(super) fn apply_preferences(pc: &crate::config::PriceCheck, item: &ParsedItem, q: &mut PriceQuery) {
+    let (gear, clean) = (item.rarity.is_gear(), !item.flags.corrupted && !item.flags.mirrored);
+    if pc.exclude_corrupted && clean && (gear || item.gem.is_some()) {
+        q.filters.corrupted = Some(false);
+        if gear {
+            q.filters.mirrored = Some(false);
+        }
+    }
+    if pc.include_item_level
+        && let Some(l) = item.useful_item_level()
+        && gear
+        && item.rarity != Rarity::Unique
+    {
+        q.filters.item_level = RangeFilter::at_least(f64::from(l));
+    }
 }
 
 /// The currency small prices of a game are given in.
@@ -999,18 +1017,7 @@ impl Engine {
 
     fn suggest(&self, item: &ParsedItem, profile: Profile) -> PriceQuery {
         let mut q = PriceQuery::suggest(item, profile, &self.query_defaults(item.game));
-        let pc = &self.cfg.price_check;
-        if pc.exclude_corrupted && !item.flags.corrupted && q.filters.corrupted.is_none() && item.rarity.is_gear() {
-            q.filters.corrupted = Some(false);
-        }
-        if pc.include_item_level
-            && let Some(l) = item.item_level
-            && item.rarity.is_gear()
-            && item.rarity != Rarity::Unique
-        {
-            q.filters.item_level.enabled = true;
-            q.filters.item_level.min = Some(f64::from(l));
-        }
+        apply_preferences(&self.cfg.price_check, item, &mut q);
         if profile == Profile::QuickPrice {
             super::value::tick_key_rows(item, &mut q);
         }

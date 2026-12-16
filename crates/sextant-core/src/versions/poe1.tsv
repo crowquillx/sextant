@@ -1,0 +1,305 @@
+Atziri's Splendour	same	#% to all elemental resistances
+Atziri's Splendour	same	gain # life per enemy killed
+Atziri's Splendour	same	gain # mana per enemy killed
+Aul's Uprising	same	# to all attributes
+Aul's Uprising	same	# to dexterity
+Aul's Uprising	same	# to intelligence
+Aul's Uprising	same	# to maximum life
+Aul's Uprising	same	# to strength
+Aul's Uprising	same	#% increased armour
+Aul's Uprising	same	#% increased evasion rating
+Aul's Uprising	same	#% increased global defences
+Aul's Uprising	same	#% increased maximum energy shield
+Baleful Dominion	same	historic
+Baleful Dominion	same	passives affected are conquered by the abyssal
+Baleful Dominion	seed	subjugating # souls in the thrall of kurgal
+Beacon of Madness	same	#% increased armour and evasion
+Beacon of Madness	same	#% increased chaos damage
+Beacon of Madness	same	#% increased effect of non-damaging ailments
+Beacon of Madness	same	#% increased movement speed
+Beacon of Madness	same	grants embrace madness
+Bitterbind Point	same	#% increased spell critical strike chance per raised spectre
+Bitterbind Point	same	gain arcane surge when you deal a critical strike
+Bitterbind Point	same	raised spectres have #% increased maximum life
+Bitterbind Point	same	your raised spectres also gain arcane surge when you do
+Bound by Destiny	random	
+Brutal Restraint	same	historic
+Brutal Restraint	same	passives in radius are conquered by the maraketh
+Brutal Restraint	seed	denoted service of # dekhara in the akhara of asenath
+Brutal Restraint	seed	denoted service of # dekhara in the akhara of balbala
+Brutal Restraint	seed	denoted service of # dekhara in the akhara of nasima
+Bubonic Trail	number	has # abyssal socket
+Bubonic Trail	number	has # abyssal sockets
+Bubonic Trail	same	#% increased movement speed while affected by a magic abyss jewel
+Bubonic Trail	same	#% increased reservation efficiency of skills while affected by a unique abyss jewel
+Bubonic Trail	same	#% reduced duration of elemental ailments on you while affected by a rare abyss jewel
+Bubonic Trail	same	triggers level # death walk when equipped
+Cane of Kulemak	same	#% increased unveiled modifier magnitudes
+Cinderswallow Urn	same	# to maximum charges
+Cinderswallow Urn	same	#% increased charges per use
+Cinderswallow Urn	same	enemies ignited by you during effect take #% increased damage
+Cinderswallow Urn	same	recharges # charges when you consume an ignited corpse
+Circle of Ambition	same	# to all attributes
+Circle of Ambition	same	#% increased mana reservation efficiency of herald skills
+Circle of Ambition	same	#% to all elemental resistances
+Circle of Anguish	same	# to strength
+Circle of Anguish	same	#% to fire resistance
+Circle of Anguish	same	adds # to # fire damage
+Circle of Fear	same	# to dexterity
+Circle of Fear	same	#% to cold resistance
+Circle of Fear	same	adds # to # cold damage
+Circle of Guilt	same	# to all attributes
+Circle of Guilt	same	# to armour
+Circle of Guilt	same	adds # to # physical damage
+Circle of Nostalgia	same	# to all attributes
+Circle of Nostalgia	same	#% to chaos resistance
+Circle of Nostalgia	same	adds # to # chaos damage
+Circle of Regret	same	# to intelligence
+Circle of Regret	same	#% to lightning resistance
+Circle of Regret	same	adds # to # lightning damage
+Command of the Pit	number	has # abyssal socket
+Command of the Pit	number	has # abyssal sockets
+Command of the Pit	same	#% increased cast speed
+Command of the Pit	same	#% increased maximum life
+Command of the Pit	same	with a ghastly eye jewel socketed, minions have #% chance to gain unholy might on hit with spells
+Command of the Pit	same	with a hypnotic eye jewel socketed, gain arcane surge on hit with spells
+Destructive Aspiration	same	historic
+Destructive Aspiration	same	passives affected are conquered by the abyssal
+Destructive Aspiration	seed	subjugating # souls in the thrall of amanamu
+Doedre's Tongue	same	#% chance to freeze, shock and ignite
+Doedre's Tongue	same	#% to all elemental resistances
+Doedre's Tongue	same	cursed enemies cannot inflict elemental ailments on you
+Doryani's Delusion	same	# to maximum life
+Doryani's Delusion	same	#% increased armour
+Doryani's Delusion	same	#% increased energy shield
+Doryani's Delusion	same	#% increased evasion rating
+Doryani's Delusion	same	#% increased movement speed
+Doryani's Invitation	random	
+Dread Captain's Cutlass	random	
+Elegant Hubris	same	historic
+Elegant Hubris	same	passives in radius are conquered by the eternal empire
+Elegant Hubris	seed	commissioned # coins to commemorate cadiro
+Elegant Hubris	seed	commissioned # coins to commemorate caspiro
+Elegant Hubris	seed	commissioned # coins to commemorate victario
+Extinguishing Grasp	same	historic
+Extinguishing Grasp	same	passives affected are conquered by the abyssal
+Extinguishing Grasp	seed	subjugating # souls in the thrall of ulaman
+Eyes of the Greatwolf	implicit	
+Eyes of the Greatwolf	same	#% increased enchantment modifier magnitudes
+Femurs of the Saints	same	# to level of socketed minion gems
+Femurs of the Saints	same	minions deal #% increased damage
+Festering Vengeance	same	historic
+Festering Vengeance	same	passives affected are conquered by the abyssal
+Festering Vengeance	seed	subjugating # souls in the thrall of tecrod
+Forbidden Flame	random	
+Forbidden Flesh	random	
+Forbidden Shako	same	# to all attributes
+Glimpse of Chaos	same	#% increased global maximum energy shield and reduced lightning resistance
+Glimpse of Chaos	same	#% increased maximum life and reduced fire resistance
+Glimpse of Chaos	same	#% increased maximum mana and reduced cold resistance
+Glimpse of Chaos	same	can be modified while corrupted
+Glimpse of Chaos	same	can have up to # implicit modifiers while item has this modifier
+Glimpse of Chaos	same	chaos resistance is zero
+Glorious Vanity	same	historic
+Glorious Vanity	same	passives in radius are conquered by the vaal
+Glorious Vanity	seed	bathed in the blood of # sacrificed in the name of doryani
+Glorious Vanity	seed	bathed in the blood of # sacrificed in the name of mazcotl
+Glorious Vanity	seed	bathed in the blood of # sacrificed in the name of xibaqua
+Grand Spectrum	random	
+Hale Negator	number	has # abyssal socket
+Hale Negator	number	has # abyssal sockets
+Hale Negator	same	# to maximum spirit charges per abyss jewel affecting you
+Hale Negator	same	#% increased maximum life
+Hale Negator	same	gain a spirit charge every second
+Hale Negator	same	recover #% of energy shield when you lose a spirit charge
+Hale Negator	same	recover #% of life when you lose a spirit charge
+Hale Negator	same	you lose all spirit charges when taking a savage hit
+Heroic Tragedy	same	historic
+Heroic Tragedy	same	passives in radius are conquered by the kalguur
+Heroic Tragedy	seed	remembrancing # songworthy deeds by the line of medved
+Heroic Tragedy	seed	remembrancing # songworthy deeds by the line of uhtred
+Heroic Tragedy	seed	remembrancing # songworthy deeds by the line of vorana
+Hyperboreus	same	#% increased damage with hits and ailments against chilled enemies
+Hyperboreus	same	#% to cold resistance
+Hyperboreus	same	chill enemies within # metres when you focus, causing #% reduced action speed
+Impossible Escape	random	
+Impresence	same	# to armour
+Impresence	same	# to maximum life
+Impresence	same	#% increased damage over time
+Impresence	same	#% increased mana regeneration rate
+Impresence	same	#% increased stun and block recovery
+Impresence	same	#% to chaos resistance
+Impresence	same	#% to cold resistance
+Impresence	same	#% to fire resistance
+Impresence	same	#% to lightning resistance
+Impresence	same	adds # to # chaos damage
+Impresence	same	adds # to # cold damage
+Impresence	same	adds # to # fire damage
+Impresence	same	adds # to # lightning damage
+Impresence	same	adds # to # physical damage
+Impresence	same	gain maddening presence for # seconds when you kill a rare or unique enemy
+Legacy of the Rose	same	# to level of all spell skill gems
+Legacy of the Rose	same	#% increased cast speed
+Legacy of the Rose	same	#% increased physical damage
+Legacy of the Rose	same	eldritch battery
+Legacy of the Rose	same	gain # remembrance when you spend a total of # energy
+Legacy of the Rose	same	maximum # remembrance
+Legacy of the Rose	same	shield with no shaper memory summoned
+Lethal Pride	same	historic
+Lethal Pride	same	passives in radius are conquered by the karui
+Lethal Pride	seed	commanded leadership over # warriors under akoya
+Lethal Pride	seed	commanded leadership over # warriors under kaom
+Lethal Pride	seed	commanded leadership over # warriors under rakiata
+Lightpoacher	number	has # abyssal socket
+Lightpoacher	number	has # abyssal sockets
+Lightpoacher	same	# to maximum spirit charges per abyss jewel affecting you
+Lightpoacher	same	#% to all elemental resistances
+Lightpoacher	same	gain #% of physical damage as extra damage of each element per spirit charge
+Lightpoacher	same	gain a spirit charge on kill
+Lightpoacher	same	trigger level # spirit burst when you use a skill while you have a spirit charge
+Lord of Steel	same	call of steel causes #% increased reflected damage
+Lord of Steel	same	call of steel deals reflected damage with #% increased area of effect
+Lord of Steel	same	call of steel has #% increased use speed
+Megalomaniac	same	added small passive skills grant nothing
+Megalomaniac	same	adds # passive skills
+Might and Influence	same	#% increased attack damage
+Might and Influence	same	with at least # dexterity in radius, dual strike has #% increased
+Might and Influence	same	with at least # dexterity in radius, dual strike has #% increased attack
+Might and Influence	same	with at least # dexterity in radius, dual strike has #% to critical strike
+Militant Faith	same	historic
+Militant Faith	same	passives in radius are conquered by the templars
+Militant Faith	seed	carved to glorify # new faithful converted by high templar avarius
+Militant Faith	seed	carved to glorify # new faithful converted by high templar dominus
+Militant Faith	seed	carved to glorify # new faithful converted by high templar maxarius
+Paradoxica	same	attacks with this weapon deal double damage
+Pearl of Tsoatha	same	#% increased elemental damage
+Pearl of Tsoatha	same	#% to all elemental resistances
+Precursor's Emblem	same	#% increased maximum energy shield
+Precursor's Emblem	same	#% increased maximum life
+Ralakesh's Impatience	same	#% increased movement speed
+Ralakesh's Impatience	same	#% to chaos resistance
+Ralakesh's Impatience	same	#% to cold resistance
+Ralakesh's Impatience	same	corrupted blood cannot be inflicted on you
+Reclaimed Malevolence	same	historic
+Reclaimed Malevolence	same	passives affected are conquered by the abyssal
+Reclaimed Malevolence	seed	binding # souls to phylacteries to sustain zorath
+Replica Dragonfang's Flight	same	#% increased reservation efficiency of skills
+Replica Dragonfang's Flight	same	#% to all elemental resistances
+Replica Dragonfang's Flight	same	items and gems have #% reduced attribute requirements
+Replica Forbidden Shako	same	# to all attributes
+Replica Paradoxica	random	
+Rotmother's Mutiny	same	#% increased light radius
+Rotmother's Mutiny	same	#% to all elemental resistances
+Rotmother's Mutiny	same	#% to all maximum resistances
+Screams of the Desiccated	same	# to intelligence
+Screams of the Desiccated	same	#% increased effect of shrine buffs on you
+Screams of the Desiccated	same	#% to chaos resistance
+Shroud of the Lightless	number	has # abyssal socket
+Shroud of the Lightless	number	has # abyssal sockets
+Shroud of the Lightless	same	#% chance to trigger level # shade form when you use a socketed skill
+Shroud of the Lightless	same	#% increased evasion and energy shield
+Shroud of the Lightless	same	#% increased maximum life per abyss jewel affecting you
+Shroud of the Lightless	same	#% increased maximum mana per abyss jewel affecting you
+Shroud of the Lightless	same	penetrate #% elemental resistances per abyss jewel affecting you
+Skin of the Lords	same	# to level of socketed gems
+Skin of the Lords	same	#% increased global defences
+Skin of the Lords	same	sockets cannot be modified
+Skin of the Lords	same	you can only socket corrupted gems in this item
+Spinehail	same	# to # added physical damage with bow attacks
+Spinehail	same	# to dexterity and intelligence
+Spinehail	same	#% increased attack speed
+Spinehail	same	bow attacks sacrifice a random damageable minion to fire # additional arrow
+Spinehail	same	minions deal #% increased damage
+Split Personality	same	it and your class' starting location
+Split Personality	same	this jewel's socket has #% increased effect per allocated passive skill between
+String of Servitude	implicit	
+String of Servitude	same	implicit modifier magnitudes are tripled
+Sublime Vision	same	#% increased effect of non-curse auras from your skills on enemies
+Sublime Vision	same	auras from your skills have #% increased effect on you
+Subsume the Source	same	#% increased explicit modifier magnitudes
+Subsume the Source	same	cannot have non-abyssal sockets
+Subsume the Source	same	has # abyssal sockets
+Subsume the Source	same	one modifier from consumed jewels will be retained
+Subsume the Source	same	socketed rare abyssal jewels will be consumed
+That Which Was Taken	random	
+The Adorned	random	
+The Balance of Terror	same	#% to all elemental resistances
+The Covetous Dark	number	steal a modifier for this item (# modifier remaining)
+The Covetous Dark	number	steal a modifier for this item (# modifiers remaining)
+The Covetous Dark	same	#% increased physical damage
+The Covetous Dark	same	adds # to # physical damage
+The Covetous Dark	same	blind enemies on hit
+The Covetous Dark	same	blind you inflict is permanent
+The Crimson Storm	same	#% chance to inflict bleeding on critical strike with attacks
+The Crimson Storm	same	#% chance to maim enemies on critical strike with attacks
+The Crimson Storm	same	#% increased critical strike chance
+The Crimson Storm	same	#% increased physical damage
+The Crimson Storm	same	adds # to # physical damage against bleeding enemies
+The Crimson Storm	same	enemies you inflict bleeding on grant #% increased flask charges
+The Dark Monarch	same	# to level of all minion skill gems
+The Dark Monarch	same	# to maximum energy shield
+The Dark Monarch	same	#% reduced light radius
+The Dark Monarch	same	#% to chaos resistance
+The Dark Seer	same	# to level of all spell skill gems
+The Dark Seer	same	#% global chance to blind enemies on hit
+The Dark Seer	same	enemies blinded by you have malediction
+The Dark Seer	same	unaffected by blind
+The Devouring Diadem	same	#% chance for energy shield recharge to start when you use a skill
+The Devouring Diadem	same	#% increased energy shield
+The Devouring Diadem	same	eldritch battery
+The Devouring Diadem	same	socketed gems have #% increased reservation efficiency
+The Devouring Diadem	same	trigger level # feast of flesh every # seconds
+The First Crest	same	this item is destroyed when applied to a sanctum
+The Light of Meaning	random	
+The Perandus Pact	random	
+The Queen's Hunger	same	#% increased energy shield
+The Queen's Hunger	same	#% increased maximum life
+The Queen's Hunger	same	offering skills triggered this way also affect you
+The Queen's Hunger	same	trigger level # bone offering, flesh offering, spirit offering every # seconds in sequence
+The Unseen Hue	same	#% increased attack and cast speed
+The Unseen Hue	same	#% increased effect of non-damaging ailments
+The Unseen Hue	same	#% to cold resistance
+The Unseen Hue	same	#% to fire resistance
+The Unseen Hue	same	#% to lightning resistance
+Thread of Hope	same	#% to all elemental resistances
+Thread of Hope	same	passage
+Thread of Hope	same	passive skills in radius can be allocated without being connected to your tree
+Tombfist	number	has # abyssal socket
+Tombfist	number	has # abyssal sockets
+Tombfist	same	#% increased attack speed
+Triumvirate Authority	same	# to level of socketed vaal gems
+Twisted Wish	same	ultimatum encounters in your maps get #% increased radius each round
+Twisted Wish	same	ultimatum modifiers in your maps start a tier higher if possible
+Vessel of Vinktar	same	#% increased charges per use
+Vessel of Vinktar	same	#% of lightning damage leeched as life during effect
+Vessel of Vinktar	same	shocks enemies within # metres during effect, causing #% increased damage taken
+Vessel of Vinktar	same	you are shocked during effect, causing #% increased damage taken
+Vivinsect	same	# to all attributes
+Vivinsect	same	# to level of socketed aura gems
+Vivinsect	same	# to total mana cost of skills for each corrupted item equipped
+Vivinsect	same	regenerate # life per second for each uncorrupted item equipped
+Voices	number	adds # small passive skill which grants nothing
+Voices	number	adds # small passive skills which grant nothing
+Voices	same	adds # jewel socket passive skills
+Volkuur's Guidance	same	# to maximum life
+Volkuur's Guidance	same	#% less poison duration
+Volkuur's Guidance	same	#% to cold resistance
+Volkuur's Guidance	same	#% to fire resistance
+Volkuur's Guidance	same	#% to lightning resistance
+Volkuur's Guidance	same	adds # to # cold damage to spells and attacks
+Volkuur's Guidance	same	adds # to # fire damage to spells and attacks
+Volkuur's Guidance	same	adds # to # lightning damage to spells and attacks
+Vorana's March	same	#% increased movement speed
+Vorana's March	same	has no sockets
+Vorana's March	same	triggers level # summon arbalists when equipped
+Watcher's Eye	same	#% increased maximum energy shield
+Watcher's Eye	same	#% increased maximum life
+Watcher's Eye	same	#% increased maximum mana
+Yriel's Fostering	same	# to accuracy rating
+Yriel's Fostering	same	# to maximum life
+Yriel's Fostering	same	#% increased attack and movement speed while you have a bestial minion
+Yriel's Fostering	same	#% increased evasion rating
+Yriel's Fostering	same	adds # to # chaos damage to attacks while you have a bestial minion
+Yriel's Fostering	same	adds # to # physical damage to attacks while you have a bestial minion
+Yriel's Fostering	same	projectile attack skills have #% increased critical strike chance
+Zana's Ingenuity	same	#% to all elemental resistances

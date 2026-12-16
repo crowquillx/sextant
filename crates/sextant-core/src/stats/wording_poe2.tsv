@@ -1,0 +1,251 @@
+# second to base energy shield recharge delay	4231559485	-#1
+# seconds to base energy shield recharge delay	4231559485	-#1
+# seconds to minion revival timer when you cast bunkerbuster	153446468	-#1
+#% chance for attack hits to apply incision	300723956	#1
+#% chance to blind chilled enemies on hit	3450276548	#1
+#% chance to daze on hit	2933846633	#1
+#% chance to daze on hit	3146310524	#1
+#% chance to grant volatility on critical hit	2931872063	#1
+#% chance to purify on killing blow	824444452	#1
+#% increased charges per use. -1% to this value when used	388617051	#1
+#% increased damage against heavy stunned enemies	2677352961	#1
+#% increased duration. -1% to this value when used	1256719186	#1
+#% increased spirit reservation efficiency	53386210	#1
+#% less immobilisation buildup	266106022	-#1
+#% more immobilisation buildup	266106022	#1
+#% of damage blocked is recouped as mana	2875218423	#1
+#% of your current energy shield is added to your armour for\ndetermining your physical damage reduction from armour	3322550838	#1
+#% reduced attack damage against rare or unique	2077615515	-#1
+#% reduced attack speed while a rare or unique is in your presence	314741699	-#1
+#% reduced bonuses gained from equipped rings	2793222406	#1
+#% reduced bonuses gained from equipped rings and amulets	3129377932	#1
+#% reduced bonuses gained from left equipped ring	513747733	#1
+#% reduced bonuses gained from right equipped ring	3885501357	#1
+#% reduced charges per use. -1% to this value when used	388617051	-#1
+#% reduced critical damage bonus while shocked	2408983956	#1
+#% reduced damage against heavy stunned enemies	2677352961	-#1
+#% reduced damage per minion	3399499561	#1
+#% reduced deflection rating while moving	1382805233	#1
+#% reduced duration. -1% to this value when used	1256719186	-#1
+#% reduced effect of remnants in area	3078574625	#1
+#% reduced expedition explosive placement range	1539368271	#1
+#% reduced hazard area of effect	2880337602	#1
+#% reduced magnitude of imaples inflicted with spells	4259875040	-#1
+#% reduced magnitude of poison you inflict while poisoned	120969026	#1
+#% reduced melee strike range with this weapon	548198834	#1
+#% reduced number of rare expedition monsters in area	2694800111	#1
+#% reduced number of rare expedition monsters in map	2694800111	#1
+#% reduced projectile speed with this weapon	535217483	#1
+#% reduced quantity of artifacts dropped by monsters	4219583418	#1
+#% reduced quantity of expedition logbooks dropped by runic monsters	1083387327	#1
+#% reduced stack size of simulacrum splinters found in area	3836551197	#1
+#% reduced stack size of simulacrum splinters found in map	3836551197	#1
+#% reduced surrounded area of effect	909236563	#1
+#% reduced tablets found in area	3138466258	#1
+#% slower curse activation	1104825894	-#1
+#% slower start of energy shield recharge	1782086450	-#1
+#% surpassing chance for fissures to branch an additional time	2439995214	#1
+#% to amount of damage prevented by deflection	3552135623	#1
+#% to amount of damage prevented by deflection if you haven't deflected a hit recently	967155385	#1
++1% to maximum cold resistance per # blue support gems socketed	3481131474	#1
++1% to maximum fire resistance per # red support gems socketed	3810671395	#1
++1% to maximum lightning resistance per # green support gems socketed	4155166839	#1
+abyss cracks spawn all monsters as at least magic	1388221282	100
+abyss pits in area always have rewards	4256531808	-100
+abyss pits in area are #% less likely to have no rewards	4256531808	#1
+abyss pits in map always have rewards	4256531808	-100
+abyss pits in map are #% less likely to have no rewards	4256531808	#1
+abyss pits spawn all monsters as at least magic	4157613372	100
+abysses in area have #% reduced chance to lead to an abyssal depths	2722831300	#1
+abysses in map have #% reduced chance to lead to an abyssal depths	2722831300	#1
+adapt # times to the highest elemental damage type of each hit you take	356428267	#1
+aggravate bleeding on targets you critically hit with attacks	2438634449	100
+always inflict bleeding	2174054121	100
+always poison on hit	795138349	100
+always poison on hit with attacks	3954735777	100
+always poison on hit with this weapon	3885634897	100
+ambushing hits inflict corrupted blood equal to #% of damage	2530234429	#1
+ambushing hits with this weapon inflict bleeding	1811733220	100
+ambushing hits with this weapon inflict corrupted blood on\nhit equal to #% of damage dealt	435806025	#1
+archon recovery period expires #% slower	2586152168	-#1
+area contains # additional abysses	1070816711	#1
+area contains # additional essences	395808938	#1
+area contains # additional incubator queens	1827854662	#1
+area contains # additional magic chests	2396719220	#1
+area contains # additional rare chests	231864447	#1
+area contains # additional shrines	1468737867	#1
+area contains # additional strongboxes	3240183538	#1
+area contains #% reduced number of monster markers	1915989164	#1
+area contains #% reduced number of runic monster markers	1640965354	#1
+area contains a summoning circle\narea contains # reactivation runes	2839545956	#1
+area contains an additional abyss	3490187949	1
+area contains four additional abysses	2890355696	100
+areas which contain breaches contain an additional breach	3049505189	100
+areas which contain breaches contain three additional breaches	2440265466	100
+areas with map powerful map bosses contain # additional shrines	3042527515	#1
+areas with powerful map bosses contain # additional azmeri spirits	775597083	#1
+areas with powerful map bosses contain # additional essences	2162684861	#1
+areas with powerful map bosses contain # additional strongboxes	3040603554	#1
+arrows pierce # additional targets	3423006863	#1
+attacks always maim on hit	1510714129	100
+attacks chain # additional times	3868118796	#1
+attacks inflict bleeding	2055966527	100
+attacks with this weapon inflict exposure	3678845069	100
+avoid chaos damage from hits	1563503803	100
+avoid cold damage from hits	3743375737	100
+avoid fire damage from hits	42242677	100
+avoid lightning damage from hits	2889664727	100
+avoid physical damage from hits	2415497478	100
+avoid projectiles	3452269808	100
+benefits from consuming frenzy charges for your skills are doubled	4193188499	100
+blind enemies on hit	2221570601	100
+blind enemies on hit with attacks	318953428	100
+bow attacks fire an additional arrow	3885405204	1
+breaches in area spawn # additional rare monsters	1653625239	#1
+breaches in map spawn # additional rare monsters	1653625239	#1
+breaches open and close #% slower	2504358770	-#1
+build an additional combo on hit	4258524206	100
+can have a second instilled modifier	1135194732	1
+chance to block attack damage is unlucky	2957287092	-1
+critical hit chance is unlucky against parried enemies	935518591	-1
+critical hits impale # times	3571024603	#1
+current energy shield also grants elemental damage reduction	2342939473	100
+curse enemies with enfeeble on block	3830953767	100
+cursed enemies killed by you, or by allies in your presence, have a #% chance to explode, dealing a quarter of their maximum life as chaos damage	939568070	#1
+damage of enemies hitting you is lucky while you are on low life	3753748365	1
+debuffs on you expire #% slower	1238227257	-#1
+delirium fog in area dissipates #% slower	3350944114	-#1
+delirium fog in map dissipates #% slower	3350944114	-#1
+eat a soul when you hit a unique enemy, no more than once every # seconds	2103621252	#1
+enemies frozen by you take #% reduced damage	849085925	#1
+enemies hindered by you take #% reduced elemental	212649958	-#1
+evasion rating also grants chaos damage reduction	1909899819	100
+evasion rating also grants elemental damage reduction	2733471571	100
+every # seconds, gain a verisium infusion	3326854490	#1
+every 3 seconds, consume a nearby corpse to lose #% of maximum life	3764198549	-#1
+extracts up to # additional impales on hit	1540359657	#1
+gain a power charge on critical hit	3814876985	100
+gain an additional charge when you gain a charge	1555237944	100
+gain an additional endurance charge when you gain an endurance charge	1228682002	100
+gain an additional frenzy charge when you gain a frenzy charge	2916861134	100
+gain an additional power charge when you gain a power charge	3537994888	100
+gain an additional random charge when you gain a charge	504210122	100
+gain arcane surge when you deal a critical hit	446027070	100
+gain guard equal to #% of current runic ward for # seconds when effect ends	3069759106	#2
+gain volatility on kill	3749502527	100
+grants # additional skill slots	958696139	#1
+grenade skills fire # additional projectiles	1980802737	#1
+grenades activate a second time	538981065	100
+has # sockets	4077843608	#1
+has # to # fire damage, # to # per boss's face broken	1955786041	#1#2
+hits ignore enemy monster physical damage reduction	2839577586	100
+hits treat enemy monster elemental resistance values as inverted	3593401321	100
+hits with empowered attacks impale # times	2459521163	#1
+hits with this weapon impale # times	3386654651	#1
+hits with this weapon impale frozen enemies # times	2380815789	#1
+inactive ammunition skills overload a bolt every # seconds	1482706356	
+inflict cold exposure on hit, lowering total cold resistance by #%	3005701891	#1
+inflict elemental exposure on hit, lowering total elemental resistances by #%	533542952	#1
+inflict exposure on hit	3602667353	100
+inherent rage loss starts # seconds later	3987691524	
+instant recovery	2503377690	100
+intimidate enemies for # seconds when they hit you	2163604775	#1
+intimidate enemies for 4 seconds on hit	78985352	100
+intimidate enemies in your presence on kill	3645995347	100
+leech life #% slower	1570501432	-#1
+lightning damage of enemies hitting you is unlucky	4224965099	-1
+lightning damage of enemies hitting you is unlucky during effect	3246948616	-1
+loads # additional bolts	1967051901	#1
+lose # fragile regrowth each second	3841984913	-#1
+lose # life per enemy hit with attacks	2797971005	-#1
+lose # life per enemy killed	3695891184	-#1
+lose # life when you block	762600725	-#1
+lose # mana per enemy hit with attacks	820939409	-#1
+lose # mana per enemy killed	1368271171	-#1
+lose # mana when you block	2122183138	-#1
+lose # runic ward when a charm is used	554145967	-#1
+lose # runic ward when you block	1568848828	-#1
+lose #% of maximum life on kill	2023107756	-#1
+lose #% of maximum life when you block	2442647190	-#1
+lose #% of maximum mana on kill	1030153674	-#1
+lose #% of your maximum mana when you block	3041288981	-#1
+magnitudes of curses you inflict are zero	2939415499	-100
+maim on hit	2763429652	100
+map contains # additional abysses	1070816711	#1
+map contains # additional azmeri spirits	358129101	#1
+map contains # additional azmeri spirits	775597083	#1
+map contains # additional essences	395808938	#1
+map contains # additional essences	2162684861	#1
+map contains # additional rare chests	231864447	#1
+map contains # additional shrines	1468737867	#1
+map contains # additional strongboxes	3040603554	#1
+map contains #% reduced number of runic monster markers	1640965354	#1
+map contains an additional abyss	3490187949	1
+map contains an additional strongbox	3240183538	1
+map contains four additional abysses	2890355696	100
+minions revive #% slower	2639966148	-#1
+minions revive #% slower if all your minions are companions	3634268666	-#1
+monsters steal power, frenzy and endurance charges on hit	3222482040	100
+no strength requirement	295075366	-100
+non-channelling skills deal #% reduced spell damage per 100 maximum life	1027889455	#1
+non-channelling skills deal #% reduced spell damage per 100 maximum mana	3843734793	#1
+non-channelling skills have #% reduced spell critical hit chance per 100 maximum life	170426423	#1
+non-channelling skills have #% reduced spell critical hit chance per 100 maximum mana	1367999357	#1
+notable passive skills in radius also grant #% slower start of energy shield recharge	3394832998	-#1
+notable passive skills in radius also grant debuffs on you expire #% slower	2256120736	-#1
+notable passive skills in radius also grant gain volatility on kill	4225700219	100
+notable passive skills in radius also grant lose #% of maximum life on kill	2726713579	-#1
+notable passive skills in radius also grant skill mana costs converted to life costs	3386297724	100
+physical damage of enemies hitting you is unlucky	2424163939	-1
+players and monsters fire # additional projectiles	1309819744	#1
+players have #% increased movement speed	1416455556	#1
+players have #% reduced movement speed	1416455556	-#1
+players have #% to all resistances	3128852541	#1
+poisons you inflict deal damage #% slower	2907156609	-#1
+projectile attacks chain an additional time	1028592286	100
+projectile attacks fire two additional projectiles while moving	3932115504	100
+projectiles fork	1549287843	100
+projectiles fork if you've dealt a melee hit in the past eight seconds	2189073790	100
+rain skills fire # additional projectiles	349309988	#1
+recover #% of damage extracted from impales as life over 4 seconds	4116806996	#1
+removes # of your life per enemy hit	821021828	-#1
+require # fewer enemies to be surrounded	2267564181	-#1
+ritual altars in area allow rerolling favours # additional times	120737942	#1
+ritual altars in map allow rerolling favours # additional times	120737942	#1
+shocking enemies creates shocked ground	3578019404	100
+skill mana costs converted to life costs	2480498143	100
+skills from corrupted gems have mana costs converted to life costs	2035336006	100
+skills have a #% shorter perfect timing window	1373370443	-#1
+skills to retain 40% of glory on use	2749595652	100
+slaying rare monsters in area pauses the delirium mirror timer for # seconds	2323782229	#1
+slaying rare monsters in map pauses the delirium mirror timer for # seconds	2323782229	#1
+small passive skills in radius also grant #% chance for attack hits to apply incision	318092306	#1
+small passive skills in radius also grant #% chance to daze on hit	4258000627	#1
+small passive skills in radius also grant always inflict bleeding	944643028	100
+small passive skills in radius also grant always poison on hit	2840989393	100
+small passive skills in radius also grant blind enemies on hit with attacks	2610562860	100
+small passive skills in radius also grant your hits treat cold resistance as #% higher than actual value	1896066427	-#1
+small passive skills in radius also grant your hits treat fire resistance as #% higher than actual value	1432756708	-#1
+small passive skills in radius also grant your hits treat lightning resistance as #% higher than actual value	868556494	-#1
+spells inflict withered for 4 seconds on hit	2348696937	100
+trigger skills refund half of energy spent	599320227	100
+warcries empower # additional attacks	1434716233	#1
+when collecting an elemental infusion, gain an additional elemental infusion of the same type	3927679277	100
+when collecting an elemental infusion, gain another different elemental infusion	251272389	100
+wind skills which can be boosted by elemental ground surfaces have:\n#% chance to count as being boosted by ignited ground,\n#% chance to count as being boosted by chilled ground	1555892157	#1
+wind skills which can be boosted by elemental ground surfaces have:\n#% chance to count as being boosted by ignited ground,\n#% chance to count as being boosted by shocked ground	1555892157	#1
+wind skills which can be boosted by elemental ground surfaces have:\n#% chance to count as being boosted by ignited ground,\n#% chance to count as being boosted by shocked ground,\n#% chance to count as being boosted by chilled ground	1555892157	#1
+wind skills which can be boosted by elemental ground surfaces have:\n#% chance to count as being boosted by shocked ground,\n#% chance to count as being boosted by chilled ground	1555892157	#1
+you can apply an additional curse	30642521	1
+you can apply one fewer curse	30642521	-1
+you can only socket # ruby and # emerald jewel in this item	853326030	#1
+you can only socket # ruby and # emerald jewels in this item	853326030	#1
+you can only socket # ruby and # sapphire jewel in this item	853326030	#1
+you can only socket # ruby and # sapphire jewels in this item	853326030	#1
+you can only socket # ruby, # emerald, and # sapphire jewel in this item	853326030	#1
+you can only socket # ruby, # emerald, and # sapphire jewels in this item	853326030	#1
+you can socket # additional copies of each lineage support gem, in different skills	664024640	#1
+your heavy stun buildup empties #% slower	886088880	-#1
+your hits treat cold resistance as #% higher than actual value	3417711605	-#1
+your hits treat fire resistance as #% higher than actual value	2653955271	-#1
+your hits treat lightning resistance as #% higher than actual value	818778753	-#1

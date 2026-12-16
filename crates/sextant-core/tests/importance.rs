@@ -77,10 +77,15 @@ fn uniques_are_judged_by_what_tells_copies_apart() {
     let all = items();
     let (item, q, i) = row(&all, "jewel_megalomaniac", "Allocates Incendiary");
     assert_eq!(stat_importance(item, q, i).level(), 3);
+    // Three versions of one unique: this line was said to be on every copy.
+    let (item, q, i) = row(&all, "accessory_replica_dragonfangs_flight", "+# to Level of all Defiance Banner Gems");
+    assert_eq!(stat_importance(item, q, i).why, "Not every copy of this unique has it");
+    let (item, q, i) = row(&all, "jewel_elegant_hubris", "Commissioned # coins to commemorate Cadiro");
+    assert_eq!(stat_importance(item, q, i).why, "The number decides what this jewel does");
     for (name, item, q) in &all {
         if item.rarity == sextant_core::Rarity::Unique {
             for (s, m) in q.stats.iter().zip(marks(item, q)) {
-                assert!(m.level() < 3 || s.enabled || m.why.starts_with("Decides"), "{name}: {} {m:?}", s.text);
+                assert!(m.level() < 3 || s.enabled, "{name}: {} {m:?}", s.text);
             }
         }
     }

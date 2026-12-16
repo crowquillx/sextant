@@ -8,6 +8,7 @@ use crate::data::{GameData, ItemEntry, StatEntry};
 use crate::filters::{FilterDef, FilterOption, FilterSchema, FilterValue, SocketFilter, TradeFilter, num_json};
 use crate::item::{DpsSummary, Influence, ModKind, Modifier, ParsedItem, Rarity, RollRange};
 use crate::stats::StatMatch;
+use crate::versions::{self, Says};
 
 /// Preset used to pre-select filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -829,75 +830,15 @@ fn influence_stat_id(inf: Influence) -> Option<&'static str> {
     })
 }
 
-/// Uniques whose price is set by which modifiers they rolled rather than by their name: their
-/// explicit modifiers are searched by default.
-const ROLL_DEFINED_UNIQUES: &[&str] = &[
-    "Watcher's Eye",
-    "That Which Was Taken",
-    "Megalomaniac",
-    "Voices",
-    "Sublime Vision",
-    "Forbidden Flesh",
-    "Forbidden Flame",
-    "Impossible Escape",
-    "Thread of Hope",
-    "Split Personality",
-    "Glorious Vanity",
-    "Lethal Pride",
-    "Brutal Restraint",
-    "Militant Faith",
-    "Elegant Hubris",
-    "Heroic Tragedy",
-    "Undying Hate",
-    "The Balance of Terror",
-    "Grand Spectrum",
-    "Precursor's Emblem",
-    "Skin of the Lords",
-    "Skin of the Loyal",
-    "Doryani's Delusion",
-    "Yriel's Fostering",
-    "Volkuur's Guidance",
-    "Combat Focus",
-    "Impresence",
-    "Paradoxica",
-    "The Adorned",
-    "Against the Darkness",
-    "From Nothing",
-    "Prism of Belief",
-];
-
-/// True when a unique's modifier decides which variant of the unique this is.
-pub(crate) fn defines_unique_variant(item: &ParsedItem, m: &Modifier, s: &StatMatch) -> bool {
-    if matches!(m.kind, ModKind::Mutated | ModKind::Fractured) || s.option.is_some() {
-        return true;
-    }
-    let text = s.text.as_str();
-    if text.starts_with("Allocates ") || text.contains("Added Passive Skill is") || text.contains("while affected by ") || text.contains("Passives in Radius of") {
-        return true;
-    }
-    let listed = item.name.as_deref().is_some_and(|n| ROLL_DEFINED_UNIQUES.contains(&n));
-    listed && matches!(m.kind, ModKind::Explicit | ModKind::Enchant)
-}
-
-/// Roll range of the search value of a stat: the single roll's range, or for `Adds # to #` the range
-/// of the average. `None` when the advanced format gave no range for every placeholder.
+/// Roll range of the search value of a stat, and of each of its values. `None` where the copied text
+/// gives no range.
 fn stat_roll(m: &Modifier, s: &StatMatch) -> (Option<RollRange>, Vec<Option<RollRange>>) {
     let flip = |r: RollRange| if s.inverted { RollRange { min: -r.max, max: -r.min } } else { r };
-    // Numbers that are part of the stat text itself (`per 10 Strength`) carry no range; when the counts
-    // differ, line the ranges up with the placeholders in order of appearance.
-    let present: Vec<RollRange> = m.ranges.iter().flatten().copied().collect();
-    let ranges: Vec<Option<RollRange>> = if m.ranges.len() == s.values.len() {
-        m.ranges.iter().map(|r| r.map(flip)).collect()
-    } else if present.len() == s.values.len() {
-        present.iter().map(|r| Some(flip(*r))).collect()
-    } else {
-        vec![None; s.values.len()]
-    };
+    let range = |i: usize| s.places.get(i).and_then(|&n| *m.ranges.get(n)?).map(flip);
+    let ranges: Vec<Option<RollRange>> = (0..s.values.len()).map(range).collect();
     let roll = match ranges.as_slice() {
-        [Some(r)] => Some(*r),
-        [Some(a), Some(b)] => Some(RollRange { min: (a.min + b.min) / 2.0, max: (a.max + b.max) / 2.0 }),
-        [Some(r), ..] if s.values.len() > 2 => Some(*r),
-        _ => None,
+        [low, high, ..] if s.is_range() => low.zip(*high).map(|(a, b)| RollRange { min: (a.min + b.min) / 2.0, max: (a.max + b.max) / 2.0 }),
+        ranges => ranges.first().copied().flatten(),
     };
     (roll, ranges)
 }
@@ -951,12 +892,27 @@ const VALUABLE_TEMPLE_ROOMS: &[&str] = &[
     "Cradle of Creation (Tier 3)",
 ];
 
+/// Whether an item is the better for having less of what a trade text counts: damage taken, costs,
+/// requirements, what afflicts its owner, what protects the enemies.
+fn less_is_better(text: &str) -> bool {
+    let text = text.to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    let burden = any(&[
+        "damage taken", "you take", "minions take", " on you", "cost", "requirement", "charges per use", "charges used", "souls per use",
+        "soul gain prevention", "reservation", "enemy stun threshold", "speed penalty", "seconds to cooldown", "alert level", "enemies hitting you",
+    ]) && !any(&["efficiency", "expire", "arcane surge on you", "onslaught on you", "tailwind on you", "buffs on you"])
+        || any(&["enemies", "exposure", "abyssal wasting"]) && text.contains("resistance");
+    // "#% reduced Effect of Curses on you" counts the other way round.
+    burden != any(&["reduced", " less ", "fewer", "slower"])
+}
+
 /// Filters the item provides beyond the typed fields of [`MiscFilters`].
 fn item_filters(item: &ParsedItem, profile: Profile) -> Vec<TradeFilter> {
     let game = item.game;
     let poe1 = game == Game::Poe1;
     let exact = profile == Profile::ExactMatch;
     let crafting = profile == Profile::CraftingBase;
+    let unique = item.rarity == Rarity::Unique && !crafting;
     let mut out: Vec<TradeFilter> = Vec::new();
     let mut add = |group: &str, id: &str, text: &str, value: FilterValue, enabled: bool, item_value: Option<f64>| {
         out.push(TradeFilter { group: group.to_string(), id: id.to_string(), text: text.to_string(), value, enabled, item_value });
@@ -997,6 +953,11 @@ fn item_filters(item: &ParsedItem, profile: Profile) -> Vec<TradeFilter> {
         if let Some(reload) = w.reload_time.filter(|_| !poe1) {
             add("equipment_filters", "reload_time", "Reload Time", FilterValue::at_most(reload), false, Some(reload));
         }
+    }
+
+    // What a Valdo map pays out is what it is bought for.
+    if let Some(reward) = item.map.as_ref().and_then(|m| m.reward.as_ref()) {
+        add("map_filters", "map_completion_reward", "Map Completion Reward", FilterValue::Option(reward.clone()), true, None);
     }
 
     // Map / waystone properties.
@@ -1099,6 +1060,9 @@ fn item_filters(item: &ParsedItem, profile: Profile) -> Vec<TradeFilter> {
             if gem.vaal {
                 add("misc_filters", "gem_vaal", "Vaal Gem", FilterValue::bool(true), true, None);
             }
+            if item.flags.corrupted {
+                add("misc_filters", "gem_imbued", "Imbued Gem", FilterValue::bool(gem.imbued), true, None);
+            }
             if let Some(progress) = gem.experience_percent() {
                 add("misc_filters", "gem_level_progress", "Gem Experience %", FilterValue::at_least(progress.floor()), false, Some(progress));
             }
@@ -1121,8 +1085,17 @@ fn item_filters(item: &ParsedItem, profile: Profile) -> Vec<TradeFilter> {
         if item.flags.crucible {
             add("misc_filters", "crucible_item", "Crucible Item", FilterValue::bool(true), true, None);
         }
-    } else if item.flags.desecrated {
-        add("misc_filters", "desecrated", "Desecrated", FilterValue::bool(true), exact, None);
+        if unique || item.flags.vestigial {
+            // The same unique with another implicit modifier is another item.
+            add("misc_filters", "vestigial", "Vestigial", FilterValue::bool(item.flags.vestigial), unique || exact, None);
+        }
+    } else {
+        if item.flags.desecrated {
+            add("misc_filters", "desecrated", "Desecrated", FilterValue::bool(true), exact, None);
+        }
+        if unique && item.flags.corrupted {
+            add("misc_filters", "mutated", "Cultivated Vaal Unique", FilterValue::bool(item.flags.foulborn), true, None);
+        }
     }
     if item.flags.crafted {
         add("misc_filters", "crafted", "Crafted", FilterValue::bool(true), false, None);
@@ -1311,7 +1284,11 @@ impl PriceQuery {
         let cat = item.category.as_deref().unwrap_or("");
         let equipment = cat.starts_with("weapon") || cat.starts_with("armour") || cat.starts_with("accessory") || (cat.starts_with("jewel") && cat != "jewel.cluster");
         let is_map = cat == "map" || cat == "map.waystone";
-        let crafting = profile == Profile::CraftingBase;
+        let exact = profile == Profile::ExactMatch;
+        // A white item is a base to craft on, whatever the check starts with.
+        let white = equipment && item.rarity == Rarity::Normal;
+        let crafting = profile == Profile::CraftingBase || (white && !exact);
+        let auto = matches!(profile, Profile::QuickPrice | Profile::Broad) && !crafting;
 
         let mut f = MiscFilters {
             category: item.category.clone(),
@@ -1335,10 +1312,12 @@ impl PriceQuery {
         } else if unique && !crafting {
             f.rarity = Some(if item.flags.relic { "uniquefoil" } else { "unique" }.into());
         } else if gear {
-            if equipment && !crafting && profile != Profile::ExactMatch && item.rarity != Rarity::Normal {
+            // All that is known of an unidentified item is its base, and "any weapon" says too little.
+            let narrow = cat.contains('.') || cat == "jewel";
+            if equipment && auto && identified && narrow {
                 // Rares are priced by category + modifiers, not by base type.
                 use_base_type = false;
-                f.use_category = f.category.is_some();
+                f.use_category = true;
             }
             f.rarity = Some(match (crafting, game, &item.rarity) {
                 (true, Game::Poe2, Rarity::Normal) => "normal",
@@ -1377,8 +1356,7 @@ impl PriceQuery {
             }
             // Facts that define what the item is, rather than how well it rolled.
             let id = p.id.as_str();
-            let auto = matches!(profile, Profile::QuickPrice | Profile::Broad);
-            if id.starts_with("pseudo.pseudo_logbook_faction_") {
+            if id.starts_with("pseudo.pseudo_logbook_faction_") || id.starts_with("imbued.") {
                 enabled = profile != Profile::CraftingBase;
             } else if id.starts_with("pseudo.pseudo_logbook_area_") {
                 enabled = profile == Profile::ExactMatch;
@@ -1418,19 +1396,28 @@ impl PriceQuery {
         let weapon = item.is_weapon();
         let armour = item.is_armour();
         // The bounds a modifier row starts with, from the item's value and its roll range.
-        let bounds = |value: Option<f64>, option: Option<i64>, roll: Option<RollRange>, text: &str| {
+        let bounds = |value: Option<f64>, option: Option<i64>, roll: Option<RollRange>, text: &str, says: Says| {
             // A roll with one possible value is not made wider: every copy of the modifier has it.
             let fraction = if roll.is_some_and(|r| r.min == r.max) { 1.0 } else { fraction };
             let (mut min, mut max) = (None, None);
             if let (Some(v), None) = (value, option) {
+                match says {
+                    // Another number is another jewel: the same one, or whatever it does.
+                    Says::Seed if profile == Profile::Broad => return (None, None),
+                    Says::Seed | Says::Number => return (Some(v), Some(v)),
+                    Says::Version | Says::Nothing => {}
+                }
                 let exact_max = profile == Profile::ExactMatch && defaults.exact_sets_max;
                 if v >= 0.0 {
                     min = Some(scaled(v, fraction));
                     max = exact_max.then_some(v);
-                } else {
-                    // Negative values (penalties, inverted "reduced" stats): lower is better.
+                } else if less_is_better(text) {
                     max = Some(-scaled(-v, fraction));
                     min = exact_max.then_some(v);
+                } else {
+                    // A penalty: as bad as this one or milder.
+                    min = Some(v);
+                    max = exact_max.then_some(v);
                 }
                 // "Adds # passive skills": fewer is better.
                 if cat == "jewel.cluster" && text.starts_with("Adds # Passive Skills") {
@@ -1441,8 +1428,8 @@ impl PriceQuery {
             (min, max)
         };
         for (idx, m) in item.modifiers.iter().enumerate() {
-            let Some(s) = &m.stat else {
-                // Not in the stats document: keep the row so the user sees it is not being searched.
+            let Some(s) = m.searched() else {
+                // The site cannot search it: keep the row so the user sees that.
                 stats.push(StatFilter {
                     text: m.text.clone(),
                     source: StatSource::Modifier(idx),
@@ -1460,20 +1447,21 @@ impl PriceQuery {
             // accuracy are searched like any other modifier.
             let local_property = (armour && (s.local || is_local_defence_mod(&s.text))) || (weapon && (is_weapon_damage_mod(&s.text) || (s.local && !is_weapon_hit_mod(&s.text))));
             let tier = m.info.as_ref().and_then(|i| i.tier);
+            let says = versions::says(item, m, s);
             let enabled = match profile {
                 Profile::ExactMatch => true,
                 Profile::CraftingBase => m.kind == ModKind::Fractured,
                 Profile::Broad => {
                     if unique {
-                        defines_unique_variant(item, m, s)
+                        says != Says::Nothing
                     } else {
                         m.kind == ModKind::Fractured
                     }
                 }
                 Profile::QuickPrice => {
                     if unique {
-                        // Priced by name, plus whatever decides which variant of the unique this is.
-                        defines_unique_variant(item, m, s)
+                        // Priced by name, plus whatever tells which version of the unique this is.
+                        says != Says::Nothing
                     } else if s.group == "pseudo" {
                         // Lines the stats document only lists as pseudo stats (Mirrored Tablet reflections,
                         // map conversion chances) are what such an item is.
@@ -1522,10 +1510,10 @@ impl PriceQuery {
                     (a, b) => a.or(b),
                 };
                 row.enabled |= enabled;
-                (row.min, row.max) = bounds(row.value, None, row.roll, &row.text);
+                (row.min, row.max) = bounds(row.value, None, row.roll, &row.text, says);
                 continue;
             }
-            let (min, max) = bounds(s.value, s.option, roll, &s.text);
+            let (min, max) = bounds(s.value, s.option, roll, &s.text, says);
             stats.push(StatFilter {
                 id: s.ids[0].clone(),
                 alt_ids: s.ids[1..].to_vec(),
@@ -1567,10 +1555,8 @@ impl PriceQuery {
         }
 
         // --- misc filters ------------------------------------------------------------------
-        let exact = profile == Profile::ExactMatch;
-        let auto = matches!(profile, Profile::QuickPrice | Profile::Broad);
         let to_f = |v: u32| Some(v as f64);
-        f.item_level = RangeFilter::min_if(item.item_level.and_then(to_f), crafting && gear);
+        f.item_level = RangeFilter::min_if(item.useful_item_level().and_then(to_f), gear && (crafting || !(identified || unique)));
         if let Some(gem) = &item.gem {
             f.gem_level = RangeFilter::min_if(gem.level.and_then(to_f), true);
             f.quality = RangeFilter::min_if(item.quality.map(f64::from), item.quality.is_some_and(|q| q > 0));
@@ -1622,9 +1608,11 @@ impl PriceQuery {
                 _ => (dps, 0.0),
             };
             let phys_weapon = dps.physical >= dps.elemental;
-            f.pdps = RangeFilter::min_if(bound((dps.physical - slack).max(0.0)), auto && phys_weapon && dps.physical > 0.0);
-            f.edps = RangeFilter::min_if(bound(dps.elemental), auto && !phys_weapon && dps.elemental > 0.0);
-            f.dps = RangeFilter::min_if(bound((dps.total - slack).max(0.0)), false);
+            // Neither kind alone says how hard a weapon hits that has much of both, or chaos damage.
+            let mixed = dps.physical.max(dps.elemental) < dps.total * 2.0 / 3.0;
+            f.pdps = RangeFilter::min_if(bound((dps.physical - slack).max(0.0)), auto && !mixed && phys_weapon && dps.physical > 0.0);
+            f.edps = RangeFilter::min_if(bound(dps.elemental), auto && !mixed && !phys_weapon && dps.elemental > 0.0);
+            f.dps = RangeFilter::min_if(bound((dps.total - slack).max(0.0)), auto && mixed);
             f.attacks_per_second = RangeFilter::min_if(Some(dps.attacks_per_second), false);
             f.crit_chance = RangeFilter::min_if(item.weapon.as_ref().and_then(|w| w.crit_chance), false);
         }
@@ -1788,8 +1776,10 @@ impl PriceQuery {
             query.insert("name".into(), with_disc(name));
         }
         if let Some(base) = self.base_type.as_deref().filter(|_| self.use_base_type) {
-            // The discriminator belongs to the name for uniques, to the type otherwise.
-            query.insert("type".into(), if named { json!(base) } else { with_disc(base) });
+            // The discriminator belongs to the name for uniques, to the type otherwise. The type
+            // `Map` only exists with one.
+            let plain = named && self.discriminator.as_deref() != Some("map");
+            query.insert("type".into(), if plain { json!(base) } else { with_disc(base) });
         }
 
         query.insert("stats".into(), Value::Array(self.stat_groups_json()));

@@ -1373,7 +1373,7 @@ fn price(s: &SettingsState) -> El {
         .child(toggle("One listing per seller", "Collapse listings by account, so one seller's many copies do not fill the list.", d, |c| &mut c.price_check.collapse_by_account))
         .child(field_row(s, "Bulk exchange: pay with", "Currencies offered when buying in bulk, by exchange ID, comma-separated. Leave empty to use the game's defaults.", F::ExchangeHave, 200.0, "chaos, divine"))
         .child(toggle("Whisper through the trade site", "When signed in, send whispers through pathofexile.com instead of pasting them into game chat. Works while the game is not focused.", d, |c| &mut c.price_check.direct_whisper))
-        .child(toggle("Exclude corrupted items", "", d, |c| &mut c.price_check.exclude_corrupted))
+        .child(toggle("Exclude corrupted and mirrored items", "When yours is neither. Hardly anything can be crafted on them, so most sell for less.", d, |c| &mut c.price_check.exclude_corrupted))
         .child(toggle("Filter by item level", "", d, |c| &mut c.price_check.include_item_level))
         .child(theme::divider())
         .child(section_title("Estimates", ""))

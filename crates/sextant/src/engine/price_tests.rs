@@ -800,6 +800,25 @@ fn each_kind_of_item_can_start_with_its_own_profile() {
 }
 
 #[test]
+fn clean_items_are_not_compared_with_corrupted_ones() {
+    let mut pc = crate::config::PriceCheck::default();
+    let ask = |pc: &crate::config::PriceCheck, item: &ParsedItem| {
+        let mut q = PriceQuery::suggest(item, Profile::QuickPrice, &QueryDefaults::default());
+        apply_preferences(pc, item, &mut q);
+        (q.filters.corrupted, q.filters.mirrored)
+    };
+    let data = data(Game::Poe1);
+    let clean = check2("boot_victory_hoof.txt").item;
+    let corrupted = check2("ee2_weapon_storm_core_all_modifier_types.txt").item;
+    let gem = item(&data, "gem_kinetic_blastof_clustering.txt");
+    assert_eq!(ask(&pc, &clean), (Some(false), Some(false)));
+    assert_eq!(ask(&pc, &corrupted), (Some(true), None));
+    assert_eq!(ask(&pc, &gem), (Some(false), None), "gems are never mirrored");
+    pc.exclude_corrupted = false;
+    assert_eq!(ask(&pc, &clean), (None, None));
+}
+
+#[test]
 fn only_the_answer_to_the_latest_search_is_shown() {
     let mut c = check2("boot_victory_hoof.txt");
     c.serial = 1;

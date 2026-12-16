@@ -8,7 +8,8 @@
 use crate::Game;
 use crate::item::{ModKind, ParsedItem, Rarity};
 use crate::pseudo::PseudoKind;
-use crate::query::{PriceQuery, RangeFilter, StatFilter, StatSource, defines_unique_variant, is_local_defence_mod, is_weapon_damage_mod};
+use crate::query::{PriceQuery, RangeFilter, StatFilter, StatSource, is_local_defence_mod, is_weapon_damage_mod};
+use crate::versions::{self, Says};
 
 /// The weight of one row of a search.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -43,11 +44,18 @@ fn demand(text: &str, cat: &str) -> (f64, &'static str) {
     let any = |list: &[&str]| list.iter().any(|s| t.contains(s));
     let attacker = cat.starts_with("weapon") || matches!(cat, "armour.gloves" | "armour.quiver" | "accessory.ring" | "accessory.amulet");
 
+    // Known by a name of its own, whose words ("Antifreeze", "Powerful Ward") say nothing.
+    if has("added passive skill is") {
+        return (0.8, "Notables decide what a cluster jewel is worth");
+    }
+    if has("gems are supported by") {
+        return (0.5, "Works like a support gem without a socket");
+    }
     // What nobody searches for. Ahead of everything, since "thorns damage" is not "damage".
     if any(&["light radius", "thorns", "reflects", "attribute requirements", "stun ", "enemy killed", "enemies killed", "item found", "knockback"]) && !has("rarity") {
         return (0.1, "Few buyers look for this");
     }
-    if any(&["against you", "from hits taken"]) {
+    if any(&["against you", "from hits taken", "reflected", "cannot be penetrated"]) {
         return (0.35, "Defence");
     }
     if any(&["flask", "charm"]) && !cat.starts_with("flask") {
@@ -59,10 +67,18 @@ fn demand(text: &str, cat: &str) -> (f64, &'static str) {
     if any(&["additional arrow", "additional projectile"]) {
         return (0.95, "Extra projectiles are highly paid");
     }
-    if has("movement speed") && !has("monster") {
-        return if cat == "armour.boots" { (1.0, "Movement speed is what boots are bought for") } else { (0.55, "Movement speed") };
+    // Ahead of life, resistance and speed, which here are somebody else's.
+    if any(&["minions ", "offerings ", "totems ", "allies in your presence", "companions "]) && !has("you and your minions") {
+        return (0.5, "For builds with minions, totems or allies");
     }
-    if has("rarity of items") {
+    if has("to explode") {
+        return (0.95, "Exploding enemies are highly paid");
+    }
+    if has("movement speed") && !has("monster") {
+        return if cat == "armour.boots" && !has("cannot") { (1.0, "Movement speed is what boots are bought for") } else { (0.55, "Movement speed") };
+    }
+    // Path of Exile writes "+#% to Item Rarity" since 3.30.
+    if has("rarity of items") || has("item rarity") {
         return (0.85, "Item rarity is wanted on every slot that has it");
     }
     if t.ends_with("to spirit") || has("increased spirit") {
@@ -71,7 +87,7 @@ fn demand(text: &str, cat: &str) -> (f64, &'static str) {
     if has("damage as extra") || has("damage gained as") {
         return (0.9, "Extra damage");
     }
-    if has("to maximum") && has("resistance") {
+    if any(&["to maximum", "to all maximum"]) && has("resistance") {
         return (0.85, "Maximum resistance is scarce");
     }
     if any(&["critical damage bonus", "critical strike multiplier"]) {
@@ -89,42 +105,56 @@ fn demand(text: &str, cat: &str) -> (f64, &'static str) {
     if has("suppress") {
         return (0.65, "Spell suppression");
     }
-    if any(&["cooldown recovery", "penetrates", "area of effect"]) {
+    if any(&["cooldown recovery", "penetrate", "area of effect"]) {
         return (0.6, "A build-defining bonus");
     }
+    if has("resistance") && has("enemies") {
+        return (0.85, "Lowers the enemies' resistances");
+    }
     if has("resistance") {
-        return if any(&["all elemental", "total elemental"]) {
+        return if any(&["all elemental", "total elemental", "to all resistances"]) {
             (0.75, "Elemental resistance is needed on every character")
         } else if has("chaos") {
             (0.65, "Chaos resistance is hard to find")
-        } else if has("total") {
+        } else if has("total") || has("resistances") {
             (0.6, "Resistances")
         } else {
             (0.5, "A single resistance")
         };
     }
-    if has("maximum life") {
+    if has("to block") {
+        return (0.35, "Defence");
+    }
+    if has("ailment threshold") {
+        return (0.3, "Ailments");
+    }
+    if has("recover ") {
+        return (if has("mana") { 0.35 } else { 0.25 }, "Recovery");
+    }
+    // "Spell Damage per 100 maximum Mana" and "per 10 Strength" are damage.
+    let per = has("damage") && t.split(" per ").nth(1).is_some_and(|n| n.starts_with(|c: char| c == '#' || c.is_ascii_digit()));
+    if has("maximum life") && !per {
         return (0.8, "Life is wanted on every character");
     }
-    if has("maximum energy shield") {
+    if has("maximum energy shield") && !per {
         return (0.7, "Energy shield");
     }
     if any(&["recharge rate", "start of energy shield"]) {
         return (0.45, "Energy shield recovery");
     }
-    if any(&["regenerat", "per second", "leech", "recouped"]) {
+    if any(&["regenerat", "per second", "leech", "recouped"]) && !has("while leeching") {
         return (if has("mana") { 0.35 } else { 0.25 }, "Recovery");
     }
-    if has("accuracy") {
+    if has("accuracy") && !per {
         return (0.25, "Accuracy");
     }
-    if any(&["ignite", "shock", "freeze", "chill", "poison", "bleed", "ailment"]) {
+    if any(&["ignite", "shock", "freeze", "chill", "poison", "bleed", "ailment"]) && !has("with hits and ailments") {
         return (0.3, "Ailments");
     }
-    if has("maximum mana") {
+    if has("maximum mana") && !per {
         return (0.35, "Mana");
     }
-    if any(&["strength", "dexterity", "intelligence", "attributes"]) {
+    if any(&["strength", "dexterity", "intelligence", "attributes"]) && !per {
         return (if has("all attributes") { 0.45 } else { 0.25 }, "Attributes");
     }
     if has("adds # to #") {
@@ -243,9 +273,12 @@ pub fn stat_importance(item: &ParsedItem, q: &PriceQuery, i: usize) -> Importanc
     if item.rarity == Rarity::Unique {
         if let Some(m) = modifier
             && let Some(stat) = &m.stat
-            && defines_unique_variant(item, m, stat)
         {
-            return Importance::new(0.9, "Decides which version of this unique it is");
+            match versions::says(item, m, stat) {
+                Says::Version | Says::Number => return Importance::new(0.9, "Not every copy of this unique has it"),
+                Says::Seed => return Importance::new(0.9, "The number decides what this jewel does"),
+                Says::Nothing => {}
+            }
         }
         let Some(r) = s.roll.filter(|r| r.max > r.min) else {
             return Importance::new(0.05, "Every copy of this unique has it");
@@ -367,7 +400,38 @@ pub fn range_importance(item: &ParsedItem, id: &str, r: &RangeFilter) -> Importa
 
 #[cfg(test)]
 mod tests {
-    use super::top_total;
+    use super::{demand, top_total};
+
+    /// The reason given belongs to what the line does, not to a word that happens to be in it.
+    #[test]
+    fn a_line_is_judged_by_what_it_does() {
+        let why = |text: &str| demand(text, "armour.helmet").1;
+        for (text, says) in [
+            ("+#% to Item Rarity", "Item rarity"),
+            ("#% increased Rarity of Items found", "Item rarity"),
+            ("Enemies within 6 metres have +#% to Cold Resistance", "Lowers the enemies'"),
+            ("Enemies you Kill have a #% chance to Explode, dealing a tenth of their maximum Life as Physical Damage", "Exploding"),
+            ("1 Added Passive Skill is Antifreeze", "Notables"),
+            ("Socketed Gems are Supported by Level # Hypothermia", "Works like a support gem"),
+            ("Minions have #% increased maximum Life", "For builds with minions"),
+            ("Allies in your Presence have #% to all Elemental Resistances", "For builds with minions"),
+            ("+#% Chance to Block Spell Damage", "Defence"),
+            ("Cold Resistance cannot be Penetrated", "Defence"),
+            ("Recover #% of maximum Life on Kill", "Recovery"),
+            ("#% increased Spell Damage per 100 maximum Mana", "Damage"),
+            ("#% increased Damage per 15 Strength", "Damage"),
+            ("Attacks with this Weapon Penetrate #% Fire Resistance", "A build-defining"),
+            ("+#% to all maximum Elemental Resistances", "Maximum resistance"),
+            ("+#% to Fire and Cold Resistances", "Resistances"),
+            ("+#% to Cold Resistance", "A single resistance"),
+            ("# to maximum Life", "Life"),
+            ("#% increased maximum Life", "Life"),
+            ("# to Strength", "Attributes"),
+            ("#% chance to Freeze", "Ailments"),
+        ] {
+            assert!(why(text).starts_with(says), "{text}: {}", why(text));
+        }
+    }
 
     /// Each total is measured against a top roll of its own kind.
     #[test]

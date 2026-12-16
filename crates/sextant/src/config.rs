@@ -219,6 +219,10 @@ pub struct PriceCheck {
     pub collapse_by_account: bool,
     /// Percent of the rolled value the Broad profile uses as the minimum.
     pub broad_roll_percent: u8,
+    /// Broad was set below Quick once: both used to start at 90, which left Broad nothing to
+    /// loosen. A file from before reads as `false` (not the struct's default, which is `true`).
+    #[serde(default)]
+    pub broad_widened: bool,
     /// The Exact profile also caps each stat at the item's own roll.
     pub exact_sets_max: bool,
     /// What a bulk exchange search pays with, as exchange ids (`chaos`, `divine`). Empty: the
@@ -538,15 +542,22 @@ impl Default for Hotkeys {
 }
 
 impl PriceCheck {
-    /// Turns poeprices.info off once in a config from before December 2026: its address now
-    /// shows a domain parking page, and the item text would go to whoever holds the domain. It
-    /// can be turned on again in Settings. Returns whether anything changed.
+    /// Brings a config from before December 2026 up to date, each change once. Returns whether
+    /// anything changed.
+    ///
+    /// * poeprices.info is turned off: its address now shows a domain parking page, and the item
+    ///   text would go to whoever holds the domain. It can be turned on again in Settings.
+    /// * Broad moves below Quick where both still hold the old default of 90.
     pub fn migrate(&mut self) -> bool {
-        if self.poeprices_retired {
-            return false;
+        let mut changed = false;
+        if !std::mem::replace(&mut self.poeprices_retired, true) {
+            changed |= std::mem::replace(&mut self.poeprices, false);
         }
-        self.poeprices_retired = true;
-        std::mem::replace(&mut self.poeprices, false)
+        if !std::mem::replace(&mut self.broad_widened, true) && (self.min_roll_percent, self.broad_roll_percent) == (90, 90) {
+            self.broad_roll_percent = Self::default().broad_roll_percent;
+            changed = true;
+        }
+        changed
     }
 }
 
@@ -564,7 +575,7 @@ impl Default for PriceCheck {
             instant_buyout_only: false,
             listed_within: "any".into(),
             include_item_level: false,
-            exclude_corrupted: false,
+            exclude_corrupted: true,
             fetch_count: 20,
             poeprices: false,
             poeprices_retired: true,
@@ -573,7 +584,8 @@ impl Default for PriceCheck {
             status: String::new(),
             price_currency: String::new(),
             collapse_by_account: false,
-            broad_roll_percent: 90,
+            broad_roll_percent: 75,
+            broad_widened: true,
             exact_sets_max: true,
             exchange_have: Vec::new(),
             direct_whisper: true,
@@ -1073,6 +1085,24 @@ mod tests {
         std::fs::write(&path, "[price_check]\npoeprices = true\n").unwrap();
         assert!(!Config::load_from(&path).0.price_check.poeprices);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn broad_is_set_below_quick_once() {
+        // Both used to start at 90: after Quick, Broad sent the very same search.
+        let pc = Config::default().price_check;
+        assert!(pc.broad_roll_percent < pc.min_roll_percent && pc.broad_widened);
+        let load = |text: &str| {
+            let mut cfg: Config = toml::from_str(text).unwrap();
+            let changed = cfg.price_check.migrate();
+            (cfg.price_check.min_roll_percent, cfg.price_check.broad_roll_percent, changed)
+        };
+        let old = "[price_check]\npoeprices_retired = true\n";
+        assert_eq!(load(&format!("{old}min_roll_percent = 90\nbroad_roll_percent = 90\n")), (90, 75, true));
+        // What the player chose stays, then and later.
+        assert_eq!(load(&format!("{old}min_roll_percent = 85\nbroad_roll_percent = 90\n")), (85, 90, false));
+        assert_eq!(load(&format!("{old}min_roll_percent = 90\nbroad_roll_percent = 60\n")), (90, 60, false));
+        assert_eq!(load(&format!("{old}broad_widened = true\nmin_roll_percent = 90\nbroad_roll_percent = 90\n")), (90, 90, false));
     }
 
     #[test]

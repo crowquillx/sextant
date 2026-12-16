@@ -232,7 +232,7 @@ fn unique_searches_by_name_and_type_with_optional_rolls() {
     let body = poe2.to_trade_json();
     assert_known_filters(Game::Poe2, &body);
     assert_eq!((body["query"]["name"].as_str(), body["query"]["type"].as_str()), (Some("Ironride"), Some("Visored Helm")));
-    assert_eq!(body["query"]["filters"]["misc_filters"]["filters"], json!({ "corrupted": { "option": "true" } }));
+    assert_eq!(body["query"]["filters"]["misc_filters"]["filters"], json!({ "corrupted": { "option": "true" }, "mutated": { "option": "false" } }));
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn gems_maps_and_other_classes() {
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "true");
 
     let enlighten = suggest(Game::Poe1, "gem_enlighten_support", Profile::QuickPrice);
-    assert_eq!(enlighten.to_trade_json()["query"]["filters"]["misc_filters"]["filters"], json!({ "quality": { "min": 20 }, "gem_level": { "min": 4 }, "corrupted": { "option": "true" } }));
+    assert_eq!(enlighten.to_trade_json()["query"]["filters"]["misc_filters"]["filters"], json!({ "quality": { "min": 20 }, "gem_level": { "min": 4 }, "corrupted": { "option": "true" }, "gem_imbued": { "option": "false" } }));
 
     let gem2 = suggest(Game::Poe2, "gem_heraldo_ice", Profile::QuickPrice);
     let body = gem2.to_trade_json();
@@ -335,7 +335,7 @@ fn gems_maps_and_other_classes() {
     let unique_map = suggest(Game::Poe1, "map_olmec_sanctum", Profile::QuickPrice);
     let body = unique_map.to_trade_json();
     assert_eq!(body["query"]["name"], json!({ "option": "Olmec's Sanctum", "discriminator": "map" }));
-    assert_eq!(body["query"]["type"], "Map");
+    assert_eq!(body["query"]["type"], json!({ "option": "Map", "discriminator": "map" }));
 
     let way = suggest(Game::Poe2, "waystone_barren_resolve", Profile::QuickPrice);
     let body = way.to_trade_json();
@@ -537,7 +537,7 @@ fn broad_keeps_what_the_user_chose_and_widens_from_the_roll() {
 
 #[test]
 fn broad_handles_penalties_duplicate_ids_and_fixed_rolls() {
-    // Two modifiers with the same trade id: one a bonus, one a penalty (lower is better).
+    // Two modifiers with the same trade id: one a bonus, one a penalty.
     let item = hoof(|t| t.replace("25% increased Movement Speed", "25% increased Movement Speed\n10% reduced Movement Speed"));
     let defaults = QueryDefaults::default();
     let mut mine = PriceQuery::suggest(&item, Profile::ExactMatch, &defaults);
@@ -549,7 +549,7 @@ fn broad_handles_penalties_duplicate_ids_and_fixed_rolls() {
     mine.stats[bonus].enabled = false;
     let broad = PriceQuery::broaden(&mine, PriceQuery::suggest(&item, Profile::Broad, &defaults));
     assert!(!broad.stats[bonus].enabled && broad.stats[penalty].enabled, "each keeps its own state");
-    assert_eq!((broad.stats[penalty].min, broad.stats[penalty].max), (None, Some(-9.0)), "a penalty may be up to 10% worse, any amount better");
+    assert_eq!((broad.stats[penalty].min, broad.stats[penalty].max), (Some(-10.0), None), "a penalty may be milder, not worse");
     assert_eq!((broad.stats[bonus].min, broad.stats[bonus].max), (Some(22.0), None));
 
     // A modifier that can only roll one value is searched at that value.
@@ -564,6 +564,33 @@ fn broad_handles_penalties_duplicate_ids_and_fixed_rolls() {
     let q = PriceQuery::suggest(&cursed, Profile::Broad, &defaults);
     let chaos = q.stats.iter().find(|s| s.id == "pseudo.pseudo_total_chaos_resistance").expect("chaos total");
     assert_eq!((chaos.value, chaos.min, chaos.max), (Some(-17.0), Some(-17.0), None));
+}
+
+/// The site knows this line as an explicit modifier only. Asking for that would leave out every item
+/// with the rune, so the line is shown and not searched.
+#[test]
+fn a_line_of_another_kind_is_listed_but_not_searched() {
+    let item = hoof(|t| t.replace("+83 to maximum Life", "+83 to maximum Life\nCurse Enemies with Enfeeble on Block (rune)"));
+    let m = item.modifiers.iter().find(|m| m.text.contains("Enfeeble")).unwrap();
+    assert!(m.matched() && m.searched().is_none());
+    for profile in [Profile::QuickPrice, Profile::ExactMatch, Profile::Broad] {
+        let q = PriceQuery::suggest(&item, profile, &QueryDefaults::default());
+        let line = q.stats.iter().find(|s| s.text.contains("Enfeeble")).expect("the line is listed");
+        assert!(!line.searchable && !line.enabled && line.id.is_empty(), "{line:?}");
+        assert!(!q.to_trade_json().to_string().contains("stat_3830953767"));
+    }
+}
+
+/// `for 9 seconds` is part of what the modifier says. It was averaged with the roll (12 instead of
+/// 15), and the roll's range was lost.
+#[test]
+fn a_number_after_the_roll_does_not_change_it() {
+    let text = "Item Class: Belts\nRarity: Unique\nThe Test\nStudded Belt\n--------\nItem Level: 80\n--------\n{ Unique Modifier — Speed }\n15(10-15)% increased Movement Speed for 9 seconds on Throwing a Trap\n";
+    let item = parse_item(text, Game::Poe1, data(Game::Poe1)).unwrap();
+    let q = PriceQuery::suggest(&item, Profile::QuickPrice, &QueryDefaults::default());
+    let speed = q.stats.iter().find(|s| s.id == "explicit.stat_3102860761").unwrap();
+    assert_eq!((speed.value, speed.roll), (Some(15.0), Some(RollRange { min: 10.0, max: 15.0 })));
+    assert_eq!(speed.ranges, vec![Some(RollRange { min: 10.0, max: 15.0 }), None]);
 }
 
 #[test]
@@ -592,4 +619,169 @@ fn items_are_sorted_into_kinds_for_their_starting_profile() {
     assert!(kinds(Game::Poe2, "currency_swift_alloy").is_empty());
     let ids: Vec<&str> = CheckKind::ALL.iter().map(|k| k.id()).collect();
     assert_eq!(ids.len(), ids.iter().collect::<std::collections::HashSet<_>>().len());
+}
+
+// ---- what a search asks for by itself -------------------------------------------------------------
+
+fn quick(game: Game, text: &str) -> PriceQuery {
+    PriceQuery::suggest(&parse_item(text, game, data(game)).unwrap(), Profile::QuickPrice, &QueryDefaults::default())
+}
+
+/// The options and limits of one group of filters that go out.
+fn filters(q: &PriceQuery, group: &str) -> Value {
+    let body = q.to_trade_json();
+    assert_known_filters(q.game, &body);
+    body["query"]["filters"][group]["filters"].clone()
+}
+
+/// The item classes of Path of Exile 2's 1.0 were searched as "any armour" and "any weapon".
+#[test]
+fn new_item_classes_are_searched_as_what_they_are() {
+    let rare = |class: &str, base: &str| format!("Item Class: {class}\nRarity: Rare\nDread Bastion\n{base}\n--------\nItem Level: 80\n--------\n+60 to maximum Life\n");
+    for (class, category) in [("Tower Shields", "armour.shield"), ("Targes", "armour.shield"), ("Crest Shields", "armour.shield"), ("Traps", "weapon.trap")] {
+        let q = quick(Game::Poe2, &rare(class, "Unknown Base"));
+        assert_eq!(filters(&q, "type_filters")["category"], json!({ "option": category }), "{class}");
+    }
+    // A class without a category of its own keeps its base, which "any accessory" would lose.
+    let ring = quick(Game::Poe2, &rare("Some New Class", "Sapphire Ring"));
+    assert_eq!(ring.to_trade_json()["query"]["type"], "Sapphire Ring");
+    assert_eq!(filters(&ring, "type_filters"), json!({ "rarity": { "option": "nonunique" } }));
+}
+
+#[test]
+fn a_valdo_map_is_searched_by_its_reward() {
+    for profile in Profile::ALL {
+        let q = suggest(Game::Poe1, "map_filthy_abode", profile);
+        assert_eq!(filters(&q, "map_filters")["map_completion_reward"], json!({ "option": "The Dancing Dervish" }), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_weapon_of_mixed_damage_is_searched_by_all_of_it() {
+    // 115 physical and 101 elemental damage per second.
+    let q = suggest(Game::Poe2, "weapon_kraken_pillar", Profile::QuickPrice);
+    let sent = filters(&q, "equipment_filters");
+    assert!(sent["dps"]["min"].as_f64().is_some_and(|v| (200.0..=216.0).contains(&v)), "{sent}");
+    assert!(sent["pdps"].is_null() && sent["edps"].is_null(), "{sent}");
+    // Four fifths physical: its physical damage says what it is.
+    let axe = |fire: &str| format!("Item Class: Two Hand Axes\nRarity: Rare\nDoom Edge\nVaal Axe\n--------\nTwo Handed Axe\nPhysical Damage: 200-300\nElemental Damage: {fire} (augmented)\nAttacks per Second: 1.00\n--------\nItem Level: 80\n--------\n+60 to maximum Life\n");
+    let sent = filters(&quick(Game::Poe1, &axe("50-70")), "weapon_filters");
+    assert!(!sent["pdps"].is_null() && sent["dps"].is_null(), "{sent}");
+    let sent = filters(&quick(Game::Poe1, &axe("150-250")), "weapon_filters");
+    assert!(sent["pdps"].is_null() && !sent["dps"].is_null(), "{sent}");
+}
+
+#[test]
+fn vestigial_items_are_told_apart() {
+    let ward = item(Game::Poe1, "helmet_havoc_ward");
+    assert!(ward.flags.vestigial && ward.known);
+    assert_eq!(ward.base_type, "Secutor Helm");
+    let helmet = |base: &str, implicit: &str| format!("Item Class: Helmets\nRarity: Unique\nKitava's Thirst\n{base}\n--------\nItem Level: 85\n--------\n{implicit}80% increased Armour and Energy Shield\n");
+    let vestigial = quick(Game::Poe1, &helmet("Vestigial Zealot Helmet", "+13 to Dexterity (implicit)\n--------\n"));
+    assert_eq!(vestigial.base_type.as_deref(), Some("Zealot Helmet"));
+    assert_eq!(filters(&vestigial, "misc_filters")["vestigial"], json!({ "option": "true" }));
+    assert_eq!(enabled(&vestigial).iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["+# to Dexterity"]);
+    assert_eq!(filters(&quick(Game::Poe1, &helmet("Zealot Helmet", "")), "misc_filters")["vestigial"], json!({ "option": "false" }));
+}
+
+#[test]
+fn an_imbued_gem_is_searched_with_its_support() {
+    // The name of the second hides a zero-width space in the copied text.
+    for (name, id) in [("gem_earthshatter", "imbued.pseudo_built_in_support|2003102433"), ("gem_static_strike", "imbued.pseudo_built_in_support|2069099215")] {
+        let q = suggest(Game::Poe1, name, Profile::QuickPrice);
+        assert_eq!(enabled(&q).iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [id]);
+        assert_eq!(filters(&q, "misc_filters")["gem_imbued"], json!({ "option": "true" }));
+    }
+    let plain = suggest(Game::Poe1, "gem_enlighten_support", Profile::QuickPrice);
+    assert_eq!(filters(&plain, "misc_filters")["gem_imbued"], json!({ "option": "false" }));
+}
+
+/// What a card says about corruption and influence is about the item it is traded for.
+#[test]
+fn a_card_is_not_what_it_pays_out() {
+    let card = item(Game::Poe1, "divinationcard_the_lordof_celebration");
+    assert!(card.influences.is_empty() && card.flags == ItemFlags::default(), "{:?} {:?}", card.influences, card.flags);
+    let q = PriceQuery::suggest(&card, Profile::QuickPrice, &QueryDefaults::default());
+    assert!(enabled(&q).is_empty());
+}
+
+/// Cultivated uniques of Path of Exile 2: some modifiers were replaced by others.
+#[test]
+fn cultivated_uniques_are_told_apart() {
+    let belt = |header: &str| format!("Item Class: Belts\nRarity: Unique\nHeadhunter\nHeavy Belt\n--------\nItem Level: 80\n--------\n{{ Unique Modifier }}\n+60(40-60) to maximum Life\n{{ {header} }}\n+40(20-40) to Strength\n--------\nCorrupted\n");
+    let q = quick(Game::Poe2, &belt("Vaal Unique Modifier"));
+    assert_eq!(filters(&q, "misc_filters")["mutated"], json!({ "option": "true" }));
+    assert_eq!(enabled(&q).iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["# to Strength"], "the new modifier tells this copy from others");
+    let q = quick(Game::Poe2, &belt("Unique Modifier"));
+    assert_eq!(filters(&q, "misc_filters")["mutated"], json!({ "option": "false" }));
+    assert!(enabled(&q).is_empty());
+}
+
+#[test]
+fn a_white_item_is_searched_as_a_base() {
+    let robe = "Item Class: Body Armours\nRarity: Normal\nSuperior Sacramental Robe\n--------\nQuality: +25% (augmented)\nEnergy Shield: 264 (augmented)\n--------\nSockets: S S S \n--------\nItem Level: 84\n";
+    for profile in [Profile::QuickPrice, Profile::Broad] {
+        let q = PriceQuery::suggest(&parse_item(robe, Game::Poe2, data(Game::Poe2)).unwrap(), profile, &QueryDefaults::default());
+        assert_eq!(q.to_trade_json()["query"]["type"], "Sacramental Robe");
+        // No modifier needs more than item level 82.
+        assert_eq!(filters(&q, "type_filters"), json!({ "rarity": { "option": "normal" }, "ilvl": { "min": 82 }, "quality": { "min": 25 } }));
+        assert_eq!(filters(&q, "equipment_filters"), json!({ "rune_sockets": { "min": 3 } }), "its energy shield is the base's");
+    }
+}
+
+#[test]
+fn an_unidentified_item_is_searched_by_its_base() {
+    let ring = "Item Class: Rings\nRarity: Rare\nSapphire Ring\n--------\nItem Level: 81\n--------\nUnidentified (Tier 4)\n";
+    let q = quick(Game::Poe2, ring);
+    assert_eq!(q.to_trade_json()["query"]["type"], "Sapphire Ring");
+    assert_eq!(filters(&q, "type_filters")["ilvl"], json!({ "min": 81 }));
+    assert_eq!(filters(&q, "misc_filters")["identified"], json!({ "option": "false" }));
+}
+
+/// Less of a burden is better, less of anything else is worse.
+#[test]
+fn negative_rolls_are_bounded_on_the_side_a_buyer_wants() {
+    let ring = |line: &str| format!("Item Class: Rings\nRarity: Unique\nThe Test\nGold Ring\n--------\nItem Level: 80\n--------\n+1% to Critical Strike Multiplier (implicit)\n--------\n{line}\n");
+    for (line, min, max) in [
+        ("-16% to Fire Resistance", Some(-16.0), None),
+        ("15% reduced Cast Speed", Some(-15.0), None),
+        ("-8 to Total Mana Cost of Skills", None, Some(-8.0)),
+        ("-40 Physical Damage taken from Attack Hits", None, Some(-40.0)),
+        ("30% reduced Attribute Requirements", None, Some(-30.0)),
+        ("Enemies within 6 metres have -9% to Lightning Resistance", None, Some(-9.0)),
+        ("40% reduced Effect of Curses on you", Some(40.0), None),
+        ("40% increased Effect of Curses on you", Some(-40.0), None),
+    ] {
+        let q = quick(Game::Poe1, &ring(line));
+        let row = q.stats.iter().rfind(|s| matches!(s.source, StatSource::Modifier(_))).unwrap();
+        assert_eq!((row.min, row.max), (min, max), "{line}: {row:?}");
+    }
+}
+
+/// Bases that hold more or fewer modifiers than others say so.
+#[test]
+fn open_affixes_follow_the_base() {
+    let empty = |game: Game, class: &str, base: &str, implicits: &str, mods: &[&str]| {
+        let mods: String = mods.iter().map(|m| format!("{{ {m} Modifier \"Test\" (Tier: 1) }}\n+60(50-60) to maximum Life\n")).collect();
+        let text = format!("Item Class: {class}\nRarity: Rare\nDoom Coil\n{base}\n--------\nItem Level: 82\n--------\n{{ Implicit Modifier }}\n{implicits}\n--------\n{mods}");
+        let item = parse_item(&text, game, data(game)).unwrap();
+        ["prefix", "suffix", "affix"].map(|w| item.pseudos.iter().find(|p| p.id == format!("pseudo.pseudo_number_of_empty_{w}_mods")).unwrap().value)
+    };
+    let (p, s) = ("Prefix", "Suffix");
+    assert_eq!(empty(Game::Poe1, "Amulets", "Simplex Amulet", "-2 Prefix Modifiers allowed\n-1 Suffix Modifier allowed", &[p, s, s]), [0.0, 0.0, 0.0]);
+    assert_eq!(empty(Game::Poe1, "Rings", "Composite Ring", "+3 Prefix Modifiers allowed\n-3 Suffix Modifiers allowed", &[p, p, p, p]), [2.0, 0.0, 2.0]);
+    assert_eq!(empty(Game::Poe2, "Rings", "Penumbra Ring", "+2 Prefix Modifiers allowed\n-2 Suffix Modifiers allowed", &[p, p]), [3.0, 1.0, 4.0]);
+    assert_eq!(empty(Game::Poe2, "Rings", "Sapphire Ring", "+20% to Cold Resistance", &[p, s]), [2.0, 2.0, 4.0]);
+}
+
+/// Put together from the texts another price checker looks for: no copied warrant was at hand.
+#[test]
+fn a_mercenary_warrant_is_searched_by_its_build() {
+    let text = "Item Class: Map Fragments\nRarity: Normal\nMercenary Warrant\n--------\nMercenary Level: 83\nBuild: Warpriest\n--------\nSpark\nGilded Inversion (Tier 3)\n--------\nRight click to use.\n";
+    let item = parse_item(text, Game::Poe1, data(Game::Poe1)).unwrap();
+    assert_eq!(item.display_name(), "Mercenary Warrant (Warpriest)");
+    let q = PriceQuery::suggest(&item, Profile::QuickPrice, &QueryDefaults::default());
+    assert_eq!(q.to_trade_json()["query"]["type"], json!({ "option": "AurasMinionsTemplarSmite", "discriminator": "mercenary_warrant" }));
+    let rows: Vec<(&str, bool, bool)> = q.stats.iter().map(|s| (s.id.as_str(), s.searchable, s.enabled)).collect();
+    assert_eq!(rows, [("mercenary.skill_5893", true, false), ("mercenary.support_62171", true, false)]);
 }

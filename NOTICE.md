@@ -164,8 +164,10 @@ SOFTWARE.
 
 ## Path of Building and Path of Building 2
 
-- Sources: https://github.com/PathOfBuildingCommunity/PathOfBuilding and
-  https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
+- Sources: https://github.com/PathOfBuildingCommunity/PathOfBuilding (commit
+  `55021d35f0c4c60a34a5abc3408966fe219a4174`, version 2.69.1, for the generated tables) and
+  https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2 (commit
+  `3d6df1a6600976d50131baa5698e606f31e51db5`, version 0.26.0)
 - License: MIT (both repositories carry the same copyright line; text below)
 - Used for:
   - test fixtures only: the saves `testdata/builds/pob_real_*_3_13.xml`, unchanged from the
@@ -173,7 +175,26 @@ SOFTWARE.
     `poe2_pob_0_5_trimmed.json`, cut down from Path of Building 2's `src/TreeData/0_5/tree.json`;
   - compiled in: the cluster-jewel table `CLUSTER_TABLE` in `crates/sextant-core/src/tree.rs`,
     reduced from `src/Data/ClusterJewels.lua`, and the way cluster-jewel passives are laid out and
-    numbered, which follows Path of Building's `BuildSubgraph` so that its saves resolve.
+    numbered, which follows Path of Building's `BuildSubgraph` so that its saves resolve;
+    `GROWN_PASSIVES` in the same file, the places of the passives a Putrid Seed grows; and
+    `RENAMED_BASES` in `crates/sextant-core/src/build.rs`, the base types with new names;
+  - tables in `crates/sextant-core/src`, written by the scripts in `crates/sextant-core/tools`:
+    - `build/roll_rules.tsv` (`gen_roll_rules.py`, from `src/Data/ModScalability.lua` of both): how the
+      game rounds the numbers of a modifier and whether catalysts raise them;
+    - `stats/wording_poe1.tsv` and `wording_poe2.tsv` (`gen_stat_wording.py`, from
+      `src/Data/StatDescriptions/stat_descriptions.lua`, "Item data (c) Grinding Gear Games"): what
+      the game prints where the trade site's list words a modifier differently;
+    - `versions/poe1.tsv` and `poe2.tsv` (`dump_uniques.lua` and `gen_unique_versions.py`, from
+      `src/Data/Uniques`): which uniques exist in several versions, and what tells them apart;
+    - `modref/radius_jewels.tsv` (`gen_radius_jewels.py`, from `src/Data/ModJewel.lua` of Path of
+      Building 2): which modifiers of Time-Lost jewels are for small and which for notable passives.
+      Twelve it does not have come from the trade site's list of modifiers;
+    - the sheets `timeless-keystones` and `timeless-notables` (Path of Exile 1) and `maps` (Path of
+      Exile 2) in `sheets/game_data.json` (`gen_sheets.py`, from `src/Data/TimelessJewelData`,
+      `src/Data/Uniques/jewel.lua` and `src/Modules/ModParser.lua` of Path of Building and
+      `src/Data/WorldAreas.lua` of Path of Building 2, "World Area Data (c) Grinding Gear Games");
+  - the reader of item texts, `crates/sextant-core/src/build/item_text.rs`, follows the rules of their
+    `src/Classes/Item.lua` and `src/Modules/ItemTools.lua`.
 - At run time Sextant downloads the Path of Exile 2 passive trees from before 1.0 and their
   texture arrays from the Path of Building 2 repository. Nothing of that is part of this repository; the artwork in those
   textures is Grinding Gear Games'.

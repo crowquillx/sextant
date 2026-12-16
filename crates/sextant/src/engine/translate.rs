@@ -162,6 +162,9 @@ pub fn item_view(item: &ParsedItem, rules: &[DangerRule]) -> ItemView {
         if g.transfigured {
             tags.push(Tag::new("Transfigured", Tone::Info));
         }
+        if g.imbued {
+            tags.push(Tag::new("Imbued", Tone::Info));
+        }
     }
     if let Some(m) = &item.map {
         if let Some(t) = m.tier {
@@ -217,7 +220,8 @@ pub fn item_view(item: &ParsedItem, rules: &[DangerRule]) -> ItemView {
         (f.split, "Split", Tone::Neutral),
         (f.veiled, "Veiled", Tone::Info),
         (f.sanctified, "Sanctified", Tone::Info),
-        (f.foulborn, "Foulborn", Tone::Info),
+        (f.foulborn, if item.game == Game::Poe1 { "Foulborn" } else { "Cultivated" }, Tone::Info),
+        (f.vestigial, "Vestigial", Tone::Info),
         (f.mirrored, "Mirrored", Tone::Info),
         (f.twice_corrupted, "Twice corrupted", Tone::Bad),
         (f.corrupted && !f.twice_corrupted, "Corrupted", Tone::Bad),

@@ -574,7 +574,18 @@ fn catalyst_scaling_note_and_replacement_dash() {
     let res = find(&belt, "to Lightning Resistance");
     let info = res.info.as_ref().unwrap();
     assert_eq!(info.tags, vec!["Elemental", "Lightning", "Resistance"]);
-    assert_eq!(info.note.as_deref(), Some("22% Increased"));
+    assert_eq!((info.increased, info.note.as_deref()), (Some(22.0), None));
+    // The header's numbers are those that were rolled: 33(31-35) is the tier of the game data. The
+    // item has 22% more of it, cut off after the point, and a plain copy and the trade site say so.
+    assert_eq!((res.text.as_str(), res.values[0], res.ranges[0]), ("+40% to Lightning Resistance", 40.0, Some(RollRange { min: 37.0, max: 42.0 })));
+    assert_eq!(res.rolled.as_deref(), Some("+33% to Lightning Resistance"));
+    assert_eq!(res.stat.as_ref().unwrap().value, Some(40.0));
+    let pseudo = |id: &str| belt.pseudos.iter().find(|p| p.id == id).map(|p| p.value);
+    assert_eq!((pseudo("pseudo.pseudo_total_elemental_resistance"), pseudo("pseudo.pseudo_total_chaos_resistance")), (Some(75.0), Some(15.0)));
+    // What raises the others is not raised itself, and what has no such mark is as it was rolled.
+    let raises = find(&belt, "Explicit Resistance Modifier magnitudes");
+    assert_eq!((raises.values[0], raises.rolled.as_deref()), (22.0, None));
+    assert!(belt.modifiers.iter().filter(|m| m.info.as_ref().is_some_and(|i| i.increased.is_none())).all(|m| m.rolled.is_none()));
     assert_eq!(find(&belt, "Explicit Resistance Modifier magnitudes").kind, ModKind::Crafted);
     assert_eq!(find(&belt, "Physical Thorns damage").values, vec![136.0, 154.0]);
 
@@ -631,6 +642,91 @@ fn stat_matcher_units() {
     assert!(!m.inverted);
     let m = match_stat(d2, "Allocates Barbaric Strength", &ctx).unwrap();
     assert_eq!(m.ids[0], "explicit.stat_2954116742|50562");
+}
+
+/// The id, value and sign a text of a game gets.
+fn matched(game: Game, kind: ModKind, text: &str) -> (String, Option<f64>, bool) {
+    let m = match_stat(data(game), text, &MatchContext::new(kind)).unwrap_or_else(|| panic!("nothing for {text}"));
+    (m.ids[0].clone(), m.value, m.inverted)
+}
+
+/// The game words a modifier by its value, the trade site lists one of the texts.
+#[test]
+fn other_wordings_of_a_stat() {
+    use ModKind::{Desecrated, Explicit, Implicit};
+    for (game, kind, text, id, value, inverted) in [
+        // Certain: the site has "#% chance to".
+        (Game::Poe1, Explicit, "Intimidate Enemies for 4 seconds on Hit", "explicit.stat_78985352", 100.0, false),
+        (Game::Poe1, Implicit, "Hits ignore Enemy Physical Damage Reduction", "implicit.stat_2839577586", 100.0, false),
+        (Game::Poe2, Explicit, "Intimidate Enemies for 4 seconds on Hit", "explicit.stat_78985352", 100.0, false),
+        // One: the site has "# additional Arrows".
+        (Game::Poe1, Explicit, "Bow Attacks fire an additional Arrow", "explicit.stat_3885405204", 1.0, false),
+        (Game::Poe1, Explicit, "Bow Attacks fire 2 additional Arrows", "explicit.stat_3885405204", 2.0, false),
+        (Game::Poe2, Desecrated, "Bow Attacks fire an additional Arrow", "desecrated.stat_3885405204", 1.0, false),
+        // The other way round: the site has "faster".
+        (Game::Poe1, Implicit, "Withered you Inflict expires 20% slower", "implicit.stat_1625982517", -20.0, true),
+        (Game::Poe2, Explicit, "Archon recovery period expires 15% slower", "explicit.stat_2586152168", -15.0, true),
+    ] {
+        assert_eq!(matched(game, kind, text), (id.to_string(), Some(value), inverted), "{text}");
+    }
+    // A value the text does not show has no place in it, so no roll range either.
+    let m = match_stat(data(Game::Poe1), "Intimidate Enemies for 4 seconds on Hit", &MatchContext::new(Explicit)).unwrap();
+    assert_eq!((m.places.len(), m.foreign), (0, false));
+    // On a tablet the same text belongs to two modifiers, and a search has to accept either.
+    let m = match_stat(data(Game::Poe2), "Map contains 2 additional Strongboxes", &MatchContext::new(Explicit)).unwrap();
+    assert_eq!((m.ids, m.value), (vec!["explicit.stat_3240183538".to_string(), "explicit.stat_3040603554".to_string()], Some(2.0)));
+}
+
+/// A number after the first is a condition unless the two are a range. It was averaged.
+#[test]
+fn only_ranges_are_averaged() {
+    let d = data(Game::Poe1);
+    for (text, value, places) in [
+        ("50% chance to Trigger Socketed Spells when you Spend at least 100 Mana on an\nUpfront Cost to Use or Trigger a Skill, with a 0.1 second Cooldown", 50.0, vec![0, 1]),
+        ("15% increased Movement Speed for 9 seconds on Throwing a Trap", 15.0, vec![0, 1]),
+        ("Adds 10 to 20 Physical Damage to Attacks", 15.0, vec![0, 1]),
+    ] {
+        let m = match_stat(d, text, &MatchContext::new(ModKind::Explicit)).unwrap();
+        assert_eq!((m.value, m.places), (Some(value), places), "{text}");
+    }
+}
+
+/// Two kinds of modifiers can have one text, where one of them has a number the site does not ask for.
+#[test]
+fn a_modifiers_own_kind_comes_first() {
+    for (game, kind, text, id) in [
+        (Game::Poe1, ModKind::Explicit, "+40% to Maximum Effect of Shock", "explicit.stat_4007740198"),
+        (Game::Poe1, ModKind::Explicit, "Cast Level 20 Fire Burst on Hit", "explicit.stat_1621470436"),
+        (Game::Poe1, ModKind::Enchant, "Cast Level 20 Fire Burst on Hit", "enchant.stat_1606553462"),
+        (Game::Poe1, ModKind::Implicit, "Arrows Pierce 1 additional Target", "implicit.stat_3492025235"),
+        (Game::Poe2, ModKind::Explicit, "+100% of Armour also applies to Lightning Damage", "explicit.stat_2134207902"),
+        (Game::Poe2, ModKind::Rune, "+20% of Armour also applies to Lightning Damage", "rune.stat_2200571612"),
+    ] {
+        let m = match_stat(data(game), text, &MatchContext::new(kind)).unwrap();
+        assert_eq!((m.ids[0].as_str(), m.foreign), (id, false), "{text}");
+    }
+    // What the site lists for other kinds only counts in the totals, but cannot be asked for.
+    let m = match_stat(data(Game::Poe2), "Curse Enemies with Enfeeble on Block", &MatchContext::new(ModKind::Rune)).unwrap();
+    assert_eq!((m.ids[0].as_str(), m.value, m.foreign), ("explicit.stat_3830953767", Some(100.0), true));
+}
+
+/// The Searing Exarch's and the Eater of Worlds' implicits are for the character, not the piece they
+/// are on.
+#[test]
+fn eldritch_implicits_are_never_local() {
+    let copied = |influence: &str, implicit: &str| {
+        format!("Item Class: Body Armours\nRarity: Rare\nDoom Shell\nGlorious Plate\n--------\nArmour: 800\n--------\nItem Level: 85\n--------\n{implicit} (implicit)\n--------\n+92 to maximum Life\n--------\n{influence}\n")
+    };
+    let first = |text: &str| {
+        let item = parse_item(text, Game::Poe1, data(Game::Poe1)).unwrap();
+        item.modifiers.iter().find(|m| m.kind == ModKind::Implicit).and_then(|m| m.stat.clone()).unwrap()
+    };
+    for influence in ["Searing Exarch Item", "Eater of Worlds Item"] {
+        let m = first(&copied(influence, "20% increased Armour"));
+        assert_eq!((m.ids[0].as_str(), m.local), ("implicit.stat_2866361420", false), "{influence}");
+        assert_eq!(first(&copied(influence, "20% increased Evasion Rating")).ids[0], "implicit.stat_2106365538");
+    }
+    assert_eq!(first(&copied("Synthesised Item", "20% increased Armour")).ids[0], "implicit.stat_1062208444");
 }
 
 #[test]

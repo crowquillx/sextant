@@ -237,13 +237,57 @@ fn roll_defined_uniques_enable_their_modifiers() {
     let on: Vec<&str> = megalomaniac.stats.iter().filter(|s| s.enabled).map(|s| s.text.as_str()).collect();
     assert_eq!(on, vec!["Allocates Incendiary", "Allocates Exposed to the Storm"]);
 
-    let hubris = suggest(Game::Poe1, "jewel_elegant_hubris", Profile::QuickPrice);
-    let seed = hubris.stats.iter().find(|s| s.id == "explicit.pseudo_timeless_jewel_cadiro").unwrap();
-    assert!(seed.enabled && seed.min == Some(65560.0));
+    // The number of a timeless jewel says what it does. A higher one is another jewel, not a better one.
+    let seed = |profile| {
+        let q = suggest(Game::Poe1, "jewel_elegant_hubris", profile);
+        let seed = q.stats.iter().find(|s| s.id == "explicit.pseudo_timeless_jewel_cadiro").unwrap();
+        (seed.enabled, seed.min, seed.max)
+    };
+    assert_eq!(seed(Profile::QuickPrice), (true, Some(65560.0), Some(65560.0)));
+    assert_eq!(seed(Profile::ExactMatch), (true, Some(65560.0), Some(65560.0)));
+    assert_eq!(seed(Profile::Broad), (true, None, None), "the conqueror alone");
 
     // An ordinary unique is still priced by name alone.
     let ventor = suggest(Game::Poe1, "accessory_ventor_gamble", Profile::QuickPrice);
     assert!(ventor.stats.iter().all(|s| !s.enabled));
+}
+
+/// Uniques in several versions: the line that tells the version is searched, the lines every copy has
+/// are not.
+#[test]
+fn the_version_of_a_unique_is_searched() {
+    let on = |game: Game, text: &str| -> Vec<(String, Option<f64>, Option<f64>)> {
+        let item = parse_item(text, game, data(game)).unwrap();
+        let q = PriceQuery::suggest(&item, Profile::QuickPrice, &QueryDefaults::default());
+        q.stats.iter().filter(|s| s.enabled).map(|s| (s.id.clone(), s.min, s.max)).collect()
+    };
+    let row = |id: &str, min: Option<f64>, max: Option<f64>| (id.to_string(), min, max);
+    let recorded = |name: &str| on(Game::Poe1, &fixture(Game::Poe1, name));
+    assert_eq!(recorded("accessory_replica_dragonfangs_flight"), [row("explicit.indexable_skill_242", Some(3.0), None)]);
+    assert_eq!(recorded("helmet_the_dark_monarch"), [row("explicit.stat_56473917|13", None, None)]);
+    assert_eq!(recorded("accessory_atziris_foible"), [], "an anointment is the owner's, and every buyer can replace it");
+    let eye: Vec<String> = recorded("jewel_watchers_eye").into_iter().map(|r| r.0).collect();
+    assert_eq!(eye, ["explicit.stat_3234824465", "explicit.stat_1413864591"], "life, mana and energy shield are on every Watcher's Eye");
+
+    let unique = |name: &str, base: &str, class: &str, lines: &str| format!("Item Class: {class}\nRarity: Unique\n{name}\n{base}\n--------\nItem Level: 84\n--------\n{lines}\n");
+    // Fewer empty passives make Voices dearer, so "3 or more" found the cheap ones with 7.
+    let voices = unique("Voices", "Large Cluster Jewel", "Jewels", "Adds 3 Jewel Socket Passive Skills\nAdds 3 Small Passive Skills which grant nothing");
+    assert_eq!(on(Game::Poe1, &voices), [row("explicit.stat_1085446536", Some(3.0), Some(3.0))]);
+    // The aura tells the version. The attribute that comes with it is a roll.
+    let uprising = unique("Aul's Uprising", "Onyx Amulet", "Amulets", "Anger has no Reservation\n+25 to Strength\n+60 to maximum Life");
+    assert_eq!(on(Game::Poe1, &uprising).len(), 1);
+    // Socketed jewels do different things with one socket and with two.
+    let negator = unique("Hale Negator", "Mind Cage", "Helmets", "Has 2 Abyssal Sockets\n7% increased maximum Life");
+    let sockets = on(Game::Poe1, &negator);
+    assert_eq!((sockets.len(), sockets[0].1, sockets[0].2), (1, Some(2.0), Some(2.0)), "{sockets:?}");
+    // Its only modifier takes three lines, none of which says anything without the others.
+    let escape = unique("Impossible Escape", "Viridian Jewel", "Jewels", "Passive Skills in Radius of Acrobatics can be Allocated\nwithout being connected to your tree\nPassage");
+    assert_eq!(on(Game::Poe1, &escape), [row("explicit.stat_2422708892|54307", None, None)]);
+
+    let cursecarver = unique("Cursecarver", "Acrid Wand", "Wands", "90% increased Spell Damage\n15% increased Cast Speed\n+4 to Level of Despair Skills\nLose 10 Life per enemy killed\n40% increased Mana Regeneration Rate");
+    assert!(on(Game::Poe2, &cursecarver).len() <= 1, "{:?}", on(Game::Poe2, &cursecarver));
+    let heart = unique("Heart of the Well", "Diamond", "Jewels", "{ Desecrated Prefix Modifier \"Test\" (Tier: 1) }\n7(5-8)% increased Attack Speed\n{ Desecrated Suffix Modifier \"of the Test\" (Tier: 1) }\n10(6-12)% increased Stun Buildup");
+    assert_eq!(on(Game::Poe2, &heart).len(), 2, "its modifiers are drawn at random");
 }
 
 /// Finding 5: foil uniques are searched as foils.

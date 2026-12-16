@@ -35,6 +35,7 @@ pub mod query;
 pub mod sheets;
 pub mod stats;
 pub mod tree;
+mod versions;
 
 pub use build::{
     Build, BuildError, BuildFileExport, BuildInput, BuildItem, BuildSource, Gem, ItemSet, RemoteBuild, RemoteFormat, SkillGroup, TreeSpec, classify,

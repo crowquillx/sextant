@@ -1,0 +1,855 @@
+# additional curses can be applied to you	3112863846	#1
+# additional maps drop on completing area	696413077	#1
+# beyond uniques drop when the first unique monster from beyond is slain	1928796626	#1
+# enemy writhing worms escape the flask when used\nwrithing worms are destroyed when hit	2434293916	#1
+# monsters in this area will summon a unique monster from beyond when slain	4077883829	#1
+# monsters in this area will summon abaxoth when slain	1669870438	#1
+# to maximum charges. -1 to this value when used	1437957544	#1
+#% chance for flasks to gain # charges when you take a critical strike	301104070	#1
+#% chance on critical strike to create consecrated ground	3195625581	#1
+#% chance to avoid maim	1126826428	#1
+#% chance to blind chilled enemies on hit	3450276548	#1
+#% chance to contain an expedition encounter	4154778375	#1
+#% chance to curse enemies with flammability on hit	654274615	#1
+#% chance to curse enemies with temporal chains on hit	4139135963	#1
+#% chance to curse non-cursed enemies with enfeeble on hit	3804297142	#1
+#% chance to debilitate enemies you hit that are on full life for 4 seconds	1373673887	#1
+#% chance to gain a power charge when you hit a frozen enemy	3973790753	#1
+#% chance to gain chaotic might for 4 seconds on critical strike	1183009081	#1
+#% chance to gain onslaught for # seconds on kill	3023957681	#1
+#% chance to gain phasing for 3 seconds when your trap is triggered by an enemy	144887967	#1
+#% chance to gain unholy might on block for # seconds	3184880507	#1
+#% chance to gain unholy might on block for 3 seconds	3184880507	#1
+#% chance to gain up to maximum endurance charges when you take a critical strike	4080206249	#1
+#% chance to grant a frenzy charge to allies within 4 metres on kill	1243641369	#1
+#% chance to grant an endurance charge to allies within 4 metres on hit	3174788165	#1
+#% chance to trigger a socketed lightning spell on hit, with a 0.25 second cooldown\nsocketed lightning spells have no cost if triggered	654971543	#1
+#% chance to trigger level 1 lesser raise spiders on kill	32458272	#1
+#% chance to trigger level 1 raise spiders on kill	3844016207	#1
+#% chance to trigger level 20 shade form when hit	2603798371	#1
+#% chance to trigger socketed minion spells on kill with this weapon\nminion spells triggered by this item have a 0.25 second cooldown with 5 uses	2816098341	#1
+#% chance when you kill a magic monster to gain its modifiers for 60 seconds	3976991498	#1
+#% faster start of energy shield recharge during any flask effect	1912660783	-#1
+#% increased charges per use. -1% to this value when used	388617051	#1
+#% increased duration. -1% to this value when used	1256719186	#1
+#% increased effect. -1% to this value when used	2448920197	#1
+#% increased radius of consecrated ground created by this flask	806698863	#1
+#% monster life leech resistance	526251910	#1
+#% of chaos damage taken does not bypass energy shield	1865744989	#1
+#% of physical damage taken bypasses energy shield	2649513539	#1
+#% physical damage taken while stationary	2181129193	#1
+#% redcued spell damage per 500 maximum mana	3555662994	-#1
+#% reduced area of effect per enemy killed recently	250553316	-#1
+#% reduced area of effect per enemy killed recently	4070157876	-#1
+#% reduced charges per use. -1% to this value when used	388617051	-#1
+#% reduced damage for each poison on you	1034580601	-#1
+#% reduced duration. -1% to this value when used	1256719186	-#1
+#% reduced effect of arcane surge on you per\nhypnotic eye jewel affecting you	1012072406	-#1
+#% reduced effect of non-damaging ailments you inflict during effect	1122693835	#1
+#% reduced effect. -1% to this value when used	2448920197	-#1
+#% reduced explosive placement range	1539368271	#1
+#% reduced flame surge with hits and ailments damage against burning enemies	430890565	-#1
+#% reduced global maximum energy shield and increased lightning resistance	1381972535	-#1
+#% reduced heavy strike speed	343849491	-#1
+#% reduced main hand critical strike chance per\nmurderous eye jewel affecting you	3454830051	#1
+#% reduced mana regeneration rate while stationary	3308030688	#1
+#% reduced maximum life and increased fire resistance	3018691556	-#1
+#% reduced maximum mana and increased cold resistance	1156957589	-#1
+#% reduced movement speed for each poison on you	1360723495	-#1
+#% reduced poison duration for each poison you have inflicted recently	86516932	-#1
+#% reduced quantity of artifacts dropped by monsters	4219583418	#1
+#% reduced quantity of expedition logbooks dropped by runic monsters	1083387327	#1
+#% reduced quantity of vendor refresh currencies dropped by monsters in area	2934907255	#1
+#% reduced rarity of fish caught per held dead fish	2459602321	#1
+#% reduced spell damage for each 200 total mana you have spent recently	347220474	-#1
+#% slower restoration of ward	1130670241	-#1
+#% slower start of energy shield recharge	1782086450	-#1
+#% slower start of energy shield recharge while affected by discipline	1016185292	-#1
+#% surpassing chance for remnants to have an additional suffix modifier	1871805225	#1
+#% to amount of suppressed spell damage prevented	4116705863	#1
+#% to amount of suppressed spell damage prevented while on full energy shield	1493325653	#1
+1 added passive skill is a jewel socket	4079888060	1
+40% chance to summon an additional skeleton with summon skeletons	634375806	2
+60% chance to summon an additional skeleton with summon skeletons	634375806	3
+80% chance to summon an additional skeleton with summon skeletons	634375806	4
+abyss jewels found are corrupted and have 5 or 6 random modifiers	4842372	100
+abysses in area have #% reduced chance to lead to an abyssal depths	2722831300	#1
+adds # minimum cold damage to spells per power charge	3408048164	#1
+adds 1 jewel socket passive skill	247746531	1
+adds 1 passive skill	3086156145	1
+adds 1 small passive skill which grants nothing	1085446536	1
+alert level reduces by #% per second	3138486617	-#1
+all damage with hits can freeze	4052117756	
+all damage with hits can ignite	1369840970	
+all towers in range of your empowering towers deal double damage	1959522666	100
+allies within 3 metres #% reduced item rarity	1722463112	-#1
+always blind enemies within 1.2 metres when gaining her blessing	2327728343	100
+always freeze	2309614417	100
+always freeze, shock and ignite	800141891	100
+always ignite	1335054179	100
+always ignite when in main hand	2919089822	100
+always inflict brittle	2238174408	100
+always poison on hit	795138349	100
+always poison on hit	3885634897	100
+always poison on hit against cursed enemies	2208857094	100
+always poison on hit with attacks	3954735777	100
+always sap enemies	532324017	100
+always sap enemies in chilling areas	3057853352	100
+always scorch enemies	606940191	100
+always shock	1538773178	100
+arc always shocks	195463427	100
+arc chains an additional # times	2461552986	#1
+area contains # additional abysses	1070816711	#1
+area contains # additional clusters of highly volatile barrels	2343561786	#1
+area contains # additional gloom shrines	1992047981	#1
+area contains # additional guarded exquisite vaal vessels	1612402470	#1
+area contains # additional guarded vaal vessels	44159086	#1
+area contains # additional harbingers	504850499	#1
+area contains # additional imprisoned monsters	395808938	#1
+area contains # additional legion encounters	3897451709	#1
+area contains # additional magic monster packs	581013336	#1
+area contains # additional packs with a rare monster	2810286377	#1
+area contains # additional primal harvest bosses	3831356603	#1
+area contains # additional regal harbingers	3982634141	#1
+area contains # additional resonating shrines	1274634881	#1
+area contains # additional scourge bosses	555053464	#1
+area contains # additional shrines	1468737867	#1
+area contains # additional strongboxes	3240183538	#1
+area contains # additional underground areas	1160596338	#1
+area contains # additional unstable breaches	1385280440	#1
+area contains # additional vivid harvest bosses	2319738353	#1
+area contains # additional wild harvest bosses	204196526	#1
+area contains # bearers of the guardian bloodline packs	3387914367	#1
+area contains # breaches	392469782	#1
+area contains # gigantic rogue exiles	2814396031	#1
+area contains # invasion bosses	3849207804	#1
+area contains # monsters possessed by ancient talismans	1900164129	#1
+area contains # perandus chests	49787903	#1
+area contains # rare monsters with inner treasure	3057529096	#1
+area contains # rogue exiles	548865797	#1
+area contains # silver coins	585159631	#1
+area contains # strongboxes	2570943032	#1
+area contains # tormented spirits	2949489150	#1
+area contains # voidspawn of abaxoth bloodline packs	2978408106	#1
+area contains #% reduced number of monster markers	1915989164	#1
+area contains #% reduced number of runic monster markers	1640965354	#1
+area contains 3 additional magic packs which\nhave #% reduced attack, cast and movement speed, and drop #% less items	2244724505	-#1
+area contains a remnant of corruption	445988468	25
+area contains a unique monster carrying a tier 3 talisman	2589977608	3
+area contains an essence of delirium	445988468	24
+area contains an essence of horror	445988468	23
+area contains an essence of insanity	445988468	22
+area contains an ultimatum encounter	1365687125	100
+area contains at least # warband packs	3907094951	#1
+area contains cadiro perandus	3788235244	100
+area contains ritual altars	1314822783	100
+area contains up to # monsters imprisoned by essences	1050286373	#1
+area contains up to # shrines	2878321598	#1
+area contains yama the generous	482341163	2
+area is affected by # additional random unallocated notable atlas passives	2834034653	#1
+area is alluringly alluring	2862290356	
+area is extremely alluring	2862290356	
+area is haunted by # additional tormented betrayers	504023787	#1
+area is haunted by # additional tormented graverobbers	1463704577	#1
+area is haunted by # additional tormented heretics	373209496	#1
+area is incredibly alluring	2862290356	
+area is infested with fungal growths\ncan be anointed up to # times	299373046	#1
+area is inhabited by # additional invasion bosses	279246355	#1
+area is inhabited by # additional rogue exiles	3550168289	#1
+area is inhabited by brinerot warbands	3560379096	3
+area is inhabited by mutewind warbands	3560379096	2
+area is inhabited by renegade warbands	3560379096	4
+area is very alluring	2862290356	
+arrows pierce # additional targets	3423006863	#1
+artillery ballista fires # additional arrows	3283028259	#1
+aspect of the spider can inflict spider's web on enemies # additional times	1509532587	#1
+attacks always maim on hit	1510714129	100
+attacks always poison while at maximum frenzy charges	3654074125	100
+attacks cause bleeding	1923879260	100
+attacks chain # additional times when in main hand	2466604008	#1
+attacks fire # additional projectiles	1195705739	#1
+attacks fire # additional projectiles when in off hand	2105048696	#1
+attacks fire # additional projectiles when in off hand	4209631466	#1
+attacks with this weapon have deal triple damage	1930039303	100
+attacks you use yourself repeat # additional times	485236576	#1
+avoid cold damage from hits	3743375737	100
+avoid damage of each element from hits while you have frenzy charges	1649883131	100
+avoid damage of each type from hits	407415930	100
+avoid fire damage from hits	42242677	100
+avoid lightning damage from hits	2889664727	100
+avoid physical damage from hits	2415497478	100
+avoid projectiles	3452269808	100
+avoid projectiles that have chained	729118116	100
+ball lightning fires # additional projectiles	3420683028	#1
+barrage fires # additional projectiles	3009270704	#1
+basic currency drops in heists are duplicated	2966079414	100
+beyond portals spawn an additional beyond demon	4008016019	100
+bladefall has # additional volleys	3808171722	#1
+blast rain fires an additional arrow	297308603	100
+blazing salvo fires # additional projectiles	3908539803	#1
+bleeding on you expires #% slower while moving	391460978	-#1
+blight chests contain an additional reward	1260718722	100
+blight encounters contain up to # additional blight bosses	1000620493	#1
+blind enemies on hit	2301191210	100
+blind enemies on hit with attacks	318953428	100
+blind enemies which hit you while affected by grace	2548097895	100
+bow attacks fire an additional arrow	3885405204	1
+breach encounters are #% slower	2504358770	-#1
+breach monsters have #% increased pack size	1210760818	#1
+breach monsters have #% reduced pack size	1210760818	-#1
+buffs on players expire #% slower	1217583941	#1
+burning arrow has #% chance to ignite	2226973351	#1
+call of steel #% reduced use speed	109671187	-#1
+can have # fewer remote mine placed at a time	60263468	-#1
+can have # fewer remote mines placed at a time	60263468	-#1
+can have # fewer trap placed at a time	2224292784	-#1
+can have # fewer traps placed at a time	2224292784	-#1
+can have a second enchantment modifier	1135194732	1
+can have up to # implicit modifiers while item has this modifier	1161341806	#1
+cannot be knocked back	2362265695	100
+cannot leech mana from monsters	918170065	100
+cause bleeding on critical strike	513681673	100
+cause poison on critical strike	374737750	100
+caustic arrow inflicts withered on hit for # second base duration	1993913925	100
+caustic arrow inflicts withered on hit for # seconds base duration	1993913925	100
+chance to block attack damage is lucky	3776150692	1
+chance to block is lucky	984774803	1
+chance to block spell damage is lucky	3551025193	1
+chaos damage is taken from mana before life	3967028570	100
+chaos damage with hits is unlucky	2678511347	-1
+chill attackers for 4 seconds on block	864879045	100
+cobra lash chains # additional times	1471796012	#1
+cold damage with hits is unlucky if you've suppressed spell damage recently	3810337989	-1
+completing a heist generates # additional reveals	2309146693	#1
+consecrated ground created by this flask has doubled radius	806698863	100
+consumes # frenzy charges on use	570159344	#1
+consumes frenzy charges on use	570159344	100
+consumes socketed uncorrupted support gems when they reach maximum level\ncan consume # uncorrupted support gem\nhas not consumed any gems	3221550523	#1
+consumes socketed uncorrupted support gems when they reach maximum level\ncan consume # uncorrupted support gems\nhas not consumed any gems	3221550523	#1
+contains a furnace that adds a crucible passive skill tree to a unique item	245814726	2
+contains a vaal side area	2156201537	100
+cover enemies in ash on hit	324460247	100
+cover enemies in ash when they hit you	3748879662	100
+cover enemies in frost on hit	3235270673	100
+cover rare or unique enemies in ash for 10 seconds on hit	240642724	100
+create a copy of beasts captured in area	2836003955	100
+create a smoke cloud when hit	953314356	100
+create chilled ground when hit with an attack	358040686	100
+create chilled ground when you freeze an enemy	2901262227	100
+create consecrated ground when hit, lasting 8 seconds	1968872681	100
+create consecrated ground when you shatter an enemy	4148932984	100
+create shocked ground when hit	3355479537	100
+critical strikes inflict malignant madness if the eater of worlds is dominant	1109900829	100
+critical strikes with bows poison the enemy	1928468569	100
+critical strikes with spells inflict impale	4084476257	100
+crush on hit	2228892313	100
+curse enemies which hit you with a random hex, ignoring curse limit	2674214144	100
+curse enemies with conductivity on hit	670088789	100
+curse enemies with despair on hit	1764973832	100
+curse enemies with elemental weakness on hit	636057969	100
+curse enemies with enfeeble on hit	1516661546	100
+curse enemies with frostbite on hit	1016707110	100
+curse enemies with punishment on hit	2950697759	100
+curse enemies with socketed hex curse gem on hit	1352418057	100
+curse enemies with vulnerability on hit	1826297223	100
+curse enemies with vulnerability on hit	2213584313	100
+curses you with silence when hit	3370064078	100
+damage of enemies hitting you is lucky	1937473464	1
+damage of enemies hitting you is lucky while you are cursed with vulnerability	2758554648	1
+damage of enemies hitting you is lucky while you are on full life	3629143471	1
+damage of enemies hitting you is lucky while you are on low life	3753748365	1
+damage of enemies hitting you is lucky while you have a magic ring equipped	2510276385	1
+damage with hits from socketed vaal skills is unlucky	1274200851	-1
+damage with hits is unlucky	827991492	-1
+deal double damage while focused	2908886986	100
+deal triple damage	2445189705	100
+debuffs on monsters expire #% slower	1200027417	-#1
+debuffs on players expire #% slower	195978073	-#1
+debuffs on you expire #% slower	1238227257	-#1
+debuffs on you expire #% slower while affected by haste	207635700	-#1
+delirium reward bars fill #% slower	4139181362	-#1
+desecrate spawns # additional corpses	3655654928	#1
+discharge deals damage without removing charges	1833626118	100
+divine ire damages # additional nearby enemies when gaining stages	1477213724	#1
+dominating blow can summon # additional magic sentinels of dominance	1095160683	#1
+dominating blow can summon # additional rare sentinels of dominance	2337005967	#1
+eat # souls when you kill a rare or unique enemy with this weapon	2859483755	#1
+eat a soul when you consume the corpse of a rare monster	59033544	100
+eat a soul when you hit a rare or unique enemy, no more than once every # seconds	2103621252	#1
+effects of consecrated ground you create linger for # seconds	4113372195	
+effects of profane ground you create linger for # seconds	3636871122	#1
+elemental hit has #% chance to freeze, shock and ignite	3205997967	#1
+elemental resistances count as being 90% against enemy hits	204458505	100
+enemies cursed by you are hindered with #% reduced movement\nspeed if 25% of curse duration expired	313419608	#1
+enemies on fungal ground you kill explode, dealing 10% of their life as chaos damage	2224428651	100
+enemies taunted by your warcries explode on death, dealing 8% of their maximum life as chaos damage	2937093415	100
+enemies you attack reflect # to # physical damage to you	2006370586	#1#2
+energy shield recharge starts when you suppress spell damage	3410306164	100
+essences found have #% chance to be a tier higher	1506277901	#1
+ethereal knives pierces # additional targets	4264622444	#1
+every 3 seconds, consume a corpse within 5 metres to lose #% of life	3764198549	-#1
+every 3 seconds, consume a corpse within 5 metres to lose #% of mana	1645957840	-#1
+exerted attacks have a #% chance to knock enemies back on hit	1634061592	#1
+explosive arrow has #% reduced speed	3949159285	-#1
+explosive trap causes # additional smaller explosions	3078026860	#1
+fire damage with hits is unlucky if you've blocked an attack recently	3601177816	-1
+fireball has #% chance to ignite	2098790581	#1
+flamethrower trap has # additional flames	1452255482	#1
+flasks gain # charges when you take a critical strike	301104070	100
+flasks gain a charge every 3 seconds	1193283913	1
+flasks gain a charge when you take a critical strike	301104070	100
+flicker strike has #% reduced flicker strike cooldown recovery rate	1398394628	-#1
+forbidden rite fires # additional projectiles	3047407995	#1
+frostbolt always freezes	2774873427	100
+gain # endurance charges each second	3778599971	#1
+gain # endurance charges every 4 seconds while stationary	2156210979	#1
+gain # endurance, frenzy or power charges every 6 seconds	4282426229	#1
+gain # flask charges when you deal a critical strike	1546046884	#1
+gain # frenzy charges after spending a total of 200 mana	3868549606	#1
+gain # frenzy charges each second	651232125	#1
+gain # power charges each second	521054609	#1
+gain a divine charge on hit	108334292	100
+gain a flask charge when you deal a critical strike	2858921304	100
+gain a flask charge when you deal a critical strike	3738001379	100
+gain a flask charge when you deal a critical strike while at maximum frenzy charges	3371432622	100
+gain a frenzy charge for each enemy you hit with a critical strike	1302845655	100
+gain a frenzy charge on critical strike	3032585258	100
+gain a frenzy charge on kill	1826802197	100
+gain a frenzy charge on killing a frozen enemy	2230931659	100
+gain a frenzy charge when you block	3769211656	100
+gain a frenzy charge when you hit a unique enemy	4113439745	100
+gain a frenzy charge when your trap is triggered by an enemy	3738335639	100
+gain a power charge if you knock an enemy back with melee damage	2179619644	100
+gain a power charge on critical strike	3814876985	100
+gain a power charge on hit while poisoned	800598487	100
+gain a power charge on kill	2483795307	100
+gain a power charge on killing a frozen enemy	3607154250	100
+gain a power charge when you use a vaal skill	2383388829	100
+gain a power, frenzy or endurance charge on kill	498214257	100
+gain a random blood shrine buff every # seconds	1758488586	
+gain a random shrine buff every # seconds	2284520710	
+gain a siphoning charge when you use a skill	2922737717	100
+gain a spirit charge every # seconds	328131617	
+gain a spirit charge on kill	570644802	100
+gain a void charge every second	34273389	1
+gain alchemist's genius when you use a flask	2989883253	100
+gain an endurance charge every # seconds while stationary	3331206505	#1
+gain an endurance charge on critical strike	2542650946	100
+gain an endurance charge on kill	1054322244	100
+gain an endurance charge when you are hit	1514657588	100
+gain an endurance charge when you block	417188801	100
+gain an endurance charge when you stun an enemy with a melee hit	4067960074	100
+gain arcane surge on hit with spells	4208096430	100
+gain arcane surge on hit with spells while at maximum power charges	813119588	100
+gain arcane surge when you deal a critical strike	446027070	100
+gain arcane surge when you kill an enemy	573223427	100
+gain bitterblood equal to #% of life spent	3945412713	#1
+gain brine charges instead of endurance charges	3682839745	100
+gain chaotic might for 10 seconds on kill	562371749	100
+gain elusive on critical strike	2896192589	100
+gain elusive on kill	922882178	100
+gain her blessing for 3 seconds when you ignite an enemy	4203400545	100
+gain onslaught for # seconds on kill	3023957681	100
+gain onslaught for 10 seconds on kill	2453026567	100
+gain onslaught for 3 seconds when hit	3049760680	100
+gain onslaught for 4 seconds on hit while at maximum frenzy charges	2408544213	100
+gain onslaught for 4 seconds on kill	665823128	100
+gain onslaught for 4 seconds on kill	3023957681	100
+gain phasing for # seconds when your trap is triggered by an enemy	144887967	100
+gain phasing for 3 seconds when your trap is triggered by an enemy	144887967	100
+gain phasing for 4 seconds on kill	2918708827	100
+gain phasing on hit	62884658	100
+gain phasing on hit with this weapon	1793331740	100
+gain unholy might for 3 seconds on kill	3562211447	100
+gain unholy might on block for 3 seconds	3184880507	100
+galvanic field chains # additional times	3893203185	#1
+galvanic field deasl #% reduced damage	3821213705	-#1
+glacial hammer always freezes	288248772	100
+goreblossom has # to maximum blooms	1597503116	#1
+grant a frenzy charge to allies within 4 metres on hit	991168463	100
+grant a power charge to allies within 4 metres on kill	2367680009	100
+grant chaotic might to enemies within 2 metres on kill	3607444087	100
+grant onslaught to enemies within 2 metres on kill	1924591908	100
+guards remove alert level on death	1535006826	-1
+harbingers are replaced by a powerful harbinger boss	3511358099	100
+has # sockets	4077843608	#1
+has 1 abyssal socket	3527617737	1
+has 1 white socket	931294424	1
+has consumed 1 gem	3221550523	-1
+heist chests contain more valuable uniques	3288016752	-1
+heist chests duplicate contained basic currency	14664297	100
+heist chests duplicate contained blighted maps and catalysts	2121053002	100
+heist chests duplicate contained breach splinters	668504404	100
+heist chests duplicate contained catalysts	746798754	100
+heist chests duplicate contained delirium orbs and splinters	1870262721	100
+heist chests duplicate contained divination cards	63302094	100
+heist chests duplicate contained essences	2175178647	100
+heist chests duplicate contained jewels	2462090973	100
+heist chests duplicate contained legion splinters	145701647	100
+heist chests duplicate contained map fragments	3967122169	100
+heist chests duplicate contained maps	2885763444	100
+heist chests duplicate contained oils	2233905349	100
+heist chests duplicate contained sextants	590557979	100
+heist chests duplicate contained threads	4216809421	100
+heist chests duplicate their contents	2747693610	100
+herald of thunder's storms hit enemies with #% reduced frequency	28299254	#1
+hinder enemies on hit with spells	3002506763	100
+hits ignore enemy physical damage reduction	2839577586	100
+hits ignore enemy physical damage reduction while you have sacrificial zeal	4243208518	100
+hits treat enemy monster cold resistance values as inverted	3402448478	100
+hits treat enemy monster elemental resistance values as inverted	3593401321	100
+hits treat enemy monster fire resistance values as inverted	560643297	100
+hits treat enemy monster lightning resistance values as inverted	2705969278	100
+hits with this weapon ignore enemy physical damage reduction	1907260000	100
+holy flame totem fires # additional projectiles	775200811	#1
+holy sweep grants an endurance charge on hit	609916976	100
+ice nova has #% chance to freeze	3269321994	#1
+ice spear fires # additional projectiles	3801130154	#1
+ignore stuns while casting	1916706958	100
+ignore stuns while using socketed attack skills	1439818705	100
+immortal call increases duration without removing endurance charges	1953644681	100
+impale enemies on hit	3752938727	100
+impale enemies on hit with attacks	725880290	100
+impale enemies on hit with attacks	3739863694	100
+impale enemies on hit with attacks while using pride	4173751044	100
+impales on enemies you kill reflect damage to enemies within 2.2 metres	3927388937	100
+impales you inflict last # additional hits	3425951133	#1
+imprisoned monsters drop an additional rare item with an essence modifier	1445968994	100
+imprisoned monsters have # additional essences	679682964	#1
+in heists chaos orbs drop as divine orbs instead	2106095595	100
+in heists chaos orbs drop as exalted orbs instead	779592324	100
+in heists chromatic orbs drop as jeweller's orbs instead	1545361315	100
+in heists chromatic orbs drop as orbs of fusing instead	3213734550	100
+in heists jeweller's orbs drop as chromatic orbs instead	1764672620	100
+in heists jeweller's orbs drop as orbs of fusing instead	533969887	100
+in heists orbs of alteration drop as chaos orbs instead	844812352	100
+in heists orbs of alteration drop as orbs of alchemy instead	1122682019	100
+in heists orbs of alteration drop as regal orbs instead	1290611485	100
+in heists orbs of augmentation drop as chaos orbs instead	2559492014	100
+in heists orbs of augmentation drop as orbs of alchemy instead	306037665	100
+in heists orbs of augmentation drop as regal orbs instead	1071676747	100
+in heists orbs of fusing drop as chromatic orbs instead	129730173	100
+in heists orbs of regret drop as orbs of annulment instead	559827707	100
+in heists orbs of scouring drop as orbs of annulment instead	2845459668	100
+in heists orbs of scouring drop as orbs of regret instead	1824085933	100
+in heists orbs of transmutation drop as chaos orbs instead	3265666559	100
+in heists orbs of transmutation drop as orbs of alchemy instead	2532905418	100
+in heists regal orbs drop as ancient orbs instead	709446441	100
+in heists regal orbs drop as divine orbs instead	2766470009	100
+in heists regal orbs drop as exalted orbs instead	866391849	100
+increases and reductions to cast speed apply to attack speed at #% of their value	4126447694	#1
+increases and reductions to effect of flasks applied to you\nalso applies to effect of arcane surge on you at #% of their value	1213832501	#1
+increases and reductions to mana regeneration rate also apply to energy\nshield recharge rate at #% of their value	1916233589	#1
+increases and reductions to your evasion rating also apply to your spell damage at #% of their value	4091694419	#1
+incursion architects are possessed by a tormented spirit	617548179	100
+inflict # additional poisons on the same target\nwhen you inflict poison with this weapon	2087599022	#1
+inflict brittle on enemies when you block their damage	1749278976	100
+inflict cold exposure on hit	2630708439	100
+inflict corrosion on hit with spells	1960314688	100
+inflict fire exposure on hit	3602667353	100
+inflict lightning exposure on hit	4265906483	100
+inflict withered for 2 seconds on hit	1957711555	100
+inflict withered for 2 seconds on hit with this weapon	1226121733	100
+inflicts withered for 2 seconds on hit against cursed enemies	465526645	100
+inherent loss of rage is #% slower	3645269560	-#1
+inherent rage loss starts # seconds later	2842935061	
+instant recovery	2503377690	100
+intimidate enemies for 4 seconds on hit	78985352	100
+intimidate enemies for 4 seconds on hit with attacks	3438201750	100
+intimidate enemies for 4 seconds on hit with attacks while at maximum endurance charges	2877370216	100
+invasion bosses are guarded by # magic packs	3209835461	#1
+invasion bosses drop # additional vaal orbs	899928542	#1
+items dropped by corrupted vaal monsters are corrupted	3045497140	100
+items dropped by invasion bosses have # additional sockets	444117960	#1
+items dropped by rare monsters are corrupted	2736953654	100
+items dropped by unique monsters are corrupted	1852765051	100
+items in heists drop corrupted	530889264	100
+items in heists drop fully linked	3892832319	100
+items in heists drop identified	701843516	100
+items in heists drop with an additional socket	986381677	100
+items in heists drop with elder influence	3733808322	100
+items in heists drop with shaper influence	1494306466	100
+killing blows consume corpses to recover # life	1218107074	#1
+kills count twice for rampage	438351187	100
+kinetic blast has an additional explosion	3105097589	100
+knock enemies back on hit	977908611	100
+lancing steel fires # additional projectiles	4081185348	#1
+lancing steel's additional projectiles impale enemies	618920318	100
+lancing steel's primary projectile pierces # additional targets	3031985694	#1
+leftmost # magic utility flasks constantly apply their flask effects to you	2388347909	#1
+lightning damage with hits is unlucky if you've blocked spell damage recently	1327356547	-1
+lightning spire trap strikes # additional areas	1104507216	#1
+lightning strike fires # additional projectiles	1213035889	#1
+lightning strike pierces # additional targets	3134777190	#1
+lightning trap pierces # additional targets	3764410821	#1
+lose # endurance charges each second	3778599971	-#1
+lose # energy shield per enemy hit while affected by discipline	3765507527	-#1
+lose # energy shield per enemy hit with attacks	211381198	-#1
+lose # energy shield per enemy killed	2528955616	#1
+lose # energy shield when you block	450695450	-#1
+lose # fragile regrowth each second	3841984913	-#1
+lose # frenzy charges each second	651232125	-#1
+lose # life for each ignited enemy hit with attacks	120895749	-#1
+lose # life per bleeding enemy hit	3148570142	#1
+lose # life per blinded enemy hit with this weapon	1649099067	-#1
+lose # life per enemy hit if you have used a vaal skill recently	3285021988	-#1
+lose # life per enemy hit while affected by vitality	4259701244	-#1
+lose # life per enemy hit with attacks	2797971005	-#1
+lose # life per enemy hit with spells	2018035324	-#1
+lose # life per enemy killed	3695891184	-#1
+lose # life per ignited enemy killed	893903361	-#1
+lose # life when you block	762600725	-#1
+lose # mana per cursed enemy hit with attacks	2087996552	-#1
+lose # mana per enemy hit with attacks	820939409	-#1
+lose # mana per enemy hit with spells	2474196346	-#1
+lose # mana per enemy killed	1368271171	-#1
+lose # mana per taunted enemy hit	1834588299	-#1
+lose # mana when you block	2122183138	-#1
+lose # power charges each second	521054609	-#1
+lose #% of energy shield on kill	2406605753	-#1
+lose #% of life on kill	2023107756	-#1
+lose #% of life when you block	2442647190	-#1
+lose #% of mana on kill	1030153674	-#1
+lose #% of mana when you shock an enemy	2524029637	#1
+lose a frenzy charge each second	651232125	-1
+lose a frenzy charge when you use a travel skill	445906009	100
+lose a power charge each second	521054609	-1
+lose a power charge when you gain elusive	1819086604	100
+lose an eaten soul every # seconds while no unique enemy is in your presence	1331907976	#1
+lose an endurance charge each second	3778599971	-1
+lose an endurance charge on kill	627015097	100
+lose an endurance charge when you use gain fortification	1087146228	100
+lose blood from blood crucible #% slower	1854652099	-#1
+maim on hit	2763429652	100
+mana is increased by 1% per #% overcapped lightning resistance	3178534707	#1
+mana is increased by overcapped lightning resistance	3178534707	1
+manifest dancing dervish also manifests # copies of dancing dervish	1820083363	#1
+map bosses are surrounded by tormented spirits	906368454	100
+map has # additional random prefixes	23537505	#1
+map has # additional random suffixes	1153966848	#1
+maximum bitterblood is equal to #% of your maximum life	3664562804	#1
+maximum of # bladestorms at a time	1662993931	#1
+melee attacks cause bleeding	1285056331	100
+melee attacks poison on hit	33065250	100
+melee critical strikes poison the enemy	2635385320	100
+melee hits have #% chance to fortify	1166417447	#1
+melee hits have #% chance to fortify if 6 warlord items are equipped	2239810203	#1
+melee hits which stun fortify	3206381437	100
+mines can be detonated # additional times	325437053	#1
+minions always freeze, shock and ignite	1994549323	100
+minions blind on hit with attacks	2431643207	100
+minions cause bleeding with attacks	3998967779	100
+minions gain unholy might for 4 seconds on kill	3131367308	100
+minions have #% slower start of energy shield recharge	2834476618	-#1
+minions hinder enemies on hit with spells	2323739383	100
+minions maim enemies on hit with attacks	2138548436	100
+minions poison enemies on hit	1974445926	100
+minions taunt on hit with attacks	2911442053	100
+molten strike fires # additional projectiles	995860222	#1
+monsters blind on hit	1629869774	100
+monsters duplicate dropped rogue's marker	823106560	100
+monsters gain a frenzy charge on hit	1742567045	100
+monsters gain a power charge on hit	406353061	100
+monsters gain an endurance charge on hit	687813731	100
+monsters gain an endurance charge when hit	3707756896	100
+monsters have #% to amount of suppressed spell damage prevented	1260060682	#1
+monsters hinder on hit with spells	962720646	100
+monsters ignite, freeze and shock on hit	2553656203	100
+monsters inflict withered for 2 seconds on hit	3044826007	100
+monsters initially carrying a talisman drop # additional rare items	1819739544	#1
+monsters maim on hit with attacks	4164174520	100
+monsters steal power, frenzy and endurance charges on hit	3222482040	100
+monsters with silver coins drop # additional basic currency items	1183247801	#1
+monsters with silver coins drop # additional rare items	3877259945	#1
+monsters with silver coins drop # additional silver coins	3679287686	#1
+monsters' attacks impale on hit	1541224187	100
+monsters' hits always freeze	2227428689	100
+monsters' hits always ignite	2130085756	100
+monsters' hits always shock	3428180555	100
+monsters' projectiles can chain when colliding with terrain	2753403220	100
+no intelligence requirement	18234720	-100
+no strength requirement	295075366	-100
+non-unique heist contracts found in area have an additional implicit modifier	2256808958	100
+oils found in area are 1 tier higher	3259960466	100
+orb of storms deasl #% reduced damage	4084540709	-#1
+passive skills in radius also grant: #% reduced unarmed attack speed with melee skills	3087912144	#1
+petrification on you expires #% slower	2221035608	-#1
+phase run increases duration without removing frenzy charges	4259029320	100
+physical damage of enemies hitting you is unlucky	2424163939	-1
+player skills throw # additional mines	3633247582	#1
+player skills throw an additional mine	3633247582	1
+player skills which throw mines throw 1 fewer mine	3633247582	-1
+player skills which throw traps throw 1 fewer trap	3693062339	-1
+player skills which throw traps throw up to # additional traps	3693062339	#1
+player skills which throw traps throw up to 1 additional trap	3693062339	1
+players and monsters fire # additional projectiles	1309819744	#1
+players are targeted by a meteor when they use a flask	4102870672	100
+players gain onslaught on kill for 4 seconds	3563824294	100
+players gain rare monster modifiers for 20 seconds on kill	3609345433	100
+players have #% chance to gain an additional vaal soul on kill	3416709884	#1
+players have #% reduced cost of skills for each skill they've used recently	4039124672	#1
+players have #% to amount of suppressed spell damage prevented	286947568	#1
+players have #% to physical damage reduction while in nightmare	1138521520	#1
+players in area are 100% delirious	1715784068	100
+poisons on you expire #% faster	2443132097	-#1
+poisons you inflict deal damage #% slower	2907156609	-#1
+projectiles can chain when colliding with terrain	2140446632	100
+projectiles from attacks inflict bleeding on hit while you have a bestial minion	4058504226	100
+projectiles from attacks maim on hit while you have a bestial minion	1753916791	100
+projectiles from attacks poison on hit while you have a bestial minion	1114411822	100
+projectiles pierce # additional targets while you have phasing	97250660	#1
+projectiles pierce an additional target	2067062068	1
+projectiles return to you	2134307667	100
+pyroclast mine fires # additional projectiles	841281094	#1
+raised zombies have a #% chance to cover enemies in ash on hit	613525808	#1
+rare and unique crucible monsters drop a melee weapon with a crucible passive skill tree	1745401062	100
+rare and unique crucible monsters drop a ranged weapon with a crucible passive skill tree	3243514586	100
+rare and unique crucible monsters drop a shield with a crucible passive skill tree	1131820918	100
+rare and unique monsters drop a magmatic ore	2779247747	100
+rare and unique monsters drop divination cards that grant unique weapons	1777881400	100
+rare and unique monsters in area are possessed by # to # tormented spirits and their minions are touched	362579144	#2
+rare and unique monsters in area are possessed by # tormented spirit and their minions are touched	362579144	1
+rare breach monsters drop # additional splinters	3097206473	#1
+rare monsters drop # additional rare items	3190223614	#1
+rare monsters drop a rare prismatic ring	3266549586	100
+rare monsters have volatile cores	1706239920	100
+recover full life at the end of the effect	4078194486	100
+recover full life on use	2629106530	101
+reflects # physical damage to attackers on block	1445684883	#1
+reflects # to # lightning damage to attackers on block	1810011556	#1#2
+removes # of your life and mana per enemy hit	1420170973	-#1
+removes # of your life per enemy hit	821021828	-#1
+removes # of your mana per enemy hit	640052854	-#1
+restores your ward on hit	1925110785	100
+retaliation skills become usable for #% shorter	2547149004	-#1
+rightmost # magic utility flasks constantly apply their flask effects to you	2651470813	#1
+ritual altars in area allow rerolling favours # additional times	120737942	#1
+rogue exiles drop # additional jewels	4143730600	#1
+rogue perks have #% more effect	898812928	#1
+rolling magma chains an additional # times	2589980605	#1
+sap enemies when you block their damage	2113677718	100
+scorch enemies when you block their damage	779391868	100
+seismic trap releases # additional waves	1389191919	#1
+shattering steel fires # additional projectiles	2833259811	#1
+shock attackers for 4 seconds on block	575111651	100
+shrapnel ballista fires # additional arrows	959534996	#1
+shrapnel ballista pierces # additional targets	1494168614	#1
+skills chain # additional times while at maximum frenzy charges	285624304	#1
+skills fire # additional projectiles	74338099	#1
+skills fire # additional projectiles during effect	323705912	#1
+skills fire # additional projectiles if you've been hit recently	988207959	#1
+skills fire # additional projectiles if you've used a movement skill recently	2809802678	#1
+skills used by your traps and mines chain # additional times	2999750998	#1
+skills which throw mines throw up to # additional mines if you have at least 800 dexterity	1917661185	#1
+skills which throw mines throw up to # additional mines if you have at least 800 intelligence	5955083	#1
+skills which throw traps throw up to # additional traps	1220800126	#1
+smuggler's caches duplicate contained rogue's markers	833254006	100
+socketed gems always ignite	3984519770	100
+socketed gems fire # additional projectiles	4016885052	#1
+socketed gems have +3.5% critical strike chance	1681904129	0.03
+socketed projectile spells deal #% less damage with hits	2443457281	#1
+socketed projectile spells fire # additional projectiles	973574623	#1
+some monsters guarding shrines are rare	3738127245	2
+soulrend fires # additional projectiles	3371533847	#1
+spark fires # additional projectiles	186513618	#1
+spectral shield throw fires # additional shard projectiles	3608981617	#1
+spell hits against you to inflict poison	2043747322	100
+spell hits hinder you	1533511331	100
+spells deal double damage	2813626504	100
+spells fire # additional projectiles	1011373762	#1
+spells unnerve enemies for 4 seconds on hit	220991810	100
+split arrow fires # additional projectiles	2278715446	#1
+stationary enemies within 6 metres gain a grasping vine every # seconds	3469279727	
+steal power, frenzy, and endurance charges on hit	875143443	100
+storm rain fires # additional arrows	3548112418	#1
+strongboxes are rare	1037449707	2
+strongboxes each contain # additional random rare items	3089506271	#1
+summon # additional skeletons with summon skeletons	1589090910	#1
+summon an additional skeleton with summon skeletons	634375806	5
+summoned phantasms refresh their duration when they hit a rare or unique enemy	7847395	100
+summoned raging spirits refresh their duration when they hit a rare or unique enemy	4070754804	100
+summoned skeletons cover enemies in ash on hit	3074608753	100
+suppressed spell damage taken bypasses energy shield	247456045	100
+talismans found in this area are # tiers higher	2800333900	#1
+taunt enemies on hit with attacks	280213220	100
+taunt on hit	3272283603	100
+teleport to the detonated rune if you have not detonated runes in the past 0.5 seconds	1296244953	
+tempest shield chains an additional # times	3096183736	#1
+the first 3 possessed monsters drop an additional map	3340686967	100
+the first 3 possessed monsters drop an additional unique item	2392278281	100
+the first strongbox opened in this area is guarded by # additional rare monsters	648923098	#1
+throw # additional mines	2395088636	#1
+tormented spirits drop # additional rare items	4268822436	#1
+tornado shot fires # additional secondary projectiles	1219778564	#1
+traps and mines poison on hit	3192135716	100
+traps trigger an additional time	1087710344	100
+travel skills do not consume a cooldown on use	1607193320	100
+trigger a socketed bow skill when you attack with a bow, with a 1 second cooldown	3171958921	100
+trigger a socketed bow skill when you cast a spell while\nwielding a bow, with a 1 second cooldown	1378815167	100
+trigger a socketed spell when you attack with a bow, with a 0.3 second cooldown	3302736916	100
+trigger a socketed spell when you attack with this weapon, with a 0.25 second cooldown	209056835	100
+trigger a socketed spell when you use a skill, with a 8 second cooldown\nspells triggered this way have 150% more cost	3079007202	100
+trigger a socketed warcry skill on losing endurance charges, with a 0.25 second cooldown	1112135314	100
+trigger commandment of blades on hit	147952811	100
+trigger commandment of flames on hit	3703722637	100
+trigger commandment of force on hit	2666843091	100
+trigger commandment of frost on kill	1877374369	100
+trigger commandment of fury on hit	1554500307	100
+trigger commandment of inferno on critical strike	3251948367	100
+trigger commandment of inferno on kill	2020183428	100
+trigger commandment of ire when hit	620045439	100
+trigger commandment of light when you take a critical strike	3109915337	100
+trigger commandment of reflection when hit	3036365740	100
+trigger commandment of spite when hit	1259277978	100
+trigger commandment of the grave when your skills or minions kill	1374371477	100
+trigger commandment of the tempest on hit	4203647216	100
+trigger commandment of thunder on kill	1988467615	100
+trigger commandment of war on kill	494477497	100
+trigger commandment of winter when hit	3222886961	100
+trigger decree of blades on hit	165958462	100
+trigger decree of flames on hit	990408262	100
+trigger decree of force on hit	2925650365	100
+trigger decree of frost on kill	1268512925	100
+trigger decree of fury on hit	2252338738	100
+trigger decree of inferno on kill	1366391108	100
+trigger decree of ire when hit	1818525360	100
+trigger decree of light when you take a critical strike	3641868987	100
+trigger decree of reflection when hit	1792647120	100
+trigger decree of spite when hit	889695873	100
+trigger decree of the grave when your skills or minions kill	2187415468	100
+trigger decree of the tempest on hit	1671985305	100
+trigger decree of thunder on kill	4152292551	100
+trigger decree of war on kill	1106926438	100
+trigger decree of winter when hit	2515273888	100
+trigger edict of blades on hit	2160886943	100
+trigger edict of flames on hit	786149615	100
+trigger edict of force on hit	2760193888	100
+trigger edict of frost on kill	90942364	100
+trigger edict of fury on hit	1153637043	100
+trigger edict of inferno on kill	2246143608	100
+trigger edict of ire when hit	3285719520	100
+trigger edict of light when you take a critical strike	271342637	100
+trigger edict of reflection when hit	4228580629	100
+trigger edict of spite when hit	257027296	100
+trigger edict of the grave when your skills or minions kill	308154324	100
+trigger edict of the tempest on hit	1711789839	100
+trigger edict of thunder on kill	603658709	100
+trigger edict of war on kill	2033463878	100
+trigger edict of winter when hit	147678606	100
+trigger explosive toad when you kill an enemy	764329137	100
+trigger level 1 blood rage when you kill an enemy	205619502	100
+trigger level 1 create lesser shrine when you kill an enemy	1010340836	
+trigger level 1 lesser raise spiders on kill	32458272	100
+trigger level 1 raise spiders on kill	3844016207	100
+trigger level 10 summon raging spirit on kill	3751996449	100
+trigger level 18 animate guardian's weapon when animated weapon kills an enemy	919960234	100
+trigger level 18 summon spectral wolf on kill	1785942004	100
+trigger level 20 animate guardian's weapon when animated guardian kills an enemy	3682009780	100
+trigger level 20 arcane wake after spending a total of 200 mana	3344568504	100
+trigger level 20 create lesser shrine when you kill an enemy	1010340836	2000
+trigger level 20 glimpse of eternity when hit	3141831683	100
+trigger level 20 moonfall on melee critical strike	2746497881	100
+trigger level 20 shade form when hit	2603798371	100
+trigger level 20 shade form when you use a socketed skill	3308936917	100
+trigger level 20 starfall on melee critical strike	1505174316	100
+trigger level 20 summon volatile anomaly on kill	2143990571	100
+trigger level 20 tentacle whip on kill	1350938937	100
+trigger level 25 summon spectral wolf on critical strike with this weapon	4221489692	100
+trigger socketed curse spell when you cast a curse spell, with a 0.25 second cooldown	3657377047	100
+trigger socketed spell on kill, with a 0.5 second cooldown	3414107447	100
+trigger socketed spells when you focus, with a 0.25 second cooldown	2062792091	100
+trigger socketed spells when you spend at least # life on an\nupfront cost to use or trigger a skill, with a 0.1 second cooldown	2513998383	100
+trigger socketed spells when you spend at least # mana on an\nupfront cost to use or trigger a skill, with a 0.1 second cooldown	723388324	100
+trigger summon spirit of ahuana on kill	31336590	100
+trigger summon spirit of ikiaho on kill	1163205473	100
+trigger summon spirit of kahuturoa on kill	264841388	100
+trigger summon spirit of kaom on kill	817287945	100
+trigger summon spirit of maata on kill	3572665414	100
+trigger summon spirit of rakiata on kill	1630969195	100
+trigger summon spirit of tawhanuku on kill	4217417523	100
+trigger summon spirit of utula	272515409	100
+trigger word of blades on hit	756653426	100
+trigger word of flames on hit	891161612	100
+trigger word of force on hit	1162506883	100
+trigger word of frost on kill	3302747233	100
+trigger word of fury on hit	3012437250	100
+trigger word of inferno on kill	3901337328	100
+trigger word of ire when hit	2472584898	100
+trigger word of light when you take a critical strike	3111060801	100
+trigger word of reflection when hit	2634094270	100
+trigger word of spite when hit	3992962185	100
+trigger word of the grave when your skills or minions kill	2527140156	100
+trigger word of the tempest on hit	3610104224	100
+trigger word of thunder on kill	1350605126	100
+trigger word of war on kill	1906144841	100
+trigger word of winter when hit	1354248411	100
+ultimatum encounters in area grant rewards as though you completed # additional rounds	1937345315	#1
+unique boss drops # additional maps	655278200	#1
+unique boss drops an additional currency item	1733969225	1
+unique crucible monsters drop a unique item with a crucible passive skill tree	798723493	100
+unique crucible monsters drop a unique melee weapon	2123200297	100
+unique crucible monsters drop a unique ranged weapon	648161868	100
+unique crucible monsters drop a unique shield	1344329033	100
+unique monsters from beyond will summon another unique monster from beyond when slain	531937370	100
+unique monsters have # random shrine buffs	872972810	#1
+unnerve enemies for 4 seconds on hit	763611529	100
+venom gyre inflicts withered for 2 seconds on hit	2157671820	100
+volcanic fissure fires # additional projectiles	1460853241	#1
+volcanic fissure travels #% slower	373677479	-#1
+warbands in the area have # additional elite members	3628411738	#1
+warbands in the area have # additional support members	1773553795	#1
+warbands in this area have # additional members	4072582319	#1
+weapons you animate create # additional copies	1266553505	#1
+when a bloodline pack is slain, it drops # basic currency items	200299748	#1
+when a bloodline pack is slain, it drops # rare items	2309624770	#1
+when players kill a rare monster they will gain 1 of its modifiers for 20 seconds	3941376120	100
+while your passive skill tree connects to a class' starting location, you gain:\nmarauder: #% of life regenerated per second\nduelist: # metres to melee strike range\nranger: #% increased flask charges gained\nshadow: #% increased attack and cast speed\nwitch: #% increased skill effect duration\ntemplar: #% chance to block attack and spell damage\nscion: #% increased damage	76458612	#1
+while your passive skill tree connects to the marauder's starting location, you gain:\nmelee skills have #% increased area of effect	769192511	#1
+wild rogue exiles are replaced with rogue giants	1643298048	100
+wild strike's beam chains an additional # times	2447447843	#1
+with 40 intelligence in radius, glacial cascade has # additional bursts	1367987042	#1
+with a ghastly eye jewel socketed, minions gain unholy might on hit with spells	4122732904	100
+with at least 40 dexterity in radius, barrage fires an additional # projectiles simultaneously on the first and final attacks	630867098	#1
+with at least 40 dexterity in radius, dual strike deals double damage with the main-hand weapon	3765671129	100
+with at least 40 dexterity in radius, ethereal knives fires # additional projectiles	2822821681	#1
+with at least 40 dexterity in radius, ice shot pierces # additional targets	3103494675	#1
+with at least 40 intelligence in radius, freezing pulse fires # additional projectiles	2098320128	#1
+with at least 40 intelligence in radius, frostbolt fires # additional projectiles	3790108551	#1
+with at least 40 intelligence in radius, rolling magma fires # additional projectiles	2542542825	#1
+with at least 40 intelligence in radius, spark fires # additional projectiles	1650632809	#1
+with at least 40 strength in radius, ground slam grants an endurance charge on stun	1559361866	
+with at least 40 strength in radius, molten strike fires # additional projectiles	2845889407	#1
+withered you inflict expires #% slower	1625982517	-#1
+you and allies within 7.5 metres have 30% reduced mana regeneration rate	2936084533	-1
+you can apply # additional curses while affected by malevolence	4102244881	#1
+you can apply # additional curses while at maximum power charges	761598374	#1
+you can apply an additional curse	30642521	1
+you can apply an additional curse during effect	3897433431	1
+you can apply an additional curse if 6 hunter items are equipped	1397871191	1
+you can apply one fewer curse	30642521	-1
+you can apply one fewer curse during effect	3897433431	-1
+you can apply one fewer curse if 6 hunter items are equipped	1397871191	-1
+you can cast # additional brands	708630863	#1
+you can have # additional tinctures active	3806798486	#1
+you can inflict # additional ignites on each enemy	2837603657	#1
+you gain # grasping vines when you take a critical strike	375932027	#1
+you gain a power charge when you throw a trap	1936544447	100
+your chaos damage poisons enemies	2894297982	100
+your critical strike chance is unlucky while focused	1349659520	-1
+your critical strike chance is unlucky while on low life	2706122133	-1
+your damage with hits is unlucky while on low life	204466006	-1
+your fireball towers fire an additional # projectiles	1008350423	#1
+your freezebolt towers fire # additional projectiles	1797913614	#1
+your hits treat chaos resistance as #% higher than actual value	4264312960	-#1
+your hits treat cold resistance as #% higher than actual value	3417711605	-#1
+your hits treat fire resistance as #% higher than actual value	2653955271	-#1
+your hits treat lightning resistance as #% higher than actual value	818778753	-#1
+your mark has a #% chance to transfer to another enemy within 3 metres when marked enemy dies	1104120660	#1
+your meteor towers drop # additional meteors	2396402660	#1
+your offerings have #% increased effect	3191479793	#1
+your offerings have #% reduced effect	3191479793	-#1
+your scout towers summon an # fewer minions	1441906885	-#1
+your scout towers summon an additional # minions	1441906885	#1
+your seismic towers have # additional cascades	3094610721	#1
+your temporal towers effects decay #% slower	4024383498	-#1
+your travel skills critically strike once every # uses	335741860	#1
