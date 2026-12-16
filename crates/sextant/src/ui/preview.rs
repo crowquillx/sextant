@@ -72,6 +72,10 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("sales-no-rates", |s| { s.switch_game(true); s.tab = Tab::Sales; s.sales = SalesView { converted: None, converted_note: "Prices from poe.ninja are not loaded, so the income cannot be added up in one currency.".into(), days: Vec::new(), ..mock_sales() }; }),
                     ("sales-signed-out", |s| { s.tab = Tab::Sales; s.sales = SalesView::default(); }),
                     ("modref", |s| { s.tab = Tab::Inspect; s.modref = mock_modref(); s.modref_open = true; }),
+                    ("craft", |s| { s.poe2 = true; s.tab = Tab::Inspect; s.craft = mock_craft(); s.item.as_mut().unwrap().props.clear(); s.item.as_mut().unwrap().mods.truncate(2); }),
+                    ("craft-tiers", |s| { s.poe2 = true; s.tab = Tab::Inspect; s.craft = mock_craft(); s.modref_open = true; s.item.as_mut().unwrap().props.clear(); s.item.as_mut().unwrap().mods.truncate(2); }),
+                    ("craft-essence", |s| { s.poe2 = true; s.tab = Tab::Inspect; s.craft = mock_craft_essence(); s.item.as_mut().unwrap().props.clear(); s.item.as_mut().unwrap().mods.truncate(2); }),
+                    ("craft-none", |s| { s.poe2 = true; s.tab = Tab::Inspect; s.craft = CraftView { chosen: None, ..mock_craft() }; s.modref = mock_modref(); }),
                     ("history", |s| { s.tab = Tab::Trends; s.trends = mock_trends(); }),
                     ("history-starred", |s| { s.tab = Tab::Trends; s.trends = TrendsView { starred: true, sort: TrendSort::Rising, rows: mock_trends().rows.into_iter().filter(|r| r.starred).collect(), ..mock_trends() }; }),
                     ("history-no-stars", |s| { s.tab = Tab::Trends; s.trends = TrendsView { starred: true, stars: 0, rows: Vec::new(), ..mock_trends() }; }),
@@ -832,6 +836,55 @@ pub fn mock_modref() -> ModRefView {
         suffixes: vec![fam("+(46-48)% to Cold Resistance", true, &[("T1", 84, "+(46-48)% to Cold Resistance", false), ("T2", 72, "+(42-45)% to Cold Resistance", true)])],
         note: "Game data from RePoE · tiers greyed out need a higher item level than this item's 82".into(),
     }
+}
+
+/// A Greater Chaos Orb on a rare crossbow.
+fn mock_craft() -> CraftView {
+    use sextant_core::craft::{Omen, Orb};
+    let row = |span: &str, chance: &str, text: &str| CraftRow {
+        text: text.into(),
+        chance: chance.into(),
+        span: span.into(),
+        mark: String::new(),
+        tiers: vec![CraftTier { label: "T2".into(), level: 75, text: text.into(), chance: "1.1%".into() }, CraftTier { label: "T3".into(), level: 60, text: text.into(), chance: "2.3%".into() }],
+    };
+    let omen = |omen: Omen, on: bool| CraftOmen { label: omen.label(Orb::Chaos).into(), name: omen.name(Orb::Chaos), icon: String::new(), price: Some(Money { amount: 4.0, currency: "exalted".into() }), on };
+    CraftView {
+        orbs: Orb::ALL
+            .into_iter()
+            .map(|orb| CraftOrb { label: orb.label().into(), icon: String::new(), on: orb == Orb::Chaos, blocked: if matches!(orb, Orb::Transmutation | Orb::Augmentation | Orb::Regal | Orb::Alchemy) { "Needs a Magic item.".into() } else { String::new() } })
+            .collect(),
+        chosen: Some(CraftChosen {
+            name: "Greater Chaos Orb".into(),
+            price: Some(Money { amount: 38.0, currency: "exalted".into() }),
+            omens_title: "Omens".into(),
+            grades: [("Normal", false), ("Greater", true), ("Perfect", false)].map(|(l, on)| CraftGrade { label: l.into(), help: String::new(), on }).into(),
+            omens: vec![omen(Omen::Sinistral, false), omen(Omen::Dextral, true), omen(Omen::Whittling, false)],
+            targets_title: "Can remove".into(),
+            targets: vec![("Leeches 5.49% of Physical Damage as Mana".into(), "50.0%".into()), ("Gain 35 Mana per enemy killed".into(), "50.0%".into())],
+            sides: vec![
+                CraftSide { title: "Prefixes 2/3 · 3 can be added".into(), rows: vec![row("T2–8", "5.5%", "(155-169)% increased Physical Damage"), row("T2–8", "7.6%", "(65-74)% increased Physical Damage\n+(150-174) to Accuracy Rating"), row("T2–10", "8.4%", "Adds (77-98) to (115-148) Cold Damage")] },
+                CraftSide { title: "Suffixes 2/3 · 3 can be added".into(), rows: vec![row("T1–5", "5.7%", "(17-19)% increased Attack Speed"), row("T1", "?", "(20-10)% reduced Movement Speed Penalty from using Skills while moving"), CraftRow { mark: "Ulaman".into(), ..row("T2", "0.4%", "Loads an additional bolt") }] },
+            ],
+            notes: vec!["Modifiers marked “?” have no published weight and are left out of the percentages.".into()],
+            ..Default::default()
+        }),
+    }
+}
+
+fn mock_craft_essence() -> CraftView {
+    let mut v = mock_craft();
+    for o in &mut v.orbs {
+        o.on = o.label == "Essence";
+    }
+    let essence = |name: &str, text: &str, blocked: &str| CraftEssence { name: name.into(), icon: String::new(), price: Some(Money { amount: 12.0, currency: "exalted".into() }), cost: String::new(), text: text.into(), side: "suffix".into(), blocked: blocked.into() };
+    v.chosen = Some(CraftChosen {
+        name: "Essences".into(),
+        essences: vec![essence("Perfect Essence of Battle", "+3 to Level of all Attack Skills", ""), essence("Perfect Essence of Haste", "(20-25)% chance to gain Onslaught on Killing Hits with this Weapon", "no free slot")],
+        notes: vec!["A random modifier is removed first, then the one shown is added.".into()],
+        ..Default::default()
+    });
+    v
 }
 
 fn mock_saved() -> Vec<SavedRow> {

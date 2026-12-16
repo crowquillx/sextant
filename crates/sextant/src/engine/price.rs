@@ -936,6 +936,8 @@ impl Engine {
         if game == self.active {
             self.refresh_trends();
             self.push_price_footer();
+            // The crafting currencies show what they cost.
+            self.refresh_modref();
         }
         // An item checked while the prices were still loading gets its estimate now.
         if let (Some(index), Some(c)) = (prices, &self.check)

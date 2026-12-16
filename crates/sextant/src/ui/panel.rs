@@ -132,6 +132,7 @@ pub struct PanelState {
     pub local: super::panel_stash::LocalUi,
     pub modref: ModRefView,
     pub modref_open: bool,
+    pub craft: CraftView,
     /// Each game's league, for the game bar.
     pub leagues: [String; 2],
     /// Only one game is in use: there is nothing to switch to.
@@ -214,6 +215,7 @@ impl PanelState {
             local: Default::default(),
             modref: ModRefView::default(),
             modref_open: false,
+            craft: CraftView::default(),
             leagues: [String::new(), String::new()],
             single: false,
             parked: None,
@@ -1069,7 +1071,11 @@ fn inspect_tab(s: &PanelState) -> El {
         }
         body = body.child(col().key("inspect-mods").w_full().gap(6.0).child(theme::caption("Modifiers")).child(list));
     }
-    if let Some(reference) = super::panel_tools::modref(s) {
+    if let Some(craft) = super::panel_craft::craft(s) {
+        body = body.child(craft.key("inspect-craft"));
+    }
+    // A picked currency answers the same question more narrowly.
+    if let Some(reference) = super::panel_tools::modref(s).filter(|_| s.craft.chosen.is_none()) {
         body = body.child(reference.key("inspect-modref"));
     }
     if !item.links.is_empty() {

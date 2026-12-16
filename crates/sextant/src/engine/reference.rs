@@ -143,8 +143,9 @@ fn map_tier_tag(tier: u32) -> &'static str {
     }
 }
 
-/// The Inspect tab's "what can roll here" for one item.
-pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
+/// What can roll on the item's base, with the tags its influences, map tier or cluster enchantment
+/// add; and for a cluster jewel, what its small passives grant, when that was recognised.
+pub(super) fn item_base_mods(table: &ModTable, item: &ParsedItem) -> Option<(BaseMods, Option<&'static str>)> {
     // A PoE1 map's modifiers depend on its tier: today's maps are bases of their own
     // (`Map (Tier 16)`); older named maps carry the tier as a tag.
     let map_tier = item.map.as_ref().and_then(|m| m.tier).filter(|_| table.game() == Game::Poe1);
@@ -167,7 +168,12 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
     // Of a named map's bases, the one of the item's tier.
     let prefer = defence.as_deref().or(map_tier.filter(|_| tiered.is_none()).map(map_tier_tag));
-    let mut mods: BaseMods = table.for_base_tagged(base, prefer, item.item_level, &tags)?;
+    Some((table.for_base_tagged(base, prefer, item.item_level, &tags)?, cluster.map(|(_, kind)| kind)))
+}
+
+/// The Inspect tab's "what can roll here" for one item.
+pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
+    let (mut mods, cluster) = item_base_mods(table, item)?;
     mods.mark_item(item);
     // Path of Exile 2's export gives every modifier the same weight, so odds would be invented.
     let weighted = table.game() == Game::Poe1;
@@ -186,7 +192,7 @@ pub fn modref_view(table: &ModTable, item: &ParsedItem) -> Option<ModRefView> {
     }
     if table.game() == Game::Poe1 && item.base_type.ends_with("Cluster Jewel") {
         match cluster {
-            Some((_, kind)) => note.push_str(&format!(" The notables are those a jewel whose small passives grant {kind} can roll.")),
+            Some(kind) => note.push_str(&format!(" The notables are those a jewel whose small passives grant {kind} can roll.")),
             None => note.push_str(" This cluster jewel's enchantment was not recognised, so the notables it can roll are not listed, and the counts and percentages leave them out."),
         }
     }
@@ -258,13 +264,21 @@ impl Engine {
         }
     }
 
-    /// Fills "what can roll here" for the item being inspected.
+    /// Fills "what can roll here" and "craft with" for the item being inspected.
     pub(super) fn refresh_modref(&mut self) {
         let Some(item) = self.check.as_ref().map(|c| c.item.clone()).filter(has_affixes) else {
-            return self.ui.update_panel(|s| s.modref = ModRefView::default());
+            return self.ui.update_panel(|s| {
+                s.modref = ModRefView::default();
+                s.craft = CraftView::default();
+            });
         };
+        let mut craft = CraftView::default();
         let view = match self.reference(item.game) {
             Some(r) => {
+                // A table kept from an older version does not know what crafting asks of it.
+                if !r.table.is_outdated() {
+                    craft = self.craft_for(&r.table, &item);
+                }
                 let mut view = modref_view(&r.table, &item).unwrap_or_default();
                 if let Some(days) = r.stale_days.filter(|_| !view.note.is_empty()) {
                     let age = match days {
@@ -273,12 +287,18 @@ impl Engine {
                         n => format!("{n} days old"),
                     };
                     view.note.push_str(&format!(" This copy of the data is {age}: a newer one could not be downloaded."));
+                    if r.table.is_outdated() {
+                        view.note.push_str(" “Craft with” needs the newer one.");
+                    }
                 }
                 view
             }
             None => ModRefView { note: self.reference_note(item.game), ..ModRefView::default() },
         };
-        self.ui.update_panel(move |s| s.modref = view);
+        self.ui.update_panel(move |s| {
+            s.modref = view;
+            s.craft = craft;
+        });
     }
 
     fn load_choices(&mut self) {

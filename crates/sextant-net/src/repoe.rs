@@ -3,15 +3,17 @@
 //! Source: the `repoe-fork` exports published on GitHub Pages, verified in December 2026:
 //!
 //! * PoE1: `https://repoe-fork.github.io/{base_items,mods,stat_translations}.min.json`
-//!   (3.1 MB, 23.4 MB and 4.5 MB; 0.2 MB, 1.6 MB and 0.5 MB gzipped on the wire)
+//!   (3.1 MB, 23.4 MB and 4.5 MB; 0.2 MB, 1.6 MB and 0.5 MB gzipped on the wire), and for its
+//!   crafting `{crafting_bench_options,essences,fossils}.min.json` (0.6 MB together)
 //! * PoE2: `https://repoe-fork.github.io/poe2/{base_items,mods}.min.json` (3.1 MB and
 //!   9.2 MB; 0.2 MB and 0.7 MB on the wire) and, in place of one translation file,
 //!   `poe2/stat_translations/{stat_descriptions,map_stat_descriptions}.min.json`
 //!   (3.3 MB and 13 kB)
 //!
 //! The export tooling is MIT licensed (RePoE, © 2016 brather1ng); the exported files are
-//! game data owned by Grinding Gear Games, to be used within their terms of use. Nothing
-//! from them is bundled with Sextant: they are downloaded on the user's machine.
+//! game data owned by Grinding Gear Games, to be used within their terms of use. These
+//! documents are not bundled with Sextant: they are downloaded on the user's machine.
+//! (The small crafting tables in `sextant_core::craft` are; see `NOTICE.md`.)
 //!
 //! The documents are large and change only with game patches, so the reduced table is
 //! what gets cached (`{poe1|poe2}_modref`, 7 days by default, about a tenth of the raw
@@ -49,6 +51,8 @@ impl From<ModRefError> for NetError {
 pub struct RepoeFiles {
     /// Base item types.
     pub base_items: &'static str,
+    /// Crafting bench, essences and fossils, in this order; none for PoE2.
+    pub recipes: Option<[&'static str; 3]>,
     /// Modifiers.
     pub mods: &'static str,
     /// Stat translation documents, most general first.
@@ -59,9 +63,15 @@ impl RepoeFiles {
     /// Documents of a game.
     pub fn for_game(game: Game) -> Self {
         match game {
-            Game::Poe1 => Self { base_items: "base_items.min.json", mods: "mods.min.json", translations: &["stat_translations.min.json"] },
+            Game::Poe1 => Self {
+                base_items: "base_items.min.json",
+                recipes: Some(["crafting_bench_options.min.json", "essences.min.json", "fossils.min.json"]),
+                mods: "mods.min.json",
+                translations: &["stat_translations.min.json"],
+            },
             Game::Poe2 => Self {
                 base_items: "poe2/base_items.min.json",
+                recipes: None,
                 mods: "poe2/mods.min.json",
                 translations: &["poe2/stat_translations/stat_descriptions.min.json", "poe2/stat_translations/map_stat_descriptions.min.json"],
             },
@@ -70,7 +80,7 @@ impl RepoeFiles {
 
     /// Every path, in download order.
     pub fn all(&self) -> Vec<&'static str> {
-        [self.base_items, self.mods].into_iter().chain(self.translations.iter().copied()).collect()
+        std::iter::once(self.base_items).chain(self.recipes.into_iter().flatten()).chain([self.mods]).chain(self.translations.iter().copied()).collect()
     }
 }
 
@@ -81,8 +91,8 @@ pub struct CachedModTable {
     pub table: ModTable,
     /// Age of the cached copy (zero when freshly built).
     pub age: Duration,
-    /// `true` when the copy is older than the maximum age but was returned because
-    /// rebuilding failed (offline, server error).
+    /// `true` when the copy is older than the maximum age or in an older form, and was returned
+    /// because rebuilding failed (offline, server error).
     pub stale: bool,
     /// `true` when served from disk without a network request.
     pub from_cache: bool,
@@ -94,7 +104,7 @@ pub fn to_compact_json(table: &ModTable) -> String {
 }
 
 /// Restores a table from its compact form; [`NetError::Decode`] when the text is not one
-/// or was written by another version of the format.
+/// or was written by an unknown version of the format.
 pub fn from_compact_json(json: &str) -> Result<ModTable, NetError> {
     Ok(ModTable::from_compact_json(json)?)
 }
@@ -177,6 +187,11 @@ impl RepoeClient {
         let some = |what: &str, kept: usize| if kept == 0 { Err(ModRefError(format!("no {what} in it"))) } else { Ok(kept) };
         // Each document is dropped before the next one is fetched.
         self.reduce(&raw, files.base_items, get(files.base_items)?, |json| builder.add_base_items(json).and_then(|n| some("base items", n)))?;
+        if let Some([bench, essences, fossils]) = files.recipes {
+            self.reduce(&raw, bench, get(bench)?, |json| builder.add_bench(json).and_then(|n| some("bench crafts", n)))?;
+            self.reduce(&raw, essences, get(essences)?, |json| builder.add_essences(json).and_then(|n| some("essences", n)))?;
+            self.reduce(&raw, fossils, get(fossils)?, |json| builder.add_fossils(json).and_then(|n| some("fossils", n)))?;
+        }
         self.reduce(&raw, files.mods, get(files.mods)?, |json| builder.add_mods(json).and_then(|n| some("modifiers", n)))?;
         if builder.needs_translations() {
             for path in files.translations {
@@ -204,9 +219,9 @@ impl RepoeClient {
     pub fn mod_table(&self, cache: &DataCache) -> Result<CachedModTable, NetError> {
         let cache = cache.clone().with_max_age(self.max_age);
         let key = self.table_key();
-        // A copy written by another format version does not parse and is rebuilt.
-        let existing = cache.read(&key).and_then(|c| from_compact_json(&c.body).ok().filter(|t| t.game() == self.game).map(|t| (t, c.age, c.stale)));
-        if let Some((table, age, false)) = existing {
+        // A copy in an older form is rebuilt too, but still serves while that fails.
+        let existing = cache.read(&key).and_then(|c| from_compact_json(&c.body).ok().filter(|t| t.game() == self.game).map(|t| (c.stale || t.is_outdated(), t, c.age)));
+        if let Some((false, table, age)) = existing {
             return Ok(CachedModTable { table, age, stale: false, from_cache: true });
         }
         match self.build_table(&cache) {
@@ -220,7 +235,7 @@ impl RepoeClient {
                 Ok(CachedModTable { table, age: Duration::ZERO, stale: false, from_cache: false })
             }
             Err(e) => match existing {
-                Some((table, age, _)) => Ok(CachedModTable { table, age, stale: true, from_cache: true }),
+                Some((_, table, age)) => Ok(CachedModTable { table, age, stale: true, from_cache: true }),
                 None => Err(e),
             },
         }
@@ -245,7 +260,14 @@ mod tests {
     fn push_game(mock: &MockTransport, game: Game) {
         let g = game.short();
         mock.push(200, &[], &fixture(&format!("{g}_base_items.json")));
+        push_recipes(mock, game);
         mock.push(200, &[], &fixture(&format!("{g}_mods.json")));
+    }
+
+    fn push_recipes(mock: &MockTransport, game: Game) {
+        for what in ["crafting_bench_options", "essences", "fossils"].iter().filter(|_| game == Game::Poe1) {
+            mock.push(200, &[], &fixture(&format!("poe1_{what}.json")));
+        }
     }
 
     #[test]
@@ -260,7 +282,13 @@ mod tests {
         // Every kept mod of the fixture has text from RePoE: no translation download.
         assert_eq!(
             sent.iter().map(|r| r.url.as_str()).collect::<Vec<_>>(),
-            ["https://repoe-fork.github.io/base_items.min.json", "https://repoe-fork.github.io/mods.min.json"]
+            [
+                "https://repoe-fork.github.io/base_items.min.json",
+                "https://repoe-fork.github.io/crafting_bench_options.min.json",
+                "https://repoe-fork.github.io/essences.min.json",
+                "https://repoe-fork.github.io/fossils.min.json",
+                "https://repoe-fork.github.io/mods.min.json",
+            ]
         );
         for req in &sent {
             assert!(req.headers.contains(&("User-Agent".to_string(), DEFAULT_USER_AGENT.to_string())));
@@ -277,7 +305,9 @@ mod tests {
         let second = client.mod_table(&cache).unwrap();
         assert!(second.from_cache && !second.stale);
         assert_eq!(second.table, first.table);
-        assert_eq!(mock.sent().len(), 2);
+        assert_eq!(mock.sent().len(), 5);
+        let recipes = first.table.recipes();
+        assert!(!recipes.bench.is_empty() && !recipes.essences.is_empty() && !recipes.fossils.is_empty());
         assert_eq!(from_compact_json(&to_compact_json(&first.table)).unwrap(), first.table);
     }
 
@@ -322,10 +352,11 @@ mod tests {
         assert!(cache.read("poe1_modref").is_none());
         // The document that arrived is kept for the retry.
         assert!(cache.read("poe1_repoe_base_items").is_some());
+        push_recipes(&mock, Game::Poe1);
         mock.push(200, &[], &fixture("poe1_mods.json"));
         let got = client.mod_table(&cache).unwrap();
         assert!(!got.from_cache);
-        assert_eq!(mock.sent().len(), 3);
+        assert_eq!(mock.sent().len(), 6);
         assert!(cache.read("poe1_repoe_base_items").is_none());
     }
 
@@ -354,6 +385,7 @@ mod tests {
         assert!(matches!(&err, NetError::Decode(m) if m.contains("base_items.min.json") && m.contains("no base items")), "{err}");
         assert!(cache.read("poe1_repoe_base_items").is_none());
         mock.push(200, &[], &fixture("poe1_base_items.json"));
+        push_recipes(&mock, Game::Poe1);
         mock.push(200, &[], "{}");
         let err = client.mod_table(&cache).unwrap_err();
         assert!(matches!(&err, NetError::Decode(m) if m.contains("mods.min.json") && m.contains("no modifiers")), "{err}");
@@ -363,7 +395,7 @@ mod tests {
         // The next attempt downloads only the bad document.
         mock.push(200, &[], &fixture("poe1_mods.json"));
         assert!(!client.mod_table(&cache).unwrap().from_cache);
-        assert_eq!(mock.sent().len(), 4);
+        assert_eq!(mock.sent().len(), 7);
     }
 
     #[test]
@@ -388,13 +420,39 @@ mod tests {
     }
 
     #[test]
+    fn a_table_of_the_version_before_serves_until_a_download_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DataCache::new(dir.path());
+        let (client, mock) = client(Game::Poe1);
+        push_game(&mock, Game::Poe1);
+        let table = client.mod_table(&cache).unwrap().table;
+        let mut old: serde_json::Value = serde_json::from_str(&to_compact_json(&table)).unwrap();
+        old["version"] = 2.into();
+        old.as_object_mut().unwrap().remove("recipes");
+        cache.write("poe1_modref", &old.to_string()).unwrap();
+        // One of the new documents is not to be had.
+        mock.push(200, &[], &fixture("poe1_base_items.json"));
+        mock.push(404, &[], "");
+        let kept = client.mod_table(&cache).unwrap();
+        assert!(kept.stale && kept.from_cache && kept.table.is_outdated());
+        assert!(kept.table.for_base("Vaal Regalia", Some(86), &[]).is_some());
+        push_recipes(&mock, Game::Poe1);
+        mock.push(200, &[], &fixture("poe1_mods.json"));
+        let new = client.mod_table(&cache).unwrap();
+        assert!(!new.stale && !new.from_cache && new.table == table);
+    }
+
+    #[test]
     fn urls_and_file_lists() {
         let (client, _) = client(Game::Poe2);
         assert_eq!(client.game(), Game::Poe2);
         assert_eq!(client.url("/poe2/mods.min.json"), "https://repoe-fork.github.io/poe2/mods.min.json");
         let mirrored = client.clone().with_base_url("http://localhost:1/x/");
         assert_eq!(mirrored.url("mods.min.json"), "http://localhost:1/x/mods.min.json");
-        assert_eq!(RepoeFiles::for_game(Game::Poe1).all(), ["base_items.min.json", "mods.min.json", "stat_translations.min.json"]);
+        assert_eq!(
+            RepoeFiles::for_game(Game::Poe1).all(),
+            ["base_items.min.json", "crafting_bench_options.min.json", "essences.min.json", "fossils.min.json", "mods.min.json", "stat_translations.min.json"]
+        );
         assert_eq!(RepoeFiles::for_game(Game::Poe2).all().len(), 4);
         assert_eq!(DEFAULT_REPOE_MAX_AGE, Duration::from_secs(604_800));
     }

@@ -84,6 +84,8 @@ pub enum Cmd {
     RegexMinimum { id: String, min: u32 },
     /// Keep the map regex as a search string.
     RegexSave,
+    /// Inspect tab: pick a crafting currency, its grade or an omen.
+    Craft(crate::engine::craft::CraftOp),
     Sheet(usize),
     /// Something was copied from a panel; say so.
     Copied,

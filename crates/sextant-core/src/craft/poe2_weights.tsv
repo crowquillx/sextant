@@ -1,0 +1,1128 @@
+#version	1.0.0.4
+#estimated	Body Armour/str_dex_int_armour|Claw|CrestShield|Dagger|Flail|One Hand Axe|One Hand Sword|Targe|TowerShield|TrapTool|Two Hand Axe|Two Hand Sword
+#unknown	Jewel|LifeFlask|ManaFlask|UtilityFlask
+AddedColdDamage1	500
+AddedColdDamage2	500
+AddedColdDamage3	500
+AddedColdDamage4	500
+AddedColdDamage5	500
+AddedColdDamage6	500
+AddedColdDamage7	400
+AddedColdDamage8	300
+AddedColdDamage9	200
+AddedFireDamage1	500
+AddedFireDamage2	500
+AddedFireDamage3	500
+AddedFireDamage4	500
+AddedFireDamage5	500
+AddedFireDamage6	500
+AddedFireDamage7	400
+AddedFireDamage8	300
+AddedFireDamage9	200
+AddedLightningDamage1	500
+AddedLightningDamage2	500
+AddedLightningDamage3	500
+AddedLightningDamage4	500
+AddedLightningDamage5	500
+AddedLightningDamage6	500
+AddedLightningDamage7	400
+AddedLightningDamage8	300
+AddedLightningDamage9	200
+AddedPhysicalDamage1	1000
+AddedPhysicalDamage2	1000
+AddedPhysicalDamage3	1000
+AddedPhysicalDamage4	1000
+AddedPhysicalDamage5	1000
+AddedPhysicalDamage6	1000
+AddedPhysicalDamage7	800
+AddedPhysicalDamage8	600
+AddedPhysicalDamage9	400
+AdditionalAmmo1	250
+AdditionalAmmo2	125
+AdditionalArrowChance1	400
+AdditionalArrowChance2	300
+AdditionalArrowChance3	200
+AdditionalArrowChance4	125
+AllAttributes1	800	Ring=400
+AllAttributes2	800	Ring=400
+AllAttributes3	800	Ring=400
+AllAttributes4	800	Ring=400
+AllAttributes5	800
+AllAttributes6	800
+AllAttributes7	800
+AllAttributes8	800
+AllAttributes9_	800
+AllResistances1	800
+AllResistances2	800
+AllResistances3	800
+AllResistances4	800
+AllResistances5	800
+AllResistances6	800
+ArmourAppliesToElementalDamage1	500	Body Armour/str_armour=1000	Boots/str_armour=1000	Gloves/str_armour=1000	Helmet/str_armour=1000
+ArmourAppliesToElementalDamage2	500	Body Armour/str_armour=1000	Boots/str_armour=1000	Gloves/str_armour=1000	Helmet/str_armour=1000
+ArmourAppliesToElementalDamage3	500	Body Armour/str_armour=1000	Boots/str_armour=1000	Gloves/str_armour=1000	Helmet/str_armour=1000
+ArmourAppliesToElementalDamage4	500	Body Armour/str_armour=1000	Boots/str_armour=1000	Gloves/str_armour=1000	Helmet/str_armour=1000
+ArmourAppliesToElementalDamage5	500	Body Armour/str_armour=1000	Boots/str_armour=1000	Gloves/str_armour=1000	Helmet/str_armour=1000
+ArmourAppliesToElementalDamage6	500	Body Armour/str_armour=1000
+ArrowPierceChance1	500
+ArrowPierceChance2	500
+ArrowPierceChance3	500
+ArrowPierceChance4	500
+ArrowPierceChance5	500
+AttackCriticalStrikeChance1	1000
+AttackCriticalStrikeChance2	1000
+AttackCriticalStrikeChance3	1000
+AttackCriticalStrikeChance4	500
+AttackCriticalStrikeChance5	250
+AttackCriticalStrikeChance6	125
+AttackCriticalStrikeMultiplier1	1000
+AttackCriticalStrikeMultiplier2	1000
+AttackCriticalStrikeMultiplier3	1000
+AttackCriticalStrikeMultiplier4	500
+AttackCriticalStrikeMultiplier5	250
+AttackCriticalStrikeMultiplier6	125
+AttackerTakesDamage1	1000
+AttackerTakesDamage2	1000
+AttackerTakesDamage3	1000
+AttackerTakesDamage4	1000
+AttackerTakesDamage5	1000
+AttackerTakesDamage6	1000
+AttackerTakesDamage7	1000
+BeltFlaskLifeRecoveryRate1	800
+BeltFlaskLifeRecoveryRate2	800
+BeltFlaskLifeRecoveryRate3_	800
+BeltFlaskLifeRecoveryRate4	800
+BeltFlaskLifeRecoveryRate5	800
+BeltFlaskLifeRecoveryRate6	800
+BeltFlaskManaRecoveryRate1_	800
+BeltFlaskManaRecoveryRate2	800
+BeltFlaskManaRecoveryRate3_	800
+BeltFlaskManaRecoveryRate4__	800
+BeltFlaskManaRecoveryRate5	800
+BeltFlaskManaRecoveryRate6	800
+BeltIncreasedCharmChargesGained1	800
+BeltIncreasedCharmChargesGained2	800
+BeltIncreasedCharmChargesGained3	800
+BeltIncreasedCharmChargesGained4	800
+BeltIncreasedCharmChargesGained5	800
+BeltIncreasedCharmChargesGained6	800
+BeltIncreasedCharmDuration1	800
+BeltIncreasedCharmDuration2	800
+BeltIncreasedCharmDuration3	800
+BeltIncreasedCharmDuration4	800
+BeltIncreasedCharmDuration5	800
+BeltIncreasedFlaskChargesGained1	800
+BeltIncreasedFlaskChargesGained2	800
+BeltIncreasedFlaskChargesGained3_____	800
+BeltIncreasedFlaskChargesGained4	800
+BeltIncreasedFlaskChargesGained5_	800
+BeltIncreasedFlaskChargesGained6	800
+BeltReducedCharmChargesUsed1	800
+BeltReducedCharmChargesUsed2	800
+BeltReducedCharmChargesUsed3	800
+BeltReducedCharmChargesUsed4	800
+BeltReducedCharmChargesUsed5	800
+BeltReducedCharmChargesUsed6	800
+BeltReducedFlaskChargesUsed1	800
+BeltReducedFlaskChargesUsed2	800
+BeltReducedFlaskChargesUsed3	800
+BeltReducedFlaskChargesUsed4	800
+BeltReducedFlaskChargesUsed5	800
+BeltReducedFlaskChargesUsed6	800
+ChaosDamagePercent1	500
+ChaosDamagePercent2	500
+ChaosDamagePercent3	500
+ChaosDamagePercent4	500
+ChaosDamagePercent5	500
+ChaosDamagePercent6	500
+ChaosResist1	250
+ChaosResist2	250
+ChaosResist3	250
+ChaosResist4	250
+ChaosResist5	250
+ChaosResist6	250
+ColdDamagePercent1	500
+ColdDamagePercent2	500
+ColdDamagePercent3	500
+ColdDamagePercent4	500
+ColdDamagePercent5	500
+ColdDamagePercent6	500
+ColdResist1	1000
+ColdResist2	1000
+ColdResist3	1000
+ColdResist4	1000
+ColdResist5	1000
+ColdResist6	1000
+ColdResist7	1000
+ColdResist8	1000
+CriticalMultiplier1	1000
+CriticalMultiplier2	1000
+CriticalMultiplier3	1000
+CriticalMultiplier4	500
+CriticalMultiplier5	250
+CriticalMultiplier6	125
+CriticalStrikeChance1	1000	Gloves/dex_armour=?	Gloves/dex_int_armour=?	Gloves/int_armour=?	Gloves/str_armour=?	Gloves/str_dex_armour=?	Gloves/str_int_armour=?
+CriticalStrikeChance2	1000	Gloves/dex_armour=?	Gloves/dex_int_armour=?	Gloves/int_armour=?	Gloves/str_armour=?	Gloves/str_dex_armour=?	Gloves/str_int_armour=?
+CriticalStrikeChance3	1000	Gloves/dex_armour=?	Gloves/dex_int_armour=?	Gloves/int_armour=?	Gloves/str_armour=?	Gloves/str_dex_armour=?	Gloves/str_int_armour=?
+CriticalStrikeChance4	500	Gloves/dex_armour=?	Gloves/dex_int_armour=?	Gloves/int_armour=?	Gloves/str_armour=?	Gloves/str_dex_armour=?	Gloves/str_int_armour=?
+CriticalStrikeChance5	250	Gloves/dex_armour=?	Gloves/dex_int_armour=?	Gloves/int_armour=?	Gloves/str_armour=?	Gloves/str_dex_armour=?	Gloves/str_int_armour=?
+CriticalStrikeChance6	125
+DamageTakenGainedAsLife1___	500
+DamageTakenGainedAsLife2	500
+DamageTakenGainedAsLife3	500
+DamageTakenGainedAsLife4_	500
+DamageTakenGainedAsLife5	500
+DamageTakenGainedAsMana1	500
+DamageTakenGainedAsMana2	500
+DamageTakenGainedAsMana3	500
+DamageTakenGainedAsMana4	500
+DamageTakenGainedAsMana5	500
+DamageWithBows1	500
+DamageWithBows2	500
+DamageWithBows3	500
+DamageWithBows4	500
+DamageWithBows5	500
+DamageWithBows6	500
+Dexterity1	1000	Body Armour/dex_int_armour=500	Body Armour/str_dex_armour=500	Boots/dex_int_armour=500	Boots/str_dex_armour=500	Crossbow=500	Helmet/dex_int_armour=500	Helmet/str_dex_armour=500	Spear=750	Warstaff=750
+Dexterity2	1000	Body Armour/dex_int_armour=500	Body Armour/str_dex_armour=500	Boots/dex_int_armour=500	Boots/str_dex_armour=500	Crossbow=500	Helmet/dex_int_armour=500	Helmet/str_dex_armour=500	Spear=750	Warstaff=750
+Dexterity3	1000	Body Armour/dex_int_armour=500	Body Armour/str_dex_armour=500	Boots/dex_int_armour=500	Boots/str_dex_armour=500	Crossbow=500	Helmet/dex_int_armour=500	Helmet/str_dex_armour=500	Spear=750	Warstaff=750
+Dexterity4	1000	Body Armour/dex_int_armour=500	Body Armour/str_dex_armour=500	Boots/dex_int_armour=500	Boots/str_dex_armour=500	Crossbow=500	Helmet/dex_int_armour=500	Helmet/str_dex_armour=500	Spear=750	Warstaff=750
+Dexterity5	1000	Body Armour/dex_int_armour=500	Body Armour/str_dex_armour=500	Boots/dex_int_armour=500	Boots/str_dex_armour=500	Crossbow=500	Helmet/dex_int_armour=500	Helmet/str_dex_armour=500	Spear=750	Warstaff=750
+Dexterity6	1000	Body Armour/dex_int_armour=500	Body Armour/str_dex_armour=500	Boots/dex_int_armour=500	Boots/str_dex_armour=500	Crossbow=500	Helmet/dex_int_armour=500	Helmet/str_dex_armour=500	Spear=750	Warstaff=750
+Dexterity7	1000	Body Armour/dex_int_armour=500	Body Armour/str_dex_armour=500	Boots/dex_int_armour=500	Boots/str_dex_armour=500	Crossbow=500	Helmet/dex_int_armour=500	Helmet/str_dex_armour=500	Spear=750	Warstaff=750
+Dexterity8	1000	Body Armour/dex_int_armour=500	Body Armour/str_dex_armour=500	Boots/dex_int_armour=500	Boots/str_dex_armour=500	Crossbow=500	Helmet/dex_int_armour=500	Helmet/str_dex_armour=500	Spear=750	Warstaff=750
+Dexterity9	1000
+EnergyShieldRechargeRate4	500	Body Armour/dex_int_armour=?	Body Armour/int_armour=?	Body Armour/str_int_armour=?	Boots/int_armour=1000	Focus=1000	Gloves/int_armour=1000	Helmet/int_armour=1000
+EnergyShieldRechargeRate5______	1000	Body Armour/dex_int_armour=?	Body Armour/int_armour=?	Body Armour/str_int_armour=?
+EnergyShieldRechargeRate6	1000	Body Armour/dex_int_armour=?	Body Armour/int_armour=?	Body Armour/str_int_armour=?
+EvasionGrantsDeflection1	500	Body Armour/dex_armour=1000	Boots/dex_armour=1000	Buckler=1000	Gloves/dex_armour=1000	Helmet/dex_armour=1000
+EvasionGrantsDeflection2	500	Body Armour/dex_armour=1000	Boots/dex_armour=1000	Buckler=1000	Gloves/dex_armour=1000	Helmet/dex_armour=1000
+EvasionGrantsDeflection3	500	Body Armour/dex_armour=1000	Boots/dex_armour=1000	Buckler=1000	Gloves/dex_armour=1000	Helmet/dex_armour=1000
+EvasionGrantsDeflection4	500	Body Armour/dex_armour=1000	Boots/dex_armour=1000	Buckler=1000	Gloves/dex_armour=1000	Helmet/dex_armour=1000
+EvasionGrantsDeflection5	500	Body Armour/dex_armour=1000	Boots/dex_armour=1000	Buckler=1000	Gloves/dex_armour=1000	Helmet/dex_armour=1000
+EvasionGrantsDeflection6	1000	Body Armour/dex_int_armour=500	Body Armour/str_dex_armour=500
+FireDamagePercent1	500
+FireDamagePercent2	500
+FireDamagePercent3	500
+FireDamagePercent4	500
+FireDamagePercent5	500
+FireDamagePercent6	500
+FireResist1	1000
+FireResist2	1000
+FireResist3	1000
+FireResist4	1000
+FireResist5	1000
+FireResist6	1000
+FireResist7	1000
+FireResist8	1000
+FreezeDamageIncrease1	1000
+FreezeDamageIncrease2	1000
+FreezeDamageIncrease3	1000
+FreezeDamageIncrease4	500
+FreezeDamageIncrease5	500
+GlobalMeleeSkillGemLevel1	500
+GlobalMeleeSkillGemLevel2	250
+GlobalMeleeSkillGemLevel3	100
+GlobalMeleeSkillGemLevelTwoHandWeapon2	750
+GlobalMeleeSkillGemLevelTwoHandWeapon3	500
+GlobalMeleeSkillGemLevelTwoHandWeapon4	250
+GlobalMeleeSkillGemLevelTwoHandWeapon5	100
+GlobalMeleeSkillGemLevelWeapon2	750	Spear=375
+GlobalMeleeSkillGemLevelWeapon3	500	Spear=250
+GlobalMeleeSkillGemLevelWeapon4	250	Spear=125
+GlobalMeleeSkillGemLevelWeapon5	100	Spear=50
+GlobalMinionSpellSkillGemLevel1	500
+GlobalMinionSpellSkillGemLevel2	250
+GlobalMinionSpellSkillGemLevel3	100
+GlobalProjectileSkillGemLevel1	500
+GlobalProjectileSkillGemLevel2	250
+GlobalProjectileSkillGemLevel3	100
+GlobalProjectileSkillGemLevelTwoHandWeapon2	750
+GlobalProjectileSkillGemLevelTwoHandWeapon3	500
+GlobalProjectileSkillGemLevelTwoHandWeapon4	250
+GlobalProjectileSkillGemLevelTwoHandWeapon5	100
+GlobalProjectileSkillGemLevelWeapon2	750	Spear=375
+GlobalProjectileSkillGemLevelWeapon3	500	Spear=250
+GlobalProjectileSkillGemLevelWeapon4	250	Spear=125
+GlobalProjectileSkillGemLevelWeapon5	100	Spear=50
+GlobalSpellGemsLevel1	500
+GlobalSpellGemsLevel2	250
+GlobalSpellGemsLevel3	100
+IgniteChanceIncrease1	1000
+IgniteChanceIncrease2	1000
+IgniteChanceIncrease3	1000
+IgniteChanceIncrease4	500
+IgniteChanceIncrease5	500
+IncreasedAccuracy1	800
+IncreasedAccuracy2	800
+IncreasedAccuracy3	800
+IncreasedAccuracy4	800
+IncreasedAccuracy5	800
+IncreasedAccuracy6	800
+IncreasedAccuracy7	800
+IncreasedAccuracy8	400
+IncreasedAccuracy9	200
+IncreasedAttackSpeed1	500
+IncreasedAttackSpeed2	500
+IncreasedAttackSpeed3	500
+IncreasedAttackSpeed4	500
+IncreasedCastSpeed1	1000
+IncreasedCastSpeed2	1000
+IncreasedCastSpeed3	1000
+IncreasedCastSpeed4	1000
+IncreasedCastSpeed5	1000
+IncreasedCastSpeed6	500
+IncreasedCastSpeed7	250
+IncreasedCastSpeedTwoHand1_	1000
+IncreasedCastSpeedTwoHand2	1000
+IncreasedCastSpeedTwoHand3	1000
+IncreasedCastSpeedTwoHand4	1000
+IncreasedCastSpeedTwoHand5	1000
+IncreasedCastSpeedTwoHand6	500
+IncreasedCastSpeedTwoHand7	250
+IncreasedEnergyShield1	1000
+IncreasedEnergyShield10	1000
+IncreasedEnergyShield2	1000
+IncreasedEnergyShield3	1000
+IncreasedEnergyShield4	1000
+IncreasedEnergyShield5	1000
+IncreasedEnergyShield6	1000
+IncreasedEnergyShield7	1000
+IncreasedEnergyShield8	1000
+IncreasedEnergyShield9	1000
+IncreasedEnergyShieldPercent1	1000
+IncreasedEnergyShieldPercent2	1000
+IncreasedEnergyShieldPercent3	1000
+IncreasedEnergyShieldPercent4	1000
+IncreasedEnergyShieldPercent5	1000
+IncreasedEnergyShieldPercent6	1000
+IncreasedEnergyShieldPercent7	1000
+IncreasedEvasionRating1	1000
+IncreasedEvasionRating2	1000
+IncreasedEvasionRating3	1000
+IncreasedEvasionRating4	1000
+IncreasedEvasionRating5	1000
+IncreasedEvasionRating6	1000
+IncreasedEvasionRating7	1000
+IncreasedEvasionRating8	1000
+IncreasedEvasionRating9	1000
+IncreasedEvasionRatingPercent1	1000
+IncreasedEvasionRatingPercent2	1000
+IncreasedEvasionRatingPercent3	1000
+IncreasedEvasionRatingPercent4	1000
+IncreasedEvasionRatingPercent5	1000
+IncreasedEvasionRatingPercent6	1000
+IncreasedEvasionRatingPercent7	1000
+IncreasedLife1	1000
+IncreasedLife10	1000
+IncreasedLife11	1000
+IncreasedLife12	1000
+IncreasedLife13	1000
+IncreasedLife2	1000
+IncreasedLife3	1000
+IncreasedLife4	1000
+IncreasedLife5	1000
+IncreasedLife6	1000
+IncreasedLife7	1000
+IncreasedLife8	1000
+IncreasedLife9	1000
+IncreasedMana1	1000
+IncreasedMana10	1000
+IncreasedMana11	1000
+IncreasedMana12	1000
+IncreasedMana13	1000
+IncreasedMana2	1000
+IncreasedMana3	1000
+IncreasedMana4	1000
+IncreasedMana5	1000
+IncreasedMana6	1000
+IncreasedMana7	1000
+IncreasedMana8	1000
+IncreasedMana9	1000
+IncreasedManaTwoHandWeapon1	1000
+IncreasedManaTwoHandWeapon10	1000
+IncreasedManaTwoHandWeapon11	1000
+IncreasedManaTwoHandWeapon2_	1000
+IncreasedManaTwoHandWeapon3_	1000
+IncreasedManaTwoHandWeapon4	1000
+IncreasedManaTwoHandWeapon5	1000
+IncreasedManaTwoHandWeapon6	1000
+IncreasedManaTwoHandWeapon7	1000
+IncreasedManaTwoHandWeapon8_	1000
+IncreasedManaTwoHandWeapon9	1000
+IncreasedPhysicalDamageReductionRating1	1000
+IncreasedPhysicalDamageReductionRating10	1000
+IncreasedPhysicalDamageReductionRating2	1000
+IncreasedPhysicalDamageReductionRating3	1000
+IncreasedPhysicalDamageReductionRating4	1000
+IncreasedPhysicalDamageReductionRating5	1000
+IncreasedPhysicalDamageReductionRating6	1000
+IncreasedPhysicalDamageReductionRating7	1000
+IncreasedPhysicalDamageReductionRating8_	1000
+IncreasedPhysicalDamageReductionRating9	1000
+IncreasedPhysicalDamageReductionRatingPercent1	1000
+IncreasedPhysicalDamageReductionRatingPercent2	1000
+IncreasedPhysicalDamageReductionRatingPercent3	1000
+IncreasedPhysicalDamageReductionRatingPercent4	1000
+IncreasedPhysicalDamageReductionRatingPercent5	1000
+IncreasedPhysicalDamageReductionRatingPercent6	1000
+IncreasedPhysicalDamageReductionRatingPercent7	1000
+IncreasedSpirit1	500
+IncreasedSpirit2	500
+IncreasedSpirit3	500
+IncreasedSpirit4	500
+IncreasedSpirit5	400
+IncreasedSpirit6	300
+IncreasedSpirit7	200
+IncreasedSpirit8	100
+Intelligence1	1000	Body Armour/dex_int_armour=500	Body Armour/str_int_armour=500	Boots/dex_int_armour=500	Boots/str_int_armour=500	Gloves/dex_int_armour=500	Gloves/str_int_armour=500	Sceptre=750	Talisman=400	Warstaff=250
+Intelligence2	1000	Body Armour/dex_int_armour=500	Body Armour/str_int_armour=500	Boots/dex_int_armour=500	Boots/str_int_armour=500	Gloves/dex_int_armour=500	Gloves/str_int_armour=500	Sceptre=750	Talisman=400	Warstaff=250
+Intelligence3	1000	Body Armour/dex_int_armour=500	Body Armour/str_int_armour=500	Boots/dex_int_armour=500	Boots/str_int_armour=500	Gloves/dex_int_armour=500	Gloves/str_int_armour=500	Sceptre=750	Talisman=400	Warstaff=250
+Intelligence4	1000	Body Armour/dex_int_armour=500	Body Armour/str_int_armour=500	Boots/dex_int_armour=500	Boots/str_int_armour=500	Gloves/dex_int_armour=500	Gloves/str_int_armour=500	Sceptre=750	Talisman=400	Warstaff=250
+Intelligence5	1000	Body Armour/dex_int_armour=500	Body Armour/str_int_armour=500	Boots/dex_int_armour=500	Boots/str_int_armour=500	Gloves/dex_int_armour=500	Gloves/str_int_armour=500	Sceptre=750	Talisman=400	Warstaff=250
+Intelligence6	1000	Body Armour/dex_int_armour=500	Body Armour/str_int_armour=500	Boots/dex_int_armour=500	Boots/str_int_armour=500	Gloves/dex_int_armour=500	Gloves/str_int_armour=500	Sceptre=750	Talisman=400	Warstaff=250
+Intelligence7	1000	Body Armour/dex_int_armour=500	Body Armour/str_int_armour=500	Boots/dex_int_armour=500	Boots/str_int_armour=500	Gloves/dex_int_armour=500	Gloves/str_int_armour=500	Sceptre=750	Talisman=400	Warstaff=250
+Intelligence8	1000	Body Armour/dex_int_armour=500	Body Armour/str_int_armour=500	Boots/dex_int_armour=500	Boots/str_int_armour=500	Gloves/dex_int_armour=500	Gloves/str_int_armour=500	Sceptre=750	Talisman=400	Warstaff=250
+Intelligence9	1000
+ItemFoundRarityIncrease1	1000
+ItemFoundRarityIncrease2	1000
+ItemFoundRarityIncrease3	1000
+ItemFoundRarityIncreasePrefix1	1000
+ItemFoundRarityIncreasePrefix2	1000
+ItemFoundRarityIncreasePrefix3	1000
+LifeGainPerTarget1	1000
+LifeGainPerTarget2	1000
+LifeGainPerTarget3	1000
+LifeGainPerTarget4	1000
+LifeGainPerTargetLocal1	1000
+LifeGainPerTargetLocal2	1000
+LifeGainPerTargetLocal3	1000
+LifeGainPerTargetLocal4	1000
+LifeGainedFromEnemyDeath1	750
+LifeGainedFromEnemyDeath2	750
+LifeGainedFromEnemyDeath3	750
+LifeGainedFromEnemyDeath4	750
+LifeGainedFromEnemyDeath5	750
+LifeGainedFromEnemyDeath6	750
+LifeGainedFromEnemyDeath7	750
+LifeGainedFromEnemyDeath8	750
+LifeLeech2	1000
+LifeLeech3	1000
+LifeLeech4	1000
+LifeLeech5	1000
+LifeLeechLocal2	1000
+LifeLeechLocal3	1000
+LifeLeechLocal4	1000
+LifeLeechLocal5	1000
+LifeRegeneration1	1000
+LifeRegeneration10__	1000
+LifeRegeneration11____	1000
+LifeRegeneration2	1000
+LifeRegeneration3	1000
+LifeRegeneration4	1000
+LifeRegeneration5	1000
+LifeRegeneration6	1000
+LifeRegeneration7	1000
+LifeRegeneration8_	1000
+LifeRegeneration9	1000
+LightRadiusAndAccuracy1	1000
+LightRadiusAndAccuracy2	1000
+LightRadiusAndAccuracy3	1000
+LightRadiusAndManaRegeneration1	1000
+LightRadiusAndManaRegeneration2	1000
+LightRadiusAndManaRegeneration3	1000
+LightningDamagePercent1	500
+LightningDamagePercent2	500
+LightningDamagePercent3	500
+LightningDamagePercent4	500
+LightningDamagePercent5	500
+LightningDamagePercent6	500
+LightningResist1	1000
+LightningResist2	1000
+LightningResist3	1000
+LightningResist4	1000
+LightningResist5	1000
+LightningResist6	1000
+LightningResist7	1000
+LightningResist8	1000
+LocalAddedColdDamage1	800
+LocalAddedColdDamage10__	80
+LocalAddedColdDamage2	800
+LocalAddedColdDamage3	800
+LocalAddedColdDamage4	800
+LocalAddedColdDamage5	800
+LocalAddedColdDamage6	800
+LocalAddedColdDamage7	480
+LocalAddedColdDamage8	320
+LocalAddedColdDamage9	200
+LocalAddedColdDamageTwoHand1	800	Talisman=1000	Warstaff=900
+LocalAddedColdDamageTwoHand10	80	Talisman=100	Warstaff=90
+LocalAddedColdDamageTwoHand2	800	Talisman=1000	Warstaff=900
+LocalAddedColdDamageTwoHand3	800	Talisman=1000	Warstaff=900
+LocalAddedColdDamageTwoHand4	800	Talisman=1000	Warstaff=900
+LocalAddedColdDamageTwoHand5	800	Talisman=1000	Warstaff=900
+LocalAddedColdDamageTwoHand6	800	Talisman=1000	Warstaff=900
+LocalAddedColdDamageTwoHand7	480	Talisman=600	Warstaff=540
+LocalAddedColdDamageTwoHand8	320	Talisman=400	Warstaff=360
+LocalAddedColdDamageTwoHand9	200	Talisman=250	Warstaff=225
+LocalAddedFireDamage1	1200	Bow=800	Spear=900
+LocalAddedFireDamage10_	120	Bow=80	Spear=90
+LocalAddedFireDamage2	1200	Bow=800	Spear=900
+LocalAddedFireDamage3	1200	Bow=800	Spear=900
+LocalAddedFireDamage4	1200	Bow=800	Spear=900
+LocalAddedFireDamage5	1200	Bow=800	Spear=900
+LocalAddedFireDamage6	1200	Bow=800	Spear=900
+LocalAddedFireDamage7	720	Bow=480	Spear=540
+LocalAddedFireDamage8	480	Bow=320	Spear=360
+LocalAddedFireDamage9	300	Bow=200	Spear=225
+LocalAddedFireDamageTwoHand1	1200	Crossbow=1000	Talisman=1100	Warstaff=800
+LocalAddedFireDamageTwoHand10	120	Crossbow=100	Talisman=110	Warstaff=80
+LocalAddedFireDamageTwoHand2	1200	Crossbow=1000	Talisman=1100	Warstaff=800
+LocalAddedFireDamageTwoHand3	1200	Crossbow=1000	Talisman=1100	Warstaff=800
+LocalAddedFireDamageTwoHand4	1200	Crossbow=1000	Talisman=1100	Warstaff=800
+LocalAddedFireDamageTwoHand5	1200	Crossbow=1000	Talisman=1100	Warstaff=800
+LocalAddedFireDamageTwoHand6	1200	Crossbow=1000	Talisman=1100	Warstaff=800
+LocalAddedFireDamageTwoHand7	720	Crossbow=600	Talisman=660	Warstaff=480
+LocalAddedFireDamageTwoHand8_	480	Crossbow=400	Talisman=440	Warstaff=320
+LocalAddedFireDamageTwoHand9	300	Crossbow=250	Talisman=275	Warstaff=200
+LocalAddedLightningDamage1	1200	One Hand Mace=800	Spear=1100
+LocalAddedLightningDamage10	120	One Hand Mace=80	Spear=110
+LocalAddedLightningDamage2	1200	One Hand Mace=800	Spear=1100
+LocalAddedLightningDamage3	1200	One Hand Mace=800	Spear=1100
+LocalAddedLightningDamage4	1200	One Hand Mace=800	Spear=1100
+LocalAddedLightningDamage5	1200	One Hand Mace=800	Spear=1100
+LocalAddedLightningDamage6	1200	One Hand Mace=800	Spear=1100
+LocalAddedLightningDamage7	720	One Hand Mace=480	Spear=660
+LocalAddedLightningDamage8	480	One Hand Mace=320	Spear=440
+LocalAddedLightningDamage9	300	One Hand Mace=200	Spear=275
+LocalAddedLightningDamageTwoHand10	80	Crossbow=100	Warstaff=110
+LocalAddedLightningDamageTwoHand1_	800	Crossbow=1000	Warstaff=1100
+LocalAddedLightningDamageTwoHand2	800	Crossbow=1000	Warstaff=1100
+LocalAddedLightningDamageTwoHand3	800	Crossbow=1000	Warstaff=1100
+LocalAddedLightningDamageTwoHand4	800	Crossbow=1000	Warstaff=1100
+LocalAddedLightningDamageTwoHand5	800	Crossbow=1000	Warstaff=1100
+LocalAddedLightningDamageTwoHand6	800	Crossbow=1000	Warstaff=1100
+LocalAddedLightningDamageTwoHand7	480	Crossbow=600	Warstaff=660
+LocalAddedLightningDamageTwoHand8	440	Crossbow=400	Talisman=360	Two Hand Mace=320
+LocalAddedLightningDamageTwoHand9	200	Crossbow=250	Warstaff=275
+LocalAddedPhysicalDamage1	1000
+LocalAddedPhysicalDamage2	1000
+LocalAddedPhysicalDamage3	1000
+LocalAddedPhysicalDamage4	1000
+LocalAddedPhysicalDamage5	1000
+LocalAddedPhysicalDamage6	600
+LocalAddedPhysicalDamage7	400
+LocalAddedPhysicalDamage8	200
+LocalAddedPhysicalDamage9	100
+LocalAddedPhysicalDamageTwoHand1	1000
+LocalAddedPhysicalDamageTwoHand2	1000
+LocalAddedPhysicalDamageTwoHand3	1000
+LocalAddedPhysicalDamageTwoHand4	1000
+LocalAddedPhysicalDamageTwoHand5	1000
+LocalAddedPhysicalDamageTwoHand6	600
+LocalAddedPhysicalDamageTwoHand7	400
+LocalAddedPhysicalDamageTwoHand8	200
+LocalAddedPhysicalDamageTwoHand9	100
+LocalArmourAndEnergyShieldAndStunThreshold1	1000
+LocalArmourAndEnergyShieldAndStunThreshold2	1000
+LocalArmourAndEnergyShieldAndStunThreshold3	1000
+LocalArmourAndEnergyShieldAndStunThreshold4	1000
+LocalArmourAndEnergyShieldAndStunThreshold5	1000
+LocalArmourAndEnergyShieldAndStunThreshold6	1000
+LocalArmourAndEvasionAndStunThreshold1	1000
+LocalArmourAndEvasionAndStunThreshold2	1000
+LocalArmourAndEvasionAndStunThreshold3	1000
+LocalArmourAndEvasionAndStunThreshold4	1000
+LocalArmourAndEvasionAndStunThreshold5	1000
+LocalArmourAndEvasionAndStunThreshold6	1000
+LocalArmourAndStunThreshold1	1000
+LocalArmourAndStunThreshold2	1000
+LocalArmourAndStunThreshold3	1000
+LocalArmourAndStunThreshold4	1000
+LocalArmourAndStunThreshold5	1000
+LocalArmourAndStunThreshold6	1000
+LocalBaseArmourAndEnergyShield1	1000
+LocalBaseArmourAndEnergyShield2_	1000
+LocalBaseArmourAndEnergyShield3	1000
+LocalBaseArmourAndEnergyShield4	1000
+LocalBaseArmourAndEnergyShield5	1000
+LocalBaseArmourAndEnergyShield6	1000
+LocalBaseArmourAndEnergyShield7	1000
+LocalBaseArmourAndEnergyShield8	1000
+LocalBaseArmourAndEvasionRating1	1000
+LocalBaseArmourAndEvasionRating2	1000
+LocalBaseArmourAndEvasionRating3	1000
+LocalBaseArmourAndEvasionRating4	1000
+LocalBaseArmourAndEvasionRating5	1000
+LocalBaseArmourAndEvasionRating6_	1000
+LocalBaseArmourAndEvasionRating7	1000
+LocalBaseArmourAndEvasionRating8	1000
+LocalBaseEvasionRatingAndEnergyShield1	1000
+LocalBaseEvasionRatingAndEnergyShield2	1000
+LocalBaseEvasionRatingAndEnergyShield3	1000
+LocalBaseEvasionRatingAndEnergyShield4	1000
+LocalBaseEvasionRatingAndEnergyShield5_	1000
+LocalBaseEvasionRatingAndEnergyShield6	1000
+LocalBaseEvasionRatingAndEnergyShield7___	1000
+LocalBaseEvasionRatingAndEnergyShield8___	1000
+LocalBlockChance1	1000
+LocalBlockChance2	1000
+LocalBlockChance3	1000
+LocalCriticalMultiplier1	1000
+LocalCriticalMultiplier2	1000
+LocalCriticalMultiplier3	1000
+LocalCriticalMultiplier4	500
+LocalCriticalMultiplier5	250
+LocalCriticalMultiplier6	125
+LocalEnergyShieldAndStunThreshold1	1000
+LocalEnergyShieldAndStunThreshold2	1000
+LocalEnergyShieldAndStunThreshold3	1000
+LocalEnergyShieldAndStunThreshold4	1000
+LocalEnergyShieldAndStunThreshold5	1000
+LocalEnergyShieldAndStunThreshold6	1000
+LocalEvasionAndEnergyShieldAndStunThreshold1	1000
+LocalEvasionAndEnergyShieldAndStunThreshold2	1000
+LocalEvasionAndEnergyShieldAndStunThreshold3	1000
+LocalEvasionAndEnergyShieldAndStunThreshold4	1000
+LocalEvasionAndEnergyShieldAndStunThreshold5	1000
+LocalEvasionAndEnergyShieldAndStunThreshold6	1000
+LocalEvasionAndStunThreshold1	1000
+LocalEvasionAndStunThreshold2	1000
+LocalEvasionAndStunThreshold3	1000
+LocalEvasionAndStunThreshold4	1000
+LocalEvasionAndStunThreshold5	1000
+LocalEvasionAndStunThreshold6	1000
+LocalIncreasedAccuracy1	800
+LocalIncreasedAccuracy10	100
+LocalIncreasedAccuracy2	800
+LocalIncreasedAccuracy3	800
+LocalIncreasedAccuracy4	800
+LocalIncreasedAccuracy5	800
+LocalIncreasedAccuracy6	600
+LocalIncreasedAccuracy7	600
+LocalIncreasedAccuracy8	300
+LocalIncreasedAccuracy9_	200
+LocalIncreasedArmourAndBase1	1000
+LocalIncreasedArmourAndBase2	1000
+LocalIncreasedArmourAndBase3	1000
+LocalIncreasedArmourAndBase4	1000
+LocalIncreasedArmourAndBase5	1000
+LocalIncreasedArmourAndBase6	1000
+LocalIncreasedArmourAndEnergyShield1	1000
+LocalIncreasedArmourAndEnergyShield2	1000
+LocalIncreasedArmourAndEnergyShield3	1000
+LocalIncreasedArmourAndEnergyShield4	1000
+LocalIncreasedArmourAndEnergyShield5	1000
+LocalIncreasedArmourAndEnergyShield6	1000
+LocalIncreasedArmourAndEnergyShield7	1000
+LocalIncreasedArmourAndEnergyShield8	1000
+LocalIncreasedArmourAndEnergyShieldAndBase1	1000
+LocalIncreasedArmourAndEnergyShieldAndBase2	1000
+LocalIncreasedArmourAndEnergyShieldAndBase3	1000
+LocalIncreasedArmourAndEnergyShieldAndBase4	1000
+LocalIncreasedArmourAndEnergyShieldAndBase5	1000
+LocalIncreasedArmourAndEnergyShieldAndBase6	1000
+LocalIncreasedArmourAndEnergyShieldAndLife1	1000
+LocalIncreasedArmourAndEnergyShieldAndLife2	1000
+LocalIncreasedArmourAndEnergyShieldAndLife3	1000
+LocalIncreasedArmourAndEnergyShieldAndLife4	1000
+LocalIncreasedArmourAndEnergyShieldAndLife5	1000
+LocalIncreasedArmourAndEnergyShieldAndLife6	1000
+LocalIncreasedArmourAndEnergyShieldAndMana1	1000
+LocalIncreasedArmourAndEnergyShieldAndMana2	1000
+LocalIncreasedArmourAndEnergyShieldAndMana3	1000
+LocalIncreasedArmourAndEnergyShieldAndMana4	1000
+LocalIncreasedArmourAndEnergyShieldAndMana5	1000
+LocalIncreasedArmourAndEnergyShieldAndMana6	1000
+LocalIncreasedArmourAndEvasion1	1000
+LocalIncreasedArmourAndEvasion2	1000
+LocalIncreasedArmourAndEvasion3	1000
+LocalIncreasedArmourAndEvasion4	1000
+LocalIncreasedArmourAndEvasion5	1000
+LocalIncreasedArmourAndEvasion6	1000
+LocalIncreasedArmourAndEvasion7	1000
+LocalIncreasedArmourAndEvasion8	1000
+LocalIncreasedArmourAndEvasionAndBase1	1000
+LocalIncreasedArmourAndEvasionAndBase2	1000
+LocalIncreasedArmourAndEvasionAndBase3	1000
+LocalIncreasedArmourAndEvasionAndBase4	1000
+LocalIncreasedArmourAndEvasionAndBase5	1000
+LocalIncreasedArmourAndEvasionAndBase6	1000
+LocalIncreasedArmourAndEvasionAndLife1	1000
+LocalIncreasedArmourAndEvasionAndLife2	1000
+LocalIncreasedArmourAndEvasionAndLife3	1000
+LocalIncreasedArmourAndEvasionAndLife4	1000
+LocalIncreasedArmourAndEvasionAndLife5	1000
+LocalIncreasedArmourAndEvasionAndLife6	1000
+LocalIncreasedArmourAndEvasionAndMana1	1000
+LocalIncreasedArmourAndEvasionAndMana2	1000
+LocalIncreasedArmourAndEvasionAndMana3	1000
+LocalIncreasedArmourAndEvasionAndMana4	1000
+LocalIncreasedArmourAndEvasionAndMana5	1000
+LocalIncreasedArmourAndEvasionAndMana6	1000
+LocalIncreasedArmourAndLife1	1000
+LocalIncreasedArmourAndLife2	1000
+LocalIncreasedArmourAndLife3	1000
+LocalIncreasedArmourAndLife4	1000
+LocalIncreasedArmourAndLife5	1000
+LocalIncreasedArmourAndLife6	1000
+LocalIncreasedArmourAndMana1	1000
+LocalIncreasedArmourAndMana2	1000
+LocalIncreasedArmourAndMana3	1000
+LocalIncreasedArmourAndMana4	1000
+LocalIncreasedArmourAndMana5	1000
+LocalIncreasedArmourAndMana6	1000
+LocalIncreasedAttackSpeed1	1000
+LocalIncreasedAttackSpeed2	1000
+LocalIncreasedAttackSpeed3	1000
+LocalIncreasedAttackSpeed4	1000	Bow=500	Crossbow=500
+LocalIncreasedAttackSpeed5	500	Bow=400	Crossbow=400
+LocalIncreasedAttackSpeed6	500
+LocalIncreasedAttackSpeed7	200
+LocalIncreasedAttackSpeed8	100
+LocalIncreasedEnergyShield1	1000
+LocalIncreasedEnergyShield10	1000
+LocalIncreasedEnergyShield11	1000
+LocalIncreasedEnergyShield2	1000
+LocalIncreasedEnergyShield3	1000
+LocalIncreasedEnergyShield4	1000
+LocalIncreasedEnergyShield5	1000
+LocalIncreasedEnergyShield6	1000
+LocalIncreasedEnergyShield7	1000
+LocalIncreasedEnergyShield8	1000
+LocalIncreasedEnergyShield9	1000
+LocalIncreasedEnergyShieldAndBase1	1000
+LocalIncreasedEnergyShieldAndBase2	1000
+LocalIncreasedEnergyShieldAndBase3	1000
+LocalIncreasedEnergyShieldAndBase4	1000
+LocalIncreasedEnergyShieldAndBase5	1000
+LocalIncreasedEnergyShieldAndBase6	1000
+LocalIncreasedEnergyShieldAndLife1	1000
+LocalIncreasedEnergyShieldAndLife2	1000
+LocalIncreasedEnergyShieldAndLife3	1000
+LocalIncreasedEnergyShieldAndLife4	1000
+LocalIncreasedEnergyShieldAndLife5	1000
+LocalIncreasedEnergyShieldAndLife6	1000
+LocalIncreasedEnergyShieldAndMana1	1000
+LocalIncreasedEnergyShieldAndMana2	1000
+LocalIncreasedEnergyShieldAndMana3	1000
+LocalIncreasedEnergyShieldAndMana4	1000
+LocalIncreasedEnergyShieldAndMana5	1000
+LocalIncreasedEnergyShieldAndMana6	1000
+LocalIncreasedEnergyShieldPercent1	1000
+LocalIncreasedEnergyShieldPercent2	1000
+LocalIncreasedEnergyShieldPercent3	1000
+LocalIncreasedEnergyShieldPercent4	1000
+LocalIncreasedEnergyShieldPercent5	1000
+LocalIncreasedEnergyShieldPercent6	1000
+LocalIncreasedEnergyShieldPercent7_	1000
+LocalIncreasedEnergyShieldPercent8	1000
+LocalIncreasedEvasionAndBase1	1000
+LocalIncreasedEvasionAndBase2	1000
+LocalIncreasedEvasionAndBase3	1000
+LocalIncreasedEvasionAndBase4	1000
+LocalIncreasedEvasionAndBase5	1000
+LocalIncreasedEvasionAndBase6	1000
+LocalIncreasedEvasionAndEnergyShield1	1000
+LocalIncreasedEvasionAndEnergyShield2	1000
+LocalIncreasedEvasionAndEnergyShield3	1000
+LocalIncreasedEvasionAndEnergyShield4	1000
+LocalIncreasedEvasionAndEnergyShield5_	1000
+LocalIncreasedEvasionAndEnergyShield6	1000
+LocalIncreasedEvasionAndEnergyShield7	1000
+LocalIncreasedEvasionAndEnergyShield8	1000
+LocalIncreasedEvasionAndEnergyShieldAndBase1	1000
+LocalIncreasedEvasionAndEnergyShieldAndBase2	1000
+LocalIncreasedEvasionAndEnergyShieldAndBase3	1000
+LocalIncreasedEvasionAndEnergyShieldAndBase4	1000
+LocalIncreasedEvasionAndEnergyShieldAndBase5	1000
+LocalIncreasedEvasionAndEnergyShieldAndBase6	1000
+LocalIncreasedEvasionAndEnergyShieldAndLife1	1000
+LocalIncreasedEvasionAndEnergyShieldAndLife2	1000
+LocalIncreasedEvasionAndEnergyShieldAndLife3	1000
+LocalIncreasedEvasionAndEnergyShieldAndLife4	1000
+LocalIncreasedEvasionAndEnergyShieldAndLife5	1000
+LocalIncreasedEvasionAndEnergyShieldAndLife6	1000
+LocalIncreasedEvasionAndEnergyShieldAndMana1	1000
+LocalIncreasedEvasionAndEnergyShieldAndMana2	1000
+LocalIncreasedEvasionAndEnergyShieldAndMana3	1000
+LocalIncreasedEvasionAndEnergyShieldAndMana4	1000
+LocalIncreasedEvasionAndEnergyShieldAndMana5	1000
+LocalIncreasedEvasionAndEnergyShieldAndMana6	1000
+LocalIncreasedEvasionAndLife1	1000
+LocalIncreasedEvasionAndLife2	1000
+LocalIncreasedEvasionAndLife3	1000
+LocalIncreasedEvasionAndLife4	1000
+LocalIncreasedEvasionAndLife5	1000
+LocalIncreasedEvasionAndLife6	1000
+LocalIncreasedEvasionAndMana1	1000
+LocalIncreasedEvasionAndMana2	1000
+LocalIncreasedEvasionAndMana3	1000
+LocalIncreasedEvasionAndMana4	1000
+LocalIncreasedEvasionAndMana5	1000
+LocalIncreasedEvasionAndMana6	1000
+LocalIncreasedEvasionRating1	1000
+LocalIncreasedEvasionRating10	1000
+LocalIncreasedEvasionRating11	1000
+LocalIncreasedEvasionRating2	1000
+LocalIncreasedEvasionRating3	1000
+LocalIncreasedEvasionRating4	1000
+LocalIncreasedEvasionRating5	1000
+LocalIncreasedEvasionRating6	1000
+LocalIncreasedEvasionRating7_	1000
+LocalIncreasedEvasionRating8	1000
+LocalIncreasedEvasionRating9___	1000
+LocalIncreasedEvasionRatingPercent1	1000
+LocalIncreasedEvasionRatingPercent2	1000
+LocalIncreasedEvasionRatingPercent3	1000
+LocalIncreasedEvasionRatingPercent4	1000
+LocalIncreasedEvasionRatingPercent5	1000
+LocalIncreasedEvasionRatingPercent6	1000
+LocalIncreasedEvasionRatingPercent7	1000
+LocalIncreasedEvasionRatingPercent8	1000
+LocalIncreasedPhysicalDamagePercent1	1000
+LocalIncreasedPhysicalDamagePercent2	1000
+LocalIncreasedPhysicalDamagePercent3	1000
+LocalIncreasedPhysicalDamagePercent4	400
+LocalIncreasedPhysicalDamagePercent5	200
+LocalIncreasedPhysicalDamagePercent6	100
+LocalIncreasedPhysicalDamagePercent7	50
+LocalIncreasedPhysicalDamagePercent8	25
+LocalIncreasedPhysicalDamagePercentAndAccuracyRating1	1000
+LocalIncreasedPhysicalDamagePercentAndAccuracyRating2	1000
+LocalIncreasedPhysicalDamagePercentAndAccuracyRating3	1000
+LocalIncreasedPhysicalDamagePercentAndAccuracyRating4	1000
+LocalIncreasedPhysicalDamagePercentAndAccuracyRating5	600
+LocalIncreasedPhysicalDamagePercentAndAccuracyRating6	400
+LocalIncreasedPhysicalDamagePercentAndAccuracyRating7	200
+LocalIncreasedPhysicalDamagePercentAndAccuracyRating8	100
+LocalIncreasedPhysicalDamageReductionRating1	1000
+LocalIncreasedPhysicalDamageReductionRating10	1000
+LocalIncreasedPhysicalDamageReductionRating11	1000
+LocalIncreasedPhysicalDamageReductionRating2	1000
+LocalIncreasedPhysicalDamageReductionRating3	1000
+LocalIncreasedPhysicalDamageReductionRating4	1000
+LocalIncreasedPhysicalDamageReductionRating5	1000
+LocalIncreasedPhysicalDamageReductionRating6	1000
+LocalIncreasedPhysicalDamageReductionRating7__	1000
+LocalIncreasedPhysicalDamageReductionRating8	1000
+LocalIncreasedPhysicalDamageReductionRating9_	1000
+LocalIncreasedPhysicalDamageReductionRatingPercent1	1000
+LocalIncreasedPhysicalDamageReductionRatingPercent2	1000
+LocalIncreasedPhysicalDamageReductionRatingPercent3	1000
+LocalIncreasedPhysicalDamageReductionRatingPercent4	1000
+LocalIncreasedPhysicalDamageReductionRatingPercent5	1000
+LocalIncreasedPhysicalDamageReductionRatingPercent6	1000
+LocalIncreasedPhysicalDamageReductionRatingPercent7	1000
+LocalIncreasedPhysicalDamageReductionRatingPercent8_	1000
+LocalIncreasedSpiritAndMana1	1000
+LocalIncreasedSpiritAndMana2	1000
+LocalIncreasedSpiritAndMana3	1000
+LocalIncreasedSpiritAndMana4	600
+LocalIncreasedSpiritAndMana5	400
+LocalIncreasedSpiritAndMana6	200
+LocalIncreasedSpiritAndMana7	100
+LocalIncreasedSpiritPercent1	1000
+LocalIncreasedSpiritPercent2	1000
+LocalIncreasedSpiritPercent3	1000
+LocalIncreasedSpiritPercent4	600
+LocalIncreasedSpiritPercent5	400
+LocalIncreasedSpiritPercent6	200
+LocalIncreasedSpiritPercent7	100
+LocalIncreasedSpiritPercent8	50
+LocalLightRadiusAndAccuracy1	1000
+LocalLightRadiusAndAccuracy2	1000
+LocalLightRadiusAndAccuracy3	1000
+ManaGainedFromEnemyDeath1	750
+ManaGainedFromEnemyDeath2	750
+ManaGainedFromEnemyDeath3	750
+ManaGainedFromEnemyDeath4	750
+ManaGainedFromEnemyDeath5	750
+ManaGainedFromEnemyDeath6	750
+ManaGainedFromEnemyDeath7	750
+ManaGainedFromEnemyDeath8	750
+ManaLeech2	1000
+ManaLeech3	1000
+ManaLeech4	1000
+ManaLeech5	1000
+ManaLeechLocal2	1000
+ManaLeechLocal3	1000
+ManaLeechLocal4	1000
+ManaLeechLocal5	1000
+ManaRegeneration1	1000
+ManaRegeneration2	1000
+ManaRegeneration3	1000
+ManaRegeneration4	1000
+ManaRegeneration5	1000
+ManaRegeneration6	1000
+ManaRegenerationTwoHand1	1000
+ManaRegenerationTwoHand2	1000
+ManaRegenerationTwoHand3	1000
+ManaRegenerationTwoHand4	1000
+ManaRegenerationTwoHand5	1000
+ManaRegenerationTwoHand6	1000
+MaximumChaosResist1	125
+MaximumChaosResist2_	125
+MaximumChaosResist3	125
+MaximumColdResist1	250
+MaximumColdResist2	250
+MaximumColdResist3	250
+MaximumElementalResistance1	125
+MaximumElementalResistance2	125
+MaximumFireResist1	250
+MaximumFireResist2_	250
+MaximumFireResist3	250
+MaximumLifeIncrease1	300
+MaximumLifeIncrease2	300
+MaximumLifeIncrease3	300
+MaximumLightningResist1	250
+MaximumLightningResist2___	250
+MaximumLightningResist3	250
+MaximumManaIncrease1	300
+MaximumManaIncrease2	300
+MaximumManaIncrease3	300
+MinionLife1	1000
+MinionLife2	1000
+MinionLife3	1000
+MinionLife4	1000
+MinionLife5	1000
+MinionLife6	1000
+MovementVelocity1	1000
+MovementVelocity2	1000
+MovementVelocity3	1000
+MovementVelocity4	1000
+MovementVelocity5	1000
+MovementVelocity6	1000
+NearbyAlliesAddedColdDamage1	500
+NearbyAlliesAddedColdDamage2	500
+NearbyAlliesAddedColdDamage3	500
+NearbyAlliesAddedColdDamage4	500
+NearbyAlliesAddedColdDamage5	500
+NearbyAlliesAddedColdDamage6	500
+NearbyAlliesAddedColdDamage7	400
+NearbyAlliesAddedColdDamage8	300
+NearbyAlliesAddedColdDamage9	200
+NearbyAlliesAddedFireDamage1	500
+NearbyAlliesAddedFireDamage2	500
+NearbyAlliesAddedFireDamage3	500
+NearbyAlliesAddedFireDamage4	500
+NearbyAlliesAddedFireDamage5	500
+NearbyAlliesAddedFireDamage6	500
+NearbyAlliesAddedFireDamage7	400
+NearbyAlliesAddedFireDamage8	300
+NearbyAlliesAddedFireDamage9	200
+NearbyAlliesAddedLightningDamage1	500
+NearbyAlliesAddedLightningDamage2	500
+NearbyAlliesAddedLightningDamage3	500
+NearbyAlliesAddedLightningDamage4	500
+NearbyAlliesAddedLightningDamage5	500
+NearbyAlliesAddedLightningDamage6	500
+NearbyAlliesAddedLightningDamage7	400
+NearbyAlliesAddedLightningDamage8	300
+NearbyAlliesAddedLightningDamage9	200
+NearbyAlliesAddedPhysicalDamage1	500
+NearbyAlliesAddedPhysicalDamage2	500
+NearbyAlliesAddedPhysicalDamage3	500
+NearbyAlliesAddedPhysicalDamage4	500
+NearbyAlliesAddedPhysicalDamage5	500
+NearbyAlliesAddedPhysicalDamage6	500
+NearbyAlliesAddedPhysicalDamage7	400
+NearbyAlliesAddedPhysicalDamage8	300
+NearbyAlliesAddedPhysicalDamage9	200
+NearbyAlliesAllDamage1	1000
+NearbyAlliesAllDamage2	1000
+NearbyAlliesAllDamage3	1000
+NearbyAlliesAllDamage4	600
+NearbyAlliesAllDamage5	400
+NearbyAlliesAllDamage6	200
+NearbyAlliesAllDamage7	100
+NearbyAlliesAllDamage8	50
+NearbyAlliesAllResistances1	800
+NearbyAlliesAllResistances2	800
+NearbyAlliesAllResistances3	800
+NearbyAlliesAllResistances4	800
+NearbyAlliesAllResistances5	800
+NearbyAlliesAllResistances6	800
+NearbyAlliesCriticalMultiplier1	1000
+NearbyAlliesCriticalMultiplier2	1000
+NearbyAlliesCriticalMultiplier3	1000
+NearbyAlliesCriticalMultiplier4	500
+NearbyAlliesCriticalMultiplier5	250
+NearbyAlliesCriticalMultiplier6	125
+NearbyAlliesCriticalStrikeChance1	1000
+NearbyAlliesCriticalStrikeChance2	1000
+NearbyAlliesCriticalStrikeChance3	1000
+NearbyAlliesCriticalStrikeChance4	500
+NearbyAlliesCriticalStrikeChance5	250
+NearbyAlliesCriticalStrikeChance6	125
+NearbyAlliesIncreasedAttackSpeed1	1000
+NearbyAlliesIncreasedAttackSpeed2	1000
+NearbyAlliesIncreasedAttackSpeed3	1000
+NearbyAlliesIncreasedAttackSpeed4	1000
+NearbyAlliesIncreasedCastSpeed1	1000
+NearbyAlliesIncreasedCastSpeed2	1000
+NearbyAlliesIncreasedCastSpeed3	1000
+NearbyAlliesIncreasedCastSpeed4	1000
+NearbyAlliesLifeRegeneration1	1000
+NearbyAlliesLifeRegeneration10	1000
+NearbyAlliesLifeRegeneration2	1000
+NearbyAlliesLifeRegeneration3	1000
+NearbyAlliesLifeRegeneration4	1000
+NearbyAlliesLifeRegeneration5	1000
+NearbyAlliesLifeRegeneration6	1000
+NearbyAlliesLifeRegeneration7	1000
+NearbyAlliesLifeRegeneration8	1000
+NearbyAlliesLifeRegeneration9	1000
+PresenceRadius1	500
+PresenceRadius2	500
+PresenceRadius3	500
+PresenceRadius4	500
+ProjectileSpeed1	1000
+ProjectileSpeed2	1000
+ProjectileSpeed3	1000
+ProjectileSpeed4	1000
+ProjectileSpeed5	1000
+ReducedBleedDuration1	500
+ReducedBleedDuration2	500
+ReducedBleedDuration3	500
+ReducedBleedDuration4	500
+ReducedBleedDuration5	500
+ReducedBurnDuration1	500
+ReducedBurnDuration2	500
+ReducedBurnDuration3	500
+ReducedBurnDuration4	500
+ReducedBurnDuration5	500
+ReducedChillDuration1	500
+ReducedChillDuration2	500
+ReducedChillDuration3	500
+ReducedChillDuration4	500
+ReducedChillDuration5	500
+ReducedFreezeDuration1	500
+ReducedFreezeDuration2	500
+ReducedFreezeDuration3	500
+ReducedFreezeDuration4	500
+ReducedFreezeDuration5	500
+ReducedLocalAttributeRequirements1	1000	Body Armour/dex_armour=900	Body Armour/dex_int_armour=900	Body Armour/int_armour=900	Body Armour/str_armour=900	Body Armour/str_dex_armour=900	Body Armour/str_int_armour=900	Boots/dex_armour=750	Boots/dex_int_armour=750	Boots/int_armour=750	Boots/str_armour=750	Boots/str_dex_armour=750	Boots/str_int_armour=750	Buckler=800	Focus=800	Gloves/dex_armour=700	Gloves/dex_int_armour=700	Gloves/int_armour=700	Gloves/str_armour=700	Gloves/str_dex_armour=700	Gloves/str_int_armour=700	Helmet/dex_armour=800	Helmet/dex_int_armour=800	Helmet/int_armour=800	Helmet/str_armour=800	Helmet/str_dex_armour=800	Helmet/str_int_armour=800
+ReducedLocalAttributeRequirements2	1000	Body Armour/dex_armour=900	Body Armour/dex_int_armour=900	Body Armour/int_armour=900	Body Armour/str_armour=900	Body Armour/str_dex_armour=900	Body Armour/str_int_armour=900	Boots/dex_armour=750	Boots/dex_int_armour=750	Boots/int_armour=750	Boots/str_armour=750	Boots/str_dex_armour=750	Boots/str_int_armour=750	Buckler=800	Focus=800	Gloves/dex_armour=700	Gloves/dex_int_armour=700	Gloves/int_armour=700	Gloves/str_armour=700	Gloves/str_dex_armour=700	Gloves/str_int_armour=700	Helmet/dex_armour=800	Helmet/dex_int_armour=800	Helmet/int_armour=800	Helmet/str_armour=800	Helmet/str_dex_armour=800	Helmet/str_int_armour=800
+ReducedLocalAttributeRequirements3	1000	Body Armour/dex_armour=900	Body Armour/dex_int_armour=900	Body Armour/int_armour=900	Body Armour/str_armour=900	Body Armour/str_dex_armour=900	Body Armour/str_int_armour=900	Boots/dex_armour=750	Boots/dex_int_armour=750	Boots/int_armour=750	Boots/str_armour=750	Boots/str_dex_armour=750	Boots/str_int_armour=750	Buckler=800	Focus=800	Gloves/dex_armour=700	Gloves/dex_int_armour=700	Gloves/int_armour=700	Gloves/str_armour=700	Gloves/str_dex_armour=700	Gloves/str_int_armour=700	Helmet/dex_armour=800	Helmet/dex_int_armour=800	Helmet/int_armour=800	Helmet/str_armour=800	Helmet/str_dex_armour=800	Helmet/str_int_armour=800
+ReducedLocalAttributeRequirements4	1000	Body Armour/dex_armour=900	Body Armour/dex_int_armour=900	Body Armour/int_armour=900	Body Armour/str_armour=900	Body Armour/str_dex_armour=900	Body Armour/str_int_armour=900	Boots/dex_armour=750	Boots/dex_int_armour=750	Boots/int_armour=750	Boots/str_armour=750	Boots/str_dex_armour=750	Boots/str_int_armour=750	Buckler=800	Focus=800	Gloves/dex_armour=700	Gloves/dex_int_armour=700	Gloves/int_armour=700	Gloves/str_armour=700	Gloves/str_dex_armour=700	Gloves/str_int_armour=700	Helmet/dex_armour=800	Helmet/dex_int_armour=800	Helmet/int_armour=800	Helmet/str_armour=800	Helmet/str_dex_armour=800	Helmet/str_int_armour=800
+ReducedLocalAttributeRequirements5	1000	Body Armour/dex_armour=900	Body Armour/dex_int_armour=900	Body Armour/int_armour=900	Body Armour/str_armour=900	Body Armour/str_dex_armour=900	Body Armour/str_int_armour=900	Boots/dex_armour=750	Boots/dex_int_armour=750	Boots/int_armour=750	Boots/str_armour=750	Boots/str_dex_armour=750	Boots/str_int_armour=750	Buckler=800	Focus=800	Gloves/dex_armour=700	Gloves/dex_int_armour=700	Gloves/int_armour=700	Gloves/str_armour=700	Gloves/str_dex_armour=700	Gloves/str_int_armour=700	Helmet/dex_armour=800	Helmet/dex_int_armour=800	Helmet/int_armour=800	Helmet/str_armour=800	Helmet/str_dex_armour=800	Helmet/str_int_armour=800
+ReducedPoisonDuration1	500
+ReducedPoisonDuration2	500
+ReducedPoisonDuration3	500
+ReducedPoisonDuration4	500
+ReducedPoisonDuration5	500
+ReducedShockDuration1	500
+ReducedShockDuration2	500
+ReducedShockDuration3	500
+ReducedShockDuration4	500
+ReducedShockDuration5	500
+ShockChanceIncrease1	1000
+ShockChanceIncrease2	1000
+ShockChanceIncrease3	1000
+ShockChanceIncrease4	500
+ShockChanceIncrease5	500
+SpellCriticalStrikeChance1	1000
+SpellCriticalStrikeChance2	1000
+SpellCriticalStrikeChance3	1000
+SpellCriticalStrikeChance4	500
+SpellCriticalStrikeChance5	250
+SpellCriticalStrikeChance6_	125
+SpellCriticalStrikeChanceTwoHand1	1000
+SpellCriticalStrikeChanceTwoHand2	1000
+SpellCriticalStrikeChanceTwoHand3	1000
+SpellCriticalStrikeChanceTwoHand4	500
+SpellCriticalStrikeChanceTwoHand5	250
+SpellCriticalStrikeChanceTwoHand6	125
+SpellCriticalStrikeMultiplier1	1000
+SpellCriticalStrikeMultiplier2	1000
+SpellCriticalStrikeMultiplier3	1000
+SpellCriticalStrikeMultiplier4	500
+SpellCriticalStrikeMultiplier5	250
+SpellCriticalStrikeMultiplier6	125
+SpellCriticalStrikeMultiplierTwoHand1	1000
+SpellCriticalStrikeMultiplierTwoHand2	1000
+SpellCriticalStrikeMultiplierTwoHand3	1000
+SpellCriticalStrikeMultiplierTwoHand4	500
+SpellCriticalStrikeMultiplierTwoHand5	250
+SpellCriticalStrikeMultiplierTwoHand6	125
+SpellDamage1	1000
+SpellDamage2	1000
+SpellDamage3	1000
+SpellDamage4	1000
+SpellDamage5	1000
+SpellDamage6	1000
+SpellDamageGainedAsCold1	500
+SpellDamageGainedAsCold2	500
+SpellDamageGainedAsCold3	500
+SpellDamageGainedAsCold4	500
+SpellDamageGainedAsCold5	500
+SpellDamageGainedAsCold6	500
+SpellDamageGainedAsColdTwoHand1	500
+SpellDamageGainedAsColdTwoHand2	500
+SpellDamageGainedAsColdTwoHand3	500
+SpellDamageGainedAsColdTwoHand4	500
+SpellDamageGainedAsColdTwoHand5	500
+SpellDamageGainedAsColdTwoHand6	500
+SpellDamageGainedAsFire1	500
+SpellDamageGainedAsFire2	500
+SpellDamageGainedAsFire3	500
+SpellDamageGainedAsFire4	500
+SpellDamageGainedAsFire5	500
+SpellDamageGainedAsFire6	500
+SpellDamageGainedAsFireTwoHand1	500
+SpellDamageGainedAsFireTwoHand2	500
+SpellDamageGainedAsFireTwoHand3	500
+SpellDamageGainedAsFireTwoHand4	500
+SpellDamageGainedAsFireTwoHand5	500
+SpellDamageGainedAsFireTwoHand6	500
+SpellDamageGainedAsLightning1	500
+SpellDamageGainedAsLightning2	500
+SpellDamageGainedAsLightning3	500
+SpellDamageGainedAsLightning4	500
+SpellDamageGainedAsLightning5	500
+SpellDamageGainedAsLightning6	500
+SpellDamageGainedAsLightningTwoHand1	500
+SpellDamageGainedAsLightningTwoHand2	500
+SpellDamageGainedAsLightningTwoHand3	500
+SpellDamageGainedAsLightningTwoHand4	500
+SpellDamageGainedAsLightningTwoHand5	500
+SpellDamageGainedAsLightningTwoHand6	500
+Strength1	1000	Body Armour/str_dex_armour=500	Body Armour/str_int_armour=500	Boots/str_dex_armour=500	Boots/str_int_armour=500	Crossbow=500	Gloves/str_dex_armour=500	Gloves/str_int_armour=500	Helmet/str_dex_armour=500	Helmet/str_int_armour=500	Sceptre=250	Spear=250	Talisman=600
+Strength2	1000	Body Armour/str_dex_armour=500	Body Armour/str_int_armour=500	Boots/str_dex_armour=500	Boots/str_int_armour=500	Crossbow=500	Gloves/str_dex_armour=500	Gloves/str_int_armour=500	Helmet/str_dex_armour=500	Helmet/str_int_armour=500	Sceptre=250	Spear=250	Talisman=600
+Strength3	1000	Body Armour/str_dex_armour=500	Body Armour/str_int_armour=500	Boots/str_dex_armour=500	Boots/str_int_armour=500	Crossbow=500	Gloves/str_dex_armour=500	Gloves/str_int_armour=500	Helmet/str_dex_armour=500	Helmet/str_int_armour=500	Sceptre=250	Spear=250	Talisman=600
+Strength4	1000	Body Armour/str_dex_armour=500	Body Armour/str_int_armour=500	Boots/str_dex_armour=500	Boots/str_int_armour=500	Crossbow=500	Gloves/str_dex_armour=500	Gloves/str_int_armour=500	Helmet/str_dex_armour=500	Helmet/str_int_armour=500	Sceptre=250	Spear=250	Talisman=600
+Strength5	1000	Body Armour/str_dex_armour=500	Body Armour/str_int_armour=500	Boots/str_dex_armour=500	Boots/str_int_armour=500	Crossbow=500	Gloves/str_dex_armour=500	Gloves/str_int_armour=500	Helmet/str_dex_armour=500	Helmet/str_int_armour=500	Sceptre=250	Spear=250	Talisman=600
+Strength6	1000	Body Armour/str_dex_armour=500	Body Armour/str_int_armour=500	Boots/str_dex_armour=500	Boots/str_int_armour=500	Crossbow=500	Gloves/str_dex_armour=500	Gloves/str_int_armour=500	Helmet/str_dex_armour=500	Helmet/str_int_armour=500	Sceptre=250	Spear=250	Talisman=600
+Strength7	1000	Body Armour/str_dex_armour=500	Body Armour/str_int_armour=500	Boots/str_dex_armour=500	Boots/str_int_armour=500	Crossbow=500	Gloves/str_dex_armour=500	Gloves/str_int_armour=500	Helmet/str_dex_armour=500	Helmet/str_int_armour=500	Sceptre=250	Spear=250	Talisman=600
+Strength8	1000	Body Armour/str_dex_armour=500	Body Armour/str_int_armour=500	Boots/str_dex_armour=500	Boots/str_int_armour=500	Crossbow=500	Gloves/str_dex_armour=500	Gloves/str_int_armour=500	Helmet/str_dex_armour=500	Helmet/str_int_armour=500	Sceptre=250	Spear=250	Talisman=600
+Strength9	1000
+StunDamageIncrease1	1000
+StunDamageIncrease2	1000
+StunDamageIncrease3	1000
+StunDamageIncrease4	1000
+StunDamageIncrease5	1000
+StunDamageIncrease6	1000
+StunThreshold1	800
+StunThreshold10	800
+StunThreshold11	800
+StunThreshold2	800
+StunThreshold3	800
+StunThreshold4	800
+StunThreshold5	800
+StunThreshold6	800
+StunThreshold7	800
+StunThreshold8	800
+StunThreshold9	800
+WeaponElementalDamage1	500
+WeaponElementalDamage2	500
+WeaponElementalDamage3	500
+WeaponElementalDamage4	500
+WeaponElementalDamage5	500
+WeaponElementalDamage6_	500
+WeaponElementalDamageOnTwohandWeapon1	500
+WeaponElementalDamageOnTwohandWeapon2____	500
+WeaponElementalDamageOnTwohandWeapon3	500
+WeaponElementalDamageOnTwohandWeapon4	500
+WeaponElementalDamageOnTwohandWeapon5	500
+WeaponElementalDamageOnTwohandWeapon6	500

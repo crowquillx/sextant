@@ -1,0 +1,277 @@
+#version	1.0.0.4
+Lesser Essence of the Body	upgrade	Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Targe|TowerShield	prefix	IncreasedLife	+(30-39) to maximum Life
+Lesser Essence of the Body	upgrade	Amulet|Ring	prefix	IncreasedLife	+(20-29) to maximum Life
+Lesser Essence of the Mind	upgrade	Amulet|Belt|Boots|Gloves|Helmet|Ring	prefix	IncreasedMana	+(25-34) to maximum Mana
+Lesser Essence of Enhancement	upgrade	Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Targe|TowerShield	prefix	DefencesPercent	(27-42)% increased Armour, Evasion and Energy Shield
+Lesser Essence of Abrasion	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	PhysicalDamage	Adds (4-6) to (7-11) Physical Damage
+Lesser Essence of Abrasion	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	PhysicalDamage	Adds (5-8) to (9-14) Physical Damage
+Lesser Essence of Flames	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	FireDamage	Adds (4-6) to (7-10) Fire Damage
+Lesser Essence of Flames	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	FireDamage	Adds (5-9) to (9-15) Fire Damage
+Lesser Essence of Ice	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	ColdDamage	Adds (3-5) to (6-9) Cold Damage
+Lesser Essence of Ice	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	ColdDamage	Adds (5-8) to (8-13) Cold Damage
+Lesser Essence of Electricity	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	LightningDamage	Adds 1 to (13-19) Lightning Damage
+Lesser Essence of Electricity	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	LightningDamage	Adds (1-2) to (17-25) Lightning Damage
+Lesser Essence of Ruin	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	ChaosResistance	+(4-7)% to Chaos Resistance
+Lesser Essence of Battle	upgrade	Bow|Claw|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	IncreasedAccuracy	+(61-84) to Accuracy Rating
+Lesser Essence of Sorcery	upgrade	Wand	prefix	WeaponCasterDamagePrefix	(24-26)% more Spell Damage
+Lesser Essence of Sorcery	upgrade	Focus	prefix	WeaponCasterDamagePrefix	(13-15)% more Spell Damage
+Lesser Essence of Sorcery	upgrade	Staff	prefix	WeaponCasterDamagePrefix	(38-43)% more Spell Damage
+Lesser Essence of Haste	upgrade	Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	IncreasedAttackSpeed	(11-13)% increased Attack Speed
+Lesser Essence of Haste	upgrade	Bow|Crossbow	suffix	IncreasedAttackSpeed	(8-10)% increased Attack Speed
+Lesser Essence of the Infinite	upgrade	Amulet|Belt|Body Armour|Boots|Bow|Buckler|Claw|CrestShield|Crossbow|Dagger|Flail|Focus|Gloves|Helmet|One Hand Axe|One Hand Mace|One Hand Sword|Quiver|Ring|Sceptre|Spear|Staff|Talisman|Targe|TowerShield|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Wand|Warstaff	suffix		+(9-12) to Strength, Dexterity or Intelligence
+Essence of the Body	upgrade	Belt|Body Armour|Buckler|CrestShield|Helmet|Targe|TowerShield	prefix	IncreasedLife	+(100-119) to maximum Life
+Essence of the Body	upgrade	Amulet|Boots|Gloves|Ring	prefix	IncreasedLife	+(80-99) to maximum Life
+Essence of the Mind	upgrade	Belt|Boots|Gloves|Helmet	prefix	IncreasedMana	+(65-79) to maximum Mana
+Essence of the Mind	upgrade	Amulet|Ring	prefix	IncreasedMana	+(80-89) to maximum Mana
+Essence of Enhancement	upgrade	Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Targe|TowerShield	prefix	DefencesPercent	(56-67)% increased Armour, Evasion and Energy Shield
+Essence of Abrasion	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	PhysicalDamage	Adds (10-15) to (18-26) Physical Damage
+Essence of Abrasion	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	PhysicalDamage	Adds (13-20) to (23-34) Physical Damage
+Essence of Flames	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	FireDamage	Adds (20-24) to (32-37) Fire Damage
+Essence of Flames	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	FireDamage	Adds (27-34) to (41-52) Fire Damage
+Essence of Ice	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	ColdDamage	Adds (17-20) to (26-32) Cold Damage
+Essence of Ice	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	ColdDamage	Adds (23-28) to (35-43) Cold Damage
+Essence of Electricity	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	LightningDamage	Adds (1-3) to (55-60) Lightning Damage
+Essence of Electricity	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	LightningDamage	Adds (1-4) to (73-81) Lightning Damage
+Essence of Ruin	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	ChaosResistance	+(8-11)% to Chaos Resistance
+Essence of Battle	upgrade	Bow|Claw|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	IncreasedAccuracy	+(124-167) to Accuracy Rating
+Essence of Sorcery	upgrade	Wand	prefix	WeaponCasterDamagePrefix	(32-36)% more Spell Damage
+Essence of Sorcery	upgrade	Focus	prefix	WeaponCasterDamagePrefix	(16-17)% more Spell Damage
+Essence of Sorcery	upgrade	Staff	prefix	WeaponCasterDamagePrefix	(51-57)% more Spell Damage
+Essence of Haste	upgrade	Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	IncreasedAttackSpeed	(17-19)% increased Attack Speed
+Essence of Haste	upgrade	Bow|Crossbow	suffix	IncreasedAttackSpeed	(11-13)% increased Attack Speed
+Essence of the Infinite	upgrade	Amulet|Belt|Body Armour|Boots|Bow|Buckler|Claw|CrestShield|Crossbow|Dagger|Flail|Focus|Gloves|Helmet|One Hand Axe|One Hand Mace|One Hand Sword|Quiver|Ring|Sceptre|Spear|Staff|Talisman|Targe|TowerShield|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Wand|Warstaff	suffix		+(17-20) to Strength, Dexterity or Intelligence
+Greater Essence of the Body	upgrade	Belt|Body Armour|Buckler|CrestShield|Helmet|Targe|TowerShield	prefix	IncreasedLife	+(120-139) to maximum Life
+Greater Essence of the Body	upgrade	Amulet|Boots|Gloves	prefix	IncreasedLife	+(100-119) to maximum Life
+Greater Essence of the Mind	upgrade	Belt|Boots|Gloves|Helmet	prefix	IncreasedMana	+(80-89) to maximum Mana
+Greater Essence of the Mind	upgrade	Amulet|Ring	prefix	IncreasedMana	+(90-104) to maximum Mana
+Greater Essence of Enhancement	upgrade	Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Targe|TowerShield	prefix	DefencesPercent	(68-79)% increased Armour, Evasion and Energy Shield
+Greater Essence of Abrasion	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	PhysicalDamage	Adds (16-24) to (28-42) Physical Damage
+Greater Essence of Abrasion	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	PhysicalDamage	Adds (21-32) to (36-54) Physical Damage
+Greater Essence of Flames	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	FireDamage	Adds (35-44) to (56-71) Fire Damage
+Greater Essence of Flames	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	FireDamage	Adds (51-64) to (77-98) Fire Damage
+Greater Essence of Ice	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	ColdDamage	Adds (31-38) to (47-59) Cold Damage
+Greater Essence of Ice	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	ColdDamage	Adds (42-53) to (64-81) Cold Damage
+Greater Essence of Electricity	upgrade	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	LightningDamage	Adds (1-6) to (85-107) Lightning Damage
+Greater Essence of Electricity	upgrade	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	LightningDamage	Adds (1-8) to (117-149) Lightning Damage
+Greater Essence of Ruin	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	ChaosResistance	+(16-19)% to Chaos Resistance
+Greater Essence of Battle	upgrade	Bow|Claw|Crossbow|Dagger|Flail|Gloves|One Hand Axe|One Hand Mace|One Hand Sword|Quiver|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	IncreasedAccuracy	+(237-346) to Accuracy Rating
+Greater Essence of Sorcery	upgrade	Wand	prefix	WeaponCasterDamagePrefix	(42-46)% more Spell Damage
+Greater Essence of Sorcery	upgrade	Focus	prefix	WeaponCasterDamagePrefix	(18-19)% more Spell Damage
+Greater Essence of Sorcery	upgrade	Staff	prefix	WeaponCasterDamagePrefix	(67-76)% more Spell Damage
+Greater Essence of Haste	upgrade	Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	IncreasedAttackSpeed	(23-25)% increased Attack Speed
+Greater Essence of Haste	upgrade	Bow|Crossbow	suffix	IncreasedAttackSpeed	(14-16)% increased Attack Speed
+Greater Essence of the Infinite	upgrade	Amulet|Belt|Body Armour|Boots|Bow|Buckler|Claw|CrestShield|Crossbow|Dagger|Flail|Focus|Gloves|Helmet|One Hand Axe|One Hand Mace|One Hand Sword|Quiver|Ring|Sceptre|Spear|Staff|Talisman|Targe|TowerShield|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Wand|Warstaff	suffix		+(25-27) to Strength, Dexterity or Intelligence
+Perfect Essence of the Body	replace	Body Armour	prefix	MaximumLifeIncreasePercent	(8-10)% increased maximum Life
+Perfect Essence of the Mind	replace	Ring	prefix	MaximumManaIncreasePercent	(4-6)% increased maximum Mana
+Perfect Essence of Enhancement	replace	Amulet	prefix	AllDefences	(20-30)% increased Global Armour, Evasion and Energy Shield
+Perfect Essence of Abrasion	replace	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	MartialWeaponGainedDamage	Gain (15-20)% of Damage as Extra Physical Damage
+Perfect Essence of Abrasion	replace	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	MartialWeaponGainedDamage	Gain (25-33)% of Damage as Extra Physical Damage
+Perfect Essence of Flames	replace	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	MartialWeaponGainedDamage	Gain (15-20)% of Damage as Extra Fire Damage
+Perfect Essence of Flames	replace	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	MartialWeaponGainedDamage	Gain (25-33)% of Damage as Extra Fire Damage
+Perfect Essence of Ice	replace	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	MartialWeaponGainedDamage	Gain (15-20)% of Damage as Extra Cold Damage
+Perfect Essence of Ice	replace	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	MartialWeaponGainedDamage	Gain (25-33)% of Damage as Extra Cold Damage
+Perfect Essence of Electricity	replace	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	prefix	MartialWeaponGainedDamage	Gain (15-20)% of Damage as Extra Lightning Damage
+Perfect Essence of Electricity	replace	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	MartialWeaponGainedDamage	Gain (25-33)% of Damage as Extra Lightning Damage
+Perfect Essence of Ruin	replace	Body Armour	prefix	PhysicalDamageTakenAsChaos	(10-15)% of Physical Damage from Hits taken as Chaos Damage
+Perfect Essence of Battle	replace	Bow|Claw|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear	suffix	IncreaseSocketedGemLevel	+2 to Level of all Attack Skills
+Perfect Essence of Battle	replace	Crossbow|Talisman|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	IncreaseSocketedGemLevel	+3 to Level of all Attack Skills
+Perfect Essence of Sorcery	replace	Wand	prefix	IncreaseSocketedGemLevel	+2 to Level of all Spell Skills
+Perfect Essence of Sorcery	replace	Staff	?	IncreaseSocketedGemLevel	+3 to Level of all Spell Skills
+Perfect Essence of Haste	replace	Bow|Claw|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	Onslaught	(20-25)% chance to gain Onslaught on Killing Hits with this Weapon
+Perfect Essence of the Infinite	replace	Amulet	suffix		(7-10)% increased Strength, Dexterity or Intelligence
+Lesser Essence of Seeking	upgrade	Bow|Claw|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	CriticalStrikeChanceIncrease	(17-26)% increased Critical Hit Chance
+Lesser Essence of Seeking	upgrade	Focus|Wand	suffix	SpellCriticalStrikeChanceIncrease	(34-39)% increased Critical Hit Chance for Spells
+Lesser Essence of Seeking	upgrade	Staff	suffix	SpellCriticalStrikeChanceIncrease	(50-59)% increased Critical Hit Chance for Spells
+Essence of Seeking	upgrade	Bow|Claw|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	CriticalStrikeChanceIncrease	(27-36)% increased Critical Hit Chance
+Essence of Seeking	upgrade	Focus|Wand	suffix	SpellCriticalStrikeChanceIncrease	(40-46)% increased Critical Hit Chance for Spells
+Essence of Seeking	upgrade	Staff	suffix	SpellCriticalStrikeChanceIncrease	(60-69)% increased Critical Hit Chance for Spells
+Greater Essence of Seeking	upgrade	Bow|Claw|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	CriticalStrikeChanceIncrease	(37-46)% increased Critical Hit Chance
+Greater Essence of Seeking	upgrade	Focus|Wand	suffix	SpellCriticalStrikeChanceIncrease	(47-53)% increased Critical Hit Chance for Spells
+Greater Essence of Seeking	upgrade	Staff	suffix	SpellCriticalStrikeChanceIncrease	(70-79)% increased Critical Hit Chance for Spells
+Perfect Essence of Seeking	replace	Body Armour	suffix	ReducedCriticalStrikeDamageTaken	Hits against you have (40-50)% reduced Critical Damage Bonus
+Essence of Hysteria	replace	Helmet	?	IncreaseSocketedGemLevel	+1 to Level of all Minion Skills
+Essence of Hysteria	replace	Body Armour	prefix	Thorns	(64-97) to (98-145) Physical Thorns damage
+Essence of Hysteria	replace	Gloves	suffix	CriticalStrikeMultiplier	(25-29)% increased Critical Damage Bonus
+Essence of Hysteria	replace	Boots	prefix	MovementVelocity	30% increased Movement Speed
+Essence of Hysteria	replace	Ring	suffix	ManaRegeneration	(50-59)% increased Mana Regeneration Rate
+Essence of Hysteria	replace	Amulet	suffix	DamageTakenGainedAsLife	(19-21)% of Damage taken Recouped as Life
+Essence of Hysteria	replace	Belt	suffix	StunThreshold	+(254-304) to Stun Threshold
+Essence of Hysteria	replace	Buckler|CrestShield|Targe|TowerShield	prefix	IncreasedShieldBlockPercentage	(20-24)% increased Block chance
+Essence of Hysteria	replace	Quiver	prefix	DamageWithWeaponTypeSkill	(36-40)% increased Damage with Bow Skills
+Essence of Hysteria	replace	Focus	suffix	EnergyShieldRegeneration	(20-23)% increased Energy Shield Recharge Rate
+Essence of Delirium	replace	Body Armour	?		Allocates a random Notable Passive Skill
+Essence of Horror	replace	Boots|Gloves	suffix	SoulCore	60% increased effect of Socketed Augment Items
+Essence of Insanity	replace	Belt	suffix	CorruptionIntertactions	On Corruption, Item gains two Enchantments
+Essence of the Abyss	replace	Amulet|Belt|Body Armour|Boots|Bow|Buckler|Claw|CrestShield|Crossbow|Dagger|Flail|Focus|Gloves|Helmet|One Hand Axe|One Hand Mace|One Hand Sword|Quiver|Ring|Sceptre|Spear|Staff|Talisman|Targe|TowerShield|TrapTool|Two Hand Axe|Two Hand Mace|Two Hand Sword|Wand|Warstaff	?		Mark of the Abyssal Lord
+Essence of the Breach	replace	Amulet|Ring	prefix	LocalMaximumQuality	+20% to Maximum Quality
+Lesser Essence of Insulation	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	FireResistance	+(11-15)% to Fire Resistance
+Essence of Insulation	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	FireResistance	+(21-25)% to Fire Resistance
+Greater Essence of Insulation	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	FireResistance	+(31-35)% to Fire Resistance
+Perfect Essence of Insulation	replace	Belt	suffix	FireDamageTakenRecoupedAsLife	(26-30)% of Fire Damage taken Recouped as Life
+Lesser Essence of Thawing	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	ColdResistance	+(11-15)% to Cold Resistance
+Essence of Thawing	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	ColdResistance	+(21-25)% to Cold Resistance
+Greater Essence of Thawing	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	ColdResistance	+(31-35)% to Cold Resistance
+Perfect Essence of Thawing	replace	Helmet	suffix	ColdDamageTakenRecoupedAsLife	(26-30)% of Cold Damage taken Recouped as Life
+Lesser Essence of Grounding	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	LightningResistance	+(11-15)% to Lightning Resistance
+Essence of Grounding	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	LightningResistance	+(21-25)% to Lightning Resistance
+Greater Essence of Grounding	upgrade	Amulet|Belt|Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Ring|Targe|TowerShield	suffix	LightningResistance	+(31-35)% to Lightning Resistance
+Perfect Essence of Grounding	replace	Gloves	suffix	LightningDamageTakenRecoupedAsLife	(26-30)% of Lightning Damage taken Recouped as Life
+Lesser Essence of Alacrity	upgrade	Focus|Wand	suffix	IncreasedCastSpeed	(13-15)% increased Cast Speed
+Lesser Essence of Alacrity	upgrade	Staff	suffix	IncreasedCastSpeed	(19-23)% increased Cast Speed
+Essence of Alacrity	upgrade	Focus|Wand	suffix	IncreasedCastSpeed	(16-18)% increased Cast Speed
+Essence of Alacrity	upgrade	Staff	suffix	IncreasedCastSpeed	(24-28)% increased Cast Speed
+Greater Essence of Alacrity	upgrade	Focus|Wand	suffix	IncreasedCastSpeed	(22-24)% increased Cast Speed
+Greater Essence of Alacrity	upgrade	Staff	suffix	IncreasedCastSpeed	(34-37)% increased Cast Speed
+Perfect Essence of Alacrity	replace	Focus|Wand	suffix	ManaCostEfficiency	(18-20)% increased Mana Cost Efficiency
+Perfect Essence of Alacrity	replace	Staff	suffix	ManaCostEfficiency	(28-32)% increased Mana Cost Efficiency
+Lesser Essence of Opulence	upgrade	Amulet|Boots|Gloves|Helmet|Ring	suffix	ItemFoundRarityIncrease	(6-10)% increased Rarity of Items found
+Essence of Opulence	upgrade	Amulet|Boots|Gloves|Helmet|Ring	suffix	ItemFoundRarityIncrease	(11-14)% increased Rarity of Items found
+Greater Essence of Opulence	upgrade	Amulet|Boots|Gloves|Helmet|Ring	suffix	ItemFoundRarityIncrease	(15-18)% increased Rarity of Items found
+Perfect Essence of Opulence	replace	Gloves	suffix	EssenceGoldDropped	(10-15)% increased Quantity of Gold Dropped by Slain Enemies
+Lesser Essence of Command	upgrade	Sceptre	prefix	AllDamage	Allies in your Presence deal (35-44)% increased Damage
+Essence of Command	upgrade	Sceptre	prefix	AllDamage	Allies in your Presence deal (55-64)% increased Damage
+Greater Essence of Command	upgrade	Sceptre	prefix	AllDamage	Allies in your Presence deal (75-89)% increased Damage
+Perfect Essence of Command	replace	Sceptre	suffix	AuraEffect	Aura Skills have (15-20)% increased Magnitudes
+Runic Alloy	alloy	Ring	prefix	BaseRunicWard	+(37-49) to maximum Runic Ward
+Runic Alloy	alloy	Amulet	prefix	RunicWardPercent	(6-10)% increased maximum Runic Ward
+Runic Alloy	alloy	Belt	prefix	WardRegenerationRate	(15-20)% increased Runic Ward Regeneration Rate
+Adaptive Alloy	alloy	Staff	prefix	FireDamage	Gain (42-52)% of Damage as Extra Fire Damage while you are missing Runic Ward
+Adaptive Alloy	alloy	Wand	prefix	FireDamage	Gain (21-26)% of Damage as Extra Fire Damage while you are missing Runic Ward
+Adaptive Alloy	alloy	Sceptre	prefix	MinionGainPuppetMasterOnCommand	(30-50)% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill
+Adaptive Alloy	alloy	Gloves	suffix	IncreasedAttackSpeed	(10-15)% increased Attack Speed while missing Runic Ward
+Protective Alloy	alloy	Belt	prefix	RecoverRunicWardOnCharmUse	Recover (32-45) Runic Ward when a Charm is used
+Protective Alloy	alloy	Bow|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Sceptre|Spear|Staff|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Wand|Warstaff	suffix	BaseRunicWard	+(51-74) to maximum Runic Ward
+Protective Alloy	alloy	Buckler|CrestShield|Targe|TowerShield	suffix	GainFlatLifeOnBlock	Recover (10-15) Runic Ward when you Block
+Expansive Alloy	alloy	Gloves	suffix	RemnantPickupRadius	Remnants can be collected from (35-50)% further away
+Expansive Alloy	alloy	Body Armour	suffix	PresenceRadius	(35-50)% increased Presence Area of Effect
+Expansive Alloy	alloy	Helmet	prefix	ManaCostEfficiency	(18-29)% increased Mana Cost Efficiency
+Expansive Alloy	alloy	Boots	suffix	TemporaryMinionLimit	Temporary Minion Skills have +(1-2) to Limit of Minions summoned
+Swift Alloy	alloy	Gloves	suffix	IncreasedAttackSpeed|IncreasedCastSpeed	(9-12)% increased Cast Speed
+Swift Alloy	alloy	Ring	suffix	IncreasedAttackSpeed|IncreasedCastSpeed	(7-9)% increased Attack Speed
+Swift Alloy	alloy	Buckler|CrestShield|Focus|Targe|TowerShield	suffix	SummonTotemCastSpeed	(30-49)% increased Totem Placement speed
+Cyclonic Alloy	alloy	Body Armour	suffix	SlowPotency	(15-30)% reduced Slowing Potency of Debuffs on You
+Cyclonic Alloy	alloy	Boots	suffix	SkillEffectDuration	(15-19)% increased Skill Effect Duration
+Cyclonic Alloy	alloy	Gloves	suffix	DamagingAilmentDuration	(20-25)% increased Duration of Damaging Ailments on Enemies
+Cyclonic Alloy	alloy	Helmet	suffix	ArchonDuration	(35-42)% increased Archon Buff duration
+Prismatic Alloy	alloy	Gloves	prefix	ElementalPenetration	Damage Penetrates (9-15)% Elemental Resistances
+Prismatic Alloy	alloy	Bow|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	AilmentEffect	(20-30)% increased Magnitude of Ailments you inflict
+Prismatic Alloy	alloy	Focus|Staff|Wand	suffix	ExposureEffect	(40-50)% increased Exposure Effect
+Prismatic Alloy	alloy	Sceptre	suffix	MinionDamagingAilments	Minions have (40-49)% increased Magnitude of Damaging Ailments
+Mystic Alloy	alloy	Helmet	suffix	SpellAreaOfEffect	Spell Skills have (10-15)% increased Area of Effect
+Mystic Alloy	alloy	Gloves	suffix	IncreasedAttackAreaOfEffect	(10-15)% increased Area of Effect for Attacks
+Mystic Alloy	alloy	Boots	suffix	BaseSpirit	+(10-15) to Spirit
+Mystic Alloy	alloy	Quiver	suffix	Chain	Projectile Attacks have (25-35)% chance to Chain
+Mystic Alloy	alloy	Sceptre|Staff|Wand	suffix	ElementalInfusion	+1 to maximum number of Elemental Infusions
+Sovereign Alloy	alloy	Bow|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Sceptre|Spear|Staff|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Wand|Warstaff	suffix	SoulCore	(20-30)% increased effect of Socketed Augment Items
+Sovereign Alloy	alloy	Body Armour|Boots|Buckler|CrestShield|Focus|Gloves|Helmet|Targe|TowerShield	prefix	LocalRunicWardPercent	(24-30)% increased Runic Ward
+Sovereign Alloy	alloy	Amulet|Belt|Ring	prefix	EnchantmentHeistArmour	(20-30)% increased Explicit Resistance Modifier magnitudes
+Celestial Alloy	alloy	Staff|Wand	prefix	IncreasedMana	+(142-188) to maximum Mana\n+1 to Level of all Spell Skills
+Celestial Alloy	alloy	Bow|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	prefix	IncreasedAccuracy	+(327-427) to Accuracy Rating\n(5-8)% increased Critical Hit Chance
+Transcendent Alloy	alloy	Staff	suffix	IncreasedCastSpeed	(39-47)% increased Cast Speed\nGain (11-16)% of Elemental Damage as Extra Cold Damage
+Transcendent Alloy	alloy	Focus|Wand	suffix	IncreasedCastSpeed	(26-31)% increased Cast Speed\nGain (7-11)% of Elemental Damage as Extra Cold Damage
+Transcendent Alloy	alloy	Bow|Crossbow|Dagger|Flail|One Hand Axe|One Hand Mace|One Hand Sword|Spear|Talisman|Two Hand Axe|Two Hand Mace|Two Hand Sword|Warstaff	suffix	Dexterity|Intelligence|Strength	(15-20)% increased Physical Damage\n+(7-10) to all Attributes
+The Runebinder's Alloy	alloy	Staff	suffix	ChanceToGainNaturesArchon	(25-50)% chance to gain Nature's Archon when your Plants Overgrow
+The Runebinder's Alloy	alloy	Wand	suffix	ElementalSkillLimit	+1 to Limit for Elemental Skills
+The Runebinder's Alloy	alloy	Sceptre	suffix	MaximumPuppeteerStacks	+(3-4) maximum stacks of Puppet Master
+The Runebinder's Alloy	alloy	Crossbow	suffix	AdditionalBallistaTotem	+2 to Ballista Totem Limit
+The Runebinder's Alloy	alloy	Bow	suffix	CurseEffectiveness	(40-50)% increased Effect of your Mark Skills
+The Runefather's Alloy	alloy	One Hand Mace|Two Hand Mace	suffix	GloryChanceToNotConsume	(60-75)% chance for Skills to retain 40% of Glory on use
+The Runefather's Alloy	alloy	Warstaff	suffix	BellHitLimit	Tempest Bells are destroyed after an additional (4-5) Hits
+The Runefather's Alloy	alloy	Spear	suffix	MeleeWeaponAndUnarmedRange	+(8-10) to Weapon Range
+The Runefather's Alloy	alloy	Talisman	suffix	LightningDamageCanIgnite	Lightning Damage from Hits also Contributes to Flammability and Ignite Magnitudes
+Diluted Liquid Ire	emotion	Ruby	prefix	IncreasedPhysicalDamageReductionRatingPercent	(12-18)% increased Armour
+Diluted Liquid Ire	emotion	Sapphire	prefix	EnergyShieldPercent	(12-18)% increased maximum Energy Shield
+Diluted Liquid Ire	emotion	Emerald	prefix	EvasionRatingPercent	(12-18)% increased Evasion Rating
+Diluted Liquid Guilt	emotion	Ruby	prefix	FireDamagePercentage	(8-12)% increased Fire Damage
+Diluted Liquid Guilt	emotion	Sapphire	prefix	ColdDamagePercentage	(8-12)% increased Cold Damage
+Diluted Liquid Guilt	emotion	Emerald	prefix	LightningDamagePercentage	(8-12)% increased Lightning Damage
+Diluted Liquid Greed	emotion	Ruby	prefix	PhysicalDamagePercent	(8-12)% increased Global Physical Damage
+Diluted Liquid Greed	emotion	Sapphire	prefix	IncreasedChaosDamage	(8-12)% increased Chaos Damage
+Diluted Liquid Greed	emotion	Emerald	prefix	ElementalDamagePercent	(8-12)% increased Elemental Damage
+Liquid Paranoia	emotion	Ruby	prefix	AttackDamage	(8-12)% increased Attack Damage
+Liquid Paranoia	emotion	Sapphire	suffix	IncreasedCastSpeed	(2-4)% increased Cast Speed
+Liquid Paranoia	emotion	Emerald	suffix	IncreasedAttackSpeed	(2-4)% increased Attack Speed
+Liquid Envy	emotion	Ruby	suffix	LifeCost	(4-6)% of Skill Mana Costs Converted to Life Costs
+Liquid Envy	emotion	Sapphire	prefix	WeaponCasterDamagePrefix	(8-12)% increased Spell Damage
+Liquid Envy	emotion	Emerald	suffix	CooldownRecovery	(3-5)% increased Cooldown Recovery Rate
+Liquid Disgust	emotion	Ruby	suffix	LifeRegenerationRate	(6-9)% increased Life Regeneration rate
+Liquid Disgust	emotion	Sapphire	suffix	ManaGainedOnKillPercentage	Recover (1-2)% of maximum Mana on Kill
+Liquid Disgust	emotion	Emerald	suffix	MaximumLifeOnKillPercent	Recover (1-2)% of maximum Life on Kill
+Liquid Despair	emotion	Ruby	suffix	RageOnHit	Gain 1 Rage on Melee Hit
+Liquid Despair	emotion	Sapphire	suffix	SkillEffectDuration	(6-9)% increased Skill Effect Duration
+Liquid Despair	emotion	Emerald	prefix	AilmentEffect	(8-12)% increased Magnitude of Ailments you inflict
+Concentrated Liquid Fear	emotion	Ruby	suffix	CriticalStrikeMultiplier	(12-18)% increased Critical Damage Bonus
+Concentrated Liquid Fear	emotion	Sapphire	suffix	CriticalStrikeMultiplier	(12-18)% increased Critical Damage Bonus
+Concentrated Liquid Fear	emotion	Emerald	suffix	CriticalStrikeMultiplier	(12-18)% increased Critical Damage Bonus
+Concentrated Liquid Suffering	emotion	Ruby	prefix	MaximumRage	+(1-2) to Maximum Rage
+Concentrated Liquid Suffering	emotion	Sapphire	prefix	AreaOfEffect	(4-6)% increased Area of Effect
+Concentrated Liquid Suffering	emotion	Emerald	suffix	MovementVelocity	(1-2)% increased Movement Speed
+Concentrated Liquid Isolation	emotion	Ruby	suffix	MaximumFireResist	+1% to Maximum Fire Resistance
+Concentrated Liquid Isolation	emotion	Sapphire	suffix	MaximumColdResist	+1% to Maximum Cold Resistance
+Concentrated Liquid Isolation	emotion	Emerald	suffix	MaximumLightningResistance	+1% to Maximum Lightning Resistance
+Concentrated Liquid Isolation	emotion	Diamond	suffix	MaximumChaosResistance	+1% to Maximum Chaos Resistance
+Ancient Diluted Liquid Ire	emotion	Time-Lost Ruby	prefix	IncreasedPhysicalDamageReductionRatingPercent	Small Passive Skills in Radius also grant (2-3)% increased Armour
+Ancient Diluted Liquid Ire	emotion	Time-Lost Sapphire	prefix	EnergyShieldPercent	Small Passive Skills in Radius also grant (2-3)% increased maximum Energy Shield
+Ancient Diluted Liquid Ire	emotion	Time-Lost Emerald	prefix	EvasionRatingPercent	Small Passive Skills in Radius also grant (2-3)% increased Evasion Rating
+Ancient Diluted Liquid Guilt	emotion	Time-Lost Ruby	prefix	FireDamagePercentage	Small Passive Skills in Radius also grant (1-2)% increased Fire Damage
+Ancient Diluted Liquid Guilt	emotion	Time-Lost Sapphire	prefix	ColdDamagePercentage	Small Passive Skills in Radius also grant (1-2)% increased Cold Damage
+Ancient Diluted Liquid Guilt	emotion	Time-Lost Emerald	prefix	LightningDamagePercentage	Small Passive Skills in Radius also grant (1-2)% increased Lightning Damage
+Ancient Diluted Liquid Greed	emotion	Time-Lost Ruby	prefix	PhysicalDamagePercent	Small Passive Skills in Radius also grant (1-2)% increased Global Physical Damage
+Ancient Diluted Liquid Greed	emotion	Time-Lost Sapphire	prefix	IncreasedChaosDamage	Small Passive Skills in Radius also grant (1-2)% increased Chaos Damage
+Ancient Diluted Liquid Greed	emotion	Time-Lost Emerald	prefix	ElementalDamagePercent	Small Passive Skills in Radius also grant (1-2)% increased Elemental Damage
+Ancient Liquid Paranoia	emotion	Time-Lost Ruby	prefix	AttackDamage	Small Passive Skills in Radius also grant (1-2)% increased Attack Damage
+Ancient Liquid Paranoia	emotion	Time-Lost Sapphire	suffix	IncreasedCastSpeed	Notable Passive Skills in Radius also grant (1-2)% increased Cast Speed
+Ancient Liquid Paranoia	emotion	Time-Lost Emerald	suffix	IncreasedAttackSpeed	Notable Passive Skills in Radius also grant (1-2)% increased Attack Speed
+Ancient Liquid Envy	emotion	Time-Lost Ruby	suffix	LifeCost	Notable Passive Skills in Radius also grant (2-3)% of Skill Mana Costs Converted to Life Costs
+Ancient Liquid Envy	emotion	Time-Lost Sapphire	prefix	WeaponCasterDamagePrefix	Small Passive Skills in Radius also grant (1-2)% increased Spell Damage
+Ancient Liquid Envy	emotion	Time-Lost Emerald	suffix	CooldownRecovery	Notable Passive Skills in Radius also grant (1-3)% increased Cooldown Recovery Rate
+Ancient Liquid Disgust	emotion	Time-Lost Ruby	suffix	LifeRegenerationRate	Notable Passive Skills in Radius also grant (3-5)% increased Life Regeneration rate
+Ancient Liquid Disgust	emotion	Time-Lost Sapphire	suffix	ManaGainedOnKillPercentage	Notable Passive Skills in Radius also grant Recover 1% of maximum Mana on Kill
+Ancient Liquid Disgust	emotion	Time-Lost Emerald	suffix	MaximumLifeOnKillPercent	Notable Passive Skills in Radius also grant Recover 1% of maximum Life on Kill
+Ancient Liquid Despair	emotion	Time-Lost Ruby	suffix	RageOnHit	Notable Passive Skills in Radius also grant Gain 1 Rage on Melee Hit
+Ancient Liquid Despair	emotion	Time-Lost Sapphire	suffix	SkillEffectDuration	Notable Passive Skills in Radius also grant (3-5)% increased Skill Effect Duration
+Ancient Liquid Despair	emotion	Time-Lost Emerald	prefix	AilmentEffect	Notable Passive Skills in Radius also grant (4-6)% increased Magnitude of Ailments you inflict
+Ancient Concentrated Liquid Fear	emotion	Time-Lost Ruby	suffix	CriticalStrikeMultiplier	Notable Passive Skills in Radius also grant (6-9)% increased Critical Damage Bonus
+Ancient Concentrated Liquid Fear	emotion	Time-Lost Sapphire	suffix	CriticalStrikeMultiplier	Notable Passive Skills in Radius also grant (6-9)% increased Critical Damage Bonus
+Ancient Concentrated Liquid Fear	emotion	Time-Lost Emerald	suffix	CriticalStrikeMultiplier	Notable Passive Skills in Radius also grant (6-9)% increased Critical Damage Bonus
+Ancient Concentrated Liquid Suffering	emotion	Time-Lost Ruby	prefix	MaximumRage	Notable Passive Skills in Radius also grant +1 to Maximum Rage
+Ancient Concentrated Liquid Suffering	emotion	Time-Lost Sapphire	prefix	AreaOfEffect	Notable Passive Skills in Radius also grant (2-3)% increased Area of Effect
+Ancient Concentrated Liquid Suffering	emotion	Time-Lost Emerald	suffix	MovementVelocity	Notable Passive Skills in Radius also grant 1% increased Movement Speed
+Ancient Concentrated Liquid Isolation	emotion	Time-Lost Ruby	prefix	TransformIncreasedDamageInRadius	Increases and Reductions to\nCold and Lightning Damage in Radius are transformed to apply to Fire Damage
+Ancient Concentrated Liquid Isolation	emotion	Time-Lost Sapphire	prefix	TransformIncreasedDamageInRadius	Increases and Reductions to\nFire and Lightning Damage in Radius are transformed to apply to Cold Damage
+Ancient Concentrated Liquid Isolation	emotion	Time-Lost Emerald	prefix	TransformIncreasedDamageInRadius	Increases and Reductions to\nCold and Fire Damage in Radius are transformed to apply to Lightning Damage
+Potent Liquid Melancholy	emotion	Ruby	suffix	JewelStatusOnHitWhileSocketed	Debilitate Enemies on Hit while you have an Emerald and a Sapphire socketed in your tree
+Potent Liquid Melancholy	emotion	Sapphire	suffix	JewelStatusOnHitWhileSocketed	Inflict Elemental Exposure on Hit while you have a Ruby and an Emerald socketed in your tree
+Potent Liquid Melancholy	emotion	Emerald	suffix	BlindOnHit|JewelStatusOnHitWhileSocketed	Blind Enemies on Hit while you have a Ruby and a Sapphire socketed in your tree
+Potent Liquid Ferocity	emotion	Ruby	prefix	LocalPrefixSuffixEffect	(40-60)% increased Effect of Suffixes
+Potent Liquid Ferocity	emotion	Ruby	suffix	LocalPrefixSuffixEffect	(40-60)% increased Effect of Prefixes
+Potent Liquid Ferocity	emotion	Sapphire	prefix	LocalPrefixSuffixEffect	(40-60)% increased Effect of Suffixes
+Potent Liquid Ferocity	emotion	Sapphire	suffix	LocalPrefixSuffixEffect	(40-60)% increased Effect of Prefixes
+Potent Liquid Ferocity	emotion	Emerald	prefix	LocalPrefixSuffixEffect	(40-60)% increased Effect of Suffixes
+Potent Liquid Ferocity	emotion	Emerald	suffix	LocalPrefixSuffixEffect	(40-60)% increased Effect of Prefixes
+Potent Liquid Ferocity	emotion	Diamond	prefix	LocalPrefixSuffixEffect	(40-60)% increased Effect of Suffixes
+Potent Liquid Ferocity	emotion	Diamond	suffix	LocalPrefixSuffixEffect	(40-60)% increased Effect of Prefixes
+Potent Liquid Contempt	emotion	Ruby	prefix	MaxPrefixMaxSuffix	+1 Suffix Modifier allowed
+Potent Liquid Contempt	emotion	Ruby	suffix	MaxPrefixMaxSuffix	+1 Prefix Modifier allowed
+Potent Liquid Contempt	emotion	Sapphire	prefix	MaxPrefixMaxSuffix	+1 Suffix Modifier allowed
+Potent Liquid Contempt	emotion	Sapphire	suffix	MaxPrefixMaxSuffix	+1 Prefix Modifier allowed
+Potent Liquid Contempt	emotion	Emerald	prefix	MaxPrefixMaxSuffix	+1 Suffix Modifier allowed
+Potent Liquid Contempt	emotion	Emerald	suffix	MaxPrefixMaxSuffix	+1 Prefix Modifier allowed
+Potent Liquid Contempt	emotion	Diamond	prefix	MaxPrefixMaxSuffix	+1 Suffix Modifier allowed
+Potent Liquid Contempt	emotion	Diamond	suffix	MaxPrefixMaxSuffix	+1 Prefix Modifier allowed
+Ancient Potent Liquid Melancholy	emotion	Time-Lost Ruby	prefix	JewelRadiusLargerRadius	Upgrades Radius to Large\n25% reduced Effect of Small Passive Skills in Radius
+Ancient Potent Liquid Melancholy	emotion	Time-Lost Sapphire	prefix	JewelRadiusLargerRadius	Upgrades Radius to Large\n25% reduced Effect of Small Passive Skills in Radius
+Ancient Potent Liquid Melancholy	emotion	Time-Lost Emerald	prefix	JewelRadiusLargerRadius	Upgrades Radius to Large\n25% reduced Effect of Small Passive Skills in Radius
+Ancient Potent Liquid Melancholy	emotion	Time-Lost Diamond	prefix	JewelRadiusLargerRadius	Upgrades Radius to Large\n25% reduced Effect of Small Passive Skills in Radius
+Ancient Potent Liquid Ferocity	emotion	Time-Lost Ruby	suffix		Notable Passive Skills in Radius also grant +(5-7)% to Fire Resistance
+Ancient Potent Liquid Ferocity	emotion	Time-Lost Sapphire	suffix		Notable Passive Skills in Radius also grant +(5-7)% to Cold Resistance
+Ancient Potent Liquid Ferocity	emotion	Time-Lost Emerald	suffix		Notable Passive Skills in Radius also grant +(5-7)% to Lightning Resistance
+Ancient Potent Liquid Ferocity	emotion	Time-Lost Diamond	suffix		Notable Passive Skills in Radius also grant +(4-5)% to Chaos Resistance
+Ancient Potent Liquid Contempt	emotion	Time-Lost Ruby	prefix	MaxPrefixMaxSuffix	+1 Suffix Modifier allowed
+Ancient Potent Liquid Contempt	emotion	Time-Lost Ruby	suffix	MaxPrefixMaxSuffix	+1 Prefix Modifier allowed
+Ancient Potent Liquid Contempt	emotion	Time-Lost Sapphire	prefix	MaxPrefixMaxSuffix	+1 Suffix Modifier allowed
+Ancient Potent Liquid Contempt	emotion	Time-Lost Sapphire	suffix	MaxPrefixMaxSuffix	+1 Prefix Modifier allowed
+Ancient Potent Liquid Contempt	emotion	Time-Lost Emerald	prefix	MaxPrefixMaxSuffix	+1 Suffix Modifier allowed
+Ancient Potent Liquid Contempt	emotion	Time-Lost Emerald	suffix	MaxPrefixMaxSuffix	+1 Prefix Modifier allowed
+Ancient Potent Liquid Contempt	emotion	Time-Lost Diamond	prefix	MaxPrefixMaxSuffix	+1 Suffix Modifier allowed
+Ancient Potent Liquid Contempt	emotion	Time-Lost Diamond	suffix	MaxPrefixMaxSuffix	+1 Prefix Modifier allowed

@@ -2,6 +2,8 @@
 //! watcher and background jobs all post [`Msg`]s; the engine answers by updating overlay state.
 
 mod build;
+pub mod craft;
+pub mod craft_poe1;
 mod reference;
 mod sales;
 mod tree;
@@ -273,6 +275,9 @@ pub struct Engine {
     sales: sales::SalesState,
     tree: tree::TreeState,
     reference: reference::ReferenceState,
+    /// The crafting currency picked on the Inspect tab; it stays for the next item.
+    craft_choice: Option<sextant_core::craft::Choice>,
+    craft_poe1: craft_poe1::Picked,
     /// The reference sheet shown, per game.
     sheet_index: [usize; 2],
     _hotkeys: Option<std::thread::JoinHandle<()>>,
@@ -450,6 +455,8 @@ impl Engine {
             sales: sales::SalesState::default(),
             tree: tree::TreeState::default(),
             reference: reference::ReferenceState::default(),
+            craft_choice: None,
+            craft_poe1: Default::default(),
             sheet_index: [0; 2],
             builds: build::BuildState { library: build::Library::load(), ..Default::default() },
             _hotkeys: None,
@@ -749,6 +756,7 @@ impl Engine {
             Cmd::RegexReset(dangerous) => self.regex_reset(dangerous),
             Cmd::RegexMinimum { id, min } => self.regex_minimum(&id, min),
             Cmd::RegexSave => self.regex_save(),
+            Cmd::Craft(op) => self.craft(op),
             Cmd::Sheet(index) => self.sheet(index),
             Cmd::Copied => self.toast("Copied", Tone::Good, 2),
             Cmd::PasteSearch(text) => self.paste_search(text),

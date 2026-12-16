@@ -464,7 +464,7 @@ impl Default for Leagues {
 }
 
 /// The current set of default bindings; see [`Hotkeys::migrate`].
-pub const HOTKEY_DEFAULTS_VERSION: u32 = 1;
+pub const HOTKEY_DEFAULTS_VERSION: u32 = 2;
 
 /// Version 1: Path of Exile 2's WASD movement puts W, A, S, D, Q, E, R, T and F under the left
 /// hand, and players hold Alt (item labels) while moving and casting, so Alt+W, Alt+D and Alt+Q
@@ -472,26 +472,40 @@ pub const HOTKEY_DEFAULTS_VERSION: u32 = 1;
 /// PoEDB start unbound. (action, old default, new default; empty is unbound.)
 const HOTKEY_DEFAULTS_V1: &[(&str, &str, &str)] = &[("price-check", "alt+d", "ctrl+d"), ("inspect", "alt+q", ""), ("wiki", "alt+w", ""), ("poedb", "alt+g", "")];
 
+/// Version 2: inspect gets a key again, one off the movement and skill keys. Not Ctrl+V, which is
+/// paste everywhere and what Sextant itself sends to paste into the game. (action, new default.)
+const HOTKEY_DEFAULTS_V2: &[(&str, &str)] = &[("inspect", "alt+v")];
+
 impl Hotkeys {
     /// Brings bindings written under older defaults up to the current ones. Only a binding that
     /// still holds the old default changes: one the user picked is kept, and so is an old default
-    /// whose new chord is already taken by another action. Returns whether anything changed.
+    /// whose new chord is already taken by another action. An action that gets its first default
+    /// is bound only if it has no entry at all. Returns whether anything changed.
     pub fn migrate(&mut self) -> bool {
         if self.defaults_version >= HOTKEY_DEFAULTS_VERSION {
             return false;
         }
         let mut changed = false;
-        for (action, old, new) in HOTKEY_DEFAULTS_V1 {
-            if !self.bindings.get(*action).is_some_and(|c| c.trim().eq_ignore_ascii_case(old)) {
+        let same_chord = |a: &str, b: &str| sextant_platform::Chord::parse(a.trim()).ok().zip(sextant_platform::Chord::parse(b.trim()).ok()).is_some_and(|(a, b)| a == b);
+        for (action, old, new) in HOTKEY_DEFAULTS_V1.iter().filter(|_| self.defaults_version < 1) {
+            if !self.bindings.get(*action).is_some_and(|c| same_chord(c, old)) {
                 continue;
             }
             if new.is_empty() {
                 self.bindings.remove(*action);
-            } else if self.bindings.iter().any(|(a, c)| a != action && c.trim().eq_ignore_ascii_case(new)) {
+            } else if self.bindings.iter().any(|(a, c)| a != action && same_chord(c, new)) {
                 continue;
             } else {
                 self.bindings.insert((*action).to_owned(), (*new).to_owned());
             }
+            changed = true;
+        }
+        for (action, new) in HOTKEY_DEFAULTS_V2 {
+            let chord = sextant_platform::Chord::parse(new).ok();
+            if self.bindings.contains_key(*action) || self.bindings.values().any(|c| sextant_platform::Chord::parse(c.trim()).ok() == chord) {
+                continue;
+            }
+            self.bindings.insert((*action).to_owned(), (*new).to_owned());
             changed = true;
         }
         self.defaults_version = HOTKEY_DEFAULTS_VERSION;
@@ -501,9 +515,10 @@ impl Hotkeys {
 
 impl Default for Hotkeys {
     fn default() -> Self {
-        // Kept off the WASD cluster and off Alt+letter (see HOTKEY_DEFAULTS_V1).
+        // Kept off Alt with the movement and skill keys (see HOTKEY_DEFAULTS_V1).
         let pairs: &[(&str, &str)] = &[
             ("price-check", "ctrl+d"),
+            ("inspect", "alt+v"),
             ("market", "alt+m"),
             ("stash-search", "alt+f"),
             ("toggle-overlay", "alt+f8"),
@@ -1029,7 +1044,8 @@ mod tests {
         assert!(cfg.hotkeys.migrate());
         let b = &cfg.hotkeys.bindings;
         assert_eq!(b.get("price-check").map(String::as_str), Some("ctrl+d"));
-        assert!(!b.contains_key("inspect") && !b.contains_key("wiki") && !b.contains_key("poedb"));
+        assert_eq!(b.get("inspect").map(String::as_str), Some("alt+v"));
+        assert!(!b.contains_key("wiki") && !b.contains_key("poedb"));
         assert_eq!(b.get("market").map(String::as_str), Some("alt+m"));
         assert_eq!(b.get("command:hideout").map(String::as_str), Some("f5"));
         assert!(!cfg.hotkeys.migrate(), "runs once");
@@ -1068,6 +1084,34 @@ mod tests {
         assert_eq!(b.get("price-check").map(String::as_str), Some("alt+d"), "ctrl+d is taken, so the old key stays");
         assert_eq!(b.get("inspect").map(String::as_str), Some("mouse5"));
         assert_eq!(b.get("wiki").map(String::as_str), Some(""));
+    }
+
+    #[test]
+    fn inspect_gets_its_key_only_where_nothing_was_chosen() {
+        let migrated = |bindings: &str| {
+            let mut cfg: Config = toml::from_str(&format!("[hotkeys]\ndefaults_version = 1\n[hotkeys.bindings]\n{bindings}")).unwrap();
+            let changed = cfg.hotkeys.migrate();
+            assert_eq!(cfg.hotkeys.defaults_version, HOTKEY_DEFAULTS_VERSION);
+            (changed, cfg.hotkeys.bindings)
+        };
+        let (changed, b) = migrated("price-check = \"alt+d\"\n");
+        assert!(changed);
+        assert_eq!(b.get("inspect").map(String::as_str), Some("alt+v"));
+        assert_eq!(b.get("price-check").map(String::as_str), Some("alt+d"), "chosen after version 1");
+        assert_eq!(migrated("inspect = \"mouse5\"\n").1.get("inspect").map(String::as_str), Some("mouse5"));
+        assert_eq!(migrated("inspect = \"\"\n").1.get("inspect").map(String::as_str), Some(""));
+        assert!(!migrated("market = \"Alt + V\"\n").1.contains_key("inspect"), "the key is taken");
+    }
+
+    /// Version 1 bindings are compared as keys, not as text.
+    #[test]
+    fn migration_compares_chords_as_keys() {
+        let mut cfg: Config = toml::from_str("[hotkeys.bindings]\nprice-check = \"alt+d\"\nmarket = \"Ctrl + D\"\n").unwrap();
+        assert!(cfg.hotkeys.migrate());
+        assert_eq!(cfg.hotkeys.bindings.get("price-check").map(String::as_str), Some("alt+d"), "ctrl+d is taken");
+        let mut cfg: Config = toml::from_str("[hotkeys.bindings]\nprice-check = \"Alt + D\"\n").unwrap();
+        assert!(cfg.hotkeys.migrate());
+        assert_eq!(cfg.hotkeys.bindings.get("price-check").map(String::as_str), Some("ctrl+d"));
     }
 
     #[test]

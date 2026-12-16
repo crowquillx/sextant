@@ -19,6 +19,7 @@
 
 pub mod build;
 pub mod category;
+pub mod craft;
 pub mod data;
 pub mod dust;
 pub mod filters;

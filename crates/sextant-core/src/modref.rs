@@ -10,7 +10,7 @@
 //! Mods without it are rendered here with [`StatTranslations`]; when that fails too the
 //! line falls back to `stat_id min-max`. [`ModTable::coverage`] counts the three cases.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::LazyLock;
@@ -20,7 +20,7 @@ use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, MapAccess, SeqA
 use serde::{Deserialize, Serialize};
 
 use crate::Game;
-use crate::item::{Affix, Influence, ModKind, ParsedItem};
+use crate::item::{Affix, Influence, ModKind, Modifier, ParsedItem};
 
 /// Error raised when a RePoE document or a compact table cannot be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +69,8 @@ pub struct ModEntry {
     pub name: String,
     /// Prefix or suffix.
     pub affix: Affix,
-    /// Mod domain: `item`, `flask`, `jewel`, `abyss_jewel`, `area`, `misc` (PoE2 jewels)...
+    /// Mod domain: `item`, `flask`, `jewel`, `abyss_jewel`, `area`, `misc` (PoE2 jewels)... Those
+    /// that do not roll by themselves have one of [`pools`] instead.
     pub domain: String,
     /// Mod groups; an item cannot have two mods sharing a group.
     pub groups: Vec<String>,
@@ -87,6 +88,11 @@ pub struct ModEntry {
     pub text: String,
     /// Origin of `text`.
     pub text_source: TextSource,
+    /// What the modifier is about (`life`, `fire`, `attack`...), some of it never shown in game.
+    /// PoE2's homogenising omens go by it, PoE1's fossils and Harvest crafts.
+    pub tags: Vec<String>,
+    /// Tags an item gains by having the modifier; only those some weight depends on.
+    pub adds: Vec<String>,
 }
 
 impl ModEntry {
@@ -537,6 +543,144 @@ fn for_each_seq_item<V: DeserializeOwned>(json: &str, f: impl FnMut(V)) -> Resul
 // Building the table from RePoE documents
 // ---------------------------------------------------------------------------------------
 
+/// The domains, made up here, of modifiers that only a particular currency adds. Ordinary lookups
+/// go by the domain of the base and never meet them; see [`ModTable::pool`].
+pub mod pools {
+    /// Implicits of the PoE1 Eldritch Embers and Ichors.
+    pub const EXARCH: &str = "exarch";
+    pub const EATER: &str = "eater";
+    /// What a PoE1 veiled modifier can turn into (the game's own domain).
+    pub const UNVEILED: &str = "unveiled";
+    /// PoE1 crafting bench modifiers (the game's own domain), those of [`super::Recipes::bench`].
+    pub const CRAFTED: &str = "crafted";
+    /// PoE1 modifiers that come only from an essence.
+    pub const ESSENCE: &str = "essence";
+    /// PoE1 modifiers that come only from a fossil.
+    pub const DELVE: &str = "delve";
+    /// The PoE2 desecrated modifiers only the Altered Collarbone brings.
+    pub const OTHERWORLDLY: &str = "otherworldly";
+
+    /// What a Vaal Orb adds to the bases of a domain.
+    pub fn corrupted(domain: &str) -> String {
+        format!("corrupted:{domain}")
+    }
+}
+
+/// One modifier of the PoE1 crafting bench.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BenchRecipe {
+    pub mod_id: String,
+    /// Item class ids it is offered for; the modifier's weights do not say.
+    pub classes: Vec<String>,
+    /// Currency name and amount.
+    pub cost: Vec<(String, u32)>,
+}
+
+/// One PoE1 essence.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EssenceRecipe {
+    pub name: String,
+    /// 1 for Whispering to 7 for Deafening, 8 for a corrupted essence.
+    pub level: u32,
+    /// The highest item level the other modifiers are rolled at.
+    pub level_cap: Option<u32>,
+    /// Insanity, Horror, Delirium, Hysteria and the like.
+    pub corrupted: bool,
+    /// Modifier id by item class id.
+    pub mods: BTreeMap<String, String>,
+}
+
+/// One PoE1 fossil.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FossilRecipe {
+    pub name: String,
+    /// Weight of the modifiers with a tag, in percent: 1000 is ten times, 0 never.
+    pub weights: Vec<(String, u32)>,
+    /// Modifiers that join the pool, and modifiers that are always added.
+    pub added: Vec<String>,
+    pub forced: Vec<String>,
+    /// Tags of the bases it works on (empty: all), and of those it does not.
+    pub allowed_tags: Vec<String>,
+    pub forbidden_tags: Vec<String>,
+    /// High modifiers are likelier.
+    pub lucky: bool,
+    /// Adds a corrupted essence's modifier.
+    pub corrupted_essence: bool,
+    /// What the game says it does, one entry per line.
+    pub text: Vec<String>,
+}
+
+/// What can be made on purpose in PoE1. Empty for PoE2, whose export lacks it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Recipes {
+    pub bench: Vec<BenchRecipe>,
+    pub essences: Vec<EssenceRecipe>,
+    pub fossils: Vec<FossilRecipe>,
+}
+
+impl Recipes {
+    /// Every modifier they name.
+    fn mod_ids(&self) -> HashSet<&str> {
+        let essences = self.essences.iter().flat_map(|e| e.mods.values());
+        let fossils = self.fossils.iter().flat_map(|f| f.added.iter().chain(&f.forced));
+        self.bench.iter().map(|b| &b.mod_id).chain(essences).chain(fossils).map(String::as_str).collect()
+    }
+}
+
+#[derive(Deserialize)]
+struct RawBench {
+    #[serde(default)]
+    actions: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    cost: BTreeMap<String, u32>,
+    #[serde(default)]
+    item_classes: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct RawEssenceType {
+    #[serde(default)]
+    is_corruption_only: bool,
+}
+
+#[derive(Deserialize)]
+struct RawEssence {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    level: u32,
+    #[serde(default)]
+    item_level_restriction: Option<u32>,
+    #[serde(default)]
+    mods: BTreeMap<String, String>,
+    #[serde(default, rename = "type")]
+    kind: Option<RawEssenceType>,
+}
+
+#[derive(Deserialize)]
+struct RawFossil {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    positive_mod_weights: Vec<RawWeight>,
+    #[serde(default)]
+    negative_mod_weights: Vec<RawWeight>,
+    #[serde(default)]
+    added_mods: Vec<String>,
+    #[serde(default)]
+    forced_mods: Vec<String>,
+    #[serde(default)]
+    allowed_tags: Vec<String>,
+    #[serde(default)]
+    forbidden_tags: Vec<String>,
+    #[serde(default)]
+    rolls_lucky: bool,
+    #[serde(default)]
+    corrupted_essence_chance: u32,
+    #[serde(default)]
+    descriptions: BTreeMap<String, String>,
+}
+
 #[derive(Deserialize)]
 struct RawBase {
     #[serde(default)]
@@ -583,7 +727,15 @@ struct RawMod {
     text: Option<String>,
     #[serde(default, rename = "type")]
     mod_type: String,
+    #[serde(default)]
+    implicit_tags: Vec<String>,
+    #[serde(default)]
+    adds_tags: Vec<String>,
 }
+
+/// Domain of the modifiers a PoE2 abyssal bone adds. They go by the tags of the item alone,
+/// whatever domain it belongs to; see [`ModTable::desecrated`].
+pub const DESECRATED_DOMAIN: &str = "desecrated";
 
 fn weights(raw: Vec<RawWeight>) -> Vec<(String, u32)> {
     raw.into_iter().map(|w| (w.tag, w.weight.clamp(0.0, f64::from(u32::MAX)) as u32)).collect()
@@ -600,12 +752,24 @@ pub struct ModTableBuilder {
     mods: Vec<ModEntry>,
     untranslated: Vec<usize>,
     translations: StatTranslations,
+    recipes: Recipes,
+    /// Names of the currency items by id, which is how the bench states its costs.
+    currency: HashMap<String, String>,
 }
 
 impl ModTableBuilder {
     /// Empty builder for one game.
     pub fn new(game: Game) -> Self {
-        Self { game, bases: Vec::new(), domains: HashSet::new(), mods: Vec::new(), untranslated: Vec::new(), translations: StatTranslations::new() }
+        Self {
+            game,
+            bases: Vec::new(),
+            domains: HashSet::new(),
+            mods: Vec::new(),
+            untranslated: Vec::new(),
+            translations: StatTranslations::new(),
+            recipes: Recipes::default(),
+            currency: HashMap::new(),
+        }
     }
 
     /// Reads `base_items.json`. Keeps released bases of every real mod domain; bases that
@@ -614,7 +778,11 @@ impl ModTableBuilder {
     pub fn add_base_items(&mut self, json: &str) -> Result<usize, ModRefError> {
         let mut seen: HashSet<(String, Vec<String>)> = self.bases.iter().map(|b| (b.name.clone(), b.tags.clone())).collect();
         let mut bases = Vec::new();
-        for_each_map_entry(json, |_, raw: RawBase| {
+        let currency = &mut self.currency;
+        for_each_map_entry(json, |id, raw: RawBase| {
+            if id.starts_with("Metadata/Items/Currency/") {
+                currency.insert(id, raw.name.clone());
+            }
             let usable = !raw.name.is_empty()
                 && !matches!(raw.domain.as_str(), "" | "undefined" | "dummy")
                 && matches!(raw.release_state.as_str(), "" | "released" | "legacy");
@@ -628,29 +796,99 @@ impl ModTableBuilder {
         Ok(self.bases.len())
     }
 
+    /// Reads PoE1's `crafting_bench_options.json`: the modifiers it offers, not the socket and
+    /// quality crafts. To be fed, like the other recipes, between the base items and the mods,
+    /// which keep the modifiers the recipes name. Returns the number of recipes.
+    pub fn add_bench(&mut self, json: &str) -> Result<usize, ModRefError> {
+        let (bench, currency) = (&mut self.recipes.bench, &self.currency);
+        for_each_seq_item(json, |raw: RawBench| {
+            let Some(mod_id) = raw.actions.get("add_explicit_mod").and_then(|v| v.as_str()) else { return };
+            let cost = raw.cost.into_iter().map(|(id, n)| (currency.get(&id).cloned().unwrap_or_else(|| id.rsplit('/').next().unwrap_or(&id).to_owned()), n)).collect();
+            bench.push(BenchRecipe { mod_id: mod_id.to_owned(), classes: raw.item_classes, cost });
+        })
+        .map_err(|e| json_error("crafting bench", e))?;
+        Ok(bench.len())
+    }
+
+    /// Reads PoE1's `essences.json`. Returns the number of essences.
+    pub fn add_essences(&mut self, json: &str) -> Result<usize, ModRefError> {
+        let essences = &mut self.recipes.essences;
+        for_each_map_entry(json, |_, raw: RawEssence| {
+            if !raw.name.is_empty() && !raw.mods.is_empty() {
+                let corrupted = raw.kind.is_some_and(|k| k.is_corruption_only);
+                essences.push(EssenceRecipe { name: raw.name, level: raw.level, level_cap: raw.item_level_restriction, corrupted, mods: raw.mods });
+            }
+        })
+        .map_err(|e| json_error("essences", e))?;
+        Ok(essences.len())
+    }
+
+    /// Reads PoE1's `fossils.json`. Returns the number of fossils.
+    pub fn add_fossils(&mut self, json: &str) -> Result<usize, ModRefError> {
+        let fossils = &mut self.recipes.fossils;
+        for_each_map_entry(json, |id, raw: RawFossil| {
+            // Each result of the Tangled Fossil has an entry of its own.
+            if raw.name.is_empty() || id.contains("Outcome") {
+                return;
+            }
+            fossils.push(FossilRecipe {
+                name: raw.name,
+                weights: weights(raw.positive_mod_weights).into_iter().chain(weights(raw.negative_mod_weights)).collect(),
+                added: raw.added_mods,
+                forced: raw.forced_mods,
+                allowed_tags: raw.allowed_tags,
+                forbidden_tags: raw.forbidden_tags,
+                lucky: raw.rolls_lucky,
+                corrupted_essence: raw.corrupted_essence_chance >= 100,
+                text: raw.descriptions.values().flat_map(|d| d.lines()).map(str::to_owned).collect(),
+            });
+        })
+        .map_err(|e| json_error("fossils", e))?;
+        Ok(fossils.len())
+    }
+
     /// Reads `mods.json`. Keeps prefixes and suffixes of the domains seen in the base
-    /// items that have a positive spawn weight on some tag; implicits, uniques,
-    /// corruptions, crafting-bench mods and essence-only mods are left out. Map modifiers
-    /// (`area` domain) are kept whatever their weights. Returns the number of mods kept so far.
+    /// items that have a positive spawn weight on some tag, map modifiers (`area` domain) whatever
+    /// their weights, the modifiers the recipes name and those of the other [`pools`]; uniques and
+    /// the rest are left out. Returns the number of mods kept so far.
     pub fn add_mods(&mut self, json: &str) -> Result<usize, ModRefError> {
         if self.bases.is_empty() {
             return Err(ModRefError("base items must be added before mods".into()));
         }
         let mut kept: Vec<(ModEntry, bool)> = Vec::new();
         let domains = &self.domains;
+        let poe2 = self.game == Game::Poe2;
+        let wanted = self.recipes.mod_ids();
         for_each_map_entry(json, |id, raw: RawMod| {
-            let affix = match raw.generation_type.as_str() {
-                "prefix" => Affix::Prefix,
-                "suffix" => Affix::Suffix,
-                _ => return,
-            };
-            // Map modifiers are kept even when nothing spawns them any more: maps in a stash
-            // still carry them, and the search expression builder must know their text.
-            let spawnable = raw.spawn_weights.iter().any(|w| w.weight > 0.0) || raw.domain == "area";
             // PoE Royale's event mods still carry weights but never roll in a league.
-            if raw.is_essence_only || !domains.contains(&raw.domain) || !spawnable || id.contains("Royale") {
+            if id.contains("Royale") {
                 return;
             }
+            let known = domains.contains(&raw.domain);
+            let rolls = raw.spawn_weights.iter().any(|w| w.weight > 0.0);
+            let (affix, domain) = match raw.generation_type.as_str() {
+                "prefix" | "suffix" => {
+                    let otherworldly = raw.spawn_weights.iter().any(|w| w.tag == "breach_desecration");
+                    let domain = match raw.domain.as_str() {
+                        DESECRATED_DOMAIN if poe2 && otherworldly => pools::OTHERWORLDLY.to_owned(),
+                        DESECRATED_DOMAIN if poe2 && rolls => raw.domain,
+                        pools::UNVEILED if !poe2 && rolls => raw.domain,
+                        // Map modifiers are kept even when nothing spawns them any more: maps in a stash
+                        // still carry them, and the search expression builder must know their text.
+                        "area" if known && !raw.is_essence_only => raw.domain,
+                        _ if known && rolls && !raw.is_essence_only => raw.domain,
+                        pools::CRAFTED | pools::DELVE if wanted.contains(id.as_str()) => raw.domain,
+                        _ if wanted.contains(id.as_str()) => pools::ESSENCE.to_owned(),
+                        _ => return,
+                    };
+                    (if raw.generation_type == "prefix" { Affix::Prefix } else { Affix::Suffix }, domain)
+                }
+                // These are implicits: the side means nothing.
+                "corrupted" if known && rolls => (Affix::Prefix, pools::corrupted(&raw.domain)),
+                "searing_exarch_implicit" if rolls => (Affix::Prefix, pools::EXARCH.to_owned()),
+                "eater_of_worlds_implicit" if rolls => (Affix::Prefix, pools::EATER.to_owned()),
+                _ => return,
+            };
             let mut spawn_weights = weights(raw.spawn_weights);
             // Trailing zero weights behave exactly like "no tag matched".
             while spawn_weights.last().is_some_and(|(_, w)| *w == 0) {
@@ -658,11 +896,16 @@ impl ModTableBuilder {
             }
             let upstream = raw.text.as_deref().map(strip_markup).filter(|t| !t.trim().is_empty());
             let has_text = upstream.is_some();
+            // The game data marks the modifiers of every influence but the Hunter's.
+            let mut tags = raw.implicit_tags;
+            if !poe2 && spawn_weights.iter().any(|(tag, _)| tag.ends_with("_basilisk")) && !tags.iter().any(|t| t == "influence_mod") {
+                tags.push("influence_mod".into());
+            }
             let entry = ModEntry {
                 id,
                 name: raw.name,
                 affix,
-                domain: raw.domain,
+                domain,
                 groups: raw.groups,
                 mod_type: raw.mod_type,
                 required_level: raw.required_level,
@@ -671,6 +914,8 @@ impl ModTableBuilder {
                 generation_weights: weights(raw.generation_weights),
                 text: upstream.unwrap_or_default(),
                 text_source: TextSource::Upstream,
+                tags,
+                adds: raw.adds_tags,
             };
             kept.push((entry, has_text));
         })
@@ -719,7 +964,10 @@ impl ModTableBuilder {
                 coverage.fallback += 1;
             }
         }
-        ModTable::assemble(self.game, self.bases, self.mods, coverage)
+        // Thousands of modifiers add tags (`has_attack_mod`) that nothing asks for any more.
+        let asked: HashSet<String> = self.mods.iter().flat_map(|m| m.spawn_weights.iter().chain(&m.generation_weights)).map(|(tag, _)| tag.clone()).collect();
+        self.mods.iter_mut().for_each(|m| m.adds.retain(|tag| asked.contains(tag)));
+        ModTable::assemble(self.game, self.bases, self.mods, coverage, self.recipes)
     }
 }
 
@@ -739,7 +987,11 @@ fn fallback_text(stats: &[ModStat]) -> String {
 // ---------------------------------------------------------------------------------------
 
 /// Version of the compact JSON form; bumped whenever its shape or the reduction rules change.
-pub const COMPACT_VERSION: u32 = 2;
+pub const COMPACT_VERSION: u32 = 4;
+
+/// The oldest form still read, for want of a newer one: it knows what rolls on an item, but not
+/// the recipes, types and pools crafting needs. See [`ModTable::is_outdated`].
+const OLDEST_COMPACT_VERSION: u32 = 2;
 
 /// Every prefix and suffix that can spawn in one game, with the base items they spawn on.
 #[derive(Debug, Clone, PartialEq)]
@@ -749,6 +1001,9 @@ pub struct ModTable {
     mods: Vec<ModEntry>,
     coverage: Coverage,
     base_index: HashMap<String, usize>,
+    mod_index: HashMap<String, usize>,
+    recipes: Recipes,
+    outdated: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -767,6 +1022,11 @@ struct CompactMod {
     x: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     src: Option<TextSource>,
+    /// Indexes into the table's `tags`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    it: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ad: Vec<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -787,6 +1047,8 @@ struct CompactTable {
     tags: Vec<String>,
     bases: Vec<CompactBase>,
     mods: Vec<CompactMod>,
+    #[serde(default)]
+    recipes: Recipes,
 }
 
 #[derive(Default)]
@@ -808,19 +1070,30 @@ impl Interner {
 }
 
 impl ModTable {
-    fn assemble(game: Game, bases: Vec<BaseEntry>, mods: Vec<ModEntry>, coverage: Coverage) -> Self {
+    fn assemble(game: Game, bases: Vec<BaseEntry>, mods: Vec<ModEntry>, coverage: Coverage, recipes: Recipes) -> Self {
         let mut base_index = HashMap::with_capacity(bases.len());
         for (i, base) in bases.iter().enumerate() {
             base_index.entry(base.name.to_lowercase()).or_insert(i);
         }
-        Self { game, bases, mods, coverage, base_index }
+        let mod_index = mods.iter().enumerate().map(|(i, m)| (m.id.clone(), i)).collect();
+        Self { game, bases, mods, coverage, base_index, mod_index, recipes, outdated: false }
     }
 
     /// Builds the table from whole RePoE documents: `base_items`, `mods` and any number of
     /// stat translation documents (used only for mods RePoE rendered no text for).
     pub fn from_repoe(game: Game, base_items_json: &str, mods_json: &str, translations_json: &[&str]) -> Result<Self, ModRefError> {
+        Self::from_repoe_with(game, base_items_json, None, mods_json, translations_json)
+    }
+
+    /// [`ModTable::from_repoe`] with PoE1's recipes: bench, essences and fossils.
+    pub fn from_repoe_with(game: Game, base_items_json: &str, recipes_json: Option<[&str; 3]>, mods_json: &str, translations_json: &[&str]) -> Result<Self, ModRefError> {
         let mut builder = ModTableBuilder::new(game);
         builder.add_base_items(base_items_json)?;
+        if let Some([bench, essences, fossils]) = recipes_json {
+            builder.add_bench(bench)?;
+            builder.add_essences(essences)?;
+            builder.add_fossils(fossils)?;
+        }
         builder.add_mods(mods_json)?;
         if builder.needs_translations() {
             for json in translations_json {
@@ -838,6 +1111,22 @@ impl ModTable {
     /// Every mod kept, in game data order.
     pub fn mods(&self) -> &[ModEntry] {
         &self.mods
+    }
+
+    /// A kept mod by its id.
+    pub fn mod_by_id(&self, id: &str) -> Option<&ModEntry> {
+        self.mod_index.get(id).map(|&i| &self.mods[i])
+    }
+
+    /// Whether it was read from the compact form of an older Sextant, which lacks what crafting
+    /// needs: to be replaced as soon as the documents can be downloaded.
+    pub fn is_outdated(&self) -> bool {
+        self.outdated
+    }
+
+    /// What can be made on purpose (PoE1).
+    pub fn recipes(&self) -> &Recipes {
+        &self.recipes
     }
 
     /// Every base item kept.
@@ -884,25 +1173,57 @@ impl ModTable {
         let tier_given = extra_tags.iter().any(|t| is_map_tier_tag(t));
         let own = base.tags.iter().map(String::as_str).filter(|t| !(tier_given && is_map_tier_tag(t)));
         let tags: HashSet<&str> = extra_tags.iter().copied().chain(own.clone()).collect();
+        let (prefixes, suffixes) = self.families(&base.domain, &tags, item_level);
+        Some(BaseMods {
+            game: self.game,
+            base: base.name.clone(),
+            item_class: base.item_class.clone(),
+            domain: base.domain.clone(),
+            tags: extra_tags.iter().copied().chain(own).map(str::to_string).collect(),
+            item_level,
+            prefixes,
+            suffixes,
+        })
+    }
+
+    /// The prefix and suffix families of one domain that spawn on an item with these tags.
+    fn families(&self, domain: &str, tags: &HashSet<&str>, item_level: Option<u32>) -> (Vec<ModFamily>, Vec<ModFamily>) {
         let mut families: Vec<ModFamily> = Vec::new();
-        let mut index: HashMap<(Affix, &str, &[String]), usize> = HashMap::new();
-        for entry in self.mods.iter().filter(|m| m.domain == base.domain) {
-            let weight = entry.weight_for(&tags);
+        let mut index: HashMap<(Affix, &str, &[String], bool, String), usize> = HashMap::new();
+        // The same implicit comes plain and "while a Unique Enemy is in your Presence".
+        let by_text = domain == pools::EXARCH || domain == pools::EATER;
+        // Desecrated modifiers of different Abyssal lords can share a type and group.
+        let desecrated = domain == DESECRATED_DOMAIN;
+        for entry in self.mods.iter().filter(|m| m.domain == domain) {
+            let weight = entry.weight_for(tags);
             if weight == 0 {
                 continue;
             }
-            let slot = *index.entry((entry.affix, entry.mod_type.as_str(), entry.groups.as_slice())).or_insert_with(|| {
+            // Influence and ordinary tiers can share a type and group (Redeemer MinionDamage on a Bone Ring).
+            let influence = entry.tags.iter().any(|t| t == "influence_mod");
+            let variant = if by_text {
+                text_template(&entry.text)
+            } else if desecrated {
+                entry.spawn_weights.iter().find_map(|(tag, _)| matches!(tag.as_str(), "ulaman_mod" | "amanamu_mod" | "kurgal_mod").then(|| tag.clone())).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let slot = *index.entry((entry.affix, entry.mod_type.as_str(), entry.groups.as_slice(), influence, variant)).or_insert_with(|| {
                 families.push(ModFamily {
                     affix: entry.affix,
                     groups: entry.groups.clone(),
                     mod_type: entry.mod_type.clone(),
                     template: String::new(),
+                    tags: entry.tags.clone(),
+                    adds: entry.adds.clone(),
                     tiers: Vec::new(),
                     present: false,
                     present_tier: None,
                 });
                 families.len() - 1
             });
+            // Zero weights before the tag that lets it spawn: another modifier adding one of these would rule it out.
+            let guards = entry.spawn_weights.iter().take_while(|(tag, _)| !tags.contains(tag.as_str())).filter(|(_, w)| *w == 0).map(|(tag, _)| tag.clone()).collect();
             families[slot].tiers.push(ModTier {
                 mod_id: entry.id.clone(),
                 name: entry.name.clone(),
@@ -913,11 +1234,12 @@ impl ModTable {
                 stats: entry.stats.clone(),
                 weight,
                 allowed: item_level.is_none_or(|level| level >= entry.required_level),
+                guards,
             });
         }
         // Better tiers need a higher item level, except on Deepwater charts, whose levels do
         // not follow strength ("High" charges need level 1, "Med" 68): there strength decides.
-        let by_strength = base.domain == "deepwater_chart";
+        let by_strength = domain == "deepwater_chart";
         for family in &mut families {
             family.tiers.sort_by(|a, b| {
                 let level = b.required_level.cmp(&a.required_level);
@@ -931,24 +1253,30 @@ impl ModTable {
             }
             family.template = family.tiers.first().map(|t| text_template(&t.text)).unwrap_or_default();
         }
-        let (prefixes, suffixes) = families.into_iter().partition(|f| f.affix == Affix::Prefix);
-        Some(BaseMods {
-            game: self.game,
-            base: base.name.clone(),
-            item_class: base.item_class.clone(),
-            domain: base.domain.clone(),
-            tags: extra_tags.iter().copied().chain(own).map(str::to_string).collect(),
-            item_level,
-            prefixes,
-            suffixes,
-        })
+        families.into_iter().partition(|f| f.affix == Affix::Prefix)
+    }
+
+    /// The modifiers of one of [`pools`] that can go on the base `of` was made for, in the same
+    /// shape. `extra_tags` join those of the base.
+    pub fn pool(&self, domain: &str, of: &BaseMods, item_level: Option<u32>, extra_tags: &[&str]) -> BaseMods {
+        let tags: HashSet<&str> = of.tags.iter().map(String::as_str).chain(extra_tags.iter().copied()).collect();
+        let (prefixes, suffixes) = self.families(domain, &tags, item_level);
+        let mut all_tags = of.tags.clone();
+        all_tags.extend(extra_tags.iter().map(|t| (*t).to_owned()));
+        BaseMods { domain: domain.to_owned(), item_level, tags: all_tags, prefixes, suffixes, ..of.clone() }
+    }
+
+    /// The desecrated modifiers a PoE2 bone can add to the base `of` was made for. Those only the
+    /// Altered Collarbone brings are in [`pools::OTHERWORLDLY`].
+    pub fn desecrated(&self, of: &BaseMods) -> BaseMods {
+        self.pool(DESECRATED_DOMAIN, of, of.item_level, &[])
     }
 
     /// Serialises the reduced table (tags interned) so the application can cache it
     /// instead of parsing the RePoE documents again.
     pub fn to_compact_json(&self) -> String {
         let (mut tags, mut domains) = (Interner::default(), Interner::default());
-        let mut pack = |list: &[(String, u32)]| -> Vec<(u32, u32)> { list.iter().map(|(tag, w)| (tags.get(tag), *w)).collect() };
+        let pack = |tags: &mut Interner, list: &[(String, u32)]| -> Vec<(u32, u32)> { list.iter().map(|(tag, w)| (tags.get(tag), *w)).collect() };
         let mods: Vec<CompactMod> = self
             .mods
             .iter()
@@ -961,10 +1289,12 @@ impl ModTable {
                 t: m.mod_type.clone(),
                 l: m.required_level,
                 s: m.stats.iter().map(|s| (s.id.clone(), s.min, s.max)).collect(),
-                w: pack(&m.spawn_weights),
-                gw: pack(&m.generation_weights),
+                w: pack(&mut tags, &m.spawn_weights),
+                gw: pack(&mut tags, &m.generation_weights),
                 x: m.text.clone(),
                 src: Some(m.text_source).filter(|s| *s != TextSource::Upstream),
+                it: m.tags.iter().map(|t| tags.get(t)).collect(),
+                ad: m.adds.iter().map(|t| tags.get(t)).collect(),
             })
             .collect();
         let bases: Vec<CompactBase> = self
@@ -986,15 +1316,16 @@ impl ModTable {
             tags: tags.names,
             bases,
             mods,
+            recipes: self.recipes.clone(),
         };
         serde_json::to_string(&compact).unwrap_or_default()
     }
 
-    /// Restores a table written by [`ModTable::to_compact_json`]. Fails on another
-    /// [`COMPACT_VERSION`], so stale caches are rebuilt rather than misread.
+    /// Restores a table written by [`ModTable::to_compact_json`]. Fails on an
+    /// unknown version; one of an older version is [`ModTable::is_outdated`].
     pub fn from_compact_json(json: &str) -> Result<Self, ModRefError> {
         let compact: CompactTable = serde_json::from_str(json).map_err(|e| json_error("compact table", e))?;
-        if compact.version != COMPACT_VERSION {
+        if !(OLDEST_COMPACT_VERSION..=COMPACT_VERSION).contains(&compact.version) {
             return Err(ModRefError(format!("compact table version {} (expected {COMPACT_VERSION})", compact.version)));
         }
         let name = |list: &[String], i: u32| -> Result<String, ModRefError> {
@@ -1018,6 +1349,8 @@ impl ModTable {
                 generation_weights: unpack(m.gw)?,
                 text: m.x,
                 text_source: m.src.unwrap_or(TextSource::Upstream),
+                tags: m.it.into_iter().map(|t| name(&compact.tags, t)).collect::<Result<_, _>>()?,
+                adds: m.ad.into_iter().map(|t| name(&compact.tags, t)).collect::<Result<_, _>>()?,
             });
         }
         let mut bases = Vec::with_capacity(compact.bases.len());
@@ -1030,7 +1363,7 @@ impl ModTable {
                 drop_level: b.l,
             });
         }
-        Ok(Self::assemble(compact.game, bases, mods, compact.coverage))
+        Ok(Self { outdated: compact.version != COMPACT_VERSION, ..Self::assemble(compact.game, bases, mods, compact.coverage, compact.recipes) })
     }
 }
 
@@ -1069,6 +1402,9 @@ pub struct ModTier {
     pub weight: u32,
     /// False when the item level given to [`ModTable::for_base`] is too low.
     pub allowed: bool,
+    /// Zero-weight tags that come before any the base has: adding one to the item would rule this tier out.
+    #[serde(default)]
+    pub guards: Vec<String>,
 }
 
 /// The tiers of one modifier on a given base.
@@ -1082,6 +1418,10 @@ pub struct ModFamily {
     pub mod_type: String,
     /// [`text_template`] of the best tier, e.g. `# to maximum life`.
     pub template: String,
+    /// [`ModEntry::tags`] of the best tier.
+    pub tags: Vec<String>,
+    /// [`ModEntry::adds`] of the best tier.
+    pub adds: Vec<String>,
     /// Tiers, best first.
     pub tiers: Vec<ModTier>,
     /// Set by [`BaseMods::mark_existing`] when the item already has this modifier.
@@ -1296,7 +1636,12 @@ fn tier_contains(tier: &ModTier, item_lines: &[(&str, Vec<(f64, f64)>)]) -> bool
 /// The modifiers of a parsed item that occupy a prefix or suffix slot, one entry per
 /// modifier (the lines of a hybrid modifier are joined with `\n`).
 pub fn item_mod_lines(item: &ParsedItem) -> Vec<ItemModLine> {
-    let mut out: Vec<(usize, ModKind, ItemModLine)> = Vec::new();
+    item_mods(item).into_iter().map(|(_, line)| line).collect()
+}
+
+/// [`item_mod_lines`], each with the (first) parsed modifier it was made from.
+pub(crate) fn item_mods(item: &ParsedItem) -> Vec<(&Modifier, ItemModLine)> {
+    let mut out: Vec<(&Modifier, ItemModLine)> = Vec::new();
     for m in &item.modifiers {
         if !matches!(m.kind, ModKind::Explicit | ModKind::Fractured | ModKind::Crafted | ModKind::Desecrated) {
             continue;
@@ -1307,13 +1652,12 @@ pub fn item_mod_lines(item: &ParsedItem) -> Vec<ItemModLine> {
         // Without the advanced format there is no annotation to tell which lines belong together.
         let joinable = m.info.is_some();
         match out.last_mut() {
-            Some((group, kind, line)) if joinable && *group == m.group && *kind == m.kind => {
+            Some((first, line)) if joinable && first.group == m.group && first.kind == m.kind => {
                 line.text.push('\n');
                 line.text.push_str(&m.text);
             }
             _ => out.push((
-                m.group,
-                m.kind,
+                m,
                 ItemModLine {
                     text: m.text.clone(),
                     name: m.info.as_ref().and_then(|i| i.name.clone()),
@@ -1323,7 +1667,7 @@ pub fn item_mod_lines(item: &ParsedItem) -> Vec<ItemModLine> {
             )),
         }
     }
-    out.into_iter().map(|(_, _, line)| line).collect()
+    out
 }
 
 /// The armour tag of a base with these defences: `str_dex_armour` for armour and evasion.
@@ -1510,6 +1854,32 @@ mod tests {
         assert!(ModTable::from_repoe(Game::Poe1, "[]", mods, &[]).is_err());
     }
 
+    /// The export marks the modifiers of every influence but the Hunter's, whose orb asks for them.
+    #[test]
+    fn hunter_modifiers_are_influence_modifiers() {
+        let mods = r#"{"H":{"domain":"item","generation_type":"prefix","groups":["G"],"name":"Hunter's","required_level":68,"type":"T","text":"x",
+            "implicit_tags":["chaos"],"spawn_weights":[{"tag":"ring_basilisk","weight":500},{"tag":"default","weight":0}],"stats":[]}}"#;
+        let t = ModTable::from_repoe(Game::Poe1, &fixture("poe1_base_items.json"), mods, &[]).unwrap();
+        assert_eq!(t.mods()[0].tags, ["chaos", "influence_mod"]);
+    }
+
+    /// Ordinary and influence tiers that share a type and group (such as MinionDamage on a Redeemer
+    /// Bone Ring) stay in separate families so influence orbs and Harvest see the influence tiers.
+    #[test]
+    fn influence_tiers_do_not_merge_into_ordinary_families() {
+        let mods = r#"{
+            "Normal":{"domain":"item","generation_type":"prefix","groups":["MinionDamage"],"name":"Ruling","required_level":1,"type":"MinionDamage","text":"Minions deal (10-15)% increased Damage",
+                "implicit_tags":["minion","damage"],"spawn_weights":[{"tag":"ring","weight":1000},{"tag":"default","weight":0}],"stats":[]},
+            "Redeemer":{"domain":"item","generation_type":"prefix","groups":["MinionDamage"],"name":"Redeemer's","required_level":68,"type":"MinionDamage","text":"Minions deal (20-25)% increased Damage",
+                "implicit_tags":["minion","damage","influence_mod"],"spawn_weights":[{"tag":"ring_eyrie","weight":500},{"tag":"default","weight":0}],"stats":[]}
+        }"#;
+        let t = ModTable::from_repoe(Game::Poe1, &fixture("poe1_base_items.json"), mods, &[]).unwrap();
+        let bm = t.for_base("Paua Ring", Some(86), &["ring_eyrie"]).unwrap();
+        assert_eq!(bm.prefixes.len(), 2);
+        assert!(bm.prefixes.iter().any(|f| !f.tags.iter().any(|t| t == "influence_mod") && f.tiers.len() == 1));
+        assert!(bm.prefixes.iter().any(|f| f.tags.iter().any(|t| t == "influence_mod") && f.tiers.len() == 1));
+    }
+
     #[test]
     fn filters_non_affix_mods() {
         let t = table(Game::Poe1);
@@ -1660,6 +2030,13 @@ mod tests {
         let other = table(Game::Poe1).to_compact_json().replacen(&format!("\"version\":{COMPACT_VERSION}"), "\"version\":0", 1);
         assert!(ModTable::from_compact_json(&other).is_err());
         assert!(ModTable::from_compact_json("{").is_err());
+        // The form before crafting: no recipes, and marked as such.
+        let mut old: serde_json::Value = serde_json::from_str(&table(Game::Poe1).to_compact_json()).unwrap();
+        old["version"] = 2.into();
+        old.as_object_mut().unwrap().remove("recipes");
+        let old = ModTable::from_compact_json(&old.to_string()).unwrap();
+        assert!(old.is_outdated() && !table(Game::Poe1).is_outdated());
+        assert_eq!(old.for_base("Vaal Regalia", Some(86), &[]), table(Game::Poe1).for_base("Vaal Regalia", Some(86), &[]));
     }
 
     #[test]

@@ -52,6 +52,7 @@ Omit `--autostart` for just the menu entry. `sextant uninstall` removes both.
 | Keys | Action |
 |---|---|
 | Ctrl+D | Price check the item under the cursor |
+| Alt+V | Inspect the item under the cursor: modifier tiers, map warnings, crafting odds |
 | Alt+M | Open the market |
 | Alt+F | Search the stash for the hovered item |
 | Ctrl+scroll | Switch stash tabs |
@@ -60,8 +61,8 @@ Omit `--autostart` for just the menu entry. `sextant uninstall` removes both.
 | Alt+F7 | Open settings |
 | Alt+F8 | Show or hide all overlays |
 
-Use **Settings → Hotkeys** to change bindings or assign a key to Inspect, the wiki,
-PoEDB or a custom chat command. In commands, `{last}` expands to the last player who
+Use **Settings → Hotkeys** to change bindings or assign a key to the wiki, PoEDB
+or a custom chat command. In commands, `{last}` expands to the last player who
 whispered you and `{char}` to your character name.
 
 ## Trading
@@ -93,6 +94,11 @@ your character from zone to zone and remembers where you left off.
 Use **Inspect** to check modifier tiers and roll ranges. For maps and waystones, set
 rules per build and generate a stash search for maps you can run. **Tools** also has
 reference sheets and a session log with map times, deaths and act splits.
+
+Inspect (**Alt+V**) also has **Craft with**. Pick a currency to see which modifiers it can add or
+remove, the chance of each and what it costs. PoE 1 also covers the crafting bench, essences,
+fossils, Harvest, beasts, influences and Eldritch currency; PoE 2 covers essences, alloys,
+abyssal bones and omens. It only shows the odds: Sextant never uses currency for you.
 
 <details>
 <summary>More screenshots from Sextant's sample data</summary>
@@ -147,6 +153,14 @@ header, and reads your account name from the site if you leave it empty.
   To add zone layout images, choose your own folder under **Settings → Widgets**.
 - Importing poe.ninja character pages is unavailable. The tree shows timeless jewel
   sockets without recalculating affected passives and omits blight-ravaged cluster layouts.
+- **PoE 2 crafting odds are community data.** The weights come from poe2db and ship with
+  Sextant, so they can lag behind a game patch. Swords, axes, daggers, claws, flails, traps,
+  some body armours and some shields use weights estimated from other items; jewels, flasks,
+  waystones, tablets and abyssal desecration show no chances.
+- **PoE 1 crafting odds use the game's own weights**, downloaded with the modifier data. How
+  many modifiers a reforge gives, what a Vaal Orb does and how strongly Harvest favours a type
+  are what players measured. Awakener's Orbs, the Orb of Conflict, recombinators, tainted
+  currency, Harvest's resistance swaps, Tangled Fossils and Orbs of Chance aren't covered.
 - Review suggested map warnings for your build before relying on them.
 - **poeprices.info is off by default.** The domain showed a parking page in December
   2026. Enabling it sends copied item text to whoever controls the domain.

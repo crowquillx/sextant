@@ -1475,6 +1475,107 @@ pub struct ModRefView {
     pub note: String,
 }
 
+/// A currency, or a kind of craft, the inspected item can be crafted with.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CraftOrb {
+    pub label: String,
+    pub icon: String,
+    pub on: bool,
+    /// Why it cannot be used on the item; empty when it can.
+    pub blocked: String,
+}
+
+/// A version of the chosen currency: Normal, Greater, Perfect...
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CraftGrade {
+    pub label: String,
+    pub help: String,
+    pub on: bool,
+}
+
+/// Something used together with the chosen currency: an omen, a fossil of the resonator. Any
+/// number may be on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CraftOmen {
+    /// What it does, in a word or two.
+    pub label: String,
+    pub name: String,
+    pub icon: String,
+    pub price: Option<Money>,
+    pub on: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CraftTier {
+    pub label: String,
+    /// Modifier level.
+    pub level: u32,
+    pub text: String,
+    /// Empty when not known.
+    pub chance: String,
+}
+
+/// A modifier the chosen currency can add.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CraftRow {
+    pub text: String,
+    /// `7.6%`, `?` when its weight is not known, empty when no weight is.
+    pub chance: String,
+    /// The tiers that can come up, `T2–8`.
+    pub span: String,
+    /// What sets it apart: the Abyssal lord or influence it belongs to.
+    pub mark: String,
+    pub tiers: Vec<CraftTier>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CraftSide {
+    pub title: String,
+    pub rows: Vec<CraftRow>,
+}
+
+/// Something that adds one known modifier: an essence, a bench craft.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CraftEssence {
+    pub name: String,
+    pub icon: String,
+    pub price: Option<Money>,
+    /// What it costs, where that is not the price of one thing: `4 Divine Orb`.
+    pub cost: String,
+    /// The modifier it guarantees.
+    pub text: String,
+    /// `prefix`, `suffix`, or empty.
+    pub side: String,
+    pub blocked: String,
+}
+
+/// What the chosen currency does to the item.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CraftChosen {
+    pub name: String,
+    pub price: Option<Money>,
+    /// Why it cannot be used; empty when it can.
+    pub blocked: String,
+    pub grades: Vec<CraftGrade>,
+    pub omens_title: String,
+    pub omens: Vec<CraftOmen>,
+    /// What can happen, with the chance of each where it is known.
+    pub results: Vec<(String, String)>,
+    pub targets_title: String,
+    /// Modifiers of the item it may act on, with the chance of each.
+    pub targets: Vec<(String, String)>,
+    pub sides: Vec<CraftSide>,
+    pub essences: Vec<CraftEssence>,
+    pub notes: Vec<String>,
+}
+
+/// "Craft with" on the Inspect tab. No currencies: nothing to craft, and no section.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CraftView {
+    pub orbs: Vec<CraftOrb>,
+    pub chosen: Option<CraftChosen>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SaleRow {
     /// The sale's stable id, to keep its details open while the list changes.
