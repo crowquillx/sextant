@@ -540,3 +540,170 @@ fn catalysing_omen_is_ignored_on_items_without_catalysts() {
     let out = body.outcome(&with(Orb::Exalted, 0, &[Omen::Catalysing]));
     assert!(!out.notes.iter().any(|n| n.contains("Catalysing")), "{:?}", out.notes);
 }
+
+/// A rare ring of level 80 without modifiers, on which only these can roll: id and side, each in a
+/// group of its own. The ids the measured weights know have one.
+fn bare_ring(mods: &[(&str, &str)]) -> Bench {
+    let entry = |(id, side): &(&str, &str)| {
+        format!(
+            r#""{id}":{{"domain":"item","generation_type":"{side}","groups":["{id}"],"name":"{id}","required_level":1,"type":"{id}","text":"+10 to {id}","implicit_tags":[],"adds_tags":[],"spawn_weights":[{{"tag":"ring","weight":1}}],"stats":[]}}"#
+        )
+    };
+    let mods = format!("{{{}}}", mods.iter().map(entry).collect::<Vec<_>>().join(","));
+    let t = ModTable::from_repoe(Game::Poe2, &fixture("reference/poe2_base_items.json"), &mods, &[]).unwrap();
+    let item = parse("Item Class: Rings\nRarity: Rare\nDoom Loop\nSapphire Ring\n--------\nItem Level: 80\n");
+    Bench::new(&t, t.for_base("Sapphire Ring", Some(80), &[]).unwrap(), &item).unwrap()
+}
+
+/// A chance is a share of the weights that were measured. A gap or two make it too high, which is
+/// said; with more than one in four missing it would mislead, so none is shown.
+#[test]
+fn gaps_in_the_weights_limit_what_the_chances_say() {
+    let known = [("IncreasedLife1", "prefix"), ("IncreasedMana1", "prefix"), ("Strength1", "suffix"), ("Dexterity1", "suffix")];
+    let unknown = [("NobodyKnows1", "prefix"), ("NobodyKnows2", "suffix"), ("NobodyKnows3", "suffix")];
+    let out = |k: usize, u: usize| bare_ring(&[&known[..k], &unknown[..u]].concat()).outcome(&Choice::new(Orb::Exalted));
+    let says = |o: &Outcome, what: &str| o.notes.iter().any(|n| n.contains(what));
+    let whole = out(4, 0);
+    assert!(!whole.at_most && close(total(&whole), 1.0) && !says(&whole, "Nobody"), "{:?}", whole.notes);
+    let few = out(3, 1);
+    assert!(few.at_most && says(&few, "the true ones are lower") && close(total(&few), 1.0), "{:?}", few.notes);
+    assert_eq!(few.adds.iter().filter(|a| a.chance.is_none()).map(|a| a.text.as_str()).collect::<Vec<_>>(), ["+10 to NobodyKnows1"]);
+    let many = out(4, 2);
+    assert!(!many.at_most && says(&many, "how often 2 of these 6 modifiers roll"), "{:?}", many.notes);
+    assert!(many.adds.len() == 6 && many.adds.iter().all(|a| a.chance.is_none() && a.tiers.iter().all(|t| t.chance.is_none())));
+    let none = out(0, 3);
+    assert!(!none.at_most && none.adds.len() == 3 && says(&none, "how often these modifiers roll, so no chances"), "{:?}", none.notes);
+}
+
+#[test]
+fn a_ring_whose_weights_are_all_measured_shows_plain_chances() {
+    let b = ring("Rare", 80, LIFE);
+    let side = |omen: Omen| b.outcome(&with(Orb::Exalted, 0, &[omen]));
+    let (prefixes, suffixes) = (side(Omen::Sinistral), side(Omen::Dextral));
+    for out in [&prefixes, &suffixes] {
+        let gaps = out.adds.iter().filter(|a| a.chance.is_none()).count();
+        assert_eq!(out.at_most, gaps > 0, "{gaps} gaps: {:?}", out.notes);
+        assert!(gaps * MOST_UNMEASURED <= out.adds.len() && close(total(out), 1.0));
+    }
+}
+
+/// Equally likely modifiers stand in the same order at every look.
+#[test]
+fn the_same_question_has_the_same_answer() {
+    let look = || ring("Rare", 80, LIFE).outcome(&with(Orb::Exalted, 0, &[Omen::Greater]));
+    let first = look();
+    for _ in 0..5 {
+        assert_eq!(look(), first);
+    }
+}
+
+/// The name on the item is whose a desecrated modifier is. Where the data gives it to another lord
+/// as well, both of their omens list it, with a word about the doubt.
+#[test]
+fn a_lord_is_told_by_the_name() {
+    let t = table();
+    let named = |m: &ModEntry| Lord::ALL.into_iter().find(|l| m.name.contains(l.label()));
+    let of: Vec<_> = t.mods().iter().filter(|m| m.domain == crate::modref::DESECRATED_DOMAIN).map(|m| (named(m), Lord::of(m))).collect();
+    assert!(of.iter().filter(|(name, _)| name.is_some()).count() > 30);
+    assert!(of.iter().all(|(name, lord)| *lord == name.map(|n| (n, None))), "{of:?}");
+
+    let entry = |id: &str, name: &str, tag: &str| {
+        format!(
+            r#""{id}":{{"domain":"desecrated","generation_type":"suffix","groups":["{id}"],"name":"{name}","required_level":65,"type":"{id}","text":"+10 to {id}","implicit_tags":[],"adds_tags":[],"spawn_weights":[{{"tag":"ring","weight":1}},{{"tag":"default","weight":0}},{{"tag":"{tag}","weight":1}}],"stats":[]}}"#
+        )
+    };
+    let mods = format!("{{{},{}}}", entry("Sure", "of Ulaman", "ulaman_mod"), entry("Doubtful", "of Amanamu", "ulaman_mod"));
+    let t = ModTable::from_repoe(Game::Poe2, &fixture("reference/poe2_base_items.json"), &mods, &[]).unwrap();
+    let item = parse("Item Class: Rings\nRarity: Rare\nDoom Loop\nSapphire Ring\n--------\nItem Level: 80\n");
+    let b = Bench::new(&t, t.for_base("Sapphire Ring", Some(80), &[]).unwrap(), &item).unwrap();
+    let out = |omens: &[Omen]| b.outcome(&with(Orb::Bone, 1, omens));
+    let list = |o: &Outcome| o.adds.iter().map(|a| (a.text.trim_start_matches("+10 to ").to_owned(), a.lord.unwrap(), a.rival)).collect::<Vec<_>>();
+    let doubtful = ("Doubtful".to_owned(), Lord::Amanamu, Some(Lord::Ulaman));
+    assert_eq!(list(&out(&[Omen::Liege])), std::slice::from_ref(&doubtful));
+    let mut both = list(&out(&[Omen::Sovereign]));
+    both.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(both, [doubtful, ("Sure".to_owned(), Lord::Ulaman, None)]);
+    assert!(list(&out(&[Omen::Blackblooded])).is_empty());
+    assert!(out(&[]).notes.iter().any(|n| n.contains("not certain which omen")) && !ring("Rare", 80, LIFE).outcome(&with(Orb::Bone, 1, &[])).notes.iter().any(|n| n.contains("not certain")));
+}
+
+const DAMAGE: &str = "{ Prefix Modifier \"Glinting\" (Tier: 9) — Damage, Physical, Attack }\nAdds 1(1-2) to 3(3-3) Physical Damage to Attacks\n";
+const LIGHTNING: &str = "{ Suffix Modifier \"of the Cloud\" (Tier: 8) — Elemental, Lightning, Resistance }\n+8(6-10)% to Lightning Resistance\n";
+
+/// The game says that desecrating always takes the Mark of the Abyssal Lord away.
+#[test]
+fn the_mark_of_the_abyssal_lord_is_what_goes() {
+    let mark = "{ Prefix Modifier \"Abyssal\" }\nBears the Mark of the Abyssal Lord\n";
+    let full = ring("Rare", 80, &[LIFE, MANA, mark, FIRE, STRENGTH, LIGHTNING].concat());
+    assert_eq!((full.slots(Affix::Prefix), full.slots(Affix::Suffix)), ((3, 3), (3, 3)));
+    let out = full.outcome(&with(Orb::Bone, 1, &[]));
+    // Its place is the only one that gets free, and Life and Mana stay.
+    assert!(!out.adds.is_empty() && out.adds.iter().all(|a| a.affix == Affix::Prefix), "{:?}", out.adds.iter().map(|a| &a.text).collect::<Vec<_>>());
+    assert!(!out.adds.iter().any(|a| !a.desecrated && (a.text.ends_with("to maximum Life") || a.text.ends_with("to maximum Mana"))));
+    let says = |o: &Outcome, what: &str| o.notes.iter().any(|n| n.contains(what));
+    assert!(says(&out, "is the modifier that goes") && !says(&out, "a random"), "{:?}", out.notes);
+    // Without it any of the six may go, so what it was may come back.
+    let plain = ring("Rare", 80, &[LIFE, MANA, DAMAGE, FIRE, STRENGTH, LIGHTNING].concat()).outcome(&with(Orb::Bone, 1, &[]));
+    assert!(says(&plain, "a random modifier is removed") && plain.adds.iter().any(|a| a.affix == Affix::Suffix) && plain.adds.iter().any(|a| !a.desecrated && a.text.ends_with("to maximum Life")));
+    // And an item has the Mark once.
+    let other = full.outcome(&with(Orb::Essence, 0, &[]));
+    assert!(other.essences.iter().filter(|e| e.text.contains("Mark of the Abyssal Lord")).all(|e| e.blocked.is_some()));
+    let without = ring("Rare", 80, &[LIFE, FIRE].concat()).outcome(&with(Orb::Essence, 0, &[]));
+    assert!(without.essences.iter().any(|e| e.text.contains("Mark of the Abyssal Lord") && e.blocked.is_none()));
+}
+
+/// What is sure to stay on a full item keeps ruling out its own kind.
+#[test]
+fn a_bone_on_a_full_item_heeds_what_stays() {
+    let fixed = format!("{} (fractured)\n", LIFE.trim_end().replacen("{ ", "{ Fractured ", 1));
+    let comes = |b: &Bench, omens: &[Omen], what: &str| b.outcome(&with(Orb::Bone, 1, omens)).adds.iter().any(|a| !a.desecrated && a.text.ends_with(what));
+    let (loose, held) = (ring("Rare", 80, &[LIFE, MANA, DAMAGE, FIRE, STRENGTH, LIGHTNING].concat()), ring("Rare", 80, &[fixed.as_str(), MANA, DAMAGE, FIRE, STRENGTH, LIGHTNING].concat()));
+    assert!(held.current[0].fractured && comes(&loose, &[], "to maximum Life") && !comes(&held, &[], "to maximum Life"));
+    assert!(comes(&held, &[], "to maximum Mana"));
+    // An omen that names one side leaves the other as it is.
+    assert!(comes(&loose, &[Omen::Sinistral], "to maximum Life") && !comes(&loose, &[Omen::Sinistral], "to Strength"));
+    assert!(comes(&loose, &[Omen::Dextral], "to Strength") && !comes(&loose, &[Omen::Dextral], "to maximum Life"));
+}
+
+/// "The same type" goes by the types the game prints, whichever way the item was copied.
+#[test]
+fn types_are_those_the_game_prints() {
+    for (tag, is) in [("life", true), ("energy_shield", true), ("attribute", true), ("defences", false), ("drop", false), ("block", false), ("flask", false)] {
+        assert_eq!(is_type(tag), is, "{tag}");
+    }
+    let body = |mods: &str| bench(&format!("Item Class: Body Armours\nRarity: Rare\nDoom Coat\nFeathered Raiment\n--------\nItem Level: 80\n--------\n{mods}"));
+    let advanced = body("{ Prefix Modifier \"Hale\" (Tier: 10) — Life }\n+12(10-19) to maximum Life\n");
+    let plain = body("+12 to maximum Life\n");
+    assert_eq!((&advanced.current[0].tags, &plain.current[0].tags), (&vec!["life".to_owned()], &vec!["life".to_owned()]));
+    let same = |b: &Bench| b.outcome(&with(Orb::Exalted, 0, &[Omen::Homogenising])).adds.into_iter().map(|a| a.text).collect::<Vec<_>>();
+    assert!(!same(&plain).is_empty());
+    assert_eq!(same(&advanced), same(&plain));
+    // Every type of the modifiers on the item is one the game prints.
+    let belt = bench(&fixture("items/poe2/accessory_gloom_lash.txt"));
+    assert!(belt.current.iter().flat_map(|c| &c.tags).all(|t| is_type(t)), "{:?}", belt.current);
+}
+
+#[test]
+fn an_essence_for_a_full_side_takes_one_of_that_side() {
+    let note = |b: &Bench, omens: &[Omen]| b.outcome(&with(Orb::Essence, 0, omens)).notes.join(" ");
+    let full = ring("Rare", 80, &[LIFE, MANA, DAMAGE, FIRE].concat());
+    assert!(note(&full, &[]).contains("Every prefix slot is taken, so what adds a prefix removes a prefix."), "{}", note(&full, &[]));
+    assert!(!note(&full, &[]).contains("Every suffix"));
+    // The omen says itself what goes, and with room on both sides anything may.
+    assert!(!note(&full, &[Omen::Sinistral]).contains("is taken"));
+    assert!(!note(&ring("Rare", 80, &[LIFE, FIRE].concat()), &[]).contains("is taken"));
+}
+
+/// Some of what essences and emotions add is fractured: the descriptions of the items say so.
+#[test]
+fn what_comes_fractured_is_said() {
+    let says = |b: &Bench, grade: usize, what: &str| b.outcome(&with(Orb::Essence, grade, &[])).notes.iter().any(|n| n.contains(what));
+    let b = ring("Rare", 80, &[LIFE, FIRE].concat());
+    assert!(says(&b, 0, "What Essence of the Breach adds is fractured") && says(&b, 0, "also a crafted one"));
+    assert!(!says(&b, 1, "fractured"), "no alloy does");
+    let jewel = jewel("{ Prefix Modifier \"Shimmering\" — Defences, Energy Shield }\n15(12-18)% increased maximum Energy Shield\n");
+    assert!(says(&jewel, 0, "What Potent Liquid Contempt adds is fractured") && !says(&jewel, 0, "also a crafted one"));
+    for name in data::FRACTURES {
+        assert!(data::ESSENCES.iter().any(|e| e.name == name), "{name}");
+    }
+}

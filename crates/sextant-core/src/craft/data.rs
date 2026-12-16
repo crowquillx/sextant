@@ -1,5 +1,6 @@
 //! The PoE2 crafting tables the game's own export lacks: spawn weights, and which essence, alloy
-//! or Liquid Emotion grants which modifier. Written by `tools/gen_craft.py`, which says where they come from.
+//! or Liquid Emotion grants which modifier. Written by `tools/gen_craft.py`, which says where they
+//! come from. The weights are estimates: players measured them, the game does not publish them.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -12,7 +13,7 @@ use crate::item::Affix;
 pub enum Coverage {
     /// The pool's own weights.
     Known,
-    /// Nobody has published this pool's weights; each modifier takes its usual one.
+    /// Nobody has measured this pool; each modifier takes its usual weight.
     Estimated,
     /// No weights at all.
     Unknown,
@@ -115,6 +116,9 @@ impl Essence {
         self.classes.contains(&if self.source == Source::Emotion { base } else { item_class })
     }
 }
+
+/// Those whose modifier is also fractured, as their own descriptions say.
+pub const FRACTURES: [&str; 3] = ["Essence of the Breach", "Potent Liquid Contempt", "Ancient Potent Liquid Contempt"];
 
 /// Every essence and what it grants, weakest grade first; then the alloys and emotions.
 pub static ESSENCES: LazyLock<Vec<Essence>> = LazyLock::new(|| {

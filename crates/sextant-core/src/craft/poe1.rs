@@ -10,7 +10,7 @@
 //! adds count only for modifiers already on the item, not for those rolled together with it; and
 //! elevated modifiers, which nothing but the Orb of Dominance makes, are not listed.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::{Added, AddedTier, Current, EssenceMod, Grade, Outcome, Target, allowance, overlap, side_index, side_name};
 use crate::Game;
@@ -295,6 +295,9 @@ pub struct Bench<'a> {
     eldritch: [Option<u32>; 2],
     synthesised: bool,
     sealed: Option<&'static str>,
+    /// The only currencies it takes, in the item's words: `Chaos Orbs, Vaal Orbs, Delirium Orbs
+    /// and Chisels` on a Nightmare Map.
+    only: Option<String>,
 }
 
 /// A family that may be drawn, with the tiers left to it and their weights.
@@ -366,9 +369,9 @@ fn has(list: &[String], tag: &str) -> bool {
     list.iter().any(|t| t == tag)
 }
 
-/// What may be on the item next to a veiled prefix, and next to a veiled suffix: sets of its
-/// modifiers with their probabilities. No sets: no veil on that side.
-type Beside = [Vec<(f64, Vec<usize>)>; 2];
+/// What may be on the item next to a veiled prefix, and next to a veiled suffix: the groups taken,
+/// with the probability of each case. No cases: no veil on that side.
+type Beside = [Vec<(f64, Vec<String>)>; 2];
 
 /// Groups one of which comes first, each with its chance to.
 type Sure = Vec<(usize, f64)>;
@@ -382,7 +385,8 @@ impl<'a> Bench<'a> {
         }
         let side = match mods.domain.as_str() {
             "item" | "heist_area" => 3,
-            "area" if mods.item_class == "Map" => 3,
+            // Maps of today are `MapKey`; `Map` are those of before 3.30, one base per area.
+            "area" if matches!(mods.item_class.as_str(), "Map" | "MapKey") => 3,
             "jewel" | "abyss_jewel" | "affliction_jewel" | "heist_npc" | "heist_trinket" => 2,
             // Never rare.
             "flask" | "tincture" => 0,
@@ -443,10 +447,18 @@ impl<'a> Bench<'a> {
             } else {
                 None
             },
+            only: item.raw.lines().find_map(|l| l.trim().strip_prefix("Modifiable only with ")).map(str::to_owned),
             mods,
             current,
             traits,
         })
+    }
+
+    /// How many modifiers a reforge of the whole item ends with.
+    fn totals(&self, limits: [u32; 2]) -> Vec<(f64, u32)> {
+        let slots = limits[0] + limits[1];
+        // Nightmare Maps never have fewer than six.
+        if has(&self.mods.tags, "map_force_6_mods") { vec![(1.0, slots)] } else { totals(slots) }
     }
 
     fn limits(&self) -> [u32; 2] {
@@ -709,7 +721,7 @@ impl<'a> Bench<'a> {
         // Harvest's type-guaranteed reforges respect "Cannot roll Attack/Caster" (3.27); plain
         // Chaos/Alteration reforges wipe that suffix first unless suffixes cannot be changed.
         let no_roll = if first.is_some() { [self.no_attack || self.implicit_no_attack, self.no_caster || self.implicit_no_caster] } else { self.kept_no_roll(&sure) };
-        self.roll(&self.candidates_with(&mods, no_roll, factor), &starts, &totals(limits[0] + limits[1]), first)
+        self.roll(&self.candidates_with(&mods, no_roll, factor), &starts, &self.totals(limits), first)
     }
 
     /// The modifiers one of which may be removed, with the chance of each.
@@ -726,6 +738,9 @@ impl<'a> Bench<'a> {
     pub fn blocked(&self, craft: Craft) -> Option<String> {
         if let Some(why) = self.sealed {
             return Some(why.into());
+        }
+        if let Some(only) = self.only.as_ref().filter(|only| !craft.grades().iter().any(|g| only.contains(&format!("{}s", g.name)))) {
+            return Some(format!("This item takes only {only}."));
         }
         let (normal, magic, rare) = (self.rarity == Rarity::Normal, self.rarity == Rarity::Magic, self.rarity == Rarity::Rare);
         let needs = |what: &str| Some(format!("Needs a {what} item."));
@@ -941,7 +956,7 @@ impl<'a> Bench<'a> {
             self.reforge_notes(limits, &mut out);
         }
         if self.is_jewel() && reforged.is_some() && self.mods.domain != "affliction_jewel" {
-            out.notes.push("Modifiers for one weapon type rule out those for another; the chances leave that aside.".into());
+            out.notes.push("Modifiers for one weapon type rule out those for another. The chances leave that aside and can be off by a percentage point or two.".into());
         }
         if self.current.iter().any(|c| c.affix.is_none()) {
             out.notes.push("Some of the item's modifiers could not be told to be a prefix or a suffix, so the free slots are approximate.".into());
@@ -961,7 +976,10 @@ impl<'a> Bench<'a> {
         if out.adds.is_empty() {
             return;
         }
+        let always_full = self.totals(limits).iter().all(|t| t.1 == limits[0] + limits[1]);
         out.notes.push(match limits[0] + limits[1] {
+            6 if always_full => "Six modifiers. Each percentage is the chance that the modifier is among them.".into(),
+            6 if self.mods.domain == "area" => "Four, five or six modifiers. How often is not published; these chances take 8 : 3 : 1, as players have counted on equipment. Each is the chance that the modifier is among them.".into(),
             2 => "One or two modifiers, taken to be equally likely. Each percentage is the chance that the modifier is among them.".into(),
             3 => "Three modifiers. Each percentage is the chance that the modifier is among them.".into(),
             4 => "Three or four modifiers. How often is not published; these chances take 65 to 35, as Craft of Exile does. Each is the chance that the modifier is among them.".into(),
@@ -1104,7 +1122,7 @@ impl<'a> Bench<'a> {
             out.implicits.push(("One of these corrupted essence modifiers".into(), list));
             out.notes.push("How often each corrupted essence modifier comes is not published; the chances of the others take them as equally likely.".into());
         }
-        let total = totals(self.rare_limits[0] + self.rare_limits[1]);
+        let total = self.totals(self.rare_limits);
         out.adds = sorted(sure.into_iter().chain(self.roll(&pool, &starts, &total, None).unwrap_or_default()).collect());
         let boosted: Vec<(&&FossilRecipe, &String)> = used.iter().flat_map(|f| f.weights.iter().filter(|(_, w)| *w > 100).map(move |(tag, _)| (f, tag))).collect();
         let together = |f: &ModFamily| boosted.iter().filter(|(_, tag)| has(&f.tags, tag)).map(|(f, _)| f.name.as_str()).collect::<BTreeSet<_>>().len() > 1;
@@ -1238,7 +1256,7 @@ impl<'a> Bench<'a> {
                 let mut start = self.start(1.0, limits, &stays);
                 start.free[1 - side_index(side)] = 0;
                 let mods = self.pool(&stays, &[]);
-                out.adds = self.roll(&self.candidates(&mods, |_, _| 1.0), &[start], &totals(limits[0] + limits[1]), None).unwrap_or_default();
+                out.adds = self.roll(&self.candidates(&mods, |_, _| 1.0), &[start], &self.totals(limits), None).unwrap_or_default();
                 out.notes.push(format!("Only the {what} are reforged. How many come is not published; these chances take the usual 4, 5 or 6 for the whole item, as Craft of Exile does."));
             }
             1 => {
@@ -1268,7 +1286,7 @@ impl<'a> Bench<'a> {
             if veils.is_empty() {
                 return Err("The item has no veiled modifier.".into());
             }
-            let others: Vec<usize> = self.everything().into_iter().filter(|i| !veils.contains(i)).collect();
+            let others = self.groups_of((0..self.current.len()).filter(|i| !veils.contains(i)));
             let beside = [Affix::Prefix, Affix::Suffix].map(|a| if veils.iter().any(|&i| self.current[i].affix.is_none_or(|b| b == a)) { vec![(1.0, others.clone())] } else { Vec::new() });
             self.unveils(beside, out);
             return Ok(false);
@@ -1290,7 +1308,7 @@ impl<'a> Bench<'a> {
                 let left: Vec<usize> = self.everything().into_iter().filter(|i| *i != t.index).collect();
                 let open = room(self.free(self.rare_limits, &left));
                 for side in &open {
-                    beside[side_index(*side)].push((t.chance / open.len() as f64, left.clone()));
+                    beside[side_index(*side)].push((t.chance / open.len() as f64, self.groups_of(left.iter().copied())));
                 }
             }
             self.unveils(beside, out);
@@ -1303,15 +1321,13 @@ impl<'a> Bench<'a> {
             return Err("The item already has a veiled modifier.".into());
         }
         let mut starts = Vec::new();
-        let mut beside: Beside = Default::default();
         for (p, set) in &kept {
             let start = self.start(*p, self.rare_limits, set);
             let open = room(start.free);
             for side in &open {
-                beside[side_index(*side)].push((*p / open.len() as f64, set.clone()));
                 let mut next = Start { probability: *p / open.len() as f64, count: start.count + 1, ..start.clone() };
                 next.free[side_index(*side)] -= 1;
-                starts.push(next);
+                starts.push((side_index(*side), next));
             }
         }
         if starts.is_empty() {
@@ -1319,28 +1335,61 @@ impl<'a> Bench<'a> {
         }
         let sure: Vec<usize> = self.everything().into_iter().filter(|i| kept.iter().all(|(_, set)| set.contains(i))).collect();
         let mods = self.pool(&sure, &[]);
-        out.adds = self.roll(&self.candidates_with(&mods, self.kept_no_roll(&sure), |_, _| 1.0), &starts, &totals(self.rare_limits[0] + self.rare_limits[1]), None).unwrap_or_default();
+        let pool = self.candidates_with(&mods, self.kept_no_roll(&sure), |_, _| 1.0);
+        let totals = self.totals(self.rare_limits);
+        // Unveiling cannot offer what shares a group with another of the new modifiers.
+        let hidden = self.hidden();
+        let veils = self.candidates_with(&hidden, [false, false], |_, t| self.plain_veil(t));
+        let mut beside: Beside = Default::default();
+        for (side, start) in &starts {
+            let matters: HashSet<&str> = veils.iter().filter(|c| c.side() == *side).flat_map(|c| c.family.groups.iter().map(String::as_str)).collect();
+            beside[*side].extend(groups_rolled(&pool, start, &totals, &matters).into_iter().map(|(p, groups)| (start.probability * p, groups)));
+        }
+        let starts: Vec<Start> = starts.into_iter().map(|(_, start)| start).collect();
+        out.adds = self.roll(&pool, &starts, &totals, None).unwrap_or_default();
         self.unveils(beside, out);
         out.notes.insert(0, "One of the modifiers is veiled, a prefix or a suffix with equal chance.".into());
         Ok(true)
     }
 
+    fn groups_of(&self, these: impl Iterator<Item = usize>) -> Vec<String> {
+        these.flat_map(|i| self.current[i].groups.iter().cloned()).collect()
+    }
+
+    /// What a veil on this item can hide.
+    fn hidden(&self) -> BaseMods {
+        self.table.pool(pools::UNVEILED, &self.mods, None, &[])
+    }
+
+    /// 1 for what a plain veil gives: other names are a Syndicate member's own.
+    fn plain_veil(&self, t: &ModTier) -> f64 {
+        f64::from(self.is_jewel() || matches!(t.name.as_str(), "Chosen" | "of the Order"))
+    }
+
     /// What a veiled modifier of each side can turn into: the chance that a modifier is among the
     /// three offered.
     fn unveils(&self, beside: Beside, out: &mut Outcome) {
-        let mods = self.table.pool(pools::UNVEILED, &self.mods, None, &[]);
-        let jewel = self.is_jewel();
-        // Other names are a Syndicate member's own, which a plain veil does not give.
-        let plain = |t: &ModTier| jewel || matches!(t.name.as_str(), "Chosen" | "of the Order");
-        let pool = self.candidates_with(&mods, [false, false], |_, t| if plain(t) { 1.0 } else { 0.0 });
-        for (side, ways) in [Affix::Prefix, Affix::Suffix].into_iter().zip(beside) {
-            let mut free = [0, 0];
-            free[side_index(side)] = 3;
+        let mods = self.hidden();
+        let pool = self.candidates_with(&mods, [false, false], |_, t| self.plain_veil(t));
+        for (affix, ways) in [Affix::Prefix, Affix::Suffix].into_iter().zip(beside) {
+            let list: Vec<&Candidate> = pool.iter().filter(|c| c.family.affix == affix).collect();
+            let weights: Vec<f64> = list.iter().map(|c| c.weight).collect();
+            // Sharing a group is no chain here: one can share a group with each of two others
+            // that may well come together.
+            let clashes: Vec<Vec<bool>> = (0..list.len()).map(|a| (0..list.len()).map(|b| a == b || overlap(&list[a].family.groups, &list[b].family.groups)).collect()).collect();
             let total: f64 = ways.iter().map(|w| w.0).sum();
-            let starts: Vec<Start> = ways.iter().map(|(p, set)| Start { free, count: 0, ..self.start(p / total, self.rare_limits, set) }).collect();
-            let list = self.roll(&pool, &starts, &[(1.0, 3)], None).unwrap_or_default();
+            // Many cases leave the same modifiers open.
+            let mut cases: BTreeMap<Vec<bool>, f64> = BTreeMap::new();
+            for (p, taken) in &ways {
+                *cases.entry(list.iter().map(|c| !overlap(&c.family.groups, taken)).collect()).or_default() += p / total;
+            }
+            let mut chances = vec![0.0; list.len()];
+            for (open, p) in &cases {
+                offered(&weights, &clashes, open, *p, 3, &mut chances);
+            }
+            let list = sorted(list.iter().zip(chances).filter(|(_, chance)| *chance > 0.0).map(|(c, chance)| added(c, chance)).collect());
             if !list.is_empty() {
-                out.implicits.push((format!("Unveiling a {}", side_name(side)), list));
+                out.implicits.push((format!("Unveiling a {}", side_name(affix)), list));
             }
         }
         if out.implicits.is_empty() {
@@ -1376,7 +1425,7 @@ impl<'a> Bench<'a> {
             "area" => vec![
                 ("Nothing but the corruption".into(), quarter),
                 implicit(),
-                ("Becomes Rare with new modifiers, sometimes a tier higher".into(), quarter),
+                ("Becomes Rare with new modifiers, and below tier 16 half the time a tier higher".into(), quarter),
                 ("Gains two random modifiers".into(), quarter),
             ],
             "flask" => vec![("Quality goes up or down by up to 10".into(), None)],
@@ -1392,6 +1441,85 @@ impl<'a> Bench<'a> {
             out.notes.push("“Cannot be changed” and “cannot roll” modifiers are heeded if it turns the item Rare.".into());
         }
     }
+}
+
+/// Draws from what is `open` until `draws` are drawn, each ruling out what it clashes with, and adds
+/// up how often each comes.
+fn offered(weights: &[f64], clashes: &[Vec<bool>], open: &[bool], probability: f64, draws: u32, out: &mut [f64]) {
+    let total: f64 = weights.iter().zip(open).filter(|(_, open)| **open).map(|(w, _)| w).sum();
+    for i in (0..weights.len()).filter(|&i| open[i]) {
+        let p = probability * weights[i] / total;
+        out[i] += p;
+        if draws > 1 {
+            let left: Vec<bool> = open.iter().zip(&clashes[i]).map(|(open, clash)| *open && !clash).collect();
+            offered(weights, clashes, &left, p, draws - 1, out);
+        }
+    }
+}
+
+/// The groups the modifiers of a reforge take, as far as they are in `matters`, each case with its
+/// probability and the groups taken from the start. The draws are followed one by one, case by
+/// case; a modifier of no such group only counts for the place it takes, and each one drawn lessens
+/// the weight of those left on its side by what they weigh on average.
+fn groups_rolled(pool: &[Candidate], start: &Start, totals: &[(f64, u32)], matters: &HashSet<&str>) -> Vec<(f64, Vec<String>)> {
+    // Those that cannot be told apart by what they rule out: side, groups, weight.
+    let mut kinds: Vec<(usize, Vec<&str>, f64)> = Vec::new();
+    // The others of each side: their weight, and what one that is drawn weighs.
+    let mut rest = [(0.0f64, 0.0f64); 2];
+    for c in pool.iter().filter(|c| start.free[c.side()] > 0 && !overlap(&c.family.groups, &start.groups)) {
+        let mut groups: Vec<&str> = c.family.groups.iter().map(String::as_str).filter(|g| matters.contains(g)).collect();
+        groups.sort_unstable();
+        if groups.is_empty() {
+            rest[c.side()].0 += c.weight;
+            rest[c.side()].1 += c.weight * c.weight;
+        } else if let Some(kind) = kinds.iter_mut().find(|k| k.0 == c.side() && k.1 == groups) {
+            kind.2 += c.weight;
+        } else {
+            kinds.push((c.side(), groups, c.weight));
+        }
+    }
+    let rest = rest.map(|(sum, squares)| (sum, if sum > 0.0 { squares / sum } else { 0.0 }));
+    let most = totals.iter().map(|t| t.1).max().unwrap_or(0);
+    // The kinds drawn, in order of their numbers, and how many others on each side.
+    let mut states: BTreeMap<(Vec<u16>, [u32; 2]), f64> = BTreeMap::from([((Vec::new(), [0, 0]), 1.0)]);
+    let mut ends: BTreeMap<Vec<u16>, f64> = BTreeMap::new();
+    for count in start.count..=most.max(start.count) {
+        let stops: f64 = totals.iter().filter(|t| t.1 == count || (t.1 < count && count == start.count)).map(|t| t.0).sum();
+        for ((drawn, _), p) in states.iter().filter(|_| stops > 0.0) {
+            *ends.entry(drawn.clone()).or_default() += stops * p;
+        }
+        let mut next: BTreeMap<(Vec<u16>, [u32; 2]), f64> = BTreeMap::new();
+        for ((drawn, others), p) in states {
+            let mut left = [start.free[0].saturating_sub(others[0]), start.free[1].saturating_sub(others[1])];
+            for &k in &drawn {
+                left[kinds[k as usize].0] = left[kinds[k as usize].0].saturating_sub(1);
+            }
+            let plain = [0, 1].map(|side| if left[side] > 0 { (rest[side].0 - f64::from(others[side]) * rest[side].1).max(0.0) } else { 0.0 });
+            let free = |k: &usize| {
+                let (side, groups, _) = &kinds[*k];
+                left[*side] > 0 && drawn.iter().all(|&d| !kinds[d as usize].1.iter().any(|g| groups.contains(g)))
+            };
+            let open: Vec<usize> = (0..kinds.len()).filter(free).collect();
+            let total: f64 = plain.iter().sum::<f64>() + open.iter().map(|&k| kinds[k].2).sum::<f64>();
+            if total <= 0.0 {
+                *next.entry((drawn, others)).or_default() += p;
+                continue;
+            }
+            for side in (0..2).filter(|&side| plain[side] > 0.0) {
+                let mut others = others;
+                others[side] += 1;
+                *next.entry((drawn.clone(), others)).or_default() += p * plain[side] / total;
+            }
+            for k in open {
+                let mut drawn = drawn.clone();
+                drawn.insert(drawn.partition_point(|&d| (d as usize) < k), k as u16);
+                *next.entry((drawn, others)).or_default() += p * kinds[k].2 / total;
+            }
+        }
+        states = next;
+    }
+    let groups = |drawn: Vec<u16>| start.groups.iter().cloned().chain(drawn.iter().flat_map(|&k| kinds[k as usize].1.iter().map(|g| (*g).to_owned()))).collect();
+    ends.into_iter().map(|(drawn, p)| (p, groups(drawn))).collect()
 }
 
 fn swap_cost(label: &str) -> &'static str {
@@ -1446,13 +1574,13 @@ fn entry_family(m: &ModEntry) -> ModFamily {
 }
 
 fn entry_added(m: &ModEntry) -> Added {
-    Added { affix: m.affix, text: m.text.clone(), chance: None, tiers: Vec::new(), desecrated: false, lord: None }
+    Added { affix: m.affix, text: m.text.clone(), chance: None, tiers: Vec::new(), desecrated: false, lord: None, rival: None }
 }
 
 fn added(c: &Candidate, chance: f64) -> Added {
     let tiers: Vec<AddedTier> =
         c.tiers.iter().map(|(t, w)| AddedTier { tier: t.tier, level: t.required_level, text: t.text.clone(), chance: Some(chance * w / c.weight) }).collect();
-    Added { affix: c.family.affix, text: tiers.first().map(|t| t.text.clone()).unwrap_or_default(), chance: Some(chance), tiers, desecrated: false, lord: None }
+    Added { affix: c.family.affix, text: tiers.first().map(|t| t.text.clone()).unwrap_or_default(), chance: Some(chance), tiers, desecrated: false, lord: None, rival: None }
 }
 
 fn sorted(mut list: Vec<Added>) -> Vec<Added> {

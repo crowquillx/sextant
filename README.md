@@ -152,11 +152,13 @@ header, and reads your account name from the site if you leave it empty.
 - The PoE 2 guide for Acts 5–6 is a first pass and has no recommended levels yet.
   To add zone layout images, choose your own folder under **Settings → Widgets**.
 - Importing poe.ninja character pages is unavailable. The tree shows timeless jewel
-  sockets without recalculating affected passives and omits blight-ravaged cluster layouts.
-- **PoE 2 crafting odds are community data.** The weights come from poe2db and ship with
-  Sextant, so they can lag behind a game patch. Swords, axes, daggers, claws, flails, traps,
-  some body armours and some shields use weights estimated from other items; jewels, flasks,
-  waystones, tablets and abyssal desecration show no chances.
+  sockets without recalculating affected passives.
+- **PoE 2 crafting odds are community data.** The weights are what players measured, as
+  poe2db lists them. They ship with Sextant, so they can lag behind a game patch. Swords, axes,
+  daggers, claws, flails, traps, some body armours and some shields use weights estimated from
+  other items; jewels, flasks, waystones, tablets and abyssal desecration show no chances.
+  Neither does a side of an item on which more than a quarter of the modifiers are unmeasured,
+  such as the prefixes of wands and staves. A “≤” marks chances that leave a few out.
 - **PoE 1 crafting odds use the game's own weights**, downloaded with the modifier data. How
   many modifiers a reforge gives, what a Vaal Orb does and how strongly Harvest favours a type
   are what players measured. Awakener's Orbs, the Orb of Conflict, recombinators, tainted

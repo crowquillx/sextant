@@ -14,15 +14,17 @@
 //! * A new modifier is drawn from the prefixes and suffixes together, by weight, among those with
 //!   a free slot whose group is not on the item yet.
 //!
-//! The weights come from [`data`]; where there are none, odds are left out instead of guessed.
+//! The game does not publish its weights; those in [`data`] are what players have measured. Where
+//! there are none, odds are left out instead of guessed, and where too much of what can come up has
+//! none, all of them are.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::Game;
 use crate::item::{Affix, ModKind, ParsedItem, Rarity};
-use crate::modref::{BaseMods, ExistingMod, ModFamily, ModTable, item_mods, pools, text_template};
+use crate::modref::{BaseMods, ExistingMod, ModEntry, ModFamily, ModTable, item_mods, pools, text_template};
 
 pub mod data;
 pub mod poe1;
@@ -227,6 +229,8 @@ pub enum Lord {
 }
 
 impl Lord {
+    const ALL: [Lord; 3] = [Lord::Ulaman, Lord::Amanamu, Lord::Kurgal];
+
     /// Name as the game writes it.
     pub fn label(self) -> &'static str {
         match self {
@@ -234,6 +238,19 @@ impl Lord {
             Lord::Amanamu => "Amanamu",
             Lord::Kurgal => "Kurgal",
         }
+    }
+
+    /// Whose a desecrated modifier is by its name (`Amanamu's`, `of Amanamu`), and the other lord
+    /// the game's data ties it to where the two disagree: a dozen mace modifiers among others are
+    /// tagged as Ulaman's and named after Amanamu or Kurgal.
+    fn of(m: &ModEntry) -> Option<(Lord, Option<Lord>)> {
+        let named = Lord::ALL.into_iter().find(|l| m.name.contains(l.label()));
+        let tagged = m.spawn_weights.iter().find_map(|(tag, _)| {
+            let of = tag.strip_suffix("_mod")?;
+            Lord::ALL.into_iter().find(|l| l.label().eq_ignore_ascii_case(of))
+        });
+        let lord = named.or(tagged)?;
+        Some((lord, tagged.filter(|t| *t != lord)))
     }
 }
 
@@ -324,7 +341,10 @@ pub struct Added {
     pub tiers: Vec<AddedTier>,
     /// Comes only from desecration.
     pub desecrated: bool,
+    /// Whose it is by its name.
     pub lord: Option<Lord>,
+    /// Another lord the game's data gives it to, which leaves open whose omen brings it.
+    pub rival: Option<Lord>,
 }
 
 /// A modifier of the item a currency acts on.
@@ -365,17 +385,23 @@ pub struct Outcome {
     /// Implicits, enchantments and others apart from the rest, by heading (`Corruption
     /// enchantments`).
     pub implicits: Vec<(String, Vec<Added>)>,
+    /// The chances in [`Outcome::adds`] are upper bounds: some of what can come up has no weight.
+    pub at_most: bool,
     /// What the lists do not say.
     pub notes: Vec<String>,
 }
+
+/// One modifier in so many may be without a weight; with more, the others' chances would be far
+/// too high. On wands and staves eight of the twelve kinds of prefix are.
+const MOST_UNMEASURED: usize = 4;
 
 /// An item laid out for crafting.
 #[derive(Debug, Clone)]
 pub struct Bench {
     mods: BaseMods,
     desecrated: BaseMods,
-    /// Lord of each desecrated modifier type.
-    lords: HashMap<String, Lord>,
+    /// Lord of each desecrated modifier, and the one the game's data names instead.
+    lords: HashMap<String, (Lord, Option<Lord>)>,
     rarity: Rarity,
     pub current: Vec<Current>,
     /// Tags each of [`Bench::current`] adds to the item, in the same order.
@@ -467,9 +493,21 @@ fn resistance(text: &str) -> Option<usize> {
 
 const RESISTANCES: [&str; 4] = ["Fire", "Cold", "Lightning", "Chaos"];
 
-/// Tags the game data uses for itself: two modifiers sharing one are not of the same type.
-fn is_shown_tag(tag: &str) -> bool {
-    !matches!(tag, "unveiled_mod" | "resource" | "blue_herring") && !tag.ends_with("_mod")
+/// The types the game prints above a modifier, which are the ones its crafting goes by ("used in
+/// crafting" in the export's list of tags). The data has many more for its own use, such as
+/// `defences`, which armour, evasion and energy shield share.
+const TYPES: [&str; 24] = [
+    "ailment", "armour", "attack", "attribute", "aura", "caster", "chaos", "charm", "cold", "critical", "curse", "damage", "elemental", "energy_shield", "evasion", "fire",
+    "gem", "life", "lightning", "mana", "minion", "physical", "resistance", "speed",
+];
+
+fn is_type(tag: &str) -> bool {
+    TYPES.contains(&tag)
+}
+
+/// A modifier that the next desecration is sure to take.
+fn is_mark(text: &str) -> bool {
+    text.contains("Mark of the Abyssal Lord")
 }
 
 fn overlap(a: &[String], b: &[String]) -> bool {
@@ -500,20 +538,7 @@ impl Bench {
         };
         let mut desecrated = table.desecrated(&mods);
         let mut otherworldly = table.pool(pools::OTHERWORLDLY, &mods, mods.item_level, &["breach_desecration"]);
-        let lords = table
-            .mods()
-            .iter()
-            .filter(|m| m.domain == crate::modref::DESECRATED_DOMAIN)
-            .filter_map(|m| {
-                let lord = m.spawn_weights.iter().find_map(|(tag, _)| match tag.as_str() {
-                    "ulaman_mod" => Some(Lord::Ulaman),
-                    "amanamu_mod" => Some(Lord::Amanamu),
-                    "kurgal_mod" => Some(Lord::Kurgal),
-                    _ => None,
-                })?;
-                Some((m.id.clone(), lord))
-            })
-            .collect();
+        let lords = table.mods().iter().filter(|m| m.domain == crate::modref::DESECRATED_DOMAIN).filter_map(|m| Some((m.id.clone(), Lord::of(m)?))).collect();
         let (current, current_adds) = current_mods(&mut mods, &mut desecrated, &mut otherworldly, item);
         let allowance = allowance(item);
         let limits = |side: u32| allowance.map(|a| if side == 0 { 0 } else { (side as i32 + a).max(0) as u32 });
@@ -832,15 +857,22 @@ impl Bench {
             return blocked("No further modifier can roll on this item at its level.".into());
         }
         if !out.adds.is_empty() && choice.orb != Orb::Bone {
-            match self.coverage {
-                Coverage::Unknown => out.notes.push("Nobody has published how often modifiers roll on this kind of item, so no chances are shown.".into()),
-                coverage => {
-                    if coverage == Coverage::Estimated {
-                        out.notes.push("This item type's own weights are not published: the chances are estimated from the same modifiers on other items.".into());
-                    }
-                    if out.adds.iter().any(|a| a.chance.is_none()) {
-                        out.notes.push("Modifiers marked “?” have no published weight and are left out of the percentages.".into());
-                    }
+            let unmeasured = out.adds.iter().filter(|a| a.chance.is_none()).count();
+            if self.coverage == Coverage::Unknown || unmeasured == out.adds.len() {
+                out.notes.push("Nobody has measured how often these modifiers roll, so no chances are shown.".into());
+            } else if unmeasured * MOST_UNMEASURED > out.adds.len() {
+                out.notes.push(format!("Nobody has measured how often {unmeasured} of these {} modifiers roll. That is too many to tell the chances of the others.", out.adds.len()));
+                for a in &mut out.adds {
+                    a.chance = None;
+                    a.tiers.iter_mut().for_each(|t| t.chance = None);
+                }
+            } else {
+                if self.coverage == Coverage::Estimated {
+                    out.notes.push("Nobody has measured this item type: the chances go by the same modifiers on other items.".into());
+                }
+                if unmeasured > 0 {
+                    out.notes.push("Nobody has measured how often the modifiers marked “?” roll. The percentages leave them out, so the true ones are lower.".into());
+                    out.at_most = true;
                 }
             }
         }
@@ -903,7 +935,7 @@ impl Bench {
 
     /// [`Bench::draw`] where the first modifier is so many times likelier to have a tag.
     fn draw_favouring(&self, min_level: u32, ways: &[(f64, Option<usize>)], slots: [u32; 2], rolls: u32, same_type: bool, favour: Option<(&str, f64)>) -> Vec<Added> {
-        let pool = self.candidates(&self.mods, min_level, |f| !same_type || self.current.iter().any(|c| f.tags.iter().any(|t| is_shown_tag(t) && c.tags.contains(t))));
+        let pool = self.candidates(&self.mods, min_level, |f| !same_type || self.current.iter().any(|c| f.tags.iter().any(|t| is_type(t) && c.tags.contains(t))));
         let mut chances = vec![0.0; pool.len()];
         let mut reachable = vec![false; pool.len()];
         let mut has_known = vec![false; pool.len()];
@@ -998,6 +1030,7 @@ impl Bench {
                     tiers,
                     desecrated: false,
                     lord: None,
+                    rival: None,
                 }
             })
             .collect();
@@ -1124,7 +1157,7 @@ impl Bench {
                     // Replacing frees a slot, on the side an omen names when there is one.
                     self.rare_limits[i] > 0 && (used[i] < self.rare_limits[i] || (rare && side.is_none_or(|s| s == a) && can_go(Some(a))))
                 };
-                let present = self.current.iter().any(|c| c.groups.iter().any(|g| e.groups.contains(&g.as_str())));
+                let present = self.current.iter().any(|c| c.groups.iter().any(|g| e.groups.contains(&g.as_str())) || (is_mark(&c.text) && is_mark(&e.text)));
                 let blocked = if present {
                     Some("the item has one of its kind")
                 } else if e.affix.is_some_and(|a| !room(a)) {
@@ -1150,6 +1183,15 @@ impl Bench {
             (true, None) => "A random modifier is removed first, then the one shown is added.".into(),
             (true, Some(side)) => format!("A random {} is removed first, then the modifier shown is added.", side_name(side)),
         });
+        if rare && side.is_none() {
+            // Without a free slot on its side, the new one can only take the place of one there.
+            let full: Vec<&str> = [Affix::Prefix, Affix::Suffix]
+                .into_iter()
+                .filter(|a| used[side_index(*a)] >= self.rare_limits[side_index(*a)] && out.essences.iter().any(|e| e.affix == Some(*a) && e.blocked.is_none()))
+                .map(side_name)
+                .collect();
+            out.notes.extend(full.iter().map(|side| format!("Every {side} slot is taken, so what adds a {side} removes a {side}.")));
+        }
         if !rare && choice.side().is_some() {
             out.notes.push("Omens of Crystallisation only act on the essences used on Rare items.".into());
         }
@@ -1159,10 +1201,16 @@ impl Bench {
                 out.notes.push("Omens of Crystallisation act on essences and alloys, not on Liquid Emotions.".into());
             }
         }
+        if let Some(e) = out.essences.iter().find(|e| data::FRACTURES.contains(&e.name.as_str())) {
+            let crafted = if source == Source::Emotion { "" } else { " It is also a crafted one, of which an item can have only one." };
+            out.notes.push(format!("What {} adds is fractured: it can never be removed or changed.{crafted}", e.name));
+        }
     }
 
     fn desecrate(&self, choice: &Choice, min_level: u32, altered: bool, out: &mut Outcome) {
-        let free = self.free(self.rare_limits, None);
+        // The Mark of the Abyssal Lord is always the modifier that makes way.
+        let mark = self.current.iter().position(|c| is_mark(&c.text) && !c.fractured);
+        let free = self.free(self.rare_limits, mark);
         // Where the new modifier can go: the side an omen names, else whichever has room, else either.
         let sides: Vec<Affix> = match choice.side() {
             Some(side) => vec![side],
@@ -1170,19 +1218,25 @@ impl Bench {
             None => [Affix::Prefix, Affix::Suffix].into_iter().filter(|a| free[side_index(*a)] > 0).collect(),
         };
         let full = sides.iter().all(|a| free[side_index(*a)] == 0);
-        // A modifier that has to go makes room for its own group, so none is ruled out then.
-        let fits = |f: &ModFamily| sides.contains(&f.affix) && (full || !self.current.iter().any(|c| overlap(&c.groups, &f.groups)));
+        // One that may have to go makes room for its own group, and what it adds rules nothing out.
+        let stays = |i: usize| {
+            let c = &self.current[i];
+            Some(i) != mark && (!full || c.fractured || choice.side().is_some_and(|s| c.affix.is_some_and(|a| a != s)))
+        };
+        let staying: Vec<usize> = (0..self.current.len()).filter(|&i| stays(i)).collect();
+        let fits = |f: &ModFamily| sides.contains(&f.affix) && !staying.iter().any(|&i| overlap(&self.current[i].groups, &f.groups));
+        let added_tags: Vec<&str> = staying.iter().flat_map(|&i| self.current_adds[i].iter().map(String::as_str)).collect();
         // The lords' omens are for weapons and jewellery.
         let lords_work = matches!(self.bone(), Some("Jawbone" | "Collarbone"));
         let lord = choice.omens.iter().filter(|o| choice.has(**o)).find_map(|o| o.lord()).filter(|_| lords_work);
-        // The tags of one that may have to go rule nothing out either.
-        let stays = |i: usize| !full || self.current[i].fractured;
-        let added_tags: Vec<&str> = self.current_adds.iter().enumerate().filter(|(i, _)| stays(*i)).flat_map(|(_, a)| a.iter().map(String::as_str)).collect();
         let desecrated = self.without_blocked(self.candidates(&self.desecrated, min_level, |f| fits(f)), &added_tags);
         for c in desecrated {
-            let own = c.family.tiers.iter().find_map(|t| self.lords.get(&t.mod_id).copied());
-            if lord.is_none() || own == lord {
-                out.adds.push(Added { desecrated: true, lord: own, ..added(&c, None, |_| None) });
+            let (own, rival) = match c.family.tiers.iter().find_map(|t| self.lords.get(&t.mod_id).copied()) {
+                Some((own, rival)) => (Some(own), rival),
+                None => (None, None),
+            };
+            if lord.is_none() || own == lord || rival == lord {
+                out.adds.push(Added { desecrated: true, lord: own, rival, ..added(&c, None, |_| None) });
             }
         }
         if lord.is_none() {
@@ -1208,10 +1262,16 @@ impl Bench {
             Some(lord) => format!("One of the choices at the Well of Souls is sure to be a modifier of {}: these.", lord.label()),
             None => "The Well of Souls offers a choice of these. How often each comes up is not published.".into(),
         });
+        if out.adds.iter().any(|a| a.rival.is_some()) && lords_work {
+            out.notes.push("A “?” after a lord's name: the game's data ties that modifier to another lord than its name does, so it is not certain which omen brings it.".into());
+        }
         if choice.omens.iter().any(|o| o.lord().is_some()) && !lords_work {
             out.notes.push("The Abyssal lords' omens only act on weapons and jewellery.".into());
         }
-        if full {
+        if mark.is_some() {
+            out.notes.push("The Mark of the Abyssal Lord is the modifier that goes, whatever else the item has. What comes instead is “of a higher tier”, the game says, but not how high.".into());
+        }
+        if full && mark.is_none_or(|i| choice.side().is_some_and(|s| self.current[i].affix.is_some_and(|a| a != s))) {
             let what = choice.side().map_or("modifier", side_name);
             out.notes.push(format!("There is no free slot, so a random {what} is removed."));
         }
@@ -1227,7 +1287,7 @@ fn added(c: &Candidate, chance: Option<f64>, tier_chance: impl Fn(Option<u32>) -
             AddedTier { tier: t.tier, level: t.required_level, text: t.text.clone(), chance: tier_chance(weight) }
         })
         .collect();
-    Added { affix: c.family.affix, text: tiers.first().map(|t| t.text.clone()).unwrap_or_default(), chance, tiers, desecrated: false, lord: None }
+    Added { affix: c.family.affix, text: tiers.first().map(|t| t.text.clone()).unwrap_or_default(), chance, tiers, desecrated: false, lord: None, rival: None }
 }
 
 /// The chance of each open candidate to be among `rolls` draws without replacement, where each
@@ -1240,10 +1300,12 @@ fn appearances_from(pool: &[Candidate], first: &[f64], weights: &[f64], open: &[
     let clashes: Vec<Vec<bool>> =
         open.iter().map(|&a| open.iter().map(|&b| overlap(&pool[a].family.groups, &pool[b].family.groups)).collect()).collect();
     let mut out = vec![0.0; open.len()];
-    let mut states: HashMap<Vec<u16>, f64> = HashMap::from([(Vec::new(), 1.0)]);
+    // In a fixed order: with that of a hash map the last digits of the sums, and so the order of
+    // equally likely modifiers, would change from one look to the next.
+    let mut states: BTreeMap<Vec<u16>, f64> = BTreeMap::from([(Vec::new(), 1.0)]);
     for roll in 1..=rolls {
         let weights = if roll == 1 { first } else { weights };
-        let mut next: HashMap<Vec<u16>, f64> = HashMap::new();
+        let mut next: BTreeMap<Vec<u16>, f64> = BTreeMap::new();
         for (drawn, probability) in &states {
             let mut left = free;
             for &d in drawn {
@@ -1351,7 +1413,7 @@ fn current_mods(mods: &mut BaseMods, desecrated: &mut BaseMods, otherworldly: &m
             out[at].text.push_str(&line.text);
             continue;
         }
-        let shown: Vec<String> = first.info.iter().flat_map(|i| &i.tags).map(|t| t.to_lowercase().replace(' ', "_")).collect();
+        let shown: Vec<String> = first.info.iter().flat_map(|i| &i.tags).map(|t| t.to_lowercase().replace(' ', "_")).filter(|t| is_type(t)).collect();
         seen.push(hit.map(|(source, h)| (source, h.affix, h.family)));
         additions.push(family.map(|f| f.adds.clone()).unwrap_or_default());
         out.push(Current {
@@ -1363,7 +1425,7 @@ fn current_mods(mods: &mut BaseMods, desecrated: &mut BaseMods, otherworldly: &m
                 (None, Some(e)) => e.groups.iter().map(|g| g.to_string()).collect(),
                 _ => Vec::new(),
             },
-            tags: if shown.is_empty() { family.map(|f| f.tags.iter().filter(|t| is_shown_tag(t)).cloned().collect()).unwrap_or_default() } else { shown },
+            tags: if shown.is_empty() { family.map(|f| f.tags.iter().filter(|t| is_type(t)).cloned().collect()).unwrap_or_default() } else { shown },
             fractured: first.kind == ModKind::Fractured,
             desecrated: is_desecrated || matches!(hit, Some((1 | 2, _))),
         });

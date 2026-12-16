@@ -453,9 +453,110 @@ fn a_veil_heeds_what_stays_on_the_item() {
     for grade in [0, 1] {
         assert_eq!(dexterity(&fixed, grade), 0.0, "grade {grade}");
     }
-    // The Veiled Exalted Orb takes the Dexterity off half the time, the Veiled Chaos Orb always.
+    // With nothing of its kind there.
+    let veiled = gloves("", &format!("{LIFE}\n{{ Suffix Modifier \"of the Veil\" }}\nVeiled Suffix"), "");
+    let free: f64 = veiled.outcome(&with(Craft::Veiled, 2)).implicits[0].1.iter().filter(|a| a.text.contains("Dexterity")).filter_map(|a| a.chance).sum();
+    // The Veiled Exalted Orb takes the Dexterity off half the time. The Veiled Chaos Orb always
+    // does, but then another of the new modifiers can be Dexterity.
     let (half, always) = (dexterity(&loose, 0), dexterity(&loose, 1));
-    assert!(always > 0.0 && (half - always / 2.0).abs() < 1e-9, "{half} of {always}");
+    assert!((half - free / 2.0).abs() < 1e-9 && always > half && always < free, "{half}, {always} of {free}");
+}
+
+/// Three are offered, no two of which share a group. One that shares a group with each of two
+/// others does not keep those two apart. Counted by hand: with equal weights the first of four is
+/// any of them, and so on.
+#[test]
+fn what_is_offered_goes_by_pairs() {
+    // One group, that and another, the other, and something else.
+    let clashes = [[true, true, false, false], [true, true, true, false], [false, true, true, false], [false, false, false, true]].map(|row| row.to_vec());
+    let chances = |weights: [f64; 4], open: [bool; 4], draws: u32| {
+        let mut out = vec![0.0; 4];
+        offered(&weights, &clashes, &open, 1.0, draws, &mut out);
+        out
+    };
+    let close = |a: &[f64], b: [f64; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-12);
+    let all = chances([1.0; 4], [true; 4], 3);
+    assert!(close(&all, [2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]), "{all:?}");
+    let one = chances([1.0, 2.0, 3.0, 4.0], [true; 4], 1);
+    assert!(close(&one, [0.1, 0.2, 0.3, 0.4]), "{one:?}");
+    // What is ruled out from the start neither comes nor counts.
+    let without = chances([1.0; 4], [true, false, true, true], 3);
+    assert!(close(&without, [1.0, 0.0, 1.0, 1.0]), "{without:?}");
+    assert!(close(&chances([1.0; 4], [false; 4], 3), [0.0; 4]));
+}
+
+/// How often the new modifiers of a reforge take a group, against the method the chances of the
+/// modifiers themselves come from.
+#[test]
+fn a_reforge_takes_groups_as_often_as_it_rolls_them() {
+    let b = gloves("", "", "");
+    let mods = b.candidates(&b.mods, |_, _| 1.0);
+    let units = b.units(&mods);
+    let hidden = b.hidden();
+    let veils = b.candidates_with(&hidden, [false, false], |_, t| b.plain_veil(t));
+    let matters: HashSet<&str> = veils.iter().flat_map(|c| c.family.groups.iter().map(String::as_str)).filter(|g| mods.iter().any(|m| has(&m.family.groups, g))).collect();
+    assert!(matters.len() >= 5, "{matters:?}");
+    let totals = totals(6);
+    // One place is the veiled modifier's.
+    for free in [[2, 3], [3, 2]] {
+        let start = Start { probability: 1.0, free, groups: Vec::new(), count: 1 };
+        let counts: Vec<(f64, u32)> = totals.iter().map(|(p, n)| (*p, n - 1)).collect();
+        let draws: Vec<Draw> = mods.iter().zip(&units).map(|(c, &unit)| Draw { side: c.side(), unit, weight: c.weight }).collect();
+        let exact = rolled(&draws, free, &counts);
+        let cases = groups_rolled(&mods, &start, &totals, &matters);
+        assert!((cases.iter().map(|c| c.0).sum::<f64>() - 1.0).abs() < 1e-9);
+        for g in &matters {
+            let a: f64 = cases.iter().filter(|(_, groups)| has(groups, g)).map(|c| c.0).sum();
+            let b: f64 = mods.iter().zip(&exact).filter(|(m, _)| has(&m.family.groups, g)).map(|(_, p)| p).sum();
+            assert!((a - b).abs() < 0.005, "{g} with {free:?}: {a} against {b}");
+        }
+    }
+    // What stays on the item is taken in every case, and not drawn again.
+    let start = Start { probability: 1.0, free: [2, 3], groups: vec!["Dexterity".into()], count: 2 };
+    let cases = groups_rolled(&mods, &start, &totals, &matters);
+    assert!(cases.iter().all(|(_, groups)| groups.iter().filter(|g| *g == "Dexterity").count() == 1));
+}
+
+/// Maps since 3.30: a base for each tier, and Nightmare Maps that take little and always have six.
+fn map_bench(base: &str, mods: &str, after: &str) -> Bench<'static> {
+    static MAPS: std::sync::LazyLock<ModTable> = std::sync::LazyLock::new(|| {
+        let entry = |id: &str, name: &str, tags: &str| format!(r#""{id}":{{"domain":"area","item_class":"MapKey","name":"{name}","release_state":"released","tags":[{tags}],"implicits":[]}}"#);
+        let bases = [
+            entry("MapKeyTier16", "Map (Tier 16)", r#""high_level_map","not_for_sale","top_tier_map","map","default""#),
+            entry("MapKeyNightmareBoss", "Nightmare Map", r#""high_level_map","not_for_sale","top_tier_map","uber_tier_map","cannot_be_twinned","map_force_6_mods","map","default""#),
+        ];
+        ModTable::from_repoe(Game::Poe1, &format!("{{{}}}", bases.join(",")), &read("reference/poe1_mods.json"), &[&read("reference/poe1_stat_translations.json")]).unwrap()
+    });
+    let item = crate::parse_item(&format!("Item Class: Maps\nRarity: Rare\nTerror Grind\n{base}\n--------\nItem Level: 83\n--------\n{mods}\n{after}"), Game::Poe1, &DATA).unwrap();
+    let mods = MAPS.for_base(base, Some(83), &[]).unwrap();
+    assert_eq!(mods.item_class, "MapKey");
+    Bench::new(&MAPS, mods, &item).expect("maps are crafted")
+}
+
+#[test]
+fn todays_maps_are_crafted() {
+    let b = map_bench("Map (Tier 16)", "93% more Monster Life", "");
+    assert_eq!((b.slots(Affix::Prefix).1, b.slots(Affix::Suffix).1), (3, 3));
+    let chaos = b.outcome(&Choice::new(Craft::Chaos));
+    assert!(chaos.blocked.is_none() && (total(&chaos.adds) - 53.0 / 12.0).abs() < 0.01, "{}", total(&chaos.adds));
+    assert!(b.blocked(Craft::Scouring).is_none());
+    let vaal = b.outcome(&Choice::new(Craft::Vaal));
+    assert_eq!(vaal.results.iter().filter_map(|r| r.1).sum::<f64>(), 1.0);
+    assert!(vaal.results.iter().any(|r| r.0.contains("a tier higher")));
+}
+
+/// A Nightmare Map copied from the game says what it takes.
+#[test]
+fn a_nightmare_map_takes_little_and_keeps_six() {
+    let text = read("items/poe1/map_terror_grind.txt");
+    let says = text.lines().find(|l| l.starts_with("Modifiable only with")).unwrap();
+    let b = map_bench("Nightmare Map", "93% more Monster Life", &format!("--------\n{says}"));
+    let usable: Vec<Craft> = Craft::ALL.into_iter().filter(|c| b.blocked(*c).is_none()).collect();
+    assert_eq!(usable, [Craft::Chaos, Craft::Vaal]);
+    assert_eq!(b.blocked(Craft::Alteration).unwrap(), "This item takes only Chaos Orbs, Vaal Orbs, Delirium Orbs and Chisels.");
+    let chaos = b.outcome(&Choice::new(Craft::Chaos));
+    assert!((total(&chaos.adds) - 6.0).abs() < 0.01, "{}", total(&chaos.adds));
+    assert!(chaos.notes.iter().any(|n| n.starts_with("Six modifiers.")), "{:?}", chaos.notes);
 }
 
 #[test]

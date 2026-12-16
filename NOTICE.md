@@ -349,8 +349,9 @@ SOFTWARE.
 
 - Source: https://poe2db.tw (the modifier pages and the pages of essences, alloys and
   Liquid Emotions, read once in December 2026)
-- License: none stated for the data. The game data is owned by Grinding Gear Games; the spawn
-  weights are community figures, not published by them.
+- License: none stated for the tables of game data this uses; the site's footer puts its wiki content
+  under CC BY-NC-SA 3.0 "unless otherwise noted". The game data is owned by Grinding Gear Games; the
+  spawn weights are community figures, not published by them.
 - Used for: the spawn weights in `crates/sextant-core/src/craft/poe2_weights.tsv` and the list of
   essences, alloys and Liquid Emotions with their modifiers in `poe2_essences.tsv`. Sextant does not contact the site for
   these at run time.

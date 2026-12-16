@@ -3,7 +3,7 @@
 
 use sextant_core::craft::{Added, Bench, Choice, Omen, Orb, Outcome, data};
 use sextant_core::item::Affix;
-use sextant_core::modref::{ModTable, defence_tag};
+use sextant_core::modref::{ModTable, defence_tag, rune_tags};
 use sextant_core::{Game, GameData, ParsedItem};
 use sextant_net::ninja::PriceIndex;
 
@@ -53,9 +53,11 @@ fn tier_span(best: u32, worst: u32) -> String {
 
 /// The crafting view of an item, and the icons it shows. Empty for what cannot be crafted.
 fn craft_view(table: &ModTable, item: &ParsedItem, choice: &mut Option<Choice>, data: Option<&GameData>, prices: Option<&PriceIndex>) -> (CraftView, Vec<(String, String)>) {
-    // Bases that share a name differ in their defences.
+    // Bases that share a name differ in their defences. A rune can open a pool of its own.
+    let opened = rune_tags(item);
+    let opened: Vec<&str> = opened.iter().map(String::as_str).collect();
     let bench = table
-        .for_base_tagged(&item.base_type, defence_tag(&item.defences).as_deref(), item.item_level, &[])
+        .for_base_tagged(&item.base_type, defence_tag(&item.defences).as_deref(), item.item_level, &opened)
         .and_then(|mods| Bench::new(table, mods, item));
     let Some(bench) = bench else { return Default::default() };
     // An omen hidden for this item (such as Catalysing on armour) must not stay on unseen.
@@ -126,7 +128,10 @@ fn chosen_view(bench: &Bench, choice: &Choice, shop: &mut Shop) -> CraftChosen {
     };
     let mut notes = out.notes.clone();
     if out.adds.iter().any(|a| a.chance.is_some()) {
-        notes.push(format!("Chances are worked out from the spawn weights poe2db publishes (game version {}).", data::version()));
+        notes.push(format!(
+            "The chances are estimates. The game does not publish how often its modifiers roll, so they go by what players have measured, as poe2db lists it (taken for version {}).",
+            data::version()
+        ));
     }
     CraftChosen {
         price: shop.price(&name),
@@ -188,12 +193,12 @@ pub(super) fn results(out: &Outcome) -> Vec<(String, String)> {
 
 pub(super) fn side_view(out: &Outcome, affix: Affix, slots: String) -> Option<CraftSide> {
     let list: Vec<&Added> = out.adds.iter().filter(|a| a.affix == affix).collect();
-    side(&list, out.adds.iter().any(|a| a.chance.is_some()), slots)
+    side(&list, out.adds.iter().any(|a| a.chance.is_some()), out.at_most, slots)
 }
 
 pub(super) fn implicit_sides(out: &Outcome) -> Vec<CraftSide> {
     let view = |(title, list): &(String, Vec<Added>)| {
-        let mut view = side(&list.iter().collect::<Vec<_>>(), list.iter().any(|a| a.chance.is_some()), String::new())?;
+        let mut view = side(&list.iter().collect::<Vec<_>>(), list.iter().any(|a| a.chance.is_some()), false, String::new())?;
         view.title = format!("{title} · {} possible", view.rows.len());
         // Most come in one tier, and a column of "T1" says nothing.
         if view.rows.iter().all(|r| r.tiers.len() < 2) {
@@ -204,9 +209,13 @@ pub(super) fn implicit_sides(out: &Outcome) -> Vec<CraftSide> {
     out.implicits.iter().filter_map(view).collect()
 }
 
-fn side(list: &[&Added], any_known: bool, title: String) -> Option<CraftSide> {
+fn side(list: &[&Added], any_known: bool, at_most: bool, title: String) -> Option<CraftSide> {
+    let known = |c: f64| match percent(c) {
+        p if at_most && !p.starts_with('<') => format!("≤{p}"),
+        p => p,
+    };
     // Where nothing on this base has a weight, a column of question marks says nothing.
-    let chance = |c: Option<f64>| c.map(percent).unwrap_or_else(|| if any_known { "?".into() } else { String::new() });
+    let chance = |c: Option<f64>| c.map(known).unwrap_or_else(|| if any_known { "?".into() } else { String::new() });
     let rows: Vec<CraftRow> = list
         .iter()
         .map(|a| CraftRow {
@@ -217,11 +226,12 @@ fn side(list: &[&Added], any_known: bool, title: String) -> Option<CraftSide> {
                 _ => String::new(),
             },
             mark: match a.lord {
+                Some(lord) if a.rival.is_some() => format!("{}?", lord.label()),
                 Some(lord) => lord.label().into(),
                 None if a.desecrated => "Desecrated".into(),
                 None => String::new(),
             },
-            tiers: a.tiers.iter().map(|t| CraftTier { label: format!("T{}", t.tier), level: t.level, text: t.text.clone(), chance: t.chance.map(percent).unwrap_or_default() }).collect(),
+            tiers: a.tiers.iter().map(|t| CraftTier { label: format!("T{}", t.tier), level: t.level, text: t.text.clone(), chance: t.chance.map(known).unwrap_or_default() }).collect(),
         })
         .collect();
     (!rows.is_empty()).then(|| CraftSide { title: format!("{title} · {} can be added", rows.len()), rows })
@@ -320,7 +330,7 @@ mod tests {
         assert!(chosen.sides[0].title.starts_with("Prefixes 1/3 · "), "{}", chosen.sides[0].title);
         assert!(chosen.sides.iter().flat_map(|s| &s.rows).all(|r| !r.span.is_empty() && !r.chance.is_empty()));
         assert!(chosen.omens.iter().all(|o| !o.icon.is_empty()), "the omens are named as the game names them: {:?}", chosen.omens);
-        assert!(chosen.notes.iter().any(|n| n.contains("poe2db")));
+        assert!(chosen.notes.iter().any(|n| n.starts_with("The chances are estimates.") && n.contains("poe2db")), "{:?}", chosen.notes);
     }
 
     /// Every name shown is one the trade site lists, so icons and prices are found by it. Five
@@ -357,6 +367,26 @@ mod tests {
         let any = view(&[Omen::Ancients]);
         assert!(any.results.len() >= own.results.len() && any.results.iter().all(|r| r.0.contains(", ")));
         assert!(own.omens.iter().all(|o| !o.icon.is_empty()));
+    }
+
+    /// A chance that leaves something out is an upper bound, and a lord the data contradicts is in
+    /// doubt: both are written that way.
+    #[test]
+    fn what_is_not_certain_is_marked() {
+        use sextant_core::craft::{AddedTier, Lord};
+        let tier = |chance| AddedTier { tier: 1, level: 1, text: "+1 to Strength".into(), chance };
+        let one = |chance, lord, rival| Added { affix: Affix::Suffix, text: "+1 to Strength".into(), chance, tiers: vec![tier(chance)], desecrated: true, lord, rival };
+        let list = [one(Some(0.25), Some(Lord::Amanamu), Some(Lord::Ulaman)), one(Some(0.0001), Some(Lord::Kurgal), None), one(None, None, None)];
+        let shown = |at_most: bool| {
+            let out = Outcome { adds: list.to_vec(), at_most, ..Outcome::default() };
+            assert!(side_view(&out, Affix::Prefix, String::new()).is_none());
+            side_view(&out, Affix::Suffix, "Suffixes".into()).unwrap().rows
+        };
+        let chances = |rows: &[CraftRow]| rows.iter().map(|r| (r.chance.clone(), r.tiers[0].chance.clone())).collect::<Vec<_>>();
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(chances(&shown(true)), [pair("≤25.0%", "≤25.0%"), pair("<0.1%", "<0.1%"), pair("?", "")]);
+        assert_eq!(chances(&shown(false)), [pair("25.0%", "25.0%"), pair("<0.1%", "<0.1%"), pair("?", "")]);
+        assert_eq!(shown(true).iter().map(|r| r.mark.as_str()).collect::<Vec<_>>(), ["Amanamu?", "Kurgal", "Desecrated"]);
     }
 
     #[test]
