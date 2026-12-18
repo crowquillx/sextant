@@ -99,6 +99,13 @@ build files Mobalytics makes for each of its variants (Leveling, Endgame and so 
 become the build's stages. These have no calculated numbers, and their items are hints
 rather than full items. PoE 1 guides without a code can't be imported.
 
+**Path of Building.** If you have Path of Building installed, Sextant can run your copy without
+its window to say what an item would do to your build: damage, life, effective hit pool,
+resistances and the rest, slot by slot, exactly as PoB's own item tooltip works it out. Sextant finds
+it under Windows, Wine, Proton, Bottles, rusty-path-of-building or the Flathub app; set the folder on
+the game's settings page if it is elsewhere. PoB runs in a separate process, with its updates,
+downloads and file writes switched off. Try it with `sextant pob check build.xml item.txt`.
+
 Use **Inspect** to check modifier tiers and roll ranges. For maps and waystones, set
 rules per build and generate a stash search for maps you can run. **Tools** also has
 reference sheets and a session log with map times, deaths and act splits.
@@ -196,6 +203,8 @@ can't be picked out again.
   many modifiers a reforge gives, what a Vaal Orb does and how strongly Harvest favours a type
   are what players measured. Awakener's Orbs, the Orb of Conflict, recombinators, tainted
   currency, Harvest's resistance swaps, Tangled Fossils and Orbs of Chance aren't covered.
+- Path of Building comparisons use the main skill and configuration saved with the build. On Windows
+  the PoB process has a time limit but no memory limit.
 - Review suggested map warnings for your build before relying on them.
 - **poeprices.info is off by default.** The domain showed a parking page in December
   2026. Enabling it sends copied item text to whoever controls the domain.

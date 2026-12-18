@@ -74,6 +74,8 @@ enum F {
     Quad,
     Color,
     PlannerDir,
+    Pob1,
+    Pob2,
     Char1,
     Char2,
     Hideout1,
@@ -91,7 +93,7 @@ enum F {
 
 const FIELDS: &[F] = &[
     F::League1, F::League2, F::Log1, F::Log2, F::Proxy, F::Opacity, F::UiScale, F::Timeout, F::MinRoll, F::BroadRoll, F::PriceCurrency, F::ExchangeHave, F::FetchCount, F::MaxVisible, F::AutoDismiss, F::HistoryDays, F::Thanks, F::Still, F::Busy,
-    F::Sold, F::TgToken, F::TgChat, F::Discord, F::Quad, F::Color, F::PlannerDir, F::Char1, F::Char2, F::Hideout1, F::Hideout2, F::LayoutDir,
+    F::Sold, F::TgToken, F::TgChat, F::Discord, F::Quad, F::Color, F::PlannerDir, F::Pob1, F::Pob2, F::Char1, F::Char2, F::Hideout1, F::Hideout2, F::LayoutDir,
     F::StashAuto, F::StashOnly, F::GridX, F::GridY, F::GridScale, F::SalesPoll, F::SalesCurrency, F::SalesOffset,
 ];
 
@@ -310,6 +312,8 @@ fn read(cfg: &Config, f: F) -> String {
         F::Log2 => path_text(&cfg.general.poe2_log),
         F::Proxy => cfg.general.proxy.clone().unwrap_or_default(),
         F::PlannerDir => cfg.builds.planner_dir.clone().unwrap_or_default(),
+        F::Pob1 => path_text(&cfg.builds.poe1_pob),
+        F::Pob2 => path_text(&cfg.builds.poe2_pob),
         F::Opacity => format!("{:.0}", cfg.general.opacity * 100.0),
         F::UiScale => cfg.general.ui_scale.to_string(),
         F::Timeout => cfg.price_check.clipboard_timeout_ms.to_string(),
@@ -367,6 +371,16 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
         F::Log2 => cfg.general.poe2_log = opt().map(|p| crate::os::expand_home(&p)),
         F::Proxy => cfg.general.proxy = opt(),
         F::PlannerDir => cfg.builds.planner_dir = opt(),
+        F::Pob1 | F::Pob2 => {
+            let game = if f == F::Pob1 { sextant_core::Game::Poe1 } else { sextant_core::Game::Poe2 };
+            let dir = opt().map(|p| crate::os::expand_home(&p));
+            if let Some(d) = &dir
+                && let Err(e) = sextant_pob::locate::inspect(d, game)
+            {
+                return Err(format!("Path of Building folder: {}: {e}", d.display()));
+            }
+            *(if f == F::Pob1 { &mut cfg.builds.poe1_pob } else { &mut cfg.builds.poe2_pob }) = dir;
+        }
         // Shown rounded: a value set finer by hand stays as it is until the number is changed.
         F::Opacity => {
             let percent = t.trim_end_matches('%').trim();
@@ -1197,6 +1211,17 @@ fn game_page(s: &SettingsState, poe2: bool) -> El {
         page = page.child(text(format!("Following {}. See Settings → System for log status.", facts.log[g])).font(theme::SMALL).color(p.faint).wrap());
     }
     page = page.child(text("The log is read in English, German, French, Portuguese, Spanish, Russian, Thai and Korean. Japanese, Chinese and Turkish clients support area changes only (shown in Settings → System).").font(theme::SMALL).color(p.faint).wrap());
+    page = page.child(wide_field(
+        s,
+        "Path of Building folder",
+        if poe2 {
+            "Sextant runs your own Path of Building PoE2, without its window, to show what an item would do to your build. It looks in the usual Windows, Wine, Proton and Bottles folders and for rusty-path-of-building (also the Flathub app). Set the folder that holds manifest.xml if yours is elsewhere. Sextant never changes it."
+        } else {
+            "Sextant runs your own Path of Building Community, without its window, to show what an item would do to your build. It looks in the usual Windows, Wine, Proton and Bottles folders, in /opt and for rusty-path-of-building (also the Flathub app). Set the folder that holds manifest.xml if yours is elsewhere. Sextant never changes it."
+        },
+        if poe2 { F::Pob2 } else { F::Pob1 },
+        "Found automatically",
+    ));
     page = page.child(theme::divider()).child(field_row(
         s,
         "Your character",

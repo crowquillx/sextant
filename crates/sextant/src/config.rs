@@ -641,11 +641,25 @@ pub struct Builds {
     pub planner_dir: Option<String>,
     /// Draw the passives with the game's own icons (downloaded once into the cache).
     pub tree_art: bool,
+    /// The Path of Building folder for each game, when Sextant should not look for it itself.
+    /// Sextant runs it, without its window, to compare an item with the build's gear.
+    pub poe1_pob: Option<PathBuf>,
+    pub poe2_pob: Option<PathBuf>,
 }
 
 impl Default for Builds {
     fn default() -> Self {
-        Builds { planner_dir: None, tree_art: true }
+        Builds { planner_dir: None, tree_art: true, poe1_pob: None, poe2_pob: None }
+    }
+}
+
+impl Builds {
+    /// The Path of Building folder set for `game`.
+    pub fn pob_dir(&self, game: sextant_core::Game) -> Option<&Path> {
+        match game {
+            sextant_core::Game::Poe1 => self.poe1_pob.as_deref(),
+            sextant_core::Game::Poe2 => self.poe2_pob.as_deref(),
+        }
     }
 }
 

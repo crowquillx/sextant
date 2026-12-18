@@ -7,6 +7,7 @@ mod install;
 mod ipc;
 mod mcp;
 mod os;
+mod pob;
 mod recover;
 mod status;
 mod store;
@@ -45,6 +46,7 @@ Usage: sextant [command]
   game <1|2>            switch between Path of Exile 1 and 2
   check [file]          price check item text from a file or stdin, as if copied in game
   mcp                   serve Sextant's checks to an AI assistant (Model Context Protocol)
+  pob find | check      find Path of Building, or compare an item with a build in it
   doctor                report what works on this PC (elevation, fullscreen, hooks)
   install [--autostart] add a Start Menu shortcut (and start Sextant when you sign in)
   install --root-setup  explain what can block keys and overlays (nothing to install)
@@ -69,6 +71,7 @@ Usage: sextant [command]
   game <1|2>            switch between Path of Exile 1 and 2
   check [file]          price check item text from a file or stdin, as if copied in game
   mcp                   serve Sextant's checks to an AI assistant (Model Context Protocol)
+  pob find | check      find Path of Building, or compare an item with a build in it
   doctor                report what this compositor supports
   install [--autostart] add Sextant to the application menu (and to session start)
   install --root-setup  print the optional one-time system setup for key sending
@@ -80,6 +83,10 @@ Usage: sextant [command]
 ";
 
 fn main() {
+    // Path of Building's worker process: nothing of the overlay is set up for it.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "pob-worker") {
+        std::process::exit(sextant_pob::worker::run(std::env::args_os().skip(2)));
+    }
     ui::theme::load_fonts();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
@@ -101,6 +108,7 @@ fn main() {
         Some(verb @ ("show" | "game")) => remote(&format!("{verb} {}", args.get(1).map(String::as_str).unwrap_or(""))),
         Some("check") => check(args.get(1)),
         Some("mcp") => mcp::run(),
+        Some("pob") => pob::cli(&args[1..]),
         Some("actions") => {
             let (cfg, _) = Config::load();
             let mut all: Vec<Action> = Action::BUILTIN.to_vec();

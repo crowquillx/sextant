@@ -196,6 +196,9 @@ SOFTWARE.
       `src/Data/WorldAreas.lua` of Path of Building 2, "World Area Data (c) Grinding Gear Games");
   - the reader of item texts, `crates/sextant-core/src/build/item_text.rs`, follows the rules of their
     `src/Classes/Item.lua` and `src/Modules/ItemTools.lua`.
+  - `crates/sextant-pob/src/lua/host.lua`, which lets Sextant run the player's own Path of Building
+    without its window, follows their `src/HeadlessWrapper.lua` and `src/_SimpleGraphic.def.lua`.
+    Path of Building itself is not part of Sextant: it is read from where the player installed it.
 - At run time Sextant downloads the Path of Exile 2 passive trees from before 1.0 and their
   texture arrays from the Path of Building 2 repository. Nothing of that is part of this repository; the artwork in those
   textures is Grinding Gear Games'.
@@ -224,6 +227,37 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## LuaJIT
+
+- Source: https://luajit.org/ (built from source by the `luajit-src` crate, through `mlua`)
+- License: MIT (text below); it includes code from Lua 5.1/5.2, also MIT, Copyright (C) 1994-2012
+  Lua.org, PUC-Rio, and Doug Lea's dlmalloc, in the public domain
+- Used for: running Path of Building's Lua code in `sextant pob-worker` (`crates/sextant-pob`).
+
+```
+LuaJIT -- a Just-In-Time Compiler for Lua. https://luajit.org/
+
+Copyright (C) 2005-2026 Mike Pall. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ## Grinding Gear Games
