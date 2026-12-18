@@ -25,7 +25,7 @@ impl HudState {
 pub fn view(s: &HudState, cx: &mut Cx<HudState>) -> El {
     theme::apply_motion(cx);
     cx.zoom(theme::scale());
-    theme::with_skin(if s.view.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx))
+    super::pointer::track(super::pointer::Surface::Hud, theme::with_skin(if s.view.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx)))
 }
 
 fn view_in(s: &HudState, _: &mut Cx<HudState>) -> El {

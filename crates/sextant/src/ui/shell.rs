@@ -132,6 +132,7 @@ impl Ui {
             self.panel.hide();
             self.panel.update(|s, _| s.keys = false);
             self.shown.panel = false;
+            super::pointer::forget(super::pointer::Surface::Panel);
         }
     }
 
@@ -154,6 +155,9 @@ impl Ui {
 
     pub fn set_trades_visible(&mut self, on: bool) {
         toggle(&self.trades, &mut self.shown.trades, on);
+        if !on {
+            super::pointer::forget(super::pointer::Surface::Trades);
+        }
     }
 
     pub fn place_trades(&self, position: &str) {
@@ -172,6 +176,9 @@ impl Ui {
 
     pub fn set_hud_visible(&mut self, on: bool) {
         toggle(&self.hud, &mut self.shown.hud, on);
+        if !on {
+            super::pointer::forget(super::pointer::Surface::Hud);
+        }
     }
 
     pub fn place_hud(&self, position: &str) {
@@ -210,6 +217,8 @@ impl Ui {
         toggle(&self.tree, &mut self.shown.tree, on);
         if on {
             self.tree.request_keys();
+        } else {
+            super::pointer::forget(super::pointer::Surface::Tree);
         }
     }
 

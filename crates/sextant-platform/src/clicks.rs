@@ -1,17 +1,25 @@
 //! Clicks in the game, seen without taking them: what closes the price panel when the player
 //! clicks back into the game.
 //!
-//! Path of Exile is an X11 client under XWayland, and XWayland hears every press made in one
-//! of its windows. XInput 2 raw button events on the root window report those presses to any
-//! X11 client as they happen, and leave them to the window that was clicked. Sextant's own
-//! overlays are Wayland surfaces, never XWayland windows, so a press reported this way was not
-//! made on one of them. Presses in native Wayland windows are not seen; clicking one moves the
-//! focus away from the game, which the focus tracker reports instead.
+//! Two sources report presses, and either is enough:
+//!
+//! - **XWayland.** A game run as an X11 client (Wine and Proton's default) is an XWayland
+//!   window, and XWayland hears every press made in one of its windows. XInput 2 raw button
+//!   events on the root window report those presses to any X11 client as they happen, and
+//!   leave them to the window that was clicked. Sextant's own overlays are Wayland surfaces,
+//!   never XWayland windows, so a press reported this way was not made on one of them. The
+//!   connection is made again after XWayland restarts, with backoff.
+//! - **The input devices.** A game run as a native Wayland client (Wine's Wayland driver,
+//!   `PROTON_ENABLE_WAYLAND=1`) gets its clicks from the compositor alone, and Wayland tells
+//!   no other client of them. The mice under `/dev/input` are read instead, without grabbing
+//!   them, which needs the `input` group. They report every press wherever it lands, Sextant's
+//!   own overlays included: the caller tells those apart (the overlays know when the pointer
+//!   is over them).
+//!
+//! A press seen by both sources is reported twice.
 //!
 //! Only the left, right and middle buttons count. The thumb buttons and the wheel are left
 //! out: they are bound as hotkeys, and scrolling is not clicking away.
-//!
-//! The connection is made again after XWayland restarts, with backoff.
 //!
 //! ```no_run
 //! use sextant_platform::clicks::ClickWatcher;
@@ -21,8 +29,8 @@
 //! # Ok::<(), sextant_platform::Error>(())
 //! ```
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -31,6 +39,7 @@ use x11rb::protocol::Event;
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
 
 use crate::error::{Error, Result};
+use crate::hotkeys::HotkeyListener;
 use crate::keys::MouseButton;
 use crate::wake::{self, WakerRead, WakerWrite};
 use crate::x11::{self, X};
@@ -41,35 +50,107 @@ const ALL_MASTER_DEVICES: u16 = 1;
 /// Reports presses of the left, right and middle buttons made in the game while armed.
 pub struct ClickWatcher {
     armed: Arc<AtomicBool>,
+    xwayland: Option<XWayland>,
+    devices: Option<HotkeyListener>,
+}
+
+/// Where a [`ClickWatcher`] hears presses from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickSource {
+    /// XInput 2 raw events: presses in XWayland windows only.
+    XWayland,
+    /// The mice under `/dev/input`: every press, wherever it lands.
+    InputDevices,
+}
+
+/// The XWayland source's thread.
+struct XWayland {
     stop: WakerWrite,
     thread: Option<JoinHandle<()>>,
 }
 
 impl ClickWatcher {
-    /// Connects to XWayland and starts reporting presses to `on_click`, on a thread of its own,
-    /// once armed. Fails when no X11 display is reachable or it lacks XInput 2.
+    /// Starts reporting presses to `on_click` once armed, from XWayland and from the input
+    /// devices, on threads of their own. Fails only when neither source can be had; then the
+    /// error names both reasons.
     pub fn spawn(on_click: impl FnMut(MouseButton) + Send + 'static) -> Result<ClickWatcher> {
-        // The first connection is made here, so that a desktop without XWayland is told at once.
-        let x = connect()?;
-        let (wake, stop) = wake::waker()?;
         let armed = Arc::new(AtomicBool::new(false));
-        let thread = std::thread::Builder::new()
-            .name("sextant-clicks".into())
-            .spawn({
-                let armed = Arc::clone(&armed);
-                move || run(x, &armed, &wake, on_click)
-            })
-            .map_err(|e| Error::Ipc(format!("cannot start the click watcher: {e}")))?;
-        Ok(ClickWatcher { armed, stop, thread: Some(thread) })
+        let on_click = Arc::new(Mutex::new(on_click));
+        let mut missing = Vec::new();
+        let xwayland = {
+            let on_click = Arc::clone(&on_click);
+            match XWayland::spawn(Arc::clone(&armed), move |button| {
+                if let Ok(mut f) = on_click.lock() {
+                    f(button);
+                }
+            }) {
+                Ok(source) => Some(source),
+                Err(e) => {
+                    missing.push((ClickSource::XWayland, e.to_string()));
+                    None
+                }
+            }
+        };
+        let devices = {
+            let armed = Arc::clone(&armed);
+            let on_click = Arc::clone(&on_click);
+            let hook = Box::new(move |code: u16| {
+                if armed.load(Ordering::Relaxed)
+                    && let Some(button) = evdev_button(code)
+                    && let Ok(mut f) = on_click.lock()
+                {
+                    f(button);
+                }
+            });
+            match HotkeyListener::spawn_button_observer(hook) {
+                Ok(listener) => Some(listener),
+                Err(e) => {
+                    missing.push((ClickSource::InputDevices, e.to_string()));
+                    None
+                }
+            }
+        };
+        if xwayland.is_none() && devices.is_none() {
+            let reasons: Vec<String> = missing.iter().map(|(source, why)| format!("{source:?}: {why}")).collect();
+            return Err(Error::unsupported("seeing clicks", reasons.join("; ")));
+        }
+        Ok(ClickWatcher { armed, xwayland, devices })
     }
 
     /// Reports presses from now on (`true`), or stops reporting them.
     pub fn set_armed(&self, on: bool) {
         self.armed.store(on, Ordering::Relaxed);
     }
+
+    /// The sources presses are heard from.
+    pub fn sources(&self) -> Vec<ClickSource> {
+        let mut sources = Vec::new();
+        if self.xwayland.is_some() {
+            sources.push(ClickSource::XWayland);
+        }
+        if self.devices.is_some() {
+            sources.push(ClickSource::InputDevices);
+        }
+        sources
+    }
 }
 
-impl Drop for ClickWatcher {
+impl XWayland {
+    /// Connects to XWayland and reports presses to `on_click` while `armed`. Fails when no X11
+    /// display is reachable or it lacks XInput 2.
+    fn spawn(armed: Arc<AtomicBool>, on_click: impl FnMut(MouseButton) + Send + 'static) -> Result<XWayland> {
+        // The first connection is made here, so that a desktop without XWayland is told at once.
+        let x = connect()?;
+        let (wake, stop) = wake::waker()?;
+        let thread = std::thread::Builder::new()
+            .name("sextant-clicks".into())
+            .spawn(move || run(x, &armed, &wake, on_click))
+            .map_err(|e| Error::Ipc(format!("cannot start the click watcher: {e}")))?;
+        Ok(XWayland { stop, thread: Some(thread) })
+    }
+}
+
+impl Drop for XWayland {
     fn drop(&mut self) {
         self.stop.wake();
         if let Some(thread) = self.thread.take() {
@@ -99,6 +180,19 @@ fn button(detail: u32) -> Option<MouseButton> {
         1 => Some(MouseButton::Left),
         2 => Some(MouseButton::Middle),
         3 => Some(MouseButton::Right),
+        _ => None,
+    }
+}
+
+/// The button an evdev key code stands for, of those that count.
+fn evdev_button(code: u16) -> Option<MouseButton> {
+    const BTN_LEFT: u16 = 0x110;
+    const BTN_RIGHT: u16 = 0x111;
+    const BTN_MIDDLE: u16 = 0x112;
+    match code {
+        BTN_LEFT => Some(MouseButton::Left),
+        BTN_MIDDLE => Some(MouseButton::Middle),
+        BTN_RIGHT => Some(MouseButton::Right),
         _ => None,
     }
 }
@@ -154,6 +248,17 @@ mod tests {
         // The wheel (4 to 7) and the thumb buttons (8, 9), which are bound as hotkeys.
         for other in [0, 4, 5, 6, 7, 8, 9, 10] {
             assert_eq!(button(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn only_the_three_main_evdev_buttons_count() {
+        assert_eq!(evdev_button(0x110), Some(MouseButton::Left));
+        assert_eq!(evdev_button(0x111), Some(MouseButton::Right));
+        assert_eq!(evdev_button(0x112), Some(MouseButton::Middle));
+        // BTN_SIDE and BTN_EXTRA (bound as hotkeys), BTN_TOUCH (a touchpad), and a key.
+        for other in [0x113, 0x114, 0x14a, 30] {
+            assert_eq!(evdev_button(other), None, "{other:#x}");
         }
     }
 }

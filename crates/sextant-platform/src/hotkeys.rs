@@ -149,8 +149,12 @@ fn event_nodes(dir: &Path) -> Vec<PathBuf> {
     nodes
 }
 
+/// Told of every press of an evdev button code (see [`HotkeyListener::spawn_button_observer`]).
+pub(crate) type ButtonHook = Box<dyn FnMut(u16) + Send>;
+
 struct Worker {
     matcher: ChordMatcher,
+    on_button: Option<ButtonHook>,
     devices: Vec<OpenDevice>,
     next_id: u32,
     tx: Sender<HotkeyEvent>,
@@ -216,6 +220,12 @@ impl Worker {
                 return true;
             }
             for (kind, code, value) in batch {
+                if kind == EV_KEY
+                    && value == 1
+                    && let Some(hook) = &mut self.on_button
+                {
+                    hook(code);
+                }
                 let events = match (kind, code) {
                     (EV_KEY, _) => self.matcher.feed(id, RawInput::Key { code, value }),
                     (EV_REL, REL_WHEEL) => self.matcher.feed(id, RawInput::Wheel { delta: value }),
@@ -306,12 +316,24 @@ impl HotkeyListener {
         }
     }
 
+    /// Starts a listener without bindings that tells `on_button` of every key or button press,
+    /// by evdev code: what sees clicks in a game no other way reports
+    /// ([`crate::clicks::ClickWatcher`]). Fails when no input device can be read.
+    pub(crate) fn spawn_button_observer(on_button: ButtonHook) -> Result<HotkeyListener> {
+        Self::spawn_hooked(Path::new("/dev/input"), ChordMatcher::new(Vec::new(), None)?, KeymapSource::GeneratedUs, Some(on_button))
+    }
+
     fn spawn_in(dir: &Path, matcher: ChordMatcher, keymap: KeymapSource) -> Result<HotkeyListener> {
+        Self::spawn_hooked(dir, matcher, keymap, None)
+    }
+
+    fn spawn_hooked(dir: &Path, matcher: ChordMatcher, keymap: KeymapSource, on_button: Option<ButtonHook>) -> Result<HotkeyListener> {
         let (tx, events) = channel();
         let held = Arc::new(AtomicU8::new(0));
         let counts = Arc::new(Counts::default());
         let mut worker = Worker {
             matcher,
+            on_button,
             devices: Vec::new(),
             next_id: 0,
             tx,

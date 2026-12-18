@@ -12,6 +12,7 @@ pub mod panel_log;
 pub mod panel_query;
 pub mod panel_stash;
 pub mod panel_tools;
+pub mod pointer;
 pub mod preview;
 pub mod settings;
 pub mod shell;

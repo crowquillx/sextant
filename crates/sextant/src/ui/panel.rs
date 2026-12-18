@@ -559,7 +559,7 @@ pub fn on_key(s: &mut PanelState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn view(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
     theme::apply_motion(cx);
-    theme::with_skin(if s.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx))
+    super::pointer::track(super::pointer::Surface::Panel, theme::with_skin(if s.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx)))
 }
 
 fn view_in(s: &PanelState, cx: &mut Cx<PanelState>) -> El {

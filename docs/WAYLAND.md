@@ -28,6 +28,7 @@ keybind fallbacks. The settings window shows the same text under System.
 | Sending keys to the game | `zwp_virtual_keyboard_v1` | `/dev/uinput`; the RemoteDesktop portal (libei) on GNOME and KDE, which asks for permission once |
 | Clipboard | `ext-data-control` | `wlr-data-control`; the X11 clipboard through XWayland |
 | Focused window | Umbriel, Hyprland, niri, Sway IPC | `wlr-foreign-toplevel`; XWayland's active window; otherwise unknown |
+| Clicks in the game (close the panel) | reading `/dev/input` (needs the `input` group) | XInput 2 raw events, for a game under XWayland only |
 
 Sextant reconnects after a compositor restart.
 
@@ -41,6 +42,10 @@ Sextant reconnects after a compositor restart.
 - **Hyprland, Sway and niri**: Settings → System shows the lines for your compositor's
   configuration, and on Hyprland which binds are still missing.
 - **Mouse buttons** as hotkeys cannot go through a portal; they are read from the input devices.
+- **Clicking the game does not close the panel** when the game is a native Wayland window (Wine's
+  Wayland driver, `PROTON_ENABLE_WAYLAND=1`) and the input devices cannot be read: Wayland tells
+  no other program of those clicks. Join the `input` group and log in again. A game under
+  XWayland needs no permission.
 - **A game window Sextant does not recognise** (a renamed launcher, a streaming client) can be
   described under Settings → System → Game window.
 

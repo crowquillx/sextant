@@ -192,6 +192,10 @@ fn report_state(key: &str, label: &str, backend: &str, state: &BackendState) {
     }
 }
 
+/// The status entry for clicks closing the panel.
+const CLICKS_KEY: &str = "clicks";
+const CLICKS_LABEL: &str = "Click to close the panel";
+
 fn report_focus(status: &FocusStatus) {
     if status.assumed {
         crate::status::warn("focus", "Game window tracking", format!("{}: {}", status.backend.name(), status.detail), ASSUMED_REMEDY);
@@ -409,9 +413,19 @@ impl Engine {
         }
         let clicks = {
             let bus = bus.clone();
-            ClickWatcher::spawn(move |_| bus.post(Msg::Click(Instant::now())))
-                .map_err(|e| crate::status::log(&format!("clicks in the game cannot be seen, so they do not close the panel: {e}")))
-                .ok()
+            // The input devices also report presses on Sextant's own overlays: those are not
+            // clicks away from the panel.
+            ClickWatcher::spawn(move |_| {
+                if !crate::ui::pointer::over_any() {
+                    bus.post(Msg::Click(Instant::now()));
+                }
+            })
+            .map_err(|e| {
+                if cfg.price_check.close_on_click {
+                    crate::status::warn(CLICKS_KEY, CLICKS_LABEL, format!("Clicks in the game cannot be seen, so they do not close the panel: {e}"), "");
+                }
+            })
+            .ok()
         };
 
         let (active, game_settled) = match cfg.general.game {
@@ -630,6 +644,7 @@ impl Engine {
             self.sync_game();
         }
         self.open_secrets();
+        self.report_clicks();
         // The map check's rules are compiled once and kept; doing it now, away from this
         // thread, spares the first map checked a pause of some tens of milliseconds.
         let games: Vec<Game> = Game::ALL.into_iter().filter(|g| self.shows(*g)).collect();
@@ -989,6 +1004,7 @@ impl Engine {
                     self.ui.target_output(w.output.as_deref());
                     self.window = Some(w);
                     self.in_game = true;
+                    self.report_clicks();
                     if self.cfg.general.game.follows_focus() && game != self.active {
                         self.set_active(game);
                     }
@@ -1091,6 +1107,40 @@ impl Engine {
                 clicks.set_armed(wanted);
             }
             self.clicks_armed = wanted;
+        }
+    }
+
+    /// Says in Settings → System where clicks in the game are heard from, and warns when a native
+    /// Wayland game's clicks cannot be: only the input devices see those.
+    fn report_clicks(&self) {
+        if !self.cfg.price_check.close_on_click {
+            crate::status::clear(CLICKS_KEY);
+            return;
+        }
+        let Some(clicks) = &self.clicks else { return };
+        #[cfg(target_os = "linux")]
+        {
+            use sextant_platform::clicks::ClickSource;
+            let sources = clicks.sources();
+            let native_wayland = self.window.as_ref().is_some_and(|w| w.xwayland == Some(false));
+            if sources.contains(&ClickSource::InputDevices) {
+                crate::status::ok(CLICKS_KEY, CLICKS_LABEL, "Clicks in the game are seen through the input devices.");
+            } else if native_wayland {
+                let remedy = sextant_platform::hotkeys::input_access().remedy().map(str::to_owned).unwrap_or_else(|| sextant_platform::hotkeys::INPUT_GROUP_HINT.to_owned());
+                crate::status::warn(
+                    CLICKS_KEY,
+                    CLICKS_LABEL,
+                    "The game is a native Wayland window, whose clicks only the input devices report, and they cannot be read: clicking the game does not close the panel.",
+                    remedy,
+                );
+            } else {
+                crate::status::ok(CLICKS_KEY, CLICKS_LABEL, "Clicks in the game are seen through XWayland (a native Wayland game would need the input devices).");
+            }
+        }
+        #[cfg(windows)]
+        {
+            let _ = clicks;
+            crate::status::ok(CLICKS_KEY, CLICKS_LABEL, "Clicks in the game are seen through a mouse hook.");
         }
     }
 

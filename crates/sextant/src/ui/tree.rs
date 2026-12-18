@@ -646,7 +646,7 @@ fn legend(v: &TreeView) -> El {
 
 pub fn view(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
     theme::apply_motion(cx);
-    theme::with_skin(if s.view.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx))
+    super::pointer::track(super::pointer::Surface::Tree, theme::with_skin(if s.view.poe2 { theme::Skin::Poe2 } else { theme::Skin::Poe1 }, || view_in(s, cx)))
 }
 
 /// One row of a list beside the tree; a click centres the tree on its passive.

@@ -51,7 +51,7 @@ pub fn view(s: &TradesState, cx: &mut Cx<TradesState>) -> El {
                 .child(text(format!("+{} more", s.overflow)).font(theme::SMALL_STRONG).color(p.muted)),
         );
     }
-    stack
+    super::pointer::track(super::pointer::Surface::Trades, stack)
 }
 
 fn op(id: u64, op: TradeOp) -> impl Fn(&mut TradesState) + 'static {
