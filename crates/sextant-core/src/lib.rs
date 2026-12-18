@@ -43,7 +43,7 @@ pub use build::{
 };
 pub use build::{
     BuildExtras, BuildOrigin, CharacterEntry, ConfigSet, SkillSet, TimelessEdit, encode_pob_code, parse_character,
-    parse_character_list, title_level_range, title_level_ranges, to_build_file_with,
+    parse_character_list, parse_mobalytics_stages, title_level_range, title_level_ranges, to_build_file_with,
 };
 pub use category::{category_table, trade_category};
 pub use data::{DataError, GameData, ItemEntry, StatEntry, StaticEntry};

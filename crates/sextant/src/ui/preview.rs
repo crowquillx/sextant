@@ -680,7 +680,7 @@ pub fn mock_build() -> BuildView {
         id: 1,
         can_refresh: true,
         pob_code: "eNrtPWtz2ziSn5NfgfLVbiW3kS3qZSnl5MqxnYm3nNhrO5Pd-zIFkZDEMUXqSMqO5tf".into(),
-        import_hint: "Path of Building codes and XML, the game's .build files, and links to pobb.in, pastebin.com, poe.ninja, maxroll.gg, rentry.co, poedb.tw and pob.codes.".into(),
+        import_hint: "Path of Building codes and XML, the game's .build files, and links to pobb.in, pastebin.com, poe.ninja, maxroll.gg, mobalytics.gg, rentry.co, poedb.tw and pob.codes.".into(),
         skill_sets: vec![("Levelling".into(), "levels 1–37".into()), ("Maps".into(), "level 38 and up".into())],
         skill_set: 1,
         set_details: vec!["levels 1–37".into(), "levels 38–70".into(), "level 71 and up · second weapon set: Quill Rain".into()],

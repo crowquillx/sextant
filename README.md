@@ -93,6 +93,12 @@ Import a Path of Building code, a build link or a PoE 2 `.build` file. Compare p
 tree stages and see which gems and passives to take next. The campaign guide follows
 your character from zone to zone and remembers where you left off.
 
+Mobalytics guides work too: paste the guide's link. When the author attached a Path of
+Building code, Sextant reads the build from it. Otherwise a PoE 2 guide is read from the
+build files Mobalytics makes for each of its variants (Leveling, Endgame and so on), which
+become the build's stages. These have no calculated numbers, and their items are hints
+rather than full items. PoE 1 guides without a code can't be imported.
+
 Use **Inspect** to check modifier tiers and roll ranges. For maps and waystones, set
 rules per build and generate a stash search for maps you can run. **Tools** also has
 reference sheets and a session log with map times, deaths and act splits.

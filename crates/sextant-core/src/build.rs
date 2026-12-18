@@ -6,6 +6,7 @@
 //!   documented at <https://www.pathofexile.com/developer/docs/game> ("Build Planner (PoE2 only)",
 //!   version 1, experimental);
 //! * Solved Exile share pages ([`parse_solved_exile_page`]);
+//! * Mobalytics build guides, through their GraphQL API ([`mobalytics`]);
 //! * the official site's character API ([`parse_character`], [`parse_character_list`]).
 //!
 //! Nothing a source says is dropped: what has no field of its own is kept verbatim in the
@@ -17,7 +18,8 @@
 //! build can be written as a `.build` file with its passives ([`to_build_file_with`]).
 //!
 //! Everything here is pure: no file or network access. [`classify`] tells a caller what a pasted
-//! string is and, for a link, which single URL has to be downloaded.
+//! string is and, for a link, which single URL has to be downloaded (a Mobalytics guide takes up
+//! to two requests, which [`mobalytics`] writes and reads).
 
 use crate::game::Game;
 use crate::tree::{Allocation, NodeOverride, PassiveTree, SocketedJewel, TreeClass};
@@ -34,8 +36,10 @@ use std::sync::OnceLock;
 
 mod character;
 mod item_text;
+pub mod mobalytics;
 
 pub use character::{CharacterEntry, parse_character, parse_character_list};
+pub use mobalytics::{MobalyticsDocument, parse_mobalytics_stages};
 
 /// Largest XML document a Path of Building code may inflate to (zip-bomb guard).
 pub const MAX_POB_XML_BYTES: usize = 8 * 1024 * 1024;
@@ -45,7 +49,8 @@ pub const MAX_POB_CODE_CHARS: usize = 4 * 1024 * 1024;
 
 /// One line naming every source [`classify`] accepts; used in error messages.
 pub const SUPPORTED_SOURCES: &str = "a Path of Building code, a PoE 2 .build file, or an HTTPS link to pobb.in, pastebin.com, poe.ninja/pob, \
-     poe.ninja/poe2/pob, maxroll.gg/poe/pob, maxroll.gg/poe2/pob, pob.codes, rentry.co, poedb.tw/pob or app.solvedexile.com/b";
+     poe.ninja/poe2/pob, maxroll.gg/poe/pob, maxroll.gg/poe2/pob, pob.codes, rentry.co, poedb.tw/pob, app.solvedexile.com/b, \
+     mobalytics.gg/poe/builds or mobalytics.gg/poe-2/builds";
 
 /// Why a build could not be read or written. The `Display` text is meant for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +116,10 @@ pub enum BuildSource {
     SolvedExile,
     /// A PoE2 Build Planner `.build` file.
     BuildFile,
+    /// The variants of a Mobalytics guide without a Path of Building code: one Build Planner
+    /// file per variant, each a whole stage ([`parse_mobalytics_stages`]). A guide with a code
+    /// is read from the code and counts as [`BuildSource::PathOfBuilding`].
+    Mobalytics,
 }
 
 /// A character build, whatever its source.
@@ -479,6 +488,9 @@ pub struct TreeSpec {
     /// Path of Exile 2 passives bound to a weapon set as `(node, set)`, from `<WeaponSetN>`.
     #[serde(default)]
     pub weapon_sets: Vec<(u32, u32)>,
+    /// The same for a stage of Build Planner ids ([`BuildSource::Mobalytics`]): `(passive id, set)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planner_weapon_sets: Vec<(String, u32)>,
     /// Jewels socketed in the tree as `(socket node, jewel)`.
     #[serde(default)]
     pub jewels: Vec<(u32, BuildItem)>,
@@ -555,6 +567,9 @@ pub enum RemoteFormat {
     PobCode,
     /// The body is a Solved Exile share page (HTML).
     SolvedExilePage,
+    /// A Mobalytics guide: `fetch_url` is its GraphQL API, asked by `POST` with the body of
+    /// [`mobalytics::document_request`].
+    Mobalytics,
 }
 
 /// A build link accepted by [`classify`].
@@ -616,6 +631,7 @@ fn looks_like_code(s: &str) -> bool {
 /// | `pastebinp.com/<id>` | `https://pastebinp.com/raw/<id>` |
 /// | `rentry.co/<id>` | `https://rentry.co/paste/<id>/raw` |
 /// | `poedb.tw/pob/<id>` | `https://poedb.tw/pob/<id>/raw` |
+/// | `mobalytics.gg/<poe|poe-2>/builds/<slug>`, `…/profile/<author>/builds/<slug>` | `https://mobalytics.gg/api/<poe|poe-2>/v1/graphql/query` (see [`mobalytics`]) |
 /// | `pob://<site>/<id>` (Path of Building's own link scheme) | as the site above |
 ///
 /// The poe.ninja and Maxroll endpoints are the ones Path of Building itself downloads from
@@ -769,6 +785,10 @@ fn classify_url(rest: &str) -> Result<RemoteBuild, BuildError> {
             )),
             _ => Err(no_build()),
         },
+        mobalytics::HOST => match mobalytics::links(&segs) {
+            Some((api, page)) => Ok(remote(api, page, RemoteFormat::Mobalytics)),
+            None => Err(no_build()),
+        },
         "app.solvedexile.com" => match segs.as_slice() {
             ["b", slug] => {
                 let url = format!("https://app.solvedexile.com/b/{slug}");
@@ -800,6 +820,17 @@ pub fn parse_remote(remote: &RemoteBuild, body: &str) -> Result<Build, BuildErro
             Ok(build)
         }
         RemoteFormat::SolvedExilePage => parse_solved_exile_page(body, Some(&remote.page_url)),
+        // Only a guide with its code at hand is read here; anything else needs another request.
+        RemoteFormat::Mobalytics => {
+            let doc = mobalytics::parse_document(remote, body)?;
+            match doc.pob() {
+                Some(BuildInput::PobCode(code)) => parse_pob_code(&code).map(|b| doc.with_pob(b)),
+                Some(BuildInput::PobXml(xml)) => parse_pob_xml(&xml).map(|b| doc.with_pob(b)),
+                Some(BuildInput::Remote(linked)) => Err(BuildError::NeedsFetch(linked.fetch_url)),
+                _ if doc.stages_request().is_some() => Err(BuildError::NeedsFetch(remote.fetch_url.clone())),
+                _ => Err(doc.nothing_to_read()),
+            }
+        }
     }
 }
 
@@ -1720,6 +1751,7 @@ fn pob_trees(tree: roxmltree::Node<'_, '_>, items: &[(String, BuildItem)], game:
                 notes: String::new(),
                 level_range: ranges.get(i).copied().flatten(),
                 weapon_set: None,
+                planner_weapon_sets: Vec::new(),
                 class_id: attr_u32(spec, "classId"),
                 ascend_class_id: attr_u32(spec, "ascendClassId"),
                 class_internal_id: opt_text(spec.attribute("classInternalId")),
@@ -2373,6 +2405,14 @@ pub fn to_build_file_with(build: &Build, tree: Option<&PassiveTree>) -> Result<B
         ));
     }
     let tree = tree.filter(|t| t.game() == Game::Poe2);
+    // A Mobalytics stage is a Build Planner file already: hand back the active one.
+    if build.source == BuildSource::Mobalytics {
+        let file = mobalytics::active_stage_file(build).ok_or_else(|| BuildError::Json("the Mobalytics stages were not kept with the build".into()))?;
+        let mut stage = parse_build_file(&file)?;
+        stage.author = build.author.clone().or(stage.author);
+        stage.link = build.link.clone().or(stage.link);
+        return to_build_file_with(&stage, tree);
+    }
     let mut omitted = Vec::new();
     let mut assumed = Vec::new();
     let mut root = Map::new();
@@ -2883,7 +2923,7 @@ impl Build {
     pub fn pob_code(&self) -> Option<&str> {
         match self.source {
             BuildSource::PathOfBuilding | BuildSource::SolvedExile => self.extras.raw.as_deref(),
-            BuildSource::BuildFile => None,
+            BuildSource::BuildFile | BuildSource::Mobalytics => None,
         }
     }
 
@@ -2899,6 +2939,7 @@ impl Build {
         let source = self.source_text()?;
         let mut build = match self.source {
             BuildSource::BuildFile => parse_build_file(source),
+            BuildSource::Mobalytics => parse_mobalytics_stages(source),
             BuildSource::PathOfBuilding | BuildSource::SolvedExile => parse_pob_code(source),
         }
         .ok()
@@ -2911,7 +2952,7 @@ impl Build {
             build.extras.origin.get_or_insert_with(BuildOrigin::default).league.get_or_insert(league);
         }
         // A share page states these beside the code.
-        if self.source == BuildSource::SolvedExile {
+        if matches!(self.source, BuildSource::SolvedExile | BuildSource::Mobalytics) {
             build.summary.clone_from(&self.summary);
             build.level = build.level.or(self.level);
             build.ascendancy = build.ascendancy.or_else(|| self.ascendancy.clone());
@@ -2956,6 +2997,9 @@ impl Build {
         for tree in &self.trees {
             feed(format!("{}|{}|{:?}|{:?}", tree.title, tree.nodes.join(","), tree.mastery_effects, tree.level_range).as_bytes());
             feed(format!("{:?}|{:?}|{:?}|{:?}|{}|{:?}", tree.attributes, tree.weapon_sets, tree.overrides, tree.node_notes, tree.notes.trim(), tree.secondary_ascendancy).as_bytes());
+            if !tree.planner_weapon_sets.is_empty() {
+                feed(format!("{:?}", tree.planner_weapon_sets).as_bytes());
+            }
             for (socket, jewel) in &tree.jewels {
                 feed(format!("{socket}|{}", item(jewel)).as_bytes());
             }
@@ -2969,6 +3013,12 @@ impl Build {
             feed(item(i).as_bytes());
         }
         format!("{hash:016x}")
+    }
+
+    /// Whether the passives are Build Planner ids (`strength89`) listed in the order to take them,
+    /// as `.build` files and Mobalytics stages have them, rather than Path of Building's numbers.
+    pub fn planner_ids(&self) -> bool {
+        matches!(self.source, BuildSource::BuildFile | BuildSource::Mobalytics)
     }
 
     /// Where to download the build again: its page ([`Build::link`]) when that is a link
@@ -2990,7 +3040,7 @@ impl Build {
     /// uses another class and resolves what needs the tree data.
     pub fn allocation(&self, spec: usize) -> Allocation {
         let Some(t) = self.trees.get(spec) else { return Allocation::default() };
-        let planner = self.source == BuildSource::BuildFile;
+        let planner = self.planner_ids();
         let mut overrides: Vec<NodeOverride> = t
             .overrides
             .iter()
@@ -3061,11 +3111,12 @@ impl Build {
         {
             a.secondary_ascendancy = Some(asc.id.clone());
         }
-        if self.source == BuildSource::BuildFile {
+        if self.planner_ids() {
             let notes: Vec<(&str, &str)> = t.notes.lines().filter_map(|l| l.split_once(": ")).collect();
             for raw in &t.nodes {
                 let Some(id) = tree.resolve_node(raw) else { continue };
-                if let Some(set) = t.weapon_set.filter(|s| *s > 0) {
+                let listed = t.planner_weapon_sets.iter().find(|(n, _)| n == raw).map(|(_, set)| *set);
+                if let Some(set) = t.weapon_set.or(listed).filter(|s| *s > 0) {
                     a.weapon_sets.push((id, set));
                 }
                 if tree.node(id).is_some_and(|n| n.attribute)

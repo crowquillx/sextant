@@ -315,7 +315,7 @@ pub struct Shown {
 }
 
 fn host_label(link: &str) -> Option<&'static str> {
-    [("pobb.in", "pobb.in"), ("poe.ninja", "poe.ninja"), ("maxroll.gg", "Maxroll"), ("pastebin.com", "Pastebin"), ("pastebinp.com", "pastebinp.com"), ("pob.codes", "pob.codes"), ("rentry.co", "Rentry"), ("poedb.tw", "PoEDB")]
+    [("pobb.in", "pobb.in"), ("poe.ninja", "poe.ninja"), ("maxroll.gg", "Maxroll"), ("pastebin.com", "Pastebin"), ("pastebinp.com", "pastebinp.com"), ("pob.codes", "pob.codes"), ("rentry.co", "Rentry"), ("poedb.tw", "PoEDB"), ("mobalytics.gg", "Mobalytics")]
         .into_iter()
         .find(|(host, _)| link.contains(host))
         .map(|(_, label)| label)
@@ -326,6 +326,7 @@ fn source_label(b: &Build) -> &'static str {
     match b.source {
         BuildSource::SolvedExile => "Solved Exile",
         BuildSource::BuildFile => ".build file",
+        BuildSource::Mobalytics => "Mobalytics",
         BuildSource::PathOfBuilding => host_label(link).unwrap_or("Path of Building"),
     }
 }

@@ -232,7 +232,11 @@ pub fn next_passives(build: &Build, spec: usize, level: Option<u32>, tree: &Pass
     if steps.is_empty() {
         return None;
     }
-    let mut note = "Path of Building saves no order, so this is a route Sextant worked out: every step connects to one before it, a branch is finished before the next begins, and ascendancy passives come last. The author may have meant another route.".to_owned();
+    let mut note = if build.source == BuildSource::Mobalytics {
+        "In the order this stage's build file from Mobalytics lists them.".to_owned()
+    } else {
+        "Path of Building saves no order, so this is a route Sextant worked out: every step connects to one before it, a branch is finished before the next begins, and ascendancy passives come last. The author may have meant another route.".to_owned()
+    };
     if let Some((p, _)) = &previous {
         note.push_str(&format!(" It starts from the stage “{}”.", spec_title(build, *p)));
     }

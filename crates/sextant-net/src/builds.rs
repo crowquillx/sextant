@@ -3,8 +3,8 @@
 //!
 //! * [`BuildFetcher`] turns a pasted string into a [`Build`]. Codes and `.build` documents are
 //!   parsed locally; a link to a known site (see [`sextant_core::build::classify`]) costs exactly
-//!   one document. Requests carry a `User-Agent` and an `Accept` header and nothing else: no
-//!   cookie, no session.
+//!   one document, a Mobalytics guide at most two. Requests carry a `User-Agent` and an `Accept`
+//!   header (and a `Content-Type` for Mobalytics' API) and nothing else: no cookie, no session.
 //! * [`find_build_planner_dirs_for_user`], [`planner_build_files`] and [`write_build_file_with`]
 //!   handle the game's `BuildPlanner` directory, which PoE2 watches for `*.build` files.
 //! * [`CharacterImporter`] reads the user's own characters from the official site (the only
@@ -18,7 +18,7 @@ use crate::ratelimit::{RateLimiter, retry_after};
 use crate::secrets::{Secret, valid_poesessid};
 use crate::stash::{CHARACTER_ENDPOINT, STASH_ORIGIN, stash_limiter};
 use sextant_core::build::{
-    Build, BuildError, BuildFileExport, BuildInput, CharacterEntry, RemoteBuild, classify, parse_build_file,
+    Build, BuildError, BuildFileExport, BuildInput, CharacterEntry, RemoteBuild, RemoteFormat, classify, mobalytics, parse_build_file,
     parse_character, parse_character_list, parse_pob_code, parse_pob_xml, parse_remote, to_build_file_with,
 };
 use sextant_core::tree::PassiveTree;
@@ -71,10 +71,13 @@ impl BuildFetcher {
 
     /// Imports a build from whatever was pasted: a Path of Building code or XML document, a
     /// `.build` JSON document (all parsed without any request), or an `https` link to pobb.in,
-    /// pastebin.com, poe.ninja, maxroll.gg or app.solvedexile.com.
+    /// pastebin.com, poe.ninja, maxroll.gg, app.solvedexile.com, mobalytics.gg and the other
+    /// sites [`classify`] lists.
     ///
     /// A link downloads one document of at most [`MAX_BUILD_BYTES`]. A redirect is followed once
-    /// and only to the same host over `https`; any other redirect is an error.
+    /// and only to the same host over `https`; any other redirect is an error. A Mobalytics guide
+    /// costs two requests when the first does not hold the build itself (see
+    /// [`BuildFetcher::fetch_remote`]).
     ///
     /// Fails with [`NetError::InvalidInput`] when the input is not a supported kind (the message
     /// lists what is), [`NetError::Decode`] when the document is not a readable build, and
@@ -89,9 +92,42 @@ impl BuildFetcher {
     }
 
     /// Downloads the document behind a classified link and parses it.
+    ///
+    /// A Mobalytics guide is asked for through the site's GraphQL API (see
+    /// [`sextant_core::build::mobalytics`]): first the guide itself, then, unless it carries a
+    /// Path of Building code, either the pobb.in (or similar) link the author gave or, for Path of
+    /// Exile 2, the Build Planner files of all its variants in one request. When the linked
+    /// build cannot be downloaded the variants are read instead.
     pub fn fetch_remote(&self, remote: &RemoteBuild) -> Result<Build, NetError> {
+        if remote.format == RemoteFormat::Mobalytics {
+            return self.fetch_mobalytics(remote);
+        }
         let body = self.download(&remote.fetch_url, &remote.host)?;
         parse_remote(remote, &body).map_err(build_error)
+    }
+
+    fn fetch_mobalytics(&self, remote: &RemoteBuild) -> Result<Build, NetError> {
+        let request = mobalytics::document_request(remote).map_err(build_error)?;
+        let body = self.post(&remote.fetch_url, request, &remote.host)?;
+        let doc = mobalytics::parse_document(remote, &body).map_err(build_error)?;
+        let linked = match doc.pob() {
+            Some(BuildInput::PobCode(code)) => Some(parse_pob_code(&code).map_err(build_error)),
+            Some(BuildInput::PobXml(xml)) => Some(parse_pob_xml(&xml).map_err(build_error)),
+            // Only sites that serve a code: a guide cannot send Sextant round in circles.
+            Some(BuildInput::Remote(pob)) if pob.format == RemoteFormat::PobCode => {
+                Some(self.download(&pob.fetch_url, &pob.host).and_then(|body| parse_remote(&pob, &body).map_err(build_error)))
+            }
+            _ => None,
+        };
+        match (linked, doc.stages_request()) {
+            (Some(Ok(build)), _) => Ok(doc.with_pob(build)),
+            (Some(Err(e)), None) => Err(e),
+            (_, Some(request)) => {
+                let body = self.post(&remote.fetch_url, request, &remote.host)?;
+                doc.read_stages(&body).map_err(build_error)
+            }
+            (None, None) => Err(build_error(doc.nothing_to_read())),
+        }
     }
 
     /// Downloads a build again from where it came from: its page link, else the link Path of
@@ -113,6 +149,17 @@ impl BuildFetcher {
         self.transport.execute_bytes(&req, MAX_BUILD_BYTES)
     }
 
+    /// A `POST` of a JSON body to an API: no redirects. A `400` is passed on as a body, since a
+    /// GraphQL API answers a query it does not understand with one, and says why in it.
+    fn post(&self, url: &str, body: String, host: &str) -> Result<String, NetError> {
+        let req = HttpRequest::post_json(url, body).header("User-Agent", self.user_agent.clone()).header("Accept", "application/json");
+        let resp = self.transport.execute_bytes(&req, MAX_BUILD_BYTES)?;
+        match resp.status {
+            400 => String::from_utf8(resp.body).map_err(|_| NetError::Decode(format!("{host} did not answer with text"))),
+            _ => answer(resp, host),
+        }
+    }
+
     fn download(&self, url: &str, host: &str) -> Result<String, NetError> {
         let mut resp = self.get(url)?;
         if (300..400).contains(&resp.status) {
@@ -130,29 +177,39 @@ impl BuildFetcher {
                 })?;
             resp = self.get(&target)?;
         }
-        match resp.status {
-            200..=299 => String::from_utf8(resp.body).map_err(|_| NetError::Decode(format!("{host} did not answer with text"))),
-            429 => {
-                let asked = resp.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("retry-after")).and_then(|(_, v)| retry_after(v));
-                Err(NetError::RateLimited {
-                    retry_after: asked.unwrap_or(Duration::from_secs(60)),
-                    policy: Some(host.to_string()),
-                    local: false,
-                })
-            }
-            404 | 410 => Err(NetError::Http {
-                status: resp.status,
-                message: format!("no build was found at this {host} link (it may be mistyped, private or expired)"),
-            }),
-            300..=399 => Err(NetError::Http {
-                status: resp.status,
-                message: format!("{host} keeps redirecting the build link"),
-            }),
-            status => Err(NetError::Http {
-                status,
-                message: format!("{host} could not serve the build"),
-            }),
+        answer(resp, host)
+    }
+}
+
+/// The body of a build site's answer, or what went wrong.
+fn answer(resp: crate::http::HttpBytes, host: &str) -> Result<String, NetError> {
+    match resp.status {
+        200..=299 => String::from_utf8(resp.body).map_err(|_| NetError::Decode(format!("{host} did not answer with text"))),
+        429 => {
+            let asked = resp.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("retry-after")).and_then(|(_, v)| retry_after(v));
+            Err(NetError::RateLimited {
+                retry_after: asked.unwrap_or(Duration::from_secs(60)),
+                policy: Some(host.to_string()),
+                local: false,
+            })
         }
+        404 | 410 => Err(NetError::Http {
+            status: resp.status,
+            message: format!("no build was found at this {host} link (it may be mistyped, private or expired)"),
+        }),
+        // Cloudflare's bot check answers so, with a page meant for a browser.
+        403 => Err(NetError::Http {
+            status: resp.status,
+            message: format!("{host} refused the request; its bot protection may be blocking programs like Sextant"),
+        }),
+        300..=399 => Err(NetError::Http {
+            status: resp.status,
+            message: format!("{host} keeps redirecting the build link"),
+        }),
+        status => Err(NetError::Http {
+            status,
+            message: format!("{host} could not serve the build"),
+        }),
     }
 }
 
@@ -762,6 +819,99 @@ mod tests {
         assert_eq!(build.link.as_deref(), Some("https://app.solvedexile.com/b/titan-quake-demo"));
         assert_eq!(mock.sent()[0].url, "https://app.solvedexile.com/b/titan-quake-demo");
         assert!(mock.sent()[0].headers.iter().all(|(k, _)| !k.eq_ignore_ascii_case("cookie")));
+    }
+
+    const MOBA_DOC: &str = include_str!("../../../testdata/builds/mobalytics_poe2_document.json");
+    const MOBA_STAGES: &str = include_str!("../../../testdata/builds/mobalytics_poe2_stages.json");
+    const MOBA_LINKED: &str = include_str!("../../../testdata/builds/mobalytics_poe2_pobb_link.json");
+    const MOBA_POE1: &str = include_str!("../../../testdata/builds/mobalytics_poe1_document.json");
+
+    fn json_body(req: &HttpRequest) -> serde_json::Value {
+        serde_json::from_str(req.body.as_deref().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_mobalytics_guide_with_a_code_takes_one_request() {
+        let (mock, f) = fetcher();
+        mock.push(200, &[("Content-Type", "application/json")], MOBA_POE1.as_bytes());
+        let build = f.fetch("https://mobalytics.gg/poe/builds/fubgun-winter-orb-elementalist").unwrap();
+        assert_eq!((build.game, build.name.as_str(), build.author.as_deref()), (Game::Poe1, "Fubgun Winter Orb Elementalist/Occultist", Some("Fubgun")));
+        assert_eq!(build.link.as_deref(), Some("https://mobalytics.gg/poe/builds/fubgun-winter-orb-elementalist"));
+        let sent = mock.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0].method, sent[0].url.as_str()), (crate::http::Method::Post, "https://mobalytics.gg/api/poe/v1/graphql/query"));
+        let names: Vec<&str> = sent[0].headers.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, ["Content-Type", "User-Agent", "Accept"]);
+        assert_eq!(json_body(&sent[0])["variables"]["input"]["slug"], "fubgun-winter-orb-elementalist");
+        // Refreshing asks the guide again, not the code it carried.
+        assert_eq!(build.refresh_source().unwrap().fetch_url, "https://mobalytics.gg/api/poe/v1/graphql/query");
+    }
+
+    #[test]
+    fn a_mobalytics_guide_without_a_code_is_read_from_its_variants() {
+        let (mock, f) = fetcher();
+        mock.push(200, &[], MOBA_DOC.as_bytes());
+        mock.push(200, &[], MOBA_STAGES.as_bytes());
+        let build = f.fetch("https://mobalytics.gg/poe-2/profile/perra/builds/0-3-eravin-s-crit-lightning-arrow-deadeye").unwrap();
+        assert_eq!(build.source, sextant_core::build::BuildSource::Mobalytics);
+        assert_eq!(build.trees.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Leveling", "Endgame", "Late Endgame", "Live Gear"]);
+        let sent = mock.sent();
+        assert_eq!(sent.iter().map(|r| r.url.as_str()).collect::<Vec<_>>(), ["https://mobalytics.gg/api/poe-2/v1/graphql/query"; 2]);
+        assert_eq!(json_body(&sent[0])["variables"]["input"], serde_json::json!({ "authorProfileName": "perra", "slugifiedName": "0-3-eravin-s-crit-lightning-arrow-deadeye" }));
+        assert_eq!(json_body(&sent[1])["variables"]["input"]["id"], "fa7a43e2-b34a-4e5c-923f-6c947d3cae81");
+        assert!(sent.iter().all(|r| r.headers.iter().all(|(k, _)| !k.eq_ignore_ascii_case("cookie"))));
+    }
+
+    #[test]
+    fn a_mobalytics_guide_linking_to_pobb_in_downloads_the_link() {
+        let (mock, f) = fetcher();
+        mock.push(200, &[], MOBA_LINKED.as_bytes());
+        mock.push(200, &[], POB2_CODE.as_bytes());
+        let build = f.fetch("https://mobalytics.gg/poe-2/builds/twister-gemling-legionnaire").unwrap();
+        assert_eq!((build.source, build.name.as_str(), build.author.as_deref()), (sextant_core::build::BuildSource::PathOfBuilding, "[0.5.5] Twister Gemling Legionnaire", Some("snoobae85")));
+        assert_eq!(build.link.as_deref(), Some("https://mobalytics.gg/poe-2/builds/twister-gemling-legionnaire"));
+        assert_eq!(build.summary.iter().find(|(l, _)| l == "Patch").map(|(_, v)| v.as_str()), Some("0.5.5 FR"));
+        assert_eq!(mock.sent()[1].url, "https://pobb.in/_5iO6e8NbC0l/raw");
+
+        // pobb.in has lost it: the guide's own variants stand in.
+        let (mock, f) = fetcher();
+        mock.push(200, &[], MOBA_LINKED.as_bytes());
+        mock.push(404, &[], b"");
+        mock.push(200, &[], MOBA_STAGES.as_bytes());
+        let build = f.fetch("https://mobalytics.gg/poe-2/builds/twister-gemling-legionnaire").unwrap();
+        assert_eq!(build.source, sextant_core::build::BuildSource::Mobalytics);
+        assert_eq!(build.trees.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Campaign Start", "Early Campaign", "Campaign Progression", "Late Campaign"]);
+        assert_eq!(mock.sent().len(), 3);
+    }
+
+    #[test]
+    fn mobalytics_failures_are_explained() {
+        let (mock, f) = fetcher();
+        mock.push(200, &[], br#"{"data":{"poe2":{"documents":{"document":{"error":"NOT_FOUND","errorMessage":null,"data":null}}}}}"#);
+        assert!(matches!(f.fetch("https://mobalytics.gg/poe-2/builds/gone").unwrap_err(), NetError::Decode(m) if m.contains("no build was found at this mobalytics.gg link")));
+        assert_eq!(mock.sent().len(), 1);
+
+        let (mock, f) = fetcher();
+        mock.push(400, &[], br#"{"errors":[{"message":"Cannot query field \"pobCode\" on type \"Poe2Build\"."}]}"#);
+        assert!(matches!(f.fetch("https://mobalytics.gg/poe-2/builds/x").unwrap_err(), NetError::Decode(m) if m.contains("probably changed")));
+
+        let (mock, f) = fetcher();
+        mock.push(403, &[("Content-Type", "text/html")], b"<!DOCTYPE html><title>Just a moment...</title>");
+        assert!(matches!(f.fetch("https://mobalytics.gg/poe-2/builds/x").unwrap_err(), NetError::Http { status: 403, message } if message.contains("bot protection")));
+
+        let (mock, f) = fetcher();
+        mock.push(429, &[("Retry-After", "9")], b"");
+        assert_eq!(f.fetch("https://mobalytics.gg/poe-2/builds/x").unwrap_err().retry_after(), Some(Duration::from_secs(9)));
+
+        let (mock, f) = fetcher();
+        mock.push(200, &[], &vec![b' '; MAX_BUILD_BYTES as usize + 1]);
+        assert!(matches!(f.fetch("https://mobalytics.gg/poe-2/builds/x").unwrap_err(), NetError::Decode(m) if m.contains("too large")));
+
+        // Only https, and only the guide pages.
+        for input in ["http://mobalytics.gg/poe-2/builds/x", "https://mobalytics.gg/poe-2/tier-list", "https://mobalytics.gg.evil.example/poe-2/builds/x", "https://user@mobalytics.gg/poe-2/builds/x"] {
+            assert!(matches!(f.fetch(input).unwrap_err(), NetError::InvalidInput(_)), "{input}");
+        }
+        assert!(mock.sent().len() == 1, "no request for refused links");
     }
 
     #[test]

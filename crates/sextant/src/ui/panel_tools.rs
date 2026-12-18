@@ -675,7 +675,7 @@ pub fn build_tab(s: &PanelState) -> El {
         }
         3 => {
             if v.stats.is_empty() && v.config_sets.is_empty() {
-                body = body.child(text("This build carries no calculated numbers. Path of Building and Solved Exile builds do; the game's .build files do not.").font(theme::SMALL).color(p.muted).wrap());
+                body = body.child(text("This build carries no calculated numbers. Path of Building and Solved Exile builds do; the game's .build files and Mobalytics guides without a Path of Building code do not.").font(theme::SMALL).color(p.muted).wrap());
             }
             for (g, (title, rows)) in v.stats.iter().enumerate() {
                 body = body.child(col().w_full().gap(6.0).child(theme::caption(title)).child(pair_list(&format!("stat-{g}"), rows)));
