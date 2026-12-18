@@ -353,7 +353,7 @@ pub fn scrub_secret(text: String, secret: Option<&str>) -> String {
 const SIGN_IN_HINT: &str = "Sign in under Settings → General";
 const SIGN_IN_AGAIN_HINT: &str = "Sign in again under Settings → General";
 
-fn error_text(e: &NetError) -> String {
+pub(super) fn error_text(e: &NetError) -> String {
     match e {
         NetError::Offline(_) => "The trade site is unreachable. Check your connection.".into(),
         NetError::Api { message, .. } => message.clone(),
@@ -378,7 +378,7 @@ fn bulk_prices(rows: &[ListingRow]) -> Vec<Money> {
 }
 
 /// Rows, notes, the price summary and the "more" state for a result set.
-fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) -> (SearchView, Option<Summary>) {
+pub(super) fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whisper: bool) -> (SearchView, Option<Summary>) {
     let now = unix_now();
     let opts = RowOpts { direct_whisper, confirm: r.confirm.as_deref(), league: &r.league };
     let (rows, summary): (Vec<ListingRow>, Option<Summary>) = if r.bulk {
@@ -440,7 +440,7 @@ pub(super) fn price_note(m: &Money) -> String {
 }
 
 /// `bulk`: the item is priced on the exchange, where a stack's note is not this unit price.
-fn trade_estimate(s: &Summary, total: u64, stack: Option<u32>, bulk: bool) -> Estimate {
+pub(super) fn trade_estimate(s: &Summary, total: u64, stack: Option<u32>, bulk: bool) -> Estimate {
     let cur = currency_short(&s.median.currency).to_owned();
     let mut detail = if s.sample < 3 { format!("only {} asking", if s.sample == 1 { "1 seller".to_owned() } else { format!("{} sellers", s.sample) }) } else if s.low == s.high { format!("{} of {total} listings", s.sample) } else { format!("{}–{} {cur} · {} of {total} listings", fmt_amount(s.low), fmt_amount(s.high), s.sample) };
     if let Some(n) = stack.filter(|n| *n > 1) {
@@ -524,6 +524,35 @@ pub(super) fn apply_preferences(pc: &crate::config::PriceCheck, item: &ParsedIte
     {
         q.filters.item_level = RangeFilter::at_least(f64::from(l));
     }
+}
+
+/// What the price check settings make of a fresh search of `game`, with the site's filter list
+/// and trade data when they are loaded.
+pub(super) fn query_defaults(pc: &crate::config::PriceCheck, game: Game, schema: Option<&FilterSchema>, data: Option<&GameData>) -> QueryDefaults {
+    let ctx = ViewCtx { schema, data, pinned: &[] };
+    // A currency the game's trade site does not offer would make every search fail.
+    let currency = Some(pc.price_currency.trim().to_lowercase()).filter(|c| !c.is_empty() && translate::currency_choices(game, &ctx).iter().any(|(id, _)| id == c));
+    QueryDefaults {
+        status: translate::status_from(&pc.status, pc.online_only, pc.instant_buyout_only),
+        listed_within: translate::listed_within_from(&pc.listed_within),
+        price_currency: currency,
+        collapse_by_account: pc.collapse_by_account,
+        quick_min_fraction: f64::from(pc.min_roll_percent) / 100.0,
+        broad_min_fraction: f64::from(pc.broad_roll_percent) / 100.0,
+        exact_sets_max: pc.exact_sets_max,
+        exchange_have: pc.exchange_have.iter().map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect(),
+    }
+}
+
+/// The search a check of `item` with `profile` starts with: the profile's suggestion, what the
+/// settings add, and for Quick the modifiers that matter most.
+pub(super) fn suggest_query(pc: &crate::config::PriceCheck, item: &ParsedItem, profile: Profile, defaults: &QueryDefaults) -> PriceQuery {
+    let mut q = PriceQuery::suggest(item, profile, defaults);
+    apply_preferences(pc, item, &mut q);
+    if profile == Profile::QuickPrice {
+        super::value::tick_key_rows(item, &mut q);
+    }
+    q
 }
 
 /// The currency small prices of a game are given in.
@@ -1102,30 +1131,12 @@ impl Engine {
     }
 
     fn query_defaults(&self, game: Game) -> QueryDefaults {
-        let pc = &self.cfg.price_check;
         let (schema, data) = (self.px.schema[game as usize].clone(), self.g(game).data.clone());
-        let ctx = ViewCtx { schema: schema.as_deref(), data: data.as_deref(), pinned: &[] };
-        // A currency the game's trade site does not offer would make every search fail.
-        let currency = Some(pc.price_currency.trim().to_lowercase()).filter(|c| !c.is_empty() && translate::currency_choices(game, &ctx).iter().any(|(id, _)| id == c));
-        QueryDefaults {
-            status: translate::status_from(&pc.status, pc.online_only, pc.instant_buyout_only),
-            listed_within: translate::listed_within_from(&pc.listed_within),
-            price_currency: currency,
-            collapse_by_account: pc.collapse_by_account,
-            quick_min_fraction: f64::from(pc.min_roll_percent) / 100.0,
-            broad_min_fraction: f64::from(pc.broad_roll_percent) / 100.0,
-            exact_sets_max: pc.exact_sets_max,
-            exchange_have: pc.exchange_have.iter().map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect(),
-        }
+        query_defaults(&self.cfg.price_check, game, schema.as_deref(), data.as_deref())
     }
 
     fn suggest(&self, item: &ParsedItem, profile: Profile) -> PriceQuery {
-        let mut q = PriceQuery::suggest(item, profile, &self.query_defaults(item.game));
-        apply_preferences(&self.cfg.price_check, item, &mut q);
-        if profile == Profile::QuickPrice {
-            super::value::tick_key_rows(item, &mut q);
-        }
-        q
+        suggest_query(&self.cfg.price_check, item, profile, &self.query_defaults(item.game))
     }
 
     /// The view of a query with the game's filter list and data at hand.

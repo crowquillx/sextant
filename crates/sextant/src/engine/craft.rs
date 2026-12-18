@@ -52,7 +52,7 @@ fn tier_span(best: u32, worst: u32) -> String {
 }
 
 /// The crafting view of an item, and the icons it shows. Empty for what cannot be crafted.
-fn craft_view(table: &ModTable, item: &ParsedItem, choice: &mut Option<Choice>, data: Option<&GameData>, prices: Option<&PriceIndex>) -> (CraftView, Vec<(String, String)>) {
+pub(super) fn craft_view(table: &ModTable, item: &ParsedItem, choice: &mut Option<Choice>, data: Option<&GameData>, prices: Option<&PriceIndex>) -> (CraftView, Vec<(String, String)>) {
     // Bases that share a name differ in their defences. A rune can open a pool of its own.
     let opened = rune_tags(item);
     let opened: Vec<&str> = opened.iter().map(String::as_str).collect();
@@ -249,7 +249,7 @@ pub enum CraftOp {
 }
 
 /// The choice after an operation.
-fn apply(choice: Option<Choice>, op: CraftOp) -> Option<Choice> {
+pub(super) fn apply(choice: Option<Choice>, op: CraftOp) -> Option<Choice> {
     match (choice, op) {
         (choice, CraftOp::Pick(i)) => match Orb::ALL.get(i) {
             Some(&orb) if choice.as_ref().is_some_and(|c| c.orb == orb) => None,

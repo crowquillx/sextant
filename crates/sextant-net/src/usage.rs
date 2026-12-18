@@ -83,6 +83,21 @@ impl Usage {
         }
     }
 
+    /// Whether no request has been counted since the last report.
+    pub fn is_empty(&self) -> bool {
+        self.requests.is_empty()
+    }
+
+    /// Adds the requests another process counted (`sextant mcp`), which it handed over.
+    pub fn add(&mut self, other: &Usage) {
+        for (site, n) in &other.requests {
+            // Only the names a report may carry: the file could have been changed by hand.
+            let site = SITES.iter().map(|(name, _)| *name).chain([OTHER]).find(|name| name == site).unwrap_or(OTHER);
+            let sum = self.requests.entry(site.to_owned()).or_default();
+            *sum = sum.saturating_add(*n).min(MOST);
+        }
+    }
+
     /// The report of the day `now` (Unix seconds) is in; `None` when it has been sent.
     pub fn due(&self, now: u64) -> Option<Report> {
         (self.last != civil(now).0).then(|| self.report(now))
@@ -141,6 +156,13 @@ pub fn current() -> Option<Usage> {
 pub fn sent(report: &Report, now: u64) {
     if let Some(usage) = counts().as_mut() {
         usage.sent(report, now);
+    }
+}
+
+/// Adds what another process counted to this one's counts, if they are on.
+pub fn absorb(other: &Usage) {
+    if let Some(usage) = counts().as_mut() {
+        usage.add(other);
     }
 }
 
@@ -212,6 +234,20 @@ mod tests {
         let mut usage = Usage { requests: BTreeMap::from([("other".into(), MOST)]), ..Usage::default() };
         usage.count("https://example.com");
         assert_eq!(usage.requests["other"], MOST);
+    }
+
+    #[test]
+    fn counts_handed_over_are_added_under_names_a_report_may_carry() {
+        let mut usage = Usage::default();
+        usage.count("https://www.pathofexile.com/api/trade/search/Standard");
+        let mut other = Usage::default();
+        other.count("https://www.pathofexile.com/api/trade/fetch/abc");
+        other.count("https://pobb.in/AbCd/raw");
+        other.requests.insert("someone.example".into(), 3);
+        other.requests.insert("build-sites".into(), MOST);
+        usage.add(&other);
+        assert_eq!(usage.requests, BTreeMap::from([("www.pathofexile.com".into(), 2), ("build-sites".into(), MOST), ("other".into(), 3)]));
+        assert!(!usage.is_empty() && Usage::default().is_empty());
     }
 
     /// The service has to know the names, or it refuses the report.

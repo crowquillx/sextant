@@ -18,6 +18,7 @@ mod guide;
 pub mod guide_edit;
 mod forward;
 mod keep;
+pub mod mcp_tools;
 mod live;
 pub mod logwatch;
 mod price;

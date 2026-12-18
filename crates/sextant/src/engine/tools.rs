@@ -202,6 +202,11 @@ impl ToolsState {
         let path = profiles_path();
         ToolsState { profiles: if path.exists() { crate::store::load(&path, "Map profiles") } else { BTreeMap::new() }, ..ToolsState::default() }
     }
+
+    /// The map profile of the build with this id, if it has one.
+    pub(super) fn profile(&self, build: u64) -> Option<&MapProfile> {
+        self.profiles.get(&build)
+    }
 }
 
 /// Where a catalogue rule stands in a profile: 0 built-in rating, 1 ignore, 2 wanted, 3 info,

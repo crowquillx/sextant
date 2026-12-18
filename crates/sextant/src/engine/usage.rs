@@ -36,6 +36,36 @@ fn path() -> PathBuf {
     Config::state_dir().join("usage.json")
 }
 
+/// Where `sextant mcp` leaves the requests it counted: the app adds them to its own counts and
+/// sends them with its next report, so a second process never writes `usage.json` under it.
+fn pending_dir() -> PathBuf {
+    Config::state_dir().join("usage-pending")
+}
+
+/// `sextant mcp` is done: what it counted goes where the app picks it up. Nothing is written
+/// while the counts are off, or when no request was made.
+pub fn hand_over() {
+    let Some(counted) = usage::current().filter(|u| !u.is_empty()) else { return };
+    let dir = pending_dir();
+    let file = dir.join(format!("{}-{}.json", unix_now(), std::process::id()));
+    let written = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| serde_json::to_vec(&counted).map_err(|e| e.to_string())).and_then(|json| crate::config::write_private(&file, &json).map_err(|e| e.to_string()));
+    if let Err(e) = written {
+        crate::status::log(&format!("the usage counts of this session could not be kept: {e}"));
+    }
+}
+
+/// Adds what `sextant mcp` handed over to the counts, and deletes it.
+fn take_pending() {
+    let Ok(entries) = std::fs::read_dir(pending_dir()) else { return };
+    for file in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")) {
+        if let Ok(other) = std::fs::read(&file).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Usage>(&b).map_err(|_| ())) {
+            usage::absorb(&other);
+        }
+        // One that cannot be read is no count of anything; it is not tried again.
+        let _ = std::fs::remove_file(&file);
+    }
+}
+
 pub fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -50,6 +80,7 @@ impl Engine {
             for file in [path(), path().with_extension("json.bak")] {
                 let _ = std::fs::remove_file(file);
             }
+            let _ = std::fs::remove_dir_all(pending_dir());
         } else if usage::current().is_none() {
             let kept: Usage = crate::store::load(&path(), "Usage counts");
             usage::start(kept.clone());
@@ -63,6 +94,7 @@ impl Engine {
             return;
         }
         self.usage.look_at = now + LOOK;
+        take_pending();
         self.save_usage();
         let today = unix_now();
         let Some(report) = usage::current().and_then(|u| u.due(today)) else { return };

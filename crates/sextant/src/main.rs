@@ -5,6 +5,7 @@ mod desktop;
 mod engine;
 mod install;
 mod ipc;
+mod mcp;
 mod os;
 mod recover;
 mod status;
@@ -43,6 +44,7 @@ Usage: sextant [command]
                         stash, sales or account
   game <1|2>            switch between Path of Exile 1 and 2
   check [file]          price check item text from a file or stdin, as if copied in game
+  mcp                   serve Sextant's checks to an AI assistant (Model Context Protocol)
   doctor                report what works on this PC (elevation, fullscreen, hooks)
   install [--autostart] add a Start Menu shortcut (and start Sextant when you sign in)
   install --root-setup  explain what can block keys and overlays (nothing to install)
@@ -66,6 +68,7 @@ Usage: sextant [command]
                         stash, sales or account
   game <1|2>            switch between Path of Exile 1 and 2
   check [file]          price check item text from a file or stdin, as if copied in game
+  mcp                   serve Sextant's checks to an AI assistant (Model Context Protocol)
   doctor                report what this compositor supports
   install [--autostart] add Sextant to the application menu (and to session start)
   install --root-setup  print the optional one-time system setup for key sending
@@ -97,6 +100,7 @@ fn main() {
         Some("quit") => remote("quit"),
         Some(verb @ ("show" | "game")) => remote(&format!("{verb} {}", args.get(1).map(String::as_str).unwrap_or(""))),
         Some("check") => check(args.get(1)),
+        Some("mcp") => mcp::run(),
         Some("actions") => {
             let (cfg, _) = Config::load();
             let mut all: Vec<Action> = Action::BUILTIN.to_vec();
