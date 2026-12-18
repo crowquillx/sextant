@@ -99,13 +99,6 @@ build files Mobalytics makes for each of its variants (Leveling, Endgame and so 
 become the build's stages. These have no calculated numbers, and their items are hints
 rather than full items. PoE 1 guides without a code can't be imported.
 
-**Path of Building.** If you have Path of Building installed, Sextant can run your copy without
-its window to say what an item would do to your build: damage, life, effective hit pool,
-resistances and the rest, slot by slot, exactly as PoB's own item tooltip works it out. Sextant finds
-it under Windows, Wine, Proton, Bottles, rusty-path-of-building or the Flathub app; set the folder on
-the game's settings page if it is elsewhere. PoB runs in a separate process, with its updates,
-downloads and file writes switched off. Try it with `sextant pob check build.xml item.txt`.
-
 Use **Inspect** to check modifier tiers and roll ranges. For maps and waystones, set
 rules per build and generate a stash search for maps you can run. **Tools** also has
 reference sheets and a session log with map times, deaths and act splits.
@@ -116,6 +109,15 @@ each. Rings meet both rings, and weapons meet both weapon sets. These are the it
 numbers, not your character's: more damage per second is no gain if your skill doesn't use the
 weapon. The build's weapon damage and defences are worked out from its base, as Path of
 Building does, so they show once the game's modifier data has downloaded.
+
+If you have Path of Building installed and the build came from it, Inspect also shows what the
+item would do to the whole character: damage, life, effective hit pool, resistances and the rest,
+slot by slot, exactly as PoB's own item tooltip works it out. Sextant runs your own copy without its
+window, in a separate process with its updates, downloads and file writes switched off. The first
+item takes a few seconds; PoB stops again after 10 minutes unused. Sextant finds it under Windows,
+Wine, Proton, Bottles, rusty-path-of-building or the Flathub app; set the folder on the game's
+settings page if it is elsewhere, or turn it off under **Settings → Widgets → Builds**. From a
+terminal: `sextant pob check build.xml item.txt`.
 
 Inspect (**Alt+V**) also has **Craft with**. Pick a currency to see which modifiers it can add or
 remove, the chance of each and what it costs. PoE 1 also covers the crafting bench, essences,

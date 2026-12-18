@@ -54,7 +54,9 @@ fn slot_card(s: &CompareSlotView, i: usize) -> El {
     }
     if let Some(ch) = &s.character {
         let mut block = col().w_full().pt(8.0).gap(2.0).child(row().w_full().px(8.0).child(theme::caption("Whole character")).child(text(ch.source.clone()).font(theme::SMALL).color(p.faint).grow(1.0).shrink().align(rune::Align::End)));
-        block = block.child(table(&ch.rows, "Now", "With this"));
+        if !ch.rows.is_empty() {
+            block = block.child(table(&ch.rows, "Now", "With this"));
+        }
         if !ch.note.is_empty() {
             block = block.child(text(ch.note.clone()).font(theme::SMALL).color(p.muted).wrap().px(8.0).pb(4.0));
         }

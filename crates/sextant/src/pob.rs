@@ -14,10 +14,8 @@ pub fn install(cfg: &Config, game: Game) -> Option<Install> {
     locate::find(game, cfg.builds.pob_dir(game)).into_iter().next()
 }
 
-/// A Path of Building for `game`, not started yet: it starts with the first build loaded.
-#[allow(dead_code, reason = "for the Inspect panel's item comparison")]
-pub fn open(cfg: &Config, game: Game) -> Option<Pob> {
-    let install = install(cfg, game)?;
+/// `install`, not started yet: it starts with the first build loaded.
+pub fn open(install: Install) -> Option<Pob> {
     let command = WorkerCommand::current_exe().ok()?;
     // PoB's own user folder (settings, saved builds) is pointed at a folder that doesn't exist,
     // so it starts with its defaults and has nowhere to save anything.

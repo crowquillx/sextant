@@ -10,6 +10,8 @@ use crate::ui::model::QueryEdits;
 pub enum Cmd {
     /// A hotkey, CLI trigger, tray item or compositor keybind fired.
     Action(Action),
+    /// The Inspect tab was opened for the item of generation `generation`.
+    InspectOpen { generation: u64 },
     /// An action delivered by the GlobalShortcuts portal (as opposed to the tray, IPC or the
     /// input devices), so the engine can tell a portal that delivers from one that does not.
     Portal(Action),

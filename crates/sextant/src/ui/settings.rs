@@ -1573,6 +1573,7 @@ fn widgets(s: &SettingsState) -> El {
         .child(theme::divider())
         .child(section_title("Builds", "The Build tab and the passive tree viewer."))
         .child(toggle("Passive icons on the tree", "Downloads the game's passive icons once (a few megabytes per tree version) into Sextant's cache and draws them on the tree. Without them, or while they load, passives are drawn as plain shapes.", d, |c| &mut c.builds.tree_art))
+        .child(toggle("Path of Building in Inspect", "Runs your own Path of Building, without its window, to show what the inspected item would do to the active build's damage, life and defences. It takes a few seconds and about 400 MB the first time, and stops after 10 minutes unused. The folder is set on each game's page.", d, |c| &mut c.builds.pob_compare))
         .children(s.games[1].then(|| wide_field(s, "In-game build planner folder", if cfg!(windows) { "Path of Exile 2 reads .build files from Documents\\My Games\\Path of Exile 2\\BuildPlanner. Set it here if yours is elsewhere." } else { "Path of Exile 2 reads .build files from Documents/My Games/Path of Exile 2/BuildPlanner. Sextant looks for it in the usual Steam, Wine and Proton places; set it here if yours is elsewhere." }, F::PlannerDir, "Found automatically")))
         .child(theme::divider())
         .child(section_title("Map check", "Dangerous map and waystone modifiers are flagged on the Inspect tab and marked in the map search builder."))

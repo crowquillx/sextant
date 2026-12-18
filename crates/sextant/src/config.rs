@@ -645,11 +645,13 @@ pub struct Builds {
     /// Sextant runs it, without its window, to compare an item with the build's gear.
     pub poe1_pob: Option<PathBuf>,
     pub poe2_pob: Option<PathBuf>,
+    /// Ask Path of Building what the inspected item would do to the whole character.
+    pub pob_compare: bool,
 }
 
 impl Default for Builds {
     fn default() -> Self {
-        Builds { planner_dir: None, tree_art: true, poe1_pob: None, poe2_pob: None }
+        Builds { planner_dir: None, tree_art: true, poe1_pob: None, poe2_pob: None, pob_compare: true }
     }
 }
 

@@ -314,6 +314,12 @@ pub struct Engine {
     usage: usage::UsageState,
     /// Whether the start-up summary of problems was shown.
     status_announced: bool,
+    /// The thread that asks Path of Building about inspected items, once one was needed.
+    pob: Option<std::sync::mpsc::Sender<compare::PobJob>>,
+    /// Whether the open check is shown on the Inspect tab; Path of Building is only asked then.
+    inspecting: bool,
+    /// The question for Path of Building about the open check, kept until Inspect is opened.
+    pob_wanted: Option<compare::PobJob>,
 }
 
 impl Engine {
@@ -495,6 +501,9 @@ impl Engine {
             kept_saved: keep::Kept::default(),
             usage: usage::UsageState::default(),
             status_announced: false,
+            pob: None,
+            inspecting: false,
+            pob_wanted: None,
             cfg,
         };
         engine._hotkeys = engine.spawn_evdev(portal_hotkeys);
@@ -776,6 +785,7 @@ impl Engine {
                 "trades" => self.show_log_section(session::SECTION_TRADES),
                 _ => self.show_tab(&tab),
             },
+            Cmd::InspectOpen { generation } => self.inspect_open(generation),
             Cmd::BuildOpen => self.build_open(),
             Cmd::BuildImport(input) => self.build_import(input),
             Cmd::BuildSelect(id) => self.build_select(id),
@@ -1240,6 +1250,7 @@ impl Engine {
         crate::ui::theme::set_reduce_motion(self.cfg.general.reduce_motion);
         self.matcher = GameMatcher::new(self.cfg.general.window_rules.clone());
         self.follow_usage_switch();
+        self.follow_pob_switch();
         // The views read the size as they run, which the updates below make them do.
         crate::ui::theme::set_scale(self.cfg.general.ui_scale);
         if self.ui.panel_shown() {

@@ -65,6 +65,8 @@ pub enum Done {
     TreeArt { key: String, result: Result<(u32, u32, Vec<u8>), String> },
     Sales { game: Game, league: String, account: String, manual: bool, result: Result<Vec<sextant_net::merchant::Sale>, super::sales::SalesError> },
     Tree { key: (Game, String), result: Result<(std::sync::Arc<sextant_core::tree::PassiveTree>, String), String> },
+    /// Path of Building's view of the inspected item.
+    Pob(super::compare::PobNews),
     Reference { game: Game, result: Result<std::sync::Arc<super::reference::Reference>, String> },
     Locale { game: Game, language: sextant_core::locale::Language, result: Result<std::sync::Arc<sextant_core::locale::LocaleTable>, String> },
     UsageSent { report: sextant_net::usage::Report, at: u64, result: Result<(), NetError> },
@@ -777,6 +779,7 @@ impl Engine {
             Done::Reference { game, result } => self.on_reference(game, result),
             Done::Locale { game, language, result } => self.on_locale(game, language, result),
             Done::Tree { key, result } => self.on_tree(key, result),
+            Done::Pob(news) => self.on_pob(news),
             Done::Sales { game, league, account, manual, result } => self.on_sales(game, league, account, manual, result),
             Done::UsageSent { report, at, result } => self.on_usage_sent(report, at, result),
             Done::Stash { league, result } => self.on_stash(league, result),
@@ -1288,6 +1291,7 @@ impl Engine {
         let footer = self.price_note(game);
         // A map with deadly mods is what Inspect is for; open there even on a price check.
         let tab = if tab == Tab::Price && item.map.is_some() && item_view.warnings.iter().any(|w| w.tone == Tone::Bad) { Tab::Inspect } else { tab };
+        self.inspecting = tab == Tab::Inspect;
         let estimates_for_recent: Vec<Estimate> = estimates.clone();
         {
             let (view, league) = (view.clone(), league.clone());
