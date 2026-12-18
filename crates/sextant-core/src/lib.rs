@@ -28,6 +28,7 @@ pub mod game;
 pub mod importance;
 pub mod item;
 pub mod links;
+pub mod locale;
 pub mod map_danger;
 pub mod mapregex;
 pub mod modref;

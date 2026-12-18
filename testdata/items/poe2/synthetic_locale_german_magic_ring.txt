@@ -1,0 +1,7 @@
+Gegenstandsklasse: Ringe
+Seltenheit: Magisch
+Glühender Saphirring des Fuchses
+--------
+Gegenstandsstufe: 40
+--------
++12% zu Kältewiderstand

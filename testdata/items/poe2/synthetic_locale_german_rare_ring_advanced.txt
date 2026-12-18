@@ -1,0 +1,18 @@
+Gegenstandsklasse: Ringe
+Seltenheit: Selten
+Sturmschlinge
+Saphirring
+--------
+Erfordert: Stufe 40
+--------
+Gegenstandsstufe: 81
+--------
+{ Impliziter Modifikator — Elementar, Kälte, Widerstand }
++20(20-30)% zu Kältewiderstand (implicit)
+--------
+{ Präfix-Modifikator "Gesund" (Level: 4) — Leben }
++58(50-59) zu maximalem Leben
+{ Suffix-Modifikator "des Pfingstfeuers" (Level: 6) — Elementar, Feuer, Widerstand }
++31(31-35)% zu Feuerwiderstand
+--------
+Verderbt

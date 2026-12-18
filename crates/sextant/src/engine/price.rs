@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, TradeLinkError, parse_item, parse_trade_link};
+use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, TradeLinkError, parse_trade_link};
 use sextant_core::query::{ExchangeQuery, RangeFilter};
 use sextant_core::{FilterSchema, resolve_exchange_paying};
 use sextant_net::ninja::Unpriced;
@@ -15,6 +15,7 @@ use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, L
 use sextant_platform::Modifiers;
 
 use super::listing::{RowOpts, Summary, exchange_rows, fmt_span, listing_rows, row_action, summarize, summarize_asks};
+use super::locale::ItemError;
 use super::translate::ViewCtx;
 use super::{Engine, translate};
 use crate::action::Action;
@@ -65,6 +66,7 @@ pub enum Done {
     Sales { game: Game, league: String, account: String, manual: bool, result: Result<Vec<sextant_net::merchant::Sale>, super::sales::SalesError> },
     Tree { key: (Game, String), result: Result<(std::sync::Arc<sextant_core::tree::PassiveTree>, String), String> },
     Reference { game: Game, result: Result<std::sync::Arc<super::reference::Reference>, String> },
+    Locale { game: Game, language: sextant_core::locale::Language, result: Result<std::sync::Arc<sextant_core::locale::LocaleTable>, String> },
     UsageSent { report: sextant_net::usage::Report, at: u64, result: Result<(), NetError> },
     Stash { league: String, result: Result<Box<super::stash::Reading>, super::stash::StashError> },
 }
@@ -773,6 +775,7 @@ impl Engine {
             Done::BuildJob(job) => self.on_build_job(job),
             Done::TreeArt { key, result } => self.on_tree_art(key, result),
             Done::Reference { game, result } => self.on_reference(game, result),
+            Done::Locale { game, language, result } => self.on_locale(game, language, result),
             Done::Tree { key, result } => self.on_tree(key, result),
             Done::Sales { game, league, account, manual, result } => self.on_sales(game, league, account, manual, result),
             Done::UsageSent { report, at, result } => self.on_usage_sent(report, at, result),
@@ -1181,9 +1184,10 @@ impl Engine {
             self.ensure_data(game);
             return self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
         };
-        match parse_item(&text, game, &data) {
+        match self.read_item(&text, game, &data) {
             Ok(item) => self.open_check(item, Tab::Price),
-            Err(e) => self.notice(format!("That item can no longer be read ({e})."), Tone::Warn),
+            Err(ItemError::Parse(e)) => self.notice(format!("That item can no longer be read ({e})."), Tone::Warn),
+            Err(ItemError::Language(why)) => self.notice(why, Tone::Warn),
         }
     }
 
@@ -1209,7 +1213,12 @@ impl Engine {
             self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
             return;
         };
-        let item = self.copy_item(held).and_then(|text| parse_item(&text, game, &data).map_err(|e| format!("That does not look like an item ({e}). Hover over an item and try again.")));
+        let item = self.copy_item(held).and_then(|text| {
+            self.read_item(&text, game, &data).map_err(|e| match e {
+                ItemError::Parse(e) => format!("That does not look like an item ({e}). Hover over an item and try again."),
+                ItemError::Language(why) => why,
+            })
+        });
         let item = match item {
             Ok(item) => item,
             Err(msg) if panel => return self.notice(msg, Tone::Warn),
@@ -1233,9 +1242,10 @@ impl Engine {
             self.ensure_data(game);
             return self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
         };
-        match parse_item(&text, game, &data) {
+        match self.read_item(&text, game, &data) {
             Ok(item) => self.open_check(item, Tab::Price),
-            Err(e) => self.notice(format!("That does not look like an item ({e})."), Tone::Warn),
+            Err(ItemError::Parse(e)) => self.notice(format!("That does not look like an item ({e})."), Tone::Warn),
+            Err(ItemError::Language(why)) => self.notice(why, Tone::Warn),
         }
     }
 
@@ -1268,6 +1278,9 @@ impl Engine {
         // A modifier or item the trade tables do not know may be one they have gained since.
         if item.modifiers.iter().any(|m| m.stat.is_none()) {
             self.data_outdated(game);
+        }
+        if let Some(note) = self.locale.note.take() {
+            notes.push(("locale".into(), note, Tone::Neutral));
         }
         if is_private_league(&league) && !self.g(game).client.has_session() {
             notes.push(("league".into(), format!("{league} is a private league: the trade site only shows it to a signed-in member. {SIGN_IN_HINT}."), Tone::Warn));

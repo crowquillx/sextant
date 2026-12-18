@@ -21,6 +21,7 @@ mod forward;
 mod keep;
 pub mod mcp_tools;
 mod live;
+mod locale;
 pub mod logwatch;
 mod price;
 mod session;
@@ -296,6 +297,8 @@ pub struct Engine {
     sales: sales::SalesState,
     tree: tree::TreeState,
     reference: reference::ReferenceState,
+    /// Tables for reading items copied in other languages.
+    locale: locale::LocaleState,
     /// The crafting currency picked on the Inspect tab; it stays for the next item.
     craft_choice: Option<sextant_core::craft::Choice>,
     craft_poe1: craft_poe1::Picked,
@@ -481,6 +484,7 @@ impl Engine {
             sales: sales::SalesState::default(),
             tree: tree::TreeState::default(),
             reference: reference::ReferenceState::default(),
+            locale: locale::LocaleState::default(),
             craft_choice: None,
             craft_poe1: Default::default(),
             sheet_index: [0; 2],

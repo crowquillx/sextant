@@ -1,0 +1,16 @@
+Gegenstandsklasse: Ringe
+Seltenheit: Selten
+Sturmschlinge
+Saphirring
+--------
+Erfordert: Stufe 40
+--------
+Gegenstandsstufe: 81
+--------
++20% zu Kältewiderstand (implicit)
+--------
++58 zu maximalem Leben
++31% zu Feuerwiderstand
+10% verringerte Angriffsgeschwindigkeit
+--------
+Verderbt

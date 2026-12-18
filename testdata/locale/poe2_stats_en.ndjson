@@ -1,0 +1,5 @@
+{"ref": "# to maximum Life", "id": "base_maximum_life", "matchers": [{"string": "# to maximum Life"}]}
+{"ref": "#% to Cold Resistance", "id": "base_cold_damage_resistance_%", "matchers": [{"string": "#% to Cold Resistance"}]}
+{"ref": "#% to Fire Resistance", "id": "base_fire_damage_resistance_%", "matchers": [{"string": "#% to Fire Resistance"}]}
+{"ref": "#% increased Attack Speed", "id": "local_attack_speed_+%", "matchers": [{"string": "#% increased Attack Speed"}, {"string": "#% reduced Attack Speed", "negate": true}]}
+{"ref": "#% increased Attack Speed", "id": "attack_speed_+%", "matchers": [{"string": "#% increased Attack Speed"}, {"string": "#% reduced Attack Speed", "negate": true}]}

@@ -37,8 +37,8 @@ with the game yet.
    game's own page (**Settings → Path of Exile** or **Path of Exile 2**). Sextant usually
    finds `Client.txt` automatically. Set its path there if trade whispers or zone changes
    aren't showing up.
-3. Use **windowed fullscreen** and **English item text**. Hover over an item and press
-   **Ctrl+D**. Click back in the game to close the panel.
+3. Use **windowed fullscreen**. Hover over an item and press **Ctrl+D**. Click back in the
+   game to close the panel. Item text in other game languages is read too (see Known limits).
 
 If a shortcut doesn't work, run `sextant doctor` and check the [Wayland guide](docs/WAYLAND.md).
 To add Sextant to your application menu and start it at login, run `sextant install --autostart`.
@@ -194,6 +194,17 @@ can't be picked out again.
   with a stand-in server. Discord forwarding hasn't been tested with a real webhook.
 - The log reader supports English, German, French, Portuguese, Spanish, Russian, Thai
   and Korean. Japanese, Chinese and Turkish logs support area changes only.
+- **Item text in other languages** is put into English on your computer, using the game's own
+  names and modifier texts. It works for German, French, Spanish, Portuguese, Russian, Thai,
+  Korean, Japanese and Traditional Chinese in both games. The first item in a language downloads
+  that language's texts (7 files for PoE 1 from RePoE, 5 for PoE 2 from RePoE and Exiled Exchange
+  2 on raw.githubusercontent.com). They are kept as one 1–4 MB file per language for a week. Item
+  text is never sent anywhere. If a line can't be read, or a number would be lost, Sextant shows
+  the lines instead of guessing. Flavour text, help text, the modifier names and tags of the
+  advanced copy, and properties nothing is priced by are left out. PoE 1 property names in German,
+  French, Spanish, Portuguese, Thai and Japanese come from PoE 2's texts, so some PoE 1 lines, such
+  as map properties, may not be read. A few modifier texts that read the same for two different
+  English modifiers are refused.
 - PoE 2 has no stash API. poe.ninja doesn't provide PoE 2 skill gem prices.
 - PoE 2's experience penalty follows formulas from before 1.0, so its percentages are approximate.
 - The PoE 2 guide for Acts 5–6 is a first pass and has no recommended levels yet.
@@ -221,7 +232,7 @@ can't be picked out again.
 | Linux path | Contents |
 |---|---|
 | `~/.config/sextant/config.toml` | Settings |
-| `~/.cache/sextant/` | Trade data, prices, passive trees and artwork |
+| `~/.cache/sextant/` | Trade data, prices, passive trees, artwork and the game's texts in other languages |
 | `~/.local/state/sextant/` | Logs, history, saved searches, builds, guide progress, snapshots, CSV exports and the site's rate limits (`rate-limits.json`) |
 
 If Sextant can't read the configuration, it keeps the original as `config.toml.bad-<time>`.

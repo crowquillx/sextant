@@ -38,3 +38,15 @@ item or a Forbidden Tome with a run in progress. These are therefore hand-writte
 
 Still missing: an item with Crucible passives (the clipboard layout of the Crucible tree is not known
 to this project, so none was invented).
+
+## Item text in other languages
+
+* `poe1/locale_korean_unique_belt.txt` and `poe1/locale_korean_unique_amulet.txt` are real Korean
+  client copies from Sidekick's test suite (`tests/Sidekick.Game.Parser.Tests/Poe1/Korean/KoreanParsing.cs`).
+* `poe2/synthetic_locale_german_*.txt` were written by hand from the German words and modifier texts
+  of Exiled Exchange 2; no real German PoE 2 copy was found in an open-source test suite.
+
+The tests read them after putting them into English with the cut-down tables in `testdata/locale/`
+(Korean RePoE exports for PoE 1, German Exiled Exchange 2 files for PoE 2), so every audit over the
+fixtures also covers the translation. Those tables are made by
+`crates/sextant-core/tools/gen_locale_fixtures.py`, which keeps only what these items need.

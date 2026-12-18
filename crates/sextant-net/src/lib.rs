@@ -22,6 +22,7 @@ pub mod error;
 pub mod http;
 pub mod icons;
 pub mod live;
+pub mod locale;
 pub mod merchant;
 pub mod ninja;
 pub mod poeprices;
@@ -42,6 +43,7 @@ pub use error::NetError;
 pub use http::{DEFAULT_USER_AGENT, HttpBytes, HttpRequest, HttpResponse, Method, Transport, UreqTransport};
 pub use icons::{ICON_CDN, ICON_HOSTS, IconCache, MAX_ICON_BYTES, static_icon_url};
 pub use live::{LiveEnd, LiveEvent, LiveTarget};
+pub use locale::{CachedLocaleTable, DEFAULT_LOCALE_MAX_AGE, EE2_ORIGIN, LocaleClient};
 pub use merchant::{
     ConvertedIncome, DEFAULT_SALE_CAP, DayIncome, MERCHANT_ASSUMED_POLICY, MERCHANT_ENDPOINT, MERCHANT_MIN_POLL, MERCHANT_ORIGIN, MerchantClient, Sale,
     SaleLog, csv_field, merchant_limiter, parse_history, seed_merchant_defaults,
