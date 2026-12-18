@@ -132,6 +132,8 @@ pub struct PanelState {
     pub local: super::panel_stash::LocalUi,
     pub modref: ModRefView,
     pub modref_open: bool,
+    /// The inspected item beside the active build's.
+    pub compare: CompareView,
     pub craft: CraftView,
     /// Each game's league, for the game bar.
     pub leagues: [String; 2],
@@ -214,6 +216,7 @@ impl PanelState {
             sales_filter: TextEdit::new(""),
             local: Default::default(),
             modref: ModRefView::default(),
+            compare: CompareView::default(),
             modref_open: false,
             craft: CraftView::default(),
             leagues: [String::new(), String::new()],
@@ -288,6 +291,7 @@ impl PanelState {
     pub fn set_item(&mut self, generation: u64, item: ItemView, query: QueryView) {
         self.generation = generation;
         self.item = Some(item);
+        self.compare = CompareView::default();
         self.notice = None;
         self.search = SearchView::default();
         self.estimates.clear();
@@ -1092,6 +1096,9 @@ fn inspect_tab(s: &PanelState) -> El {
             list = list.child(mod_row(m));
         }
         body = body.child(col().key("inspect-mods").w_full().gap(6.0).child(theme::caption("Modifiers")).child(list));
+    }
+    if let Some(compare) = super::panel_compare::compare(&s.compare) {
+        body = body.child(compare.key("inspect-compare"));
     }
     if let Some(craft) = super::panel_craft::craft(s) {
         body = body.child(craft.key("inspect-craft"));

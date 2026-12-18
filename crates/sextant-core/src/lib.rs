@@ -19,6 +19,7 @@
 
 pub mod build;
 pub mod category;
+pub mod compare;
 pub mod craft;
 pub mod data;
 pub mod dust;
@@ -46,6 +47,7 @@ pub use build::{
     parse_character_list, parse_mobalytics_stages, title_level_range, title_level_ranges, to_build_file_with,
 };
 pub use category::{category_table, trade_category};
+pub use compare::{CompareStat, ItemNumbers, SlotComparison, StatDiff, compare_with_set};
 pub use data::{DataError, GameData, ItemEntry, StatEntry, StaticEntry};
 pub use filters::{FilterDef, FilterGroupDef, FilterKind, FilterOption, FilterSchema, FilterValue, SocketFilter, TradeFilter};
 pub use game::Game;
@@ -67,7 +69,7 @@ pub use mapregex::{
     search_limit, search_matches, wanted_mods,
 };
 pub use modref::{
-    BaseEntry, BaseMods, Coverage, ExistingMod, ItemMarks, ItemModLine, ModEntry, ModFamily, ModRefError, ModStat, ModTable, ModTableBuilder, ModTier, OtherMod,
+    BaseEntry, BaseMods, BaseProps, Coverage, ExistingMod, ItemMarks, ItemModLine, ModEntry, ModFamily, ModRefError, ModStat, ModTable, ModTableBuilder, ModTier, OtherMod,
     StatTranslations, TextSource, Translation, influence_tags, item_mod_lines, rune_tags, strip_markup, text_template,
 };
 pub use item::{SanctumInfo, SocketColours, TempleRoom, UltimatumInfo, parse_fraction};

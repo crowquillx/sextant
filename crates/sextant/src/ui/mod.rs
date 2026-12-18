@@ -5,6 +5,7 @@ pub mod hud;
 pub mod model;
 pub mod icons;
 pub mod panel;
+pub mod panel_compare;
 pub mod panel_craft;
 pub mod panel_extra;
 pub mod panel_log;

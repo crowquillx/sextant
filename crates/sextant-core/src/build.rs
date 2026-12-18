@@ -37,6 +37,7 @@ use std::sync::OnceLock;
 mod character;
 mod item_text;
 pub mod mobalytics;
+pub(crate) use item_text::settle;
 
 pub use character::{CharacterEntry, parse_character, parse_character_list};
 pub use mobalytics::{MobalyticsDocument, parse_mobalytics_stages};
@@ -1928,7 +1929,7 @@ fn is_markup_key(key: &[char]) -> bool {
 }
 
 /// Splits `LightningArrow` into `Lightning Arrow`.
-fn split_camel_case(s: &str) -> String {
+pub(crate) fn split_camel_case(s: &str) -> String {
     let chars: Vec<char> = s.chars().filter(|c| *c != '_').collect();
     let mut out = String::with_capacity(s.len() + 4);
     for (i, c) in chars.iter().enumerate() {

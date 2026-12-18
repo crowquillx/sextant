@@ -498,6 +498,12 @@ fn roll(line: &str, range: f64, corrupted: f64, scale: f64) -> Option<String> {
     (!comes_to_nothing(&out)).then_some(out)
 }
 
+/// A line with each `(a-b)` it still has settled at its middle, where Path of Building puts a
+/// roll nothing chose; the line as it is without one. `None` when it comes to nothing.
+pub(crate) fn settle(line: &str) -> Option<String> {
+    if NUMBERS.captures_iter(line).any(|c| c.get(2).is_some()) { roll(line, 0.5, 1.0, 1.0) } else { Some(line.to_string()) }
+}
+
 const OPPOSITES: [(&str, &str); 4] = [("increased", "reduced"), ("reduced", "increased"), ("more", "less"), ("less", "more")];
 
 /// Writes "% reduced" for a text that starts with "% increased", and returns what is left of it.

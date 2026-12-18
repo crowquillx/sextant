@@ -1308,6 +1308,7 @@ impl Engine {
         self.push_recent();
         self.push_value();
         self.refresh_modref();
+        self.refresh_compare();
         self.show_panel(false);
         if self.cfg.price_check.auto_search {
             self.run_check_search();

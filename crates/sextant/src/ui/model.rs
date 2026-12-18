@@ -1486,6 +1486,58 @@ pub struct ModRefView {
     pub note: String,
 }
 
+/// One stat of the inspected item beside the build's item.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompareRow {
+    pub label: String,
+    /// The build's item; `?` when it cannot be told.
+    pub equipped: String,
+    /// The inspected item.
+    pub hovered: String,
+    /// `+12`, `-3.5%`; empty when nothing changes or it cannot be told.
+    pub change: String,
+    /// Good for a gain, bad for a loss.
+    pub tone: Tone,
+}
+
+/// What a calculation of the whole character makes of the swap, such as Path of Building's
+/// damage and life with the inspected item in place of the build's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CharacterDeltaView {
+    /// What worked the numbers out (`Path of Building 2.69.1`).
+    pub source: String,
+    pub rows: Vec<CompareRow>,
+    /// Anything the reader should know: what the calculation could not read.
+    pub note: String,
+}
+
+/// The inspected item against one item of the active build.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompareSlotView {
+    /// `Ring 2`, `Weapon 1 Swap`.
+    pub slot: String,
+    pub name: String,
+    pub base: String,
+    pub rarity: Rarity,
+    /// The items' own numbers.
+    pub rows: Vec<CompareRow>,
+    /// The build's item's modifiers, shown where there are no numbers to set side by side
+    /// (flasks and charms).
+    pub mods: Vec<String>,
+    /// The whole character with the swap made; `None` until something has worked it out.
+    pub character: Option<CharacterDeltaView>,
+}
+
+/// The inspected item beside what the active build wears in the same slot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompareView {
+    /// The build compared with, and its gear set when it has several; empty without one.
+    pub build: String,
+    pub slots: Vec<CompareSlotView>,
+    /// What is missing, or why nothing is compared.
+    pub note: String,
+}
+
 /// A currency, or a kind of craft, the inspected item can be crafted with.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CraftOrb {

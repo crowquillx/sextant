@@ -76,6 +76,9 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                     ("craft-tiers", |s| { s.poe2 = true; s.tab = Tab::Inspect; s.craft = mock_craft(); s.modref_open = true; s.item.as_mut().unwrap().props.clear(); s.item.as_mut().unwrap().mods.truncate(2); }),
                     ("craft-essence", |s| { s.poe2 = true; s.tab = Tab::Inspect; s.craft = mock_craft_essence(); s.item.as_mut().unwrap().props.clear(); s.item.as_mut().unwrap().mods.truncate(2); }),
                     ("craft-none", |s| { s.poe2 = true; s.tab = Tab::Inspect; s.craft = CraftView { chosen: None, ..mock_craft() }; s.modref = mock_modref(); }),
+                    ("compare", |s| { s.tab = Tab::Inspect; s.compare = mock_compare(); }),
+                    ("compare-pob", |s| { s.tab = Tab::Inspect; s.compare = mock_compare(); s.compare.slots[0].character = Some(mock_character()); }),
+                    ("compare-flask", |s| { s.tab = Tab::Inspect; s.compare = CompareView { build: "Level 92 Juggernaut".into(), note: String::new(), slots: vec![CompareSlotView { slot: "Flask 1".into(), name: "Seething Divine Life Flask of Sealing".into(), rarity: Rarity::Magic, mods: vec!["66% reduced Amount Recovered".into(), "Instant Recovery".into(), "Grants Immunity to Bleeding for 4 seconds if used while Bleeding".into()], ..Default::default() }] }; }),
                     ("history", |s| { s.tab = Tab::Trends; s.trends = mock_trends(); }),
                     ("history-starred", |s| { s.tab = Tab::Trends; s.trends = TrendsView { starred: true, sort: TrendSort::Rising, rows: mock_trends().rows.into_iter().filter(|r| r.starred).collect(), ..mock_trends() }; }),
                     ("history-no-stars", |s| { s.tab = Tab::Trends; s.trends = TrendsView { starred: true, stars: 0, rows: Vec::new(), ..mock_trends() }; }),
@@ -830,6 +833,38 @@ pub fn mock_sales() -> SalesView {
         poll: "Checks itself every 15 min · next in 9m".into(),
         more: 0,
         ..Default::default()
+    }
+}
+
+pub fn mock_compare() -> CompareView {
+    let r = |label: &str, worn: &str, this: &str, change: &str, tone: Tone| CompareRow { label: label.into(), equipped: worn.into(), hovered: this.into(), change: change.into(), tone };
+    CompareView {
+        build: "Level 92 Juggernaut · Mapping".into(),
+        note: String::new(),
+        slots: vec![CompareSlotView {
+            slot: "Body Armour".into(),
+            name: "Kaom's Heart".into(),
+            base: "Glorious Plate".into(),
+            rarity: Rarity::Unique,
+            rows: vec![
+                r("Armour", "1,071", "1,842", "+771", Tone::Good),
+                r("Life, with strength", "500", "124", "-376", Tone::Bad),
+                r("Fire resistance", "0%", "55%", "+55%", Tone::Good),
+                r("Cold resistance", "0%", "50%", "+50%", Tone::Good),
+                r("Lightning resistance", "0%", "12%", "+12%", Tone::Good),
+                r("All resistances added up", "0%", "117%", "+117%", Tone::Good),
+            ],
+            ..Default::default()
+        }],
+    }
+}
+
+pub fn mock_character() -> CharacterDeltaView {
+    let r = |label: &str, worn: &str, this: &str, change: &str, tone: Tone| CompareRow { label: label.into(), equipped: worn.into(), hovered: this.into(), change: change.into(), tone };
+    CharacterDeltaView {
+        source: "Path of Building 2.69.1".into(),
+        rows: vec![r("Total DPS", "1.24M", "1.19M", "-4%", Tone::Bad), r("Life", "7,842", "5,904", "-1,938", Tone::Bad), r("Effective hit pool", "41,210", "37,550", "-3,660", Tone::Bad)],
+        note: String::new(),
     }
 }
 

@@ -110,6 +110,13 @@ Use **Inspect** to check modifier tiers and roll ranges. For maps and waystones,
 rules per build and generate a stash search for maps you can run. **Tools** also has
 reference sheets and a session log with map times, deaths and act splits.
 
+With a build imported, Inspect also puts the item beside what the build wears in that slot:
+weapon damage, defences, life, resistances, attributes and movement speed, with the change for
+each. Rings meet both rings, and weapons meet both weapon sets. These are the items' own
+numbers, not your character's: more damage per second is no gain if your skill doesn't use the
+weapon. The build's weapon damage and defences are worked out from its base, as Path of
+Building does, so they show once the game's modifier data has downloaded.
+
 Inspect (**Alt+V**) also has **Craft with**. Pick a currency to see which modifiers it can add or
 remove, the chance of each and what it costs. PoE 1 also covers the crafting bench, essences,
 fossils, Harvest, beasts, influences and Eldritch currency; PoE 2 covers essences, alloys,

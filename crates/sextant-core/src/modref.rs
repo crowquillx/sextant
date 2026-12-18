@@ -124,6 +124,39 @@ pub struct BaseEntry {
     pub tags: Vec<String>,
     /// Level at which the base starts dropping.
     pub drop_level: u32,
+    /// Defences and weapon numbers before any modifier. Empty for tables kept by older versions.
+    #[serde(default)]
+    pub props: BaseProps,
+}
+
+/// What a base item has before its modifiers: the numbers its local modifiers raise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BaseProps {
+    /// Armour as `(lowest, highest)`: a Path of Exile base rolls within it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub armour: Option<(u32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evasion: Option<(u32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy_shield: Option<(u32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ward: Option<(u32, u32)>,
+    /// Physical damage of a weapon, `(min, max)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physical: Option<(u32, u32)>,
+    /// Milliseconds per attack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attack_time: Option<u32>,
+    /// Critical chance in hundredths of a percent (`700` is 7%).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crit: Option<u32>,
+}
+
+impl BaseProps {
+    /// True when the base has none of these numbers.
+    pub fn is_empty(&self) -> bool {
+        *self == BaseProps::default()
+    }
 }
 
 /// How the text lines of a table were produced.
@@ -737,6 +770,43 @@ struct RawBase {
     drop_level: u32,
     #[serde(default)]
     release_state: String,
+    #[serde(default)]
+    properties: RawProps,
+}
+
+/// The numbers of `properties` that local modifiers raise; the rest (descriptions, stack sizes)
+/// is left alone.
+#[derive(Deserialize, Default)]
+struct RawProps {
+    armour: Option<RawRange>,
+    evasion: Option<RawRange>,
+    energy_shield: Option<RawRange>,
+    ward: Option<RawRange>,
+    physical_damage_min: Option<u32>,
+    physical_damage_max: Option<u32>,
+    attack_time: Option<u32>,
+    critical_strike_chance: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct RawRange {
+    min: u32,
+    max: u32,
+}
+
+impl RawProps {
+    fn reduce(&self) -> BaseProps {
+        let range = |r: &Option<RawRange>| r.as_ref().map(|r| (r.min.min(r.max), r.max.max(r.min)));
+        BaseProps {
+            armour: range(&self.armour),
+            evasion: range(&self.evasion),
+            energy_shield: range(&self.energy_shield),
+            ward: range(&self.ward),
+            physical: self.physical_damage_min.zip(self.physical_damage_max),
+            attack_time: self.attack_time.filter(|t| *t > 0),
+            crit: self.critical_strike_chance,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -847,7 +917,8 @@ impl ModTableBuilder {
                 && !matches!(raw.domain.as_str(), "" | "undefined" | "dummy")
                 && matches!(raw.release_state.as_str(), "" | "released" | "legacy");
             if usable && seen.insert((raw.name.clone(), raw.tags.clone())) {
-                bases.push(BaseEntry { name: raw.name, item_class: raw.item_class, domain: raw.domain, tags: raw.tags, drop_level: raw.drop_level });
+                let props = raw.properties.reduce();
+                bases.push(BaseEntry { name: raw.name, item_class: raw.item_class, domain: raw.domain, tags: raw.tags, drop_level: raw.drop_level, props });
             }
         })
         .map_err(|e| json_error("base items", e))?;
@@ -1050,7 +1121,7 @@ fn fallback_text(stats: &[ModStat]) -> String {
 // ---------------------------------------------------------------------------------------
 
 /// Version of the compact JSON form; bumped whenever its shape or the reduction rules change.
-pub const COMPACT_VERSION: u32 = 6;
+pub const COMPACT_VERSION: u32 = 7;
 
 /// The oldest form still read, for want of a newer one: it knows what rolls on an item, but not
 /// the recipes, types and pools crafting needs, nor the gems. See [`ModTable::is_outdated`].
@@ -1102,6 +1173,8 @@ struct CompactBase {
     d: u16,
     t: Vec<u32>,
     l: u32,
+    #[serde(default, skip_serializing_if = "BaseProps::is_empty")]
+    p: BaseProps,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1422,6 +1495,7 @@ impl ModTable {
                 d: domains.get(&b.domain) as u16,
                 t: b.tags.iter().map(|t| tags.get(t)).collect(),
                 l: b.drop_level,
+                p: b.props,
             })
             .collect();
         let compact = CompactTable {
@@ -1479,6 +1553,7 @@ impl ModTable {
                 domain: name(&compact.domains, u32::from(b.d))?,
                 tags: b.t.into_iter().map(|t| name(&compact.tags, t)).collect::<Result<_, _>>()?,
                 drop_level: b.l,
+                props: b.p,
             });
         }
         Ok(Self { outdated: compact.version != COMPACT_VERSION, gems: compact.gems, game_version: compact.game_version, ..Self::assemble(compact.game, bases, mods, compact.coverage, compact.recipes) })
@@ -2431,6 +2506,14 @@ mod tests {
         let old = ModTable::from_compact_json(&old.to_string()).unwrap();
         assert!(old.is_outdated() && !table(Game::Poe1).is_outdated());
         assert_eq!(old.for_base("Vaal Regalia", Some(86), &[]), table(Game::Poe1).for_base("Vaal Regalia", Some(86), &[]));
+    }
+
+    #[test]
+    fn bases_keep_what_local_modifiers_raise() {
+        let t = table(Game::Poe1);
+        assert_eq!(t.base("Vaal Regalia").unwrap().props, BaseProps { energy_shield: Some((171, 197)), ..BaseProps::default() });
+        assert_eq!(t.base("Imbued Wand").unwrap().props, BaseProps { physical: Some((27, 50)), attack_time: Some(625), crit: Some(800), ..BaseProps::default() });
+        assert_eq!(table(Game::Poe2).base("Feathered Raiment").unwrap().props, BaseProps { energy_shield: Some((153, 153)), ..BaseProps::default() });
     }
 
     #[test]

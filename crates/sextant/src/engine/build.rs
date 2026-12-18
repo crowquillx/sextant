@@ -347,7 +347,7 @@ fn class_line(b: &Build) -> String {
     }
 }
 
-fn rarity(item: &BuildItem) -> Rarity {
+pub(super) fn rarity(item: &BuildItem) -> Rarity {
     if item.unique {
         return Rarity::Unique;
     }
@@ -1040,6 +1040,8 @@ impl Engine {
             s.build = view;
         });
         self.refresh_build_gems();
+        // Another build, or another of its gear sets, changes what the inspected item meets.
+        self.refresh_compare();
     }
 
     pub(super) fn build_open(&mut self) {
