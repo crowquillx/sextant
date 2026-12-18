@@ -51,7 +51,7 @@ pub use ninja::{
     PriceValue, PricedItem, Rates, TradeStat, Unpriced, template_matches,
 };
 pub use poeprices::{PoePricesClient, PriceEstimate, SERVICE_GONE, parse_estimate, plain_item_text};
-pub use ratelimit::{Clock, FakeClock, LimitMode, LimiterConfig, PolicySnapshot, RateLimitHeaders, RateLimiter, RateRule, SystemClock};
+pub use ratelimit::{Clock, FakeClock, LimitMode, LimiterConfig, PolicySnapshot, RateLimitHeaders, RateLimiter, RateRule, SystemClock, persist_rate_limits};
 pub use repoe::{CachedModTable, DEFAULT_REPOE_MAX_AGE, REPOE_ORIGIN, RepoeClient, RepoeFiles};
 pub use secrets::{POESESSID_KEY, SECRET_APPLICATION, Secret, SecretBackend, SecretStore, extract_poesessid, valid_poesessid};
 pub use stash::{

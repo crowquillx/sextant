@@ -328,6 +328,8 @@ fn run() -> i32 {
     let first_run = !Config::path().exists();
     let (cfg, warning) = Config::load();
     status::log(&format!("starting Sextant {}", env!("CARGO_PKG_VERSION")));
+    // Before the first request: a lockout from the last run, or another copy's requests, count.
+    sextant_net::persist_rate_limits(&Config::state_dir());
     if restarted.is_some() {
         status::warn("ui", "Display connection", "Sextant restarted itself after the display connection failed. The cause is in sextant.log, just before this start.", "If this keeps happening, send sextant.log with a bug report.");
     }

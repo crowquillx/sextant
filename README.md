@@ -196,7 +196,7 @@ can't be picked out again.
 |---|---|
 | `~/.config/sextant/config.toml` | Settings |
 | `~/.cache/sextant/` | Trade data, prices, passive trees and artwork |
-| `~/.local/state/sextant/` | Logs, history, saved searches, builds, guide progress, snapshots and CSV exports |
+| `~/.local/state/sextant/` | Logs, history, saved searches, builds, guide progress, snapshots, CSV exports and the site's rate limits (`rate-limits.json`) |
 
 If Sextant can't read the configuration, it keeps the original as `config.toml.bad-<time>`.
 

@@ -6,12 +6,19 @@
 //! windows `hits:period:penalty` plus the current state `hits:period:restricted`.
 //! Exceeding a window locks the caller out for `penalty` seconds, so the limiter keeps
 //! a safety margin and never lets a request go out when any window would overflow.
+//!
+//! What a limiter knows can be kept in a file ([`RateLimiter::persist`], [`persist_rate_limits`]),
+//! so that a restart during a lockout does not send a request straight into it, and so that
+//! two copies of Sextant on one computer (the overlay and `sextant mcp`, say) count each
+//! other's requests.
 
 use crate::error::NetError;
 use crate::http::HttpResponse;
-use std::collections::{HashMap, VecDeque};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Monotonic time source; replaceable in tests.
 pub trait Clock: Send + Sync {
@@ -19,6 +26,10 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> Duration;
     /// Blocks the calling thread for `d`.
     fn sleep(&self, d: Duration);
+    /// Wall-clock time since the Unix epoch, used only to date what is kept in the state file.
+    fn wall(&self) -> Duration {
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
+    }
 }
 
 /// Real clock.
@@ -40,22 +51,40 @@ impl Clock for SystemClock {
 }
 
 /// Deterministic clock for tests: `sleep` simply advances time.
-#[derive(Default)]
-pub struct FakeClock(Mutex<Duration>);
+pub struct FakeClock {
+    now: Mutex<Duration>,
+    /// Wall-clock time (since the Unix epoch) when this clock's time was zero.
+    wall_at_zero: Duration,
+}
+
+impl Default for FakeClock {
+    fn default() -> Self {
+        Self::with_wall(Duration::from_secs(1_800_000_000))
+    }
+}
 
 impl FakeClock {
+    /// A clock whose time zero is `wall` on the wall clock (since the Unix epoch): two of them
+    /// stand for two processes started at different times.
+    pub fn with_wall(wall: Duration) -> Self {
+        Self { now: Mutex::new(Duration::ZERO), wall_at_zero: wall }
+    }
+
     /// Moves time forward.
     pub fn advance(&self, d: Duration) {
-        *self.0.lock().unwrap() += d;
+        *self.now.lock().unwrap() += d;
     }
 }
 
 impl Clock for FakeClock {
     fn now(&self) -> Duration {
-        *self.0.lock().unwrap()
+        *self.now.lock().unwrap()
     }
     fn sleep(&self, d: Duration) {
         self.advance(d);
+    }
+    fn wall(&self) -> Duration {
+        self.wall_at_zero + self.now()
     }
 }
 
@@ -224,6 +253,26 @@ struct Window {
     /// Times of hits believed to be inside the server's window (ours plus
     /// "phantom" hits that the server reported but we did not send).
     hits: VecDeque<Duration>,
+    /// Hits that another process (or an earlier run) wrote to the state file, oldest first.
+    /// Replaced each time the file is read, never written back as this limiter's own.
+    foreign: Vec<Duration>,
+}
+
+impl Window {
+    /// The hits counted against the window.
+    fn len(&self) -> usize {
+        self.hits.len() + self.foreign.len()
+    }
+
+    /// The `n`th oldest hit, this limiter's and other processes' together.
+    fn nth(&self, n: usize) -> Option<Duration> {
+        if self.foreign.is_empty() {
+            return self.hits.get(n).copied();
+        }
+        let mut all: Vec<Duration> = self.hits.iter().chain(&self.foreign).copied().collect();
+        all.sort_unstable();
+        all.get(n).copied()
+    }
 }
 
 #[derive(Default)]
@@ -240,18 +289,26 @@ struct Policy {
     /// goes out alone, and its answer says how full the windows are.
     answered: bool,
     blocked_until: Option<Duration>,
+    /// The latest lockout that another process (or an earlier run) wrote to the state file.
+    foreign_blocked: Option<Duration>,
+    /// Whether the windows are the server's own, from its headers, rather than the defaults
+    /// built into Sextant.
+    learned: bool,
 }
 
 impl Policy {
     fn set_rules(&mut self, rules: &[RateRule]) {
         let mut old: Vec<Window> = std::mem::take(&mut self.windows);
         for r in rules {
-            let hits = old
+            let (hits, foreign) = old
                 .iter()
                 .position(|w| w.rule.rule == r.rule && w.rule.period == r.period)
-                .map(|i| old.swap_remove(i).hits)
+                .map(|i| {
+                    let w = old.swap_remove(i);
+                    (w.hits, w.foreign)
+                })
                 .unwrap_or_default();
-            self.windows.push(Window { rule: r.clone(), hits });
+            self.windows.push(Window { rule: r.clone(), hits, foreign });
         }
     }
 
@@ -261,24 +318,29 @@ impl Policy {
             while w.hits.front().is_some_and(|t| *t + keep <= now) {
                 w.hits.pop_front();
             }
+            w.foreign.retain(|t| *t + keep > now);
         }
         if self.blocked_until.is_some_and(|t| t <= now) {
             self.blocked_until = None;
+        }
+        if self.foreign_blocked.is_some_and(|t| t <= now) {
+            self.foreign_blocked = None;
         }
     }
 
     /// How long until one more request fits in every window.
     fn wait(&mut self, now: Duration, cfg: &LimiterConfig) -> Duration {
         self.prune(now, cfg.time_margin);
-        let mut wait = self.blocked_until.map(|t| t.saturating_sub(now)).unwrap_or_default();
+        let blocked = self.blocked_until.max(self.foreign_blocked);
+        let mut wait = blocked.map(|t| t.saturating_sub(now)).unwrap_or_default();
         if !self.answered && self.under_way > 0 && now < self.sent_alone + FIRST_ANSWER_WAIT {
             wait = wait.max(FIRST_ANSWER_POLL);
         }
         for w in &self.windows {
             let limit = w.rule.max_hits.saturating_sub(cfg.hit_margin).max(1) as usize;
-            let used = w.hits.len() + self.under_way;
+            let used = w.len() + self.under_way;
             if used >= limit {
-                let leaves = w.hits.get(used - limit).copied().unwrap_or(now);
+                let leaves = w.nth(used - limit).unwrap_or(now);
                 let release = leaves + w.rule.period + cfg.time_margin;
                 wait = wait.max(release.saturating_sub(now));
             }
@@ -304,6 +366,278 @@ impl Policy {
 struct Inner {
     endpoint_policy: HashMap<String, String>,
     policies: HashMap<String, Policy>,
+    /// Where the state is kept between runs, when it is.
+    store: Option<Store>,
+}
+
+/// The name of the state file in Sextant's state folder ([`persist_rate_limits`]).
+pub const STATE_FILE: &str = "rate-limits.json";
+
+/// Keeps the state of every shared limiter of `www.pathofexile.com` (trade, stash and
+/// characters, merchant history) in [`STATE_FILE`] in `state_dir`. Every process that sends
+/// requests to the site calls this once at start, before its first request: the overlay and
+/// `sextant mcp` then share one budget, and a restart remembers a lockout.
+pub fn persist_rate_limits(state_dir: &Path) {
+    let path = state_dir.join(STATE_FILE);
+    RateLimiter::global().persist(&path, "trade");
+    crate::stash::stash_limiter().persist(&path, "stash");
+    crate::merchant::merchant_limiter().persist(&path, "merchant");
+}
+
+/// The limiter's times are the clock's plus this, so that a hit from before this process began
+/// (read back from the state file) still has a place on the time line: no window is longer.
+const BIAS: Duration = Duration::from_secs(2 * MAX_HEADER_SECS);
+
+/// How long an entry of a limiter that no process takes in any more stays in the state file.
+const FORGET_AFTER: Duration = Duration::from_secs(30 * 86_400);
+
+/// The largest state file read, and the most entries taken in from it: a damaged or hostile
+/// file must not take much memory or time.
+const MAX_FILE_BYTES: u64 = 1 << 20;
+const MAX_WRITERS: usize = 64;
+
+/// The state file: one entry per limiter of each process that has written it.
+#[derive(Serialize, Deserialize, Default)]
+struct StateFile {
+    #[serde(default)]
+    writers: Vec<SavedLimiter>,
+}
+
+/// What one limiter of one process wrote. Times are milliseconds since the Unix epoch.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+struct SavedLimiter {
+    /// The limiter's name (`trade`, `stash`, `merchant`): limiters take in only their namesakes.
+    limiter: String,
+    /// Tells this process's entry from the others'.
+    id: String,
+    saved_ms: u64,
+    #[serde(default)]
+    endpoints: BTreeMap<String, String>,
+    #[serde(default)]
+    policies: BTreeMap<String, SavedPolicy>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
+struct SavedPolicy {
+    /// Whether the windows are the server's, from its headers.
+    #[serde(default)]
+    learned: bool,
+    #[serde(default)]
+    windows: Vec<SavedWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocked_until_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+struct SavedWindow {
+    rule: String,
+    max_hits: u32,
+    period_s: u64,
+    penalty_s: u64,
+    /// The hits counted against the window, this process's own and those the server reported.
+    #[serde(default)]
+    hits_ms: Vec<u64>,
+}
+
+impl SavedWindow {
+    fn rule(&self) -> RateRule {
+        RateRule { rule: self.rule.clone(), max_hits: self.max_hits.min(MAX_HEADER_HITS), period: header_secs(self.period_s), penalty: header_secs(self.penalty_s) }
+    }
+}
+
+impl SavedLimiter {
+    /// Whether nothing in the entry can hold a request back any more at `wall` (since the epoch).
+    fn spent(&self, wall: Duration, margin: Duration) -> bool {
+        self.policies.values().all(|p| {
+            p.blocked_until_ms.is_none_or(|t| Duration::from_millis(t) <= wall)
+                && p.windows.iter().all(|w| w.hits_ms.iter().all(|t| Duration::from_millis(*t) + header_secs(w.period_s) + margin <= wall))
+        })
+    }
+}
+
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Where a limiter keeps its state.
+struct Store {
+    path: PathBuf,
+    name: String,
+    id: String,
+    /// Wall-clock time (since the epoch) at the limiter's time zero.
+    base: Duration,
+    /// Length and modification time of the file when this limiter last read or wrote it.
+    seen: Option<(u64, SystemTime)>,
+}
+
+impl Store {
+    fn wall(&self, t: Duration) -> u64 {
+        millis(self.base + t)
+    }
+
+    fn time(&self, wall_ms: u64) -> Duration {
+        Duration::from_millis(wall_ms).saturating_sub(self.base)
+    }
+
+    fn stamp(&self) -> Option<(u64, SystemTime)> {
+        let m = std::fs::metadata(&self.path).ok()?;
+        Some((m.len(), m.modified().ok()?))
+    }
+
+    fn changed(&self) -> bool {
+        self.stamp() != self.seen
+    }
+
+    /// Locks the file against the other processes' writes, until the returned handle is dropped.
+    /// `None` when locking is impossible: then the limiter carries on unlocked.
+    fn lock(&self) -> Option<std::fs::File> {
+        let mut name = self.path.file_name()?.to_os_string();
+        name.push(".lock");
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.path.with_file_name(name)).ok()?;
+        f.lock().ok()?;
+        Some(f)
+    }
+
+    /// The file as it is now; empty when it is missing, too large or damaged.
+    fn read(&mut self) -> StateFile {
+        self.seen = self.stamp();
+        let Ok(f) = std::fs::File::open(&self.path) else { return StateFile::default() };
+        let mut text = String::new();
+        if std::io::Read::read_to_string(&mut std::io::Read::take(f, MAX_FILE_BYTES + 1), &mut text).is_err() || text.len() as u64 > MAX_FILE_BYTES {
+            return StateFile::default();
+        }
+        let mut file: StateFile = serde_json::from_str(&text).unwrap_or_default();
+        file.writers.truncate(MAX_WRITERS);
+        file
+    }
+
+    /// Replaces the file: written beside it and renamed over it, so a reader never sees half.
+    fn write(&mut self, file: &StateFile) {
+        let Ok(json) = serde_json::to_vec_pretty(file) else { return };
+        let Some(name) = self.path.file_name() else { return };
+        let mut tmp = name.to_os_string();
+        tmp.push(format!(".{}.tmp", std::process::id()));
+        let tmp = self.path.with_file_name(tmp);
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, &self.path)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        self.seen = self.stamp();
+    }
+}
+
+impl Inner {
+    /// Takes in what the other processes (and earlier runs) wrote, replacing what was taken in
+    /// before. Their learned windows replace built-in defaults; their lockouts count, but never
+    /// for longer than the policy's longest penalty from now.
+    fn take_in(&mut self, file: &StateFile, store: &Store, now: Duration, cfg: &LimiterConfig) {
+        for p in self.policies.values_mut() {
+            p.foreign_blocked = None;
+            for w in &mut p.windows {
+                w.foreign.clear();
+            }
+        }
+        for other in file.writers.iter().filter(|w| w.limiter == store.name && w.id != store.id) {
+            for (endpoint, policy) in &other.endpoints {
+                let learned = other.policies.get(policy).is_some_and(|p| p.learned);
+                if learned || !self.endpoint_policy.contains_key(endpoint) {
+                    self.endpoint_policy.insert(endpoint.clone(), policy.clone());
+                }
+            }
+            for (name, saved) in &other.policies {
+                let p = self.policies.entry(name.clone()).or_default();
+                let rules: Vec<RateRule> = saved.windows.iter().take(64).map(SavedWindow::rule).collect();
+                if !rules.is_empty() && ((saved.learned && !p.learned) || p.windows.is_empty()) {
+                    p.set_rules(&rules);
+                    p.learned |= saved.learned;
+                }
+                for sw in &saved.windows {
+                    let rule = sw.rule();
+                    let Some(w) = p.windows.iter_mut().find(|w| w.rule.rule == rule.rule && w.rule.period == rule.period) else { continue };
+                    let keep = w.rule.period + cfg.time_margin;
+                    // A hit dated after now (a clock set back) counts as made now.
+                    w.foreign.extend(sw.hits_ms.iter().rev().take(MAX_HEADER_HITS as usize).map(|t| store.time(*t).min(now)).filter(|t| *t + keep > now));
+                }
+                if let Some(t) = saved.blocked_until_ms {
+                    let longest = p.windows.iter().map(|w| w.rule.penalty).max().unwrap_or(Duration::from_secs(MAX_HEADER_SECS));
+                    let until = store.time(t).min(now + longest + cfg.time_margin);
+                    if until > now {
+                        p.foreign_blocked = Some(p.foreign_blocked.map_or(until, |b| b.max(until)));
+                    }
+                }
+            }
+        }
+        for p in self.policies.values_mut() {
+            for w in &mut p.windows {
+                w.foreign.sort_unstable();
+            }
+        }
+    }
+
+    /// This limiter's own part of the file: the policies it has hits, a lockout or the server's
+    /// windows for. A request under way counts as a hit made when it was sent.
+    fn own(&mut self, store: &Store, now: Duration, cfg: &LimiterConfig) -> SavedLimiter {
+        let mut policies = BTreeMap::new();
+        for (name, p) in &mut self.policies {
+            p.prune(now, cfg.time_margin);
+            let busy = p.blocked_until.is_some() || p.under_way > 0 || p.windows.iter().any(|w| !w.hits.is_empty());
+            if !busy && !p.learned {
+                continue;
+            }
+            let windows = p
+                .windows
+                .iter()
+                .map(|w| SavedWindow {
+                    rule: w.rule.rule.clone(),
+                    max_hits: w.rule.max_hits,
+                    period_s: w.rule.period.as_secs(),
+                    penalty_s: w.rule.penalty.as_secs(),
+                    hits_ms: w.hits.iter().copied().chain(std::iter::repeat_n(p.sent_alone, p.under_way)).map(|t| store.wall(t)).collect(),
+                })
+                .collect();
+            policies.insert(name.clone(), SavedPolicy { learned: p.learned, windows, blocked_until_ms: p.blocked_until.map(|t| store.wall(t)) });
+        }
+        let endpoints = self.endpoint_policy.iter().filter(|(_, p)| policies.contains_key(*p)).map(|(e, p)| (e.clone(), p.clone())).collect();
+        SavedLimiter { limiter: store.name.clone(), id: store.id.clone(), saved_ms: store.wall(now), endpoints, policies }
+    }
+
+    /// Writes this limiter's part of the file, if it changed, dropping entries nobody needs.
+    fn write_own(&mut self, store: &mut Store, file: &mut StateFile, now: Duration, cfg: &LimiterConfig) {
+        let mut own = self.own(store, now, cfg);
+        let wall = Duration::from_millis(own.saved_ms);
+        let before = file.writers.iter().position(|w| w.limiter == store.name && w.id == store.id);
+        let unchanged = match before {
+            Some(i) => {
+                own.saved_ms = file.writers[i].saved_ms;
+                file.writers[i] == own
+            }
+            None => own.policies.is_empty(),
+        };
+        // An entry of this limiter's namesakes that holds nothing back was taken in already (its
+        // learned windows now are this limiter's too); one of another limiter is kept a while,
+        // for the process that will take it in.
+        let stale = |w: &SavedLimiter| {
+            if w.limiter == store.name {
+                w.id != store.id && w.spent(wall, cfg.time_margin.max(Duration::from_secs(1)))
+            } else {
+                Duration::from_millis(w.saved_ms) + FORGET_AFTER < wall
+            }
+        };
+        if unchanged && !file.writers.iter().any(stale) {
+            return;
+        }
+        own.saved_ms = millis(wall);
+        file.writers.retain(|w| !stale(w) && !(w.limiter == store.name && w.id == store.id));
+        if !own.policies.is_empty() {
+            file.writers.push(own);
+        }
+        store.write(file);
+    }
 }
 
 /// Usage of one window, for display.
@@ -345,6 +679,58 @@ impl RateLimiter {
     /// Limiter on a custom clock (tests).
     pub fn with_clock(cfg: LimiterConfig, clock: Arc<dyn Clock>) -> Self {
         Self { cfg: Mutex::new(cfg), clock, inner: Mutex::new(Inner::default()) }
+    }
+
+    /// The limiter's time: the clock's, moved on by [`BIAS`].
+    fn now(&self) -> Duration {
+        self.clock.now() + BIAS
+    }
+
+    /// Keeps this limiter's state in the file at `path`, under `name` (one file can hold several
+    /// limiters), and takes in what is there already: the hits and lockouts of an earlier run,
+    /// and of other processes that keep the same limiter in the same file. From then on the
+    /// file is read again before every request and written after every change, so two
+    /// processes share one budget. A file that cannot be read or written is ignored.
+    pub fn persist(&self, path: &Path, name: &str) {
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let cfg = self.config();
+        let now = self.now();
+        let wall = self.clock.wall();
+        let store = Store {
+            path: path.to_path_buf(),
+            name: name.to_string(),
+            id: format!("{:x}-{:x}-{n}", std::process::id(), wall.as_nanos()),
+            base: wall.saturating_sub(now),
+            seen: None,
+        };
+        let mut inner = lock(&self.inner);
+        inner.store = Some(store);
+        self.shared(&mut inner, now, &cfg, |_| ());
+    }
+
+    /// Runs `f` on the state with what other processes wrote to the state file taken in, then
+    /// writes this limiter's own part back if `f` changed it. The file stays locked meanwhile,
+    /// so that two processes cannot both take the last free slot.
+    fn shared<R>(&self, inner: &mut Inner, now: Duration, cfg: &LimiterConfig, f: impl FnOnce(&mut Inner) -> R) -> R {
+        let Some(mut store) = inner.store.take() else { return f(inner) };
+        let _lock = store.lock();
+        let mut file = store.read();
+        inner.take_in(&file, &store, now, cfg);
+        let out = f(inner);
+        inner.write_own(&mut store, &mut file, now, cfg);
+        inner.store = Some(store);
+        out
+    }
+
+    /// Takes in the state file again if another process has written it since it was last read.
+    fn refresh(&self, inner: &mut Inner, now: Duration, cfg: &LimiterConfig) {
+        let Some(mut store) = inner.store.take() else { return };
+        if store.changed() {
+            let file = store.read();
+            inner.take_in(&file, &store, now, cfg);
+        }
+        inner.store = Some(store);
     }
 
     /// Process-wide limiter for `www.pathofexile.com`, pre-seeded with the trade policies.
@@ -407,8 +793,9 @@ impl RateLimiter {
     /// How long a request to `endpoint` would have to wait right now.
     pub fn wait_time(&self, endpoint: &str) -> Duration {
         let cfg = self.config();
-        let now = self.clock.now();
+        let now = self.now();
         let mut inner = lock(&self.inner);
+        self.refresh(&mut inner, now, &cfg);
         let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else {
             return Duration::ZERO;
         };
@@ -430,18 +817,24 @@ impl RateLimiter {
         let mut waited = Duration::ZERO;
         loop {
             let (wait, policy) = {
-                let now = self.clock.now();
+                let now = self.now();
                 let mut inner = lock(&self.inner);
-                let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else {
-                    return Ok(None); // nothing known yet; the response will teach us
-                };
-                let p = inner.policies.entry(name.clone()).or_default();
-                let wait = p.wait(now, &cfg);
-                if wait.is_zero() {
-                    book(p, now);
-                    return Ok(Some(name));
+                let step = self.shared(&mut inner, now, &cfg, |inner| {
+                    let Some(name) = inner.endpoint_policy.get(endpoint).cloned() else {
+                        return Ok(None); // nothing known yet; the response will teach us
+                    };
+                    let p = inner.policies.entry(name.clone()).or_default();
+                    let wait = p.wait(now, &cfg);
+                    if wait.is_zero() {
+                        book(p, now);
+                        return Ok(Some(name));
+                    }
+                    Err((wait, name))
+                });
+                match step {
+                    Ok(taken) => return Ok(taken),
+                    Err(waiting) => waiting,
                 }
-                (wait, name)
             };
             let refuse = match cfg.mode {
                 LimitMode::Refuse => true,
@@ -473,13 +866,17 @@ impl RateLimiter {
         impl Drop for UnderWay<'_> {
             fn drop(&mut self) {
                 let Some(name) = self.policy.take() else { return };
-                let now = self.limiter.clock.now();
-                if let Some(p) = lock(&self.limiter.inner).policies.get_mut(&name) {
-                    p.under_way = p.under_way.saturating_sub(1);
-                    if self.counted {
-                        p.record(now);
+                let cfg = self.limiter.config();
+                let now = self.limiter.now();
+                let mut inner = lock(&self.limiter.inner);
+                self.limiter.shared(&mut inner, now, &cfg, |inner| {
+                    if let Some(p) = inner.policies.get_mut(&name) {
+                        p.under_way = p.under_way.saturating_sub(1);
+                        if self.counted {
+                            p.record(now);
+                        }
                     }
-                }
+                });
             }
         }
         let policy = self.take(endpoint, Policy::send)?;
@@ -494,8 +891,13 @@ impl RateLimiter {
     pub fn update(&self, endpoint: &str, resp: &HttpResponse) -> Option<Duration> {
         let cfg = self.config();
         let h = RateLimitHeaders::parse(resp);
-        let now = self.clock.now();
+        let now = self.now();
         let mut inner = lock(&self.inner);
+        self.shared(&mut inner, now, &cfg, |inner| Self::take_headers(inner, endpoint, resp.status, &h, now, &cfg))
+    }
+
+    /// [`RateLimiter::update`] on the state.
+    fn take_headers(inner: &mut Inner, endpoint: &str, status: u16, h: &RateLimitHeaders, now: Duration, cfg: &LimiterConfig) -> Option<Duration> {
         let name = match &h.policy {
             Some(p) => {
                 // A policy met for the first time without its rules keeps the windows the
@@ -511,7 +913,7 @@ impl RateLimiter {
             }
             None => match inner.endpoint_policy.get(endpoint) {
                 Some(p) => p.clone(),
-                None if resp.status == 429 => {
+                None if status == 429 => {
                     let p = format!("unknown:{endpoint}");
                     inner.endpoint_policy.insert(endpoint.to_string(), p.clone());
                     p
@@ -522,6 +924,7 @@ impl RateLimiter {
         let p = inner.policies.entry(name).or_default();
         if !h.rules.is_empty() {
             p.set_rules(&h.rules);
+            p.learned = true;
         }
         p.answered = true;
         p.prune(now, cfg.time_margin);
@@ -530,14 +933,15 @@ impl RateLimiter {
             if let Some(w) = p.windows.iter_mut().find(|w| w.rule.rule == s.rule && w.rule.period == s.period) {
                 // Hits we did not send (another tool or a browser on the same IP/account); more
                 // than the window holds says no more than a full window does. A request of ours
-                // still under way may be among those counted.
-                for _ in (w.hits.len() + p.under_way)..(s.hits.min(w.rule.max_hits) as usize) {
+                // still under way may be among those counted, and so are the hits another copy
+                // of Sextant wrote to the state file.
+                for _ in (w.len() + p.under_way)..(s.hits.min(w.rule.max_hits) as usize) {
                     w.hits.push_back(now);
                 }
             }
             block = block.max(s.restricted);
         }
-        if resp.status == 429 {
+        if status == 429 {
             let fallback = p.windows.iter().map(|w| w.rule.penalty).filter(|d| !d.is_zero()).min().unwrap_or(Duration::from_secs(60));
             block = block.max(h.retry_after.unwrap_or(if block.is_zero() { fallback } else { block }));
             // A refusal always holds the next request back a little.
@@ -554,8 +958,9 @@ impl RateLimiter {
     /// Current state of every known policy, for a status display.
     pub fn snapshot(&self) -> Vec<PolicySnapshot> {
         let cfg = self.config();
-        let now = self.clock.now();
+        let now = self.now();
         let mut inner = lock(&self.inner);
+        self.refresh(&mut inner, now, &cfg);
         let mut out: Vec<PolicySnapshot> = inner
             .policies
             .iter_mut()
@@ -566,9 +971,9 @@ impl RateLimiter {
                     windows: p
                         .windows
                         .iter()
-                        .map(|w| WindowSnapshot { rule: w.rule.clone(), used: (w.hits.len() + p.under_way) as u32 })
+                        .map(|w| WindowSnapshot { rule: w.rule.clone(), used: (w.len() + p.under_way) as u32 })
                         .collect(),
-                    blocked_for: p.blocked_until.map(|t| t.saturating_sub(now)),
+                    blocked_for: p.blocked_until.max(p.foreign_blocked).map(|t| t.saturating_sub(now)),
                 }
             })
             .collect();
@@ -1014,5 +1419,187 @@ mod tests {
             l.acquire("leagues").unwrap();
         }
         assert!(l.acquire("leagues").is_err());
+    }
+
+    /// Wall-clock time when the first process of a test started.
+    const WALL: Duration = Duration::from_secs(1_800_000_000);
+
+    /// The trade limiter of a process started `started` seconds after the first one of the
+    /// test, keeping its state in `path`.
+    fn process(path: &Path, started: u64) -> (Arc<FakeClock>, RateLimiter) {
+        process_named(path, started, "trade")
+    }
+
+    fn process_named(path: &Path, started: u64, name: &str) -> (Arc<FakeClock>, RateLimiter) {
+        let clock = Arc::new(FakeClock::with_wall(WALL + S(started)));
+        let cfg = LimiterConfig { mode: LimitMode::Refuse, hit_margin: 1, time_margin: Duration::from_millis(500) };
+        let l = RateLimiter::with_clock(cfg, clock.clone());
+        l.seed_trade_defaults();
+        l.persist(path, name);
+        (clock, l)
+    }
+
+    fn state_path() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state").join(STATE_FILE);
+        (dir, path)
+    }
+
+    fn refused_for(r: Result<(), NetError>) -> Duration {
+        match r {
+            Err(NetError::RateLimited { retry_after, local: true, .. }) => retry_after,
+            other => panic!("expected a local refusal, got {other:?}"),
+        }
+    }
+
+    fn saved(path: &Path) -> StateFile {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_restart_during_a_lockout_waits_for_its_end() {
+        let (_dir, path) = state_path();
+        let (clock, a) = process(&path, 0);
+        a.acquire("search").unwrap();
+        clock.advance(S(1));
+        let refused = resp(
+            429,
+            &[
+                ("X-Rate-Limit-Policy", "trade-search-request-limit"),
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "5:10:60,15:60:300,30:300:1800"),
+                ("X-Rate-Limit-Ip-State", "6:10:60,6:60:0,6:300:0"),
+                ("Retry-After", "60"),
+            ],
+        );
+        assert_eq!(a.update("search", &refused), Some(S(60)));
+        drop(a);
+        // Started again ten seconds later: the lockout (61.5 s on the first clock) is not over.
+        let (clock, b) = process(&path, 11);
+        assert_eq!(refused_for(b.acquire("search")), Duration::from_millis(50_500));
+        assert_eq!(b.snapshot().iter().find(|p| p.policy == "trade-search-request-limit").unwrap().blocked_for, Some(Duration::from_millis(50_500)));
+        clock.advance(Duration::from_millis(50_500));
+        b.acquire("search").unwrap();
+    }
+
+    #[test]
+    fn a_restart_keeps_the_hits_still_in_a_window() {
+        let (_dir, path) = state_path();
+        let (clock, a) = process(&path, 0);
+        for _ in 0..4 {
+            a.acquire("search").unwrap();
+            clock.advance(S(1));
+        }
+        drop(a);
+        let (clock, b) = process(&path, 4);
+        // The first hit (at 0 s) leaves the 5:10 window, kept as 4:10, at 10.5 s; now it is 4 s.
+        assert_eq!(refused_for(b.acquire("search")), Duration::from_millis(6_500));
+        clock.advance(Duration::from_millis(6_500));
+        b.acquire("search").unwrap();
+    }
+
+    #[test]
+    fn two_processes_share_one_budget() {
+        let (_dir, path) = state_path();
+        let (_ca, a) = process(&path, 0);
+        let (_cb, b) = process(&path, 0);
+        a.acquire("search").unwrap();
+        a.acquire("search").unwrap();
+        b.acquire("search").unwrap();
+        b.acquire("search").unwrap();
+        assert!(a.acquire("search").is_err());
+        assert!(b.acquire("search").is_err());
+        // The server counts all four; the other process's are not added again as unknown hits.
+        b.update("search", &search_resp("4:10:0,4:60:0,4:300:0"));
+        let used = |l: &RateLimiter| l.snapshot().iter().find(|p| p.policy == "trade-search-request-limit").unwrap().windows[0].used;
+        assert_eq!((used(&a), used(&b)), (4, 4));
+        // A limiter of another name keeps its own count in the same file.
+        let (_cc, c) = process_named(&path, 0, "other");
+        c.acquire("search").unwrap();
+        assert_eq!(used(&c), 1);
+    }
+
+    #[test]
+    fn learned_windows_outlast_the_process() {
+        let (_dir, path) = state_path();
+        let (_clock, a) = process(&path, 0);
+        let learned = resp(
+            200,
+            &[
+                ("X-Rate-Limit-Policy", "trade-search-request-limit"),
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "3:10:60"),
+                ("X-Rate-Limit-Ip-State", "0:10:0"),
+            ],
+        );
+        a.update("search", &learned);
+        drop(a);
+        // An hour later, long after every window: the server's windows replace the defaults.
+        let (_clock, b) = process(&path, 3600);
+        let snap = b.snapshot();
+        let p = snap.iter().find(|p| p.policy == "trade-search-request-limit").unwrap();
+        assert_eq!(p.windows.iter().map(|w| w.rule.clone()).collect::<Vec<_>>(), vec![RateRule::new("Ip", 3, 10, 60)]);
+    }
+
+    #[test]
+    fn a_damaged_file_is_ignored_and_replaced() {
+        let (_dir, path) = state_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
+        let (_clock, a) = process(&path, 0);
+        a.acquire("search").unwrap();
+        let file = saved(&path);
+        assert_eq!(file.writers.len(), 1);
+        assert_eq!(file.writers[0].policies["trade-search-request-limit"].windows[0].hits_ms, vec![millis(WALL)]);
+    }
+
+    #[test]
+    fn a_lockout_read_back_never_outlasts_the_longest_penalty() {
+        let (_dir, path) = state_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let day_ahead = millis(WALL + S(86_400));
+        let json = format!(
+            r#"{{"writers":[{{"limiter":"trade","id":"old","saved_ms":{day_ahead},
+                "endpoints":{{"search":"trade-search-request-limit"}},
+                "policies":{{"trade-search-request-limit":{{"windows":[{{"rule":"Ip","max_hits":5,"period_s":10,"penalty_s":60,"hits_ms":[{day_ahead}]}}],"blocked_until_ms":{day_ahead}}}}}}}]}}"#
+        );
+        std::fs::write(&path, json).unwrap();
+        let (_clock, a) = process(&path, 0);
+        // The search policy's longest penalty is 1800 s; a hit dated in the future counts as now.
+        assert_eq!(a.wait_time("search"), Duration::from_millis(1_800_500));
+    }
+
+    #[test]
+    fn entries_that_hold_nothing_back_are_dropped() {
+        let (_dir, path) = state_path();
+        let (_clock, a) = process(&path, 0);
+        a.acquire("search").unwrap();
+        drop(a);
+        let (_clock, other) = process_named(&path, 0, "stash");
+        other.acquire("search").unwrap();
+        drop(other);
+        // Past the longest window (300 s) the first run's entry is spent; the other limiter's
+        // entry stays for its own namesakes.
+        let (_clock, b) = process(&path, 400);
+        b.acquire("search").unwrap();
+        let file = saved(&path);
+        let names: Vec<&str> = file.writers.iter().map(|w| w.limiter.as_str()).collect();
+        assert_eq!(names, ["stash", "trade"]);
+        assert_eq!(file.writers[1].saved_ms, millis(WALL + S(400)));
+    }
+
+    #[test]
+    fn nothing_is_written_while_nothing_changes() {
+        let (_dir, path) = state_path();
+        let (clock, a) = process(&path, 0);
+        assert!(!path.exists(), "an empty limiter writes nothing");
+        for _ in 0..4 {
+            a.acquire("search").unwrap();
+        }
+        let written = std::fs::read_to_string(&path).unwrap();
+        clock.advance(S(1));
+        assert!(a.acquire("search").is_err());
+        assert_eq!(a.wait_time("search"), Duration::from_millis(9_500));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
     }
 }
