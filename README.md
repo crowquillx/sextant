@@ -115,9 +115,10 @@ item would do to the whole character: damage, life, effective hit pool, resistan
 slot by slot, exactly as PoB's own item tooltip works it out. Sextant runs your own copy without its
 window, in a separate process with its updates, downloads and file writes switched off. The first
 item takes a few seconds; PoB stops again after 10 minutes unused. Sextant finds it under Windows,
-Wine, Proton, Bottles, rusty-path-of-building or the Flathub app; set the folder on the game's
-settings page if it is elsewhere, or turn it off under **Settings → Widgets → Builds**. From a
-terminal: `sextant pob check build.xml item.txt`.
+Wine, Proton, Bottles, rusty-path-of-building or the Flathub app, and uses the copy in the PoB Redux
+Linux package if there is no other; set the folder on the game's settings page if it is elsewhere, or
+turn it off under **Settings → Widgets → Builds**. From a terminal:
+`sextant pob check build.xml item.txt`.
 
 Inspect (**Alt+V**) also has **Craft with**. Pick a currency to see which modifiers it can add or
 remove, the chance of each and what it costs. PoE 1 also covers the crafting bench, essences,

@@ -9,6 +9,8 @@
 //! could not be read and why, what has no price and why). Two readings are only charted together
 //! or subtracted when they describe the same thing; when they do not, the reason is shown.
 
+mod shelf;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -18,7 +20,7 @@ use sextant_core::Game;
 use sextant_net::ninja::{Confidence, Unpriced};
 use sextant_net::secrets::{POESESSID_KEY, Secret, SecretBackend, SecretStore};
 use sextant_net::stash::{
-    CHARACTER_TAB, StashClient, StashFetch, StashProgress, StashSnapshot, StashTab, TabLayout, ValuedItem, cap_history_per_series, comparable_snapshots, normalize_account_name, value_items,
+    CHARACTER_TAB, SnapshotChange, StashClient, StashFetch, StashProgress, StashSnapshot, StashTab, TabLayout, ValuedItem, comparable_snapshots, normalize_account_name, value_items,
 };
 use sextant_net::{ClientConfig, NetError, PriceIndex, csv_field};
 
@@ -28,6 +30,8 @@ use super::price::{Done, spawn};
 use super::{Engine, Msg};
 use crate::config::Config;
 use crate::ui::model::*;
+
+pub use shelf::History;
 
 const TELEGRAM_KEY: &str = "telegram-bot-token";
 const DISCORD_KEY: &str = "discord-webhook";
@@ -128,6 +132,10 @@ pub struct Snapshot {
     trimmed: bool,
     #[serde(default)]
     auto: bool,
+    /// The number of the file that holds the item lists, when they are there and not in here
+    /// (see `shelf.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    items_file: Option<u64>,
 }
 
 /// The history file's shape before readings recorded their account and coverage.
@@ -276,6 +284,16 @@ impl Snapshot {
         }
     }
 
+    /// The totals alone: the item lists are in file `items_file`, or dropped for good.
+    fn without_items(&self, items_file: Option<u64>) -> Snapshot {
+        let mut s = self.clone();
+        s.snap.items = Vec::new();
+        s.unvalued = Vec::new();
+        s.trimmed = items_file.is_none();
+        s.items_file = items_file;
+        s
+    }
+
     fn incomplete(&self) -> bool {
         self.snap.partial && !self.only_unreadable()
     }
@@ -335,26 +353,8 @@ pub fn not_comparable(newest: &Snapshot, other: &Snapshot) -> Option<String> {
     None
 }
 
-fn history_path() -> PathBuf {
-    Config::state_dir().join("stash-snapshots.json")
-}
-
-fn legacy_path() -> PathBuf {
-    Config::state_dir().join("stash-history.json")
-}
-
 fn book_path() -> PathBuf {
     Config::state_dir().join("stash-tabs.json")
-}
-
-/// The saved readings. A history written before readings recorded their coverage is converted
-/// (and left in place); nothing in it is dropped.
-pub fn load_history() -> Vec<Snapshot> {
-    if history_path().exists() || !legacy_path().exists() {
-        return crate::store::load(&history_path(), "Stash history");
-    }
-    let old: Vec<Legacy> = crate::store::load(&legacy_path(), "Stash history (earlier format)");
-    old.into_iter().map(Snapshot::from).collect()
 }
 
 fn now() -> u64 {
@@ -426,33 +426,26 @@ pub fn snapshot(league: &str, reading: &Reading, prices: &PriceIndex) -> Snapsho
         characters: reading.characters.clone(),
         trimmed: false,
         auto: reading.auto,
+        items_file: None,
     }
 }
 
-/// Adds a reading and keeps the history within bounds: each account and league keeps its
-/// newest [`KEPT_PER_SERIES`] readings, the newest [`DETAILED_PER_SERIES`] of them in full.
-pub fn push_snapshot(history: &mut Vec<Snapshot>, new: Snapshot) {
-    history.push(new);
-    let mut light: Vec<StashSnapshot> = history.iter().map(|s| s.basis(false)).collect();
-    cap_history_per_series(&mut light, KEPT_PER_SERIES);
-    let mut kept = light.iter().peekable();
-    history.retain(|s| {
-        let keep = kept.peek().is_some_and(|k| k.taken_at == s.snap.taken_at && k.league == s.snap.league && k.account == s.snap.account);
-        if keep {
-            kept.next();
-        }
-        keep
-    });
+/// Keeps a history (oldest first) within bounds: each account and league keeps its newest
+/// [`KEPT_PER_SERIES`] readings, the newest [`DETAILED_PER_SERIES`] of them in full.
+/// Newest is what was added last, whatever the clock said.
+fn cap(history: &mut Vec<Arc<Snapshot>>) {
     let mut seen: std::collections::HashMap<(Option<String>, String), usize> = std::collections::HashMap::new();
-    for s in history.iter_mut().rev() {
+    let mut keep = vec![true; history.len()];
+    for (s, keep) in history.iter_mut().zip(&mut keep).rev() {
         let n = seen.entry((s.snap.account.clone(), s.snap.league.clone())).or_default();
         *n += 1;
+        *keep = *n <= KEPT_PER_SERIES;
         if *n > DETAILED_PER_SERIES && !s.trimmed {
-            s.snap.items = Vec::new();
-            s.unvalued = Vec::new();
-            s.trimmed = true;
+            *s = Arc::new(s.without_items(None));
         }
     }
+    let mut keep = keep.into_iter();
+    history.retain(|_| keep.next().unwrap_or(true));
 }
 
 fn item_note(i: &ValuedItem) -> String {
@@ -495,8 +488,24 @@ fn signed_worth(chaos: f64, rate: Option<f64>) -> String {
     format!("{}{} {}", if chaos > 0.0 { "+" } else { "−" }, fmt_amount(m.amount), if m.currency == "divine" { "div" } else { "c" })
 }
 
-/// The Stash tab's view of one account's readings in one league (oldest first).
-pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView {
+/// The list of changes between two readings, or that they cannot be compared.
+type Changes = Option<Arc<Vec<SnapshotChange>>>;
+
+/// What changed between two readings that both have their item lists; `None` when they cannot
+/// be compared.
+fn changes_between(last: &Snapshot, base: &Snapshot) -> Option<Vec<SnapshotChange>> {
+    last.basis(true).changes_since(&base.basis(true))
+}
+
+/// The Stash tab's view of readings that all have what they need in memory.
+fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView {
+    stash_view_with(snaps, query, now, &|last, base| Some(changes_between(last, base).map(Arc::new)))
+}
+
+/// The Stash tab's view of one account's readings in one league (oldest first), of which only
+/// the newest needs its item lists. `changes` says what changed between that one and an earlier
+/// one (as [`changes_between`]), or `None` while that is being worked out.
+fn stash_view_with(snaps: &[&Snapshot], query: &ViewQuery, now: u64, changes: &dyn Fn(&Snapshot, &Snapshot) -> Option<Changes>) -> StashView {
     let mut v = StashView { supported: true, signed_in: true, filter: query.filter.clone(), ..StashView::default() };
     let Some(last) = snaps.last().copied() else { return v };
     let s = &last.snap;
@@ -572,9 +581,11 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
                     if last.trimmed || base.trimmed {
                         v.changes_note = format!("Only the totals of the reading from {ago} earlier were kept (the {DETAILED_PER_SERIES} newest readings keep their item lists), so the items that changed cannot be listed.");
                     } else {
-                        match last.basis(true).changes_since(&base.basis(true)) {
-                            Some(changes) if changes.is_empty() => v.changes_note = "Nothing changed.".to_owned(),
-                            Some(changes) => {
+                        match changes(last, base) {
+                            None => v.changes_note = "Comparing the item lists…".to_owned(),
+                            Some(None) => v.changes_note = "These two snapshots cannot be compared.".to_owned(),
+                            Some(Some(changes)) if changes.is_empty() => v.changes_note = "Nothing changed.".to_owned(),
+                            Some(Some(changes)) => {
                                 let more = changes.len().saturating_sub(CHANGE_ROWS);
                                 v.changes = changes
                                     .iter()
@@ -601,7 +612,6 @@ pub fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView
                                     };
                                 }
                             }
-                            None => v.changes_note = "These two snapshots cannot be compared.".to_owned(),
                         }
                     }
                 }
@@ -1036,11 +1046,68 @@ pub struct StashState {
     /// When a reading was last started (Unix seconds), for the timer.
     last_attempt: u64,
     pub query: ViewQuery,
-    book: Option<TabBook>,
+    book: Option<Arc<TabBook>>,
+    /// The newest reading with its item lists, and the number of the file they came from.
+    newest: Option<(u64, Arc<Snapshot>)>,
+    /// What changed between the two readings compared last.
+    compared: Option<(Compared, Changes)>,
+    /// The two that are being compared now.
+    comparing: Option<Compared>,
+    /// The worker that values and saves a reading; waited for before Sextant exits.
+    saving: Option<std::thread::JoinHandle<()>>,
     /// The tab whose items are marked on the stash.
     pub shown: Option<u32>,
     /// The timer's last word on why it is not running.
     paused: String,
+}
+
+/// Two readings of one series: whose, which league, and when the newer and the older were taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Compared {
+    account: Option<String>,
+    league: String,
+    newer: u64,
+    older: u64,
+}
+
+impl Compared {
+    fn of(newer: &Snapshot, older: &Snapshot) -> Compared {
+        Compared { account: newer.snap.account.clone(), league: newer.snap.league.clone(), newer: newer.snap.taken_at, older: older.snap.taken_at }
+    }
+}
+
+/// What the worker that saves the history hands back.
+pub struct Saved {
+    history: History,
+    /// The reading just added, with its item lists, and the tab layouts it brought.
+    read: Option<(Arc<Snapshot>, Arc<TabBook>)>,
+}
+
+/// The prices to value a reading with, unless the league or the account (`now`) is no longer the
+/// one that was read (`then`): such a reading is dropped.
+fn usable_prices(prices: Option<&Arc<PriceIndex>>, then: (&str, &str), now: (&str, &str)) -> Result<Arc<PriceIndex>, &'static str> {
+    if !same_account(then.1, now.1) {
+        return Err("The account changed while the stash was being read; refresh again.");
+    }
+    prices.filter(|p| then.0 == now.0 && p.league == then.0).cloned().ok_or("The league changed while the stash was being read; refresh again.")
+}
+
+/// Values what a refresh brought back, adds it to the history and saves both that and the tab
+/// layouts. Takes from tens of milliseconds to seconds, so never on the engine thread.
+fn keep_reading(mut history: History, league: &str, reading: &Reading, prices: &PriceIndex, older: &TabBook) -> Saved {
+    let snap = Arc::new(snapshot(league, reading, prices));
+    if snap.snap.partial {
+        let names: Vec<&str> = snap.gaps.iter().map(|(n, _)| n.as_str()).collect();
+        crate::status::warn("stash.read", "Stash tracker", format!("The last reading is partial; not covered: {}.", list(&names)), "The Stash tab lists each one with its reason.");
+    } else {
+        crate::status::ok("stash.read", "Stash tracker", format!("Read {} in {league}.", stash_view(&[&snap], &ViewQuery::default(), now()).coverage));
+    }
+    history.push(snap.clone());
+    history.save();
+    let mut book = TabBook::from_fetch(league, &reading.account, &reading.fetch, prices, now());
+    book.merge_older(older, &reading.fetch.fetched);
+    crate::store::save_reporting(&book_path(), "Stash tab layouts", &book, true);
+    Saved { history, read: Some((snap, Arc::new(book))) }
 }
 
 /// What to do about a refused session.
@@ -1073,8 +1140,8 @@ impl StashState {
         over
     }
 
-    fn book(&mut self) -> &TabBook {
-        self.book.get_or_insert_with(|| crate::store::load(&book_path(), "Stash tab layouts"))
+    fn book(&mut self) -> &Arc<TabBook> {
+        self.book.get_or_insert_with(|| Arc::new(crate::store::load(&book_path(), "Stash tab layouts")))
     }
 }
 
@@ -1361,9 +1428,63 @@ impl Engine {
 
     /// This account's readings in the current league, oldest first. Readings from before the
     /// account was recorded are listed too (and shown as not comparable).
-    fn stash_series(&self) -> Vec<&Snapshot> {
+    fn stash_series(&self) -> Vec<&Arc<Snapshot>> {
         let (league, account) = (self.league(Game::Poe1), self.stash_account());
-        self.stash_history.iter().filter(|s| s.snap.league == league && s.snap.account.as_deref().is_none_or(|a| a.eq_ignore_ascii_case(&account))).collect()
+        self.stash_history.readings.iter().filter(|s| s.snap.league == league && s.snap.account.as_deref().is_none_or(|a| a.eq_ignore_ascii_case(&account))).collect()
+    }
+
+    /// The newest of them with its item lists. They stay in memory while it is the newest; only
+    /// a start and a change of league or account read them from disk.
+    fn stash_newest(&mut self) -> Option<Arc<Snapshot>> {
+        let last = self.stash_series().last().copied()?.clone();
+        let Some(id) = last.items_file else { return Some(last) };
+        if let Some((_, whole)) = self.stash.newest.as_ref().filter(|(of, _)| *of == id) {
+            return Some(whole.clone());
+        }
+        match self.stash_history.whole(&last) {
+            Some(whole) => {
+                self.stash.newest = Some((id, whole.clone()));
+                Some(whole)
+            }
+            None => {
+                self.stash_history.forget_items(id);
+                self.stash_series().last().map(|s| (*s).clone())
+            }
+        }
+    }
+
+    /// Works out what changed between two readings on a worker: the older one's item lists have
+    /// to be read from disk first.
+    fn compare_readings(&mut self, newer: Arc<Snapshot>, older: Arc<Snapshot>) {
+        let pair = Compared::of(&newer, &older);
+        if self.stash.comparing.as_ref() == Some(&pair) {
+            return;
+        }
+        self.stash.comparing = Some(pair.clone());
+        let (history, bus) = (self.stash_history.clone(), self.bus.clone());
+        spawn("stash-compare", move || {
+            let result = match history.whole(&older) {
+                Some(whole) => Ok(changes_between(&newer, &whole)),
+                None => Err(older.items_file.unwrap_or_default()),
+            };
+            bus.post(Msg::Done(Done::StashCompared { pair, result }));
+        });
+    }
+
+    /// The answer; `Err` is the number of an item list that could not be read.
+    pub(super) fn on_stash_compared(&mut self, pair: Compared, result: Result<Option<Vec<SnapshotChange>>, u64>) {
+        if let Err(id) = &result {
+            self.stash_history.forget_items(*id);
+        }
+        // Another one was chosen meanwhile: its answer is the one to wait for.
+        if self.stash.comparing.as_ref() != Some(&pair) {
+            return;
+        }
+        self.stash.comparing = None;
+        if let Ok(changes) = result {
+            self.stash.compared = Some((pair, changes.map(Arc::new)));
+        }
+        self.refresh_stash_view();
     }
 
     fn auto_line(&self) -> String {
@@ -1379,13 +1500,28 @@ impl Engine {
     }
 
     pub(super) fn refresh_stash_view(&mut self) {
+        let mut wanted_pair = None;
         let view = if self.active != Game::Poe1 {
             StashView::default()
         } else if self.session.is_none() || self.cfg.general.account.as_deref().is_none_or(str::is_empty) {
             StashView { supported: true, ..StashView::default() }
         } else {
+            let newest = self.stash_newest();
             let series = self.stash_series();
-            let mut v = stash_view(&series, &self.stash.query, now());
+            let mut snaps: Vec<&Snapshot> = series.iter().map(|s| &***s).collect();
+            if let (Some(last), Some(whole)) = (snaps.last_mut(), &newest) {
+                *last = whole;
+            }
+            let missing = std::cell::Cell::new(None);
+            let mut v = stash_view_with(&snaps, &self.stash.query, now(), &|last, base| {
+                let pair = Compared::of(last, base);
+                let known = self.stash.compared.as_ref().filter(|(of, _)| *of == pair).map(|(_, changes)| changes.clone());
+                if known.is_none() {
+                    missing.set(Some(pair.older));
+                }
+                known
+            });
+            wanted_pair = newest.zip(missing.get().and_then(|at| series.iter().rev().skip(1).find(|s| s.snap.taken_at == at)).map(|s| (*s).clone()));
             for row in &mut v.tab_rows {
                 row.shown = row.index.is_some() && row.index == self.stash.shown;
             }
@@ -1403,6 +1539,9 @@ impl Engine {
             }
             v
         };
+        if let Some((newer, older)) = wanted_pair {
+            self.compare_readings(newer, older);
+        }
         let wanted = std::mem::take(&mut self.icon_wanted);
         self.want_icons(wanted);
         self.ui.update_panel(move |s| s.stash = view);
@@ -1410,7 +1549,7 @@ impl Engine {
 
     /// Writes the newest reading's priced items as CSV into the exports folder, and says where.
     pub(super) fn stash_export(&mut self) {
-        let Some(last) = self.stash_series().last().copied().filter(|s| !s.entries().is_empty()) else {
+        let Some(last) = self.stash_newest().filter(|s| !s.entries().is_empty()) else {
             self.stash_export_note = "There is no reading with priced items to export yet.".to_owned();
             self.toast(self.stash_export_note.clone(), Tone::Warn, 4);
             return self.refresh_stash_view();
@@ -1582,24 +1721,12 @@ impl Engine {
     pub(super) fn on_stash(&mut self, league: String, result: Result<Box<Reading>, StashError>) {
         self.stash_progress.clear();
         match result {
-            Ok(reading) => match self.g(Game::Poe1).prices.clone().filter(|p| p.league == league) {
-                Some(prices) => {
-                    let snap = snapshot(&league, &reading, &prices);
-                    if snap.snap.partial {
-                        let names: Vec<&str> = snap.gaps.iter().map(|(n, _)| n.as_str()).collect();
-                        crate::status::warn("stash.read", "Stash tracker", format!("The last reading is partial; not covered: {}.", list(&names)), "The Stash tab lists each one with its reason.");
-                    } else {
-                        crate::status::ok("stash.read", "Stash tracker", format!("Read {} in {league}.", stash_view(&[&snap], &ViewQuery::default(), now()).coverage));
-                    }
-                    push_snapshot(&mut self.stash_history, snap);
-                    crate::store::save_reporting(&history_path(), "Stash history", &self.stash_history, true);
-                    let mut book = TabBook::from_fetch(&league, &reading.account, &reading.fetch, &prices, now());
-                    book.merge_older(self.stash.book(), &reading.fetch.fetched);
-                    crate::store::save_reporting(&book_path(), "Stash tab layouts", &book, true);
-                    self.stash.book = Some(book);
-                    self.stash.query.compare = None;
+            Ok(reading) => match usable_prices(self.g(Game::Poe1).prices.as_ref(), (&league, &reading.account), (&self.league(Game::Poe1), &self.stash_account())) {
+                Ok(prices) => {
+                    let (history, book) = (self.stash_history.clone(), self.stash.book().clone());
+                    self.stash_worker("Valuing the items…", move || keep_reading(history, &league, &reading, &prices, &book));
                 }
-                None => self.stash_error = "The league changed while the stash was being read; refresh again.".into(),
+                Err(why) => self.stash_error = why.to_owned(),
             },
             Err(e) => {
                 self.stash_error.clone_from(&e.text);
@@ -1611,14 +1738,69 @@ impl Engine {
             }
         }
         self.refresh_stash_view();
+    }
+
+    /// Hands the history to a worker until [`Engine::on_stash_saved`] takes it back. No refresh
+    /// starts while `progress` is shown, so there is one such worker at a time and readings are
+    /// saved in the order they were taken.
+    fn stash_worker(&mut self, progress: &str, job: impl FnOnce() -> Saved + Send + 'static) {
+        self.stash_progress = progress.to_owned();
+        let bus = self.bus.clone();
+        match std::thread::Builder::new().name("sextant-stash-save".into()).spawn(move || bus.post(Msg::Done(Done::StashSaved(Box::new(job()))))) {
+            Ok(worker) => self.stash.saving = Some(worker),
+            Err(e) => self.stash_save_failed(&format!("a worker thread could not be started: {e}")),
+        }
+    }
+
+    fn stash_save_failed(&mut self, why: &str) {
+        self.stash_progress.clear();
+        self.stash_error = format!("The stash reading could not be kept ({why}); refresh again.");
+        crate::status::error("stash.read", "Stash tracker", self.stash_error.clone(), "");
+    }
+
+    pub(super) fn on_stash_saved(&mut self, saved: Saved) {
+        self.stash_progress.clear();
+        self.stash_history = saved.history;
+        if let Some((snap, book)) = saved.read {
+            let id = self.stash_history.readings.iter().rev().find(|r| r.snap.taken_at == snap.snap.taken_at && r.snap.league == snap.snap.league && r.snap.account == snap.snap.account).and_then(|r| r.items_file);
+            self.stash.newest = id.map(|id| (id, snap));
+            self.stash.book = Some(book);
+            self.stash.query.compare = None;
+            // Known by their times, which a clock put back can repeat.
+            (self.stash.compared, self.stash.comparing) = (None, None);
+        }
+        self.refresh_stash_view();
         if self.highlight.is_some() || self.stash.shown.is_some() {
             self.refresh_grid();
+        }
+    }
+
+    /// Saves a history taken over from an older version, away from the engine thread: that is
+    /// one file for each reading with an item list.
+    pub(super) fn save_older_history(&mut self) {
+        if self.stash_history.taking_over() {
+            let mut history = self.stash_history.clone();
+            self.stash_worker("Converting the stash history…", move || {
+                history.save();
+                Saved { history, read: None }
+            });
+        }
+    }
+
+    /// Waits for a reading that is being saved. Called last on the way out.
+    pub(super) fn finish_stash(&mut self) {
+        if let Some(worker) = self.stash.saving.take() {
+            let _ = worker.join();
         }
     }
 
     /// The stash timer; the merchant poll has its own in `sales.rs`. Called once a second.
     pub(super) fn tick_accounts(&mut self) {
         self.tick_sales();
+        if self.stash.saving.as_ref().is_some_and(|w| w.is_finished()) && self.stash.saving.take().is_some_and(|w| w.join().is_err()) {
+            self.stash_save_failed("the worker stopped");
+            self.refresh_stash_view();
+        }
         let mins = u64::from(self.cfg.stash.auto_refresh_minutes);
         if mins == 0 || self.session.is_none() || !self.plays(Game::Poe1) {
             return;
@@ -1659,7 +1841,7 @@ impl Engine {
     /// The tab layouts of the last reading, when it was of the signed-in account's stash.
     fn tab_book(&mut self) -> Option<&TabBook> {
         let account = self.stash_account();
-        Some(self.stash.book()).filter(|b| b.belongs_to(&account))
+        Some(&**self.stash.book()).filter(|b| b.belongs_to(&account))
     }
 }
 
@@ -1756,6 +1938,18 @@ mod tests {
         idx.add_item_overview("UniqueArmour", &fixture("ninja_poe1_item_uniquearmour.json")).unwrap();
         idx.add_item_overview("SkillGem", &fixture("ninja_poe1_item_skillgem.json")).unwrap();
         idx
+    }
+
+    /// A reading of the fixture stash and the prices for it, for the tests of the history file.
+    /// The tabs in `lost` do not arrive.
+    pub(super) fn reading_for_tests(lost: &[u32]) -> Reading {
+        let site = Site::plain();
+        site.fail.lock().unwrap().extend(lost.iter().map(|tab| (*tab, 502)));
+        read(&Arc::new(site), &page_account(), &[], true).unwrap_or_else(|e| panic!("{}", e.text))
+    }
+
+    pub(super) fn prices_for_tests() -> PriceIndex {
+        prices()
     }
 
     fn snap_of(site: &Arc<Site>, only: &[&str], characters: bool) -> (Reading, Snapshot) {
@@ -1856,6 +2050,18 @@ mod tests {
         assert!(v.history_note.contains("incomplete"), "{}", v.history_note);
         assert!(v.delta.is_empty() && v.changes.is_empty());
         assert!(!v.compare[0].reason.is_empty());
+    }
+
+    #[test]
+    fn a_reading_of_another_league_or_account_is_dropped() {
+        let p = Arc::new(prices());
+        let of = |prices: Option<&Arc<PriceIndex>>, league: &str, account: &str| usable_prices(prices, ("Standard", ACCOUNT), (league, account)).map(|_| ());
+        assert_eq!(of(Some(&p), "Standard", "exile#1234"), Ok(()));
+        assert!(of(Some(&p), "Hardcore", ACCOUNT).unwrap_err().contains("league changed"));
+        assert!(of(Some(&p), "Standard", "Other#0001").unwrap_err().contains("account changed"));
+        assert!(of(None, "Standard", ACCOUNT).is_err());
+        // The new league's prices can be in before the settings say so, and the other way round.
+        assert!(usable_prices(Some(&p), ("Hardcore", ACCOUNT), ("Hardcore", ACCOUNT)).is_err());
     }
 
     #[test]
@@ -1995,23 +2201,25 @@ mod tests {
         for n in 0..(DETAILED_PER_SERIES as u64 + 5) {
             let mut s = base.clone();
             s.snap.taken_at = 1_000 + n * 600;
-            push_snapshot(&mut history, s);
+            history.push(Arc::new(s));
+            cap(&mut history);
         }
         // Another league's single reading is not pushed out by the busy one.
         let mut other = base.clone();
         other.snap.league = "Hardcore".into();
         other.snap.taken_at = 5;
-        history.insert(0, other);
+        history.insert(0, Arc::new(other));
         let mut s = base.clone();
         s.snap.taken_at = 900_000;
-        push_snapshot(&mut history, s);
+        history.push(Arc::new(s));
+        cap(&mut history);
         assert!(history.iter().any(|s| s.snap.league == "Hardcore"));
         let trimmed = history.iter().filter(|s| s.snap.league == "Standard" && s.trimmed).count();
         assert_eq!(trimmed, 6);
         let old = history.iter().find(|s| s.snap.league == "Standard" && s.trimmed).unwrap();
         assert!(old.snap.items.is_empty() && old.snap.total_chaos == base.snap.total_chaos && !old.snap.top.is_empty());
         // Comparing with a trimmed reading still gives the total's change, and says why no list.
-        let series: Vec<&Snapshot> = history.iter().filter(|s| s.snap.league == "Standard").collect();
+        let series: Vec<&Snapshot> = history.iter().filter(|s| s.snap.league == "Standard").map(|s| &**s).collect();
         let v = stash_view(&series, &ViewQuery { compare: Some(old.snap.taken_at), ..Default::default() }, 900_100);
         assert!(v.changes.is_empty() && v.changes_note.contains("totals"), "{}", v.changes_note);
     }
