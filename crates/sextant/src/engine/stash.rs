@@ -1527,7 +1527,8 @@ impl Engine {
             self.refresh_stash_view();
             return false;
         };
-        if self.g(Game::Poe1).prices.is_none() {
+        // Old prices to go by for the moment are no measure for a reading that is kept.
+        if self.g(Game::Poe1).prices.as_ref().is_none_or(|p| p.is_refreshing()) {
             self.refresh_prices(Game::Poe1);
             let league = self.league(Game::Poe1);
             // poe.ninja has nothing for a private league: no amount of waiting brings prices.
