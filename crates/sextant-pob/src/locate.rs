@@ -2,7 +2,8 @@
 //!
 //! Path of Building Community (Path of Exile 1) and Path of Building PoE2 are separate programs
 //! with the same layout. An install is recognised by its `manifest.xml`, which names the
-//! project's repository, and by PoB's `Launch.lua`. Two layouts exist:
+//! project's repository, and by PoB's `Launch.lua`. Repackaged copies such as PoB Redux leave the
+//! repository out; `GameVersions.lua` tells their game. Two layouts exist:
 //!
 //! - the installed one, made by PoB's Windows installer and by rusty-path-of-building:
 //!   `manifest.xml`, `Launch.lua`, `Modules/`, … in one folder, PoB's Lua libraries in `lua/`;
@@ -13,7 +14,8 @@
 //! `%LOCALAPPDATA%\Programs` and the program folders; on Linux and macOS rusty-path-of-building
 //! (also as the Flathub app `community.pathofbuilding.PathOfBuilding`), packages in `/opt`, and
 //! the Windows program inside Wine prefixes: `$WINEPREFIX`, `~/.wine`, Lutris and Heroic games in
-//! `~/Games`, Bottles (also as a Flatpak) and Steam's Proton prefixes (also Flatpak Steam).
+//! `~/Games`, Bottles (also as a Flatpak) and Steam's Proton prefixes (also Flatpak Steam). Last,
+//! and only used when none of those is there, the copies inside the PoB Redux package.
 
 use std::collections::HashSet;
 use std::fs;
@@ -34,6 +36,8 @@ pub enum InstallKind {
     Rusty,
     /// A distribution package such as the AUR's, or another copy of the repository.
     Package,
+    /// The copy inside PoB Redux, a separate program built on a changed Path of Building.
+    Redux,
 }
 
 /// One Path of Building on this computer.
@@ -85,7 +89,7 @@ pub fn inspect(dir: &Path, game: Game) -> Result<Install, NotAnInstall> {
 }
 
 /// Every Path of Building for `game` on this computer, the configured folder first, then the
-/// newest version first.
+/// newest version first. PoB Redux's changed copies come after all others, whatever their version.
 pub fn find(game: Game, configured: Option<&Path>) -> Vec<Install> {
     find_in(game, configured, &Places::from_env())
 }
@@ -103,6 +107,8 @@ pub struct Places {
     pub program_files: Vec<PathBuf>,
     /// Folders that hold packages, such as `/opt`.
     pub package_roots: Vec<PathBuf>,
+    /// PoB Redux's folder, with PoE 2 in `pob` and PoE 1 in `pob1`.
+    pub redux: Option<PathBuf>,
 }
 
 impl Places {
@@ -117,6 +123,7 @@ impl Places {
             local_app_data: var("LOCALAPPDATA"),
             program_files: ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(|k| var(k)).collect(),
             package_roots: if cfg!(unix) { vec!["/opt".into(), "/usr/share".into(), "/usr/local/share".into()] } else { Vec::new() },
+            redux: cfg!(target_os = "linux").then(|| "/usr/lib/PoB Redux".into()),
         }
     }
 }
@@ -199,6 +206,9 @@ fn candidates(p: &Places) -> Vec<(PathBuf, InstallKind)> {
             out.extend(pob_children(&dir).map(|d| (d, InstallKind::Wine { prefix: prefix.clone() })));
         }
     }
+    if let Some(redux) = &p.redux {
+        out.extend(["pob", "pob1"].map(|d| (redux.join(d), InstallKind::Redux)));
+    }
     out
 }
 
@@ -222,8 +232,8 @@ pub fn find_in(game: Game, configured: Option<&Path>, places: &Places) -> Vec<In
             add(i, &mut found);
         }
     }
-    // Newest first; the search order breaks ties. The configured one stays first.
-    found[first..].sort_by_key(|i| std::cmp::Reverse(version_key(&i.version)));
+    // Newest first, PoB Redux last; the search order breaks ties. The configured one stays first.
+    found[first..].sort_by_key(|i| (i.kind == InstallKind::Redux, std::cmp::Reverse(version_key(&i.version))));
     found
 }
 
@@ -244,7 +254,7 @@ fn read_install(dir: &Path, kind: InstallKind) -> Option<Install> {
         return None;
     };
     let manifest = fs::read_to_string(root.join("manifest.xml")).ok()?;
-    let game = manifest_game(&manifest).or_else(|| name_game(&root))?;
+    let game = manifest_game(&manifest).or_else(|| tree_game(&script_dir)).or_else(|| name_game(&root))?;
     Some(Install { game, version: manifest_version(&manifest).unwrap_or_default(), lua_dir: lua_dir.filter(|d| d.is_dir()), script_dir, root, kind })
 }
 
@@ -259,7 +269,16 @@ fn manifest_game(manifest: &str) -> Option<Game> {
     }
 }
 
-/// A manifest without its download sources: guessed from the folder's name.
+/// A manifest without its download sources: told by the oldest passive tree PoB lists in
+/// `GameVersions.lua`, `0_1` for Path of Exile 2 and `2_6` for Path of Exile 1.
+fn tree_game(script_dir: &Path) -> Option<Game> {
+    let text = fs::read_to_string(script_dir.join("GameVersions.lua")).ok()?;
+    let list = text.lines().find_map(|l| l.trim_start().strip_prefix("treeVersionList")?.trim_start().strip_prefix('='))?;
+    let (major, _) = list.split('"').nth(1)?.split_once('_')?;
+    Some(if major.parse::<u32>().ok()? == 0 { Game::Poe2 } else { Game::Poe1 })
+}
+
+/// Neither says: guessed from the folder's name.
 fn name_game(root: &Path) -> Option<Game> {
     let name = root.file_name()?.to_str()?.to_lowercase();
     if name.contains("poe2") || name.ends_with('2') {
@@ -353,6 +372,32 @@ mod tests {
     }
 
     #[test]
+    fn a_manifest_without_sources_is_told_by_the_trees() {
+        // PoB Redux: PoE 2 in `pob`, PoE 1 in `pob1`, neither manifest naming a repository.
+        let bare = r#"<PoBVersion><Version number="0.27.0" branch="release" platform="win32" /></PoBVersion>"#;
+        let versions = |list: &str| format!("---@type string[]\ntreeVersionList = {{ {list} }}\nlatestTreeVersion = treeVersionList[#treeVersionList]\n");
+        let t = tempfile::tempdir().unwrap();
+        let (two, one) = (t.path().join("pob"), t.path().join("pob1"));
+        installed(&two, bare);
+        file(&two.join("GameVersions.lua"), &versions(r#""0_1", "0_2", "1_0""#));
+        installed(&one, bare);
+        file(&one.join("GameVersions.lua"), &versions(r#""2_6", "3_6", "3_30""#));
+        assert_eq!(inspect(&two, Game::Poe2).unwrap().version, "0.27.0");
+        assert_eq!(inspect(&two, Game::Poe1), Err(NotAnInstall::OtherGame(Game::Poe2)));
+        assert!(inspect(&one, Game::Poe1).is_ok());
+
+        // A repository copy keeps the file in `src`, and the trees win over the folder's name.
+        let named = t.path().join("PathOfBuilding2");
+        checkout(&named, bare);
+        assert!(inspect(&named, Game::Poe2).is_ok());
+        file(&named.join("src/GameVersions.lua"), &versions(r#""2_6", "3_6""#));
+        assert!(inspect(&named, Game::Poe1).is_ok());
+        // A list that cannot be read leaves the name to decide.
+        file(&named.join("src/GameVersions.lua"), "treeVersionList = {}\n");
+        assert!(inspect(&named, Game::Poe2).is_ok());
+    }
+
+    #[test]
     fn wine_proton_bottles_rusty_flatpak_and_packages_are_found() {
         let t = tempfile::tempdir().unwrap();
         let home = t.path();
@@ -394,6 +439,29 @@ mod tests {
         // A configured folder for the other game is skipped, not used.
         let found = find_in(Game::Poe2, Some(&old), &places(home));
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn pob_redux_is_used_only_without_a_regular_install() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path();
+        let redux = home.join("lib/PoB Redux");
+        for (dir, version, tree) in [("pob", "9.0.0", "0_1"), ("pob1", "9.0.1", "2_6")] {
+            installed(&redux.join(dir), &format!(r#"<PoBVersion><Version number="{version}" /></PoBVersion>"#));
+            file(&redux.join(dir).join("GameVersions.lua"), &format!("treeVersionList = {{ \"{tree}\" }}\n"));
+        }
+        let places = Places { redux: Some(redux.clone()), ..places(home) };
+        let versions = |game, configured| find_in(game, configured, &places).into_iter().map(|i| i.version).collect::<Vec<_>>();
+        assert_eq!(versions(Game::Poe1, None), ["9.0.1"]);
+        assert_eq!(versions(Game::Poe2, None), ["9.0.0"]);
+
+        // Regular installs win, though they are older.
+        installed(&home.join(".local/share/RustyPathOfBuilding1"), MANIFEST1);
+        installed(&home.join(".wine/drive_c/users/me/AppData/Roaming/Path of Building Community (PoE2)"), MANIFEST2);
+        assert_eq!(versions(Game::Poe1, None), ["2.69.1", "9.0.1"]);
+        assert_eq!(versions(Game::Poe2, None), ["0.26.0", "9.0.0"]);
+        // Chosen in the settings, it comes first.
+        assert_eq!(versions(Game::Poe1, Some(&redux.join("pob1"))), ["9.0.1", "2.69.1"]);
     }
 
     #[test]
