@@ -1,6 +1,8 @@
 use super::super::tests::{prices_for_tests, reading_for_tests};
 use super::super::*;
 use super::*;
+use sextant_net::stash::cap_history_per_series;
+use std::collections::HashMap;
 
 const LEAGUE: &str = "Standard";
 
@@ -525,5 +527,209 @@ fn only_the_owner_can_read_the_files() {
     for f in [d.join(TOTALS), item_path(&d, 1), item_path(&d, 2)] {
         assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600, "{}", f.display());
     }
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// A small reading, for the tests that make hundreds.
+fn small() -> Snapshot {
+    let mut b = Player::new().base;
+    b.snap.items.truncate(3);
+    b
+}
+
+fn at(b: &Snapshot, t: u64) -> Snapshot {
+    let mut s = b.clone();
+    s.snap.taken_at = t;
+    s.snap.total_chaos = t as f64;
+    s.snap.items[0].count = t as u32;
+    s
+}
+
+fn times(h: &History) -> Vec<u64> {
+    h.readings.iter().map(|r| r.snap.taken_at).collect()
+}
+
+fn write_whole(d: &Path, old: &[Snapshot]) {
+    std::fs::write(d.join(WHOLE), serde_json::to_vec(old).unwrap()).unwrap();
+}
+
+/// The PC clock was ahead for one reading, then corrected. The player tries the older version
+/// once and comes back.
+#[test]
+fn clock_back_then_downgrade_and_upgrade_keeps_the_newest_reading_newest() {
+    let (d, b) = (dir("clock"), small());
+    let mut old = vec![at(&b, 1000)];
+    write_whole(&d, &old);
+    let mut h = History::load(d.clone());
+    h.push(Arc::new(at(&b, 900_000)));
+    h.push(Arc::new(at(&b, 2000)));
+    assert!(h.save());
+    assert_eq!(times(&History::load(d.clone())), [1000, 900_000, 2000]);
+    old.push(at(&b, 3000));
+    write_whole(&d, &old);
+    let h = History::load(d.clone());
+    assert_ne!(h.readings.last().unwrap().snap.taken_at, 900_000, "order {:?}", times(&h));
+}
+
+/// More than thirty readings after the clock was corrected: whose lists are dropped?
+#[test]
+fn clock_back_then_downgrade_does_not_delete_the_newest_lists() {
+    let (d, b) = (dir("clock-lists"), small());
+    let mut old = vec![at(&b, 1000)];
+    write_whole(&d, &old);
+    let mut h = History::load(d.clone());
+    for n in 0..30 { h.push(Arc::new(at(&b, 900_000 + n))); }
+    for n in 0..10 { h.push(Arc::new(at(&b, 2000 + n))); }
+    assert!(h.save());
+    assert!(!h.readings.last().unwrap().trimmed);
+    old.push(at(&b, 1500));
+    write_whole(&d, &old);
+    let mut h = History::load(d.clone());
+    assert!(h.save());
+    let lost: Vec<u64> = h.readings.iter().filter(|r| (2000..2010).contains(&r.snap.taken_at) && r.trimmed).map(|r| r.snap.taken_at).collect();
+    assert!(lost.is_empty(), "lists deleted of the ten newest readings: {lost:?}");
+}
+
+/// The same reordering without a downgrade: quit or crash in the middle of the first conversion.
+#[test]
+fn conversion_cut_short_keeps_the_order() {
+    let b = small();
+    let old: Vec<Snapshot> = [1000, 900_000, 2000, 2600].iter().map(|t| at(&b, *t)).collect();
+    let full = dir("cut-full");
+    write_whole(&full, &old);
+    let mut h = History::load(full.clone());
+    assert!(h.save());
+    for k in 0..=4u64 {
+        let d = dir("cut");
+        write_whole(&d, &old);
+        std::fs::create_dir_all(d.join(ITEMS)).unwrap();
+        for id in 1..=k { std::fs::copy(item_path(&full, id), item_path(&d, id)).unwrap(); }
+        let mut h = History::load(d.clone());
+        assert!(h.save());
+        assert_eq!(times(&History::load(d.clone())), [1000, 900_000, 2000, 2600], "after {k} lists");
+    }
+}
+
+/// Random saves, crashes at every kind of point, failed writes, damaged totals and trips to the
+/// older version. The clock is put back now and then; there are readings of three series. The order
+/// must be that of adding them.
+#[test]
+fn random_life() {
+    let b = small();
+    for seed in 1..=25u64 {
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut rnd = move |n: u64| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x % n };
+        let (d, tmp) = (dir("life"), dir("life-tmp"));
+        let mut t = 1000_u64;
+        let mut old: Vec<Snapshot> = Vec::new();
+        let mut all: Vec<Snapshot> = Vec::new();
+        let mut make = |rnd: &mut dyn FnMut(u64) -> u64| {
+            t = if rnd(5) == 0 { t.saturating_sub(rnd(900)).max(1) } else { t + 1 + rnd(50) };
+            let mut s = at(&b, t);
+            s.snap.league = ["A", "A", "A", "B"][rnd(4) as usize].into();
+            if rnd(6) == 0 { s.snap.account = Some("Other#1".into()); }
+            s
+        };
+        for _ in 0..rnd(38) { let s = make(&mut rnd); all.push(s.clone()); old.push(s); }
+        if !old.is_empty() { write_whole(&d, &old); }
+        let mut h = History::load(d.clone());
+        let mut log = Vec::new();
+        for _ in 0..25 {
+            let op = rnd(9);
+            log.push(op);
+            match op {
+                0..=2 => { let s = make(&mut rnd); all.push(s.clone()); h.push(Arc::new(s)); assert!(h.save()); }
+                3 => { // the disk refuses a list, or the totals; then it recovers
+                    let block = if rnd(2) == 0 { d.join(format!("{TOTALS}.tmp")) } else { item_path(&d, h.last_id + 1).with_extension("json.tmp") };
+                    let _ = std::fs::remove_file(&block);
+                    std::fs::create_dir_all(&block).unwrap();
+                    let s = make(&mut rnd); all.push(s.clone()); h.push(Arc::new(s));
+                    assert!(!h.save());
+                    std::fs::remove_dir(&block).unwrap();
+                    assert!(h.save());
+                }
+                4 => { // the older version adds readings
+                    if h.taking_over() { continue }
+                    for _ in 0..=rnd(3) { let s = make(&mut rnd); all.push(s.clone()); old.push(s); }
+                    write_whole(&d, &old);
+                    h = History::load(d.clone());
+                }
+                5 | 6 => { // a crash in a save (a conversion too, when one is pending)
+                    copy_dir(&d, &tmp);
+                    let mut g = h.clone();
+                    g.dir = tmp.clone();
+                    let s = make(&mut rnd); g.push(Arc::new(s.clone()));
+                    assert!(g.save());
+                    let had: Vec<u64> = item_files(&d).into_iter().filter(|f| f.1.extension().unwrap() == "json").map(|f| f.0).collect();
+                    let mut new: Vec<u64> = item_files(&tmp).into_iter().map(|f| f.0).filter(|i| !had.contains(i)).collect();
+                    new.sort_unstable();
+                    let stop = rnd(new.len() as u64 + 3) as usize;
+                    std::fs::create_dir_all(d.join(ITEMS)).unwrap();
+                    for id in new.iter().take(stop) { std::fs::copy(item_path(&tmp, *id), item_path(&d, *id)).unwrap(); }
+                    if stop < new.len() { std::fs::write(item_path(&d, new[stop]).with_extension("json.tmp"), "{\"sn").unwrap(); }
+                    if stop > new.len() {
+                        let _ = std::fs::copy(d.join(TOTALS), d.join(format!("{TOTALS}.bak")));
+                        std::fs::copy(tmp.join(TOTALS), d.join(TOTALS)).unwrap();
+                    }
+                    if stop >= new.len() { all.push(s); }
+                    h = History::load(d.clone());
+                }
+                7 => { // damaged totals with a backup
+                    if h.taking_over() || !d.join(format!("{TOTALS}.bak")).exists() { continue }
+                    std::fs::write(d.join(TOTALS), "{").unwrap();
+                    h = History::load(d.clone());
+                }
+                _ => { if !h.taking_over() { h = History::load(d.clone()); } }
+            }
+            let of = |s: &Snapshot| (s.snap.taken_at, s.snap.league.clone(), s.snap.account.clone());
+            assert_eq!(h.readings.iter().map(|r| of(r)).collect::<Vec<_>>(), all.iter().map(of).collect::<Vec<_>>(), "seed {seed} {log:?}");
+            // Each series' newest thirty have their own list (less one list per damaged-totals trip,
+            // which the backup still names).
+            let mut seen: HashMap<_, usize> = HashMap::new();
+            for r in h.readings.iter().rev() {
+                let n = seen.entry((r.snap.league.clone(), r.snap.account.clone())).or_default();
+                *n += 1;
+                if *n <= DETAILED_PER_SERIES && !r.trimmed {
+                    let w = h.whole(r).unwrap_or_else(|| panic!("list gone: seed {seed} {log:?} at {} nth {n}", r.snap.taken_at));
+                    assert_eq!(w.snap.items[0].count, r.snap.taken_at as u32);
+                } else if *n <= DETAILED_PER_SERIES { panic!("trimmed: seed {seed} {log:?} nth {n}"); }
+            }
+        }
+    }
+}
+
+/// The older version adds readings, one of them in the very second of the last one taken over.
+#[test]
+fn a_second_that_comes_twice_hides_nothing_an_older_version_added() {
+    let (d, b) = (dir("twice"), small());
+    let mut old = vec![at(&b, 1_000), at(&b, 2_000)];
+    write_whole(&d, &old);
+    assert!(History::load(d.clone()).save());
+    old.extend([at(&b, 1_500), at(&b, 2_000)]);
+    write_whole(&d, &old);
+    let mut h = History::load(d.clone());
+    assert!(h.save());
+    assert_eq!(times(&History::load(d.clone())), [1_000, 2_000, 1_500, 2_000]);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// Readings the limits dropped are still in the older version's file, and do not come back as
+/// the newest ones when it has run again.
+#[test]
+fn what_the_limits_dropped_stays_dropped_after_a_downgrade() {
+    let (d, b) = (dir("dropped"), small());
+    let mut old: Vec<Snapshot> = (0..20).map(|n| at(&b, 1_000 + n)).collect();
+    write_whole(&d, &old);
+    let mut h = History::load(d.clone());
+    for n in 0..KEPT_PER_SERIES as u64 {
+        h.push(Arc::new(at(&b, 5_000 + n)));
+    }
+    assert!(h.save());
+    old.push(at(&b, 3_000));
+    write_whole(&d, &old);
+    let mut h = History::load(d.clone());
+    assert!(h.save());
+    let expected: Vec<u64> = (5_001..5_000 + KEPT_PER_SERIES as u64).chain([3_000]).collect();
+    assert_eq!(times(&History::load(d.clone())), expected);
     let _ = std::fs::remove_dir_all(d);
 }

@@ -10,11 +10,14 @@
 //! numbered higher than any the totals know of was written just before a save was cut short, or
 //! outlived totals that were damaged, and is taken in again at the next start.
 //!
+//! The order of the readings is the order they were added in, never that of their times: a
+//! computer's clock can run ahead and be put right. What an older version adds to its own file
+//! was added after everything here, since a start of this version takes it in at once.
+//!
 //! The names are numbers rather than anything made from the account or the league, so no name
 //! can point elsewhere or be shared by two series.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -53,6 +56,15 @@ impl Stamp {
     }
 }
 
+/// The last reading of an older version's file when it was taken over, and how many it had. The
+/// limits drop readings from its front, so that one is never further back than this; a later
+/// one can have the same time when the clock was put back.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LastTaken {
+    count: usize,
+    reading: Key,
+}
+
 /// The totals file.
 #[derive(Default, Deserialize)]
 struct Totals {
@@ -60,6 +72,8 @@ struct Totals {
     last_id: u64,
     #[serde(default)]
     taken_over: Option<Stamp>,
+    #[serde(default)]
+    last_taken: Option<LastTaken>,
     readings: Vec<Snapshot>,
 }
 
@@ -67,6 +81,7 @@ struct Totals {
 struct TotalsRef<'a> {
     last_id: u64,
     taken_over: &'a Option<Stamp>,
+    last_taken: &'a Option<LastTaken>,
     readings: Vec<Cow<'a, Snapshot>>,
 }
 
@@ -79,6 +94,8 @@ pub struct History {
     dir: PathBuf,
     last_id: u64,
     taken_over: Option<Stamp>,
+    /// The last reading in that file then: what follows it was added since.
+    last_taken: Option<LastTaken>,
     /// Readings of an older version's file are in here and not all saved yet.
     taking_over: bool,
 }
@@ -88,9 +105,10 @@ impl History {
     /// when that version has added to it since; its file is left as it is.
     pub fn load(dir: PathBuf) -> History {
         let kept: Totals = store::load(&dir.join(TOTALS), LABEL);
-        let mut history = History { readings: kept.readings.into_iter().map(Arc::new).collect(), dir, last_id: kept.last_id, taken_over: kept.taken_over, taking_over: false };
+        let mut history = History { readings: kept.readings.into_iter().map(Arc::new).collect(), dir, last_id: kept.last_id, taken_over: kept.taken_over, last_taken: kept.last_taken, taking_over: false };
+        let named = history.readings.len();
         history.take_in_unnamed();
-        history.take_over();
+        history.take_over(named);
         history
     }
 
@@ -107,44 +125,55 @@ impl History {
             self.last_id = id;
             let Some(whole) = read_items(&self.dir, id, None) else { continue };
             let found = Arc::new(whole.without_items(Some(id)));
-            match self.readings.iter_mut().find(|r| key(r) == key(&found)) {
-                // Its totals were saved earlier, when there was no room for the list.
-                Some(r) if r.trimmed => *r = found,
-                Some(_) => {}
+            // Its totals were saved earlier, when there was no room for the list.
+            match self.readings.iter_mut().find(|r| r.trimmed && same_reading(r, &found)) {
+                Some(r) => *r = found,
                 None => self.readings.push(found),
             }
         }
     }
 
-    fn take_over(&mut self) {
+    /// Adds what an older version's file has and this history does not. The totals named the first
+    /// `named` readings, which stay where they are; the rest were found by their lists alone,
+    /// and may be from a take-over that was cut short.
+    fn take_over(&mut self, named: usize) {
         let Some(found) = [WHOLE, EARLIEST].iter().find_map(|f| Stamp::of(&self.dir, f)) else { return };
         if self.taken_over.as_ref() == Some(&found) {
             return;
         }
         let path = self.dir.join(&found.file);
-        let old: Vec<Snapshot> = if found.file == WHOLE {
+        let mut old: Vec<Snapshot> = if found.file == WHOLE {
             store::load(&path, LABEL)
         } else {
             store::load::<Vec<Legacy>>(&path, "Stash history (earlier format)").into_iter().map(Snapshot::from).collect()
         };
-        // Counted rather than looked up, so that two readings of the same second both stay.
-        let mut known: HashMap<(Option<String>, String, u64), usize> = HashMap::new();
-        for r in &self.readings {
-            let (account, league, at) = key(r);
-            *known.entry((account.map(str::to_owned), league.to_owned(), at)).or_default() += 1;
-        }
-        let fresh = self.readings.is_empty();
+        let last = old.last().map(|s| LastTaken { count: old.len(), reading: key(s) });
+        // Older versions add at the end, so only what follows the last reading taken over is
+        // new. What comes before and is not here was dropped by the limits, and stays dropped.
+        // Without that reading (that file was damaged, say), the last one known here will do.
+        let known = self.last_taken.as_ref().and_then(|last| old.iter().take(last.count).rposition(|s| key(s) == last.reading)).or_else(|| old.iter().rposition(|s| self.readings[..named].iter().any(|r| key(r) == key(s))));
+        old.drain(..known.map_or(0, |n| n + 1));
+        let mut unnamed = self.readings.split_off(named);
+        let mut first_taken = None;
+        let mut added = Vec::new();
         for s in old {
-            let (account, league, at) = key(&s);
-            match known.get_mut(&(account.map(str::to_owned), league.to_owned(), at)) {
-                Some(n) if *n > 0 => *n -= 1,
-                _ => self.readings.push(Arc::new(s)),
-            }
+            added.push(match unnamed.iter().position(|r| same_reading(r, &s)) {
+                Some(n) => {
+                    let r = unnamed.remove(n);
+                    first_taken = first_taken.or(r.items_file);
+                    r
+                }
+                None => Arc::new(s),
+            });
         }
-        if !fresh {
-            self.readings.sort_by_key(|r| r.snap.taken_at);
+        // The others are readings of this version: from before the older one ran, unless their
+        // lists were written after some of its own. With no totals left, that file came first.
+        let (before, after): (Vec<_>, Vec<_>) = unnamed.into_iter().partition(|r| named > 0 && first_taken.is_none_or(|id| r.items_file < Some(id)));
+        self.readings.extend(before.into_iter().chain(added).chain(after));
+        if named > 0 {
             cap(&mut self.readings);
         }
+        self.last_taken = last.or(self.last_taken.take());
         // Taken after reading: a damaged file was replaced by its backup meanwhile.
         self.taken_over = Stamp::of(&self.dir, &found.file);
         self.taking_over = true;
@@ -186,7 +215,7 @@ impl History {
             return false;
         }
         let readings = self.readings.iter().map(|r| if r.trimmed || r.items_file.is_some() { Cow::Borrowed(&**r) } else { Cow::Owned(r.without_items(None)) }).collect();
-        if !store::save_reporting(&self.dir.join(TOTALS), LABEL, &TotalsRef { last_id: self.last_id, taken_over: &self.taken_over, readings }, true) {
+        if !store::save_reporting(&self.dir.join(TOTALS), LABEL, &TotalsRef { last_id: self.last_id, taken_over: &self.taken_over, last_taken: &self.last_taken, readings }, true) {
             return false;
         }
         self.taking_over = false;
@@ -225,9 +254,17 @@ impl History {
     }
 }
 
-/// What tells one reading from another.
-fn key(s: &Snapshot) -> (Option<&str>, &str, u64) {
-    (s.snap.account.as_deref(), &s.snap.league, s.snap.taken_at)
+/// Whose stash a reading is of, in which league, and when it was taken.
+type Key = (Option<String>, String, u64);
+
+fn key(s: &Snapshot) -> Key {
+    (s.snap.account.clone(), s.snap.league.clone(), s.snap.taken_at)
+}
+
+/// Whether two are the same reading, item lists aside. Its time alone does not say so: a clock
+/// that was put back passes the same second twice.
+fn same_reading(a: &Snapshot, b: &Snapshot) -> bool {
+    a.snap.taken_at == b.snap.taken_at && a.without_items(None) == b.without_items(None)
 }
 
 fn item_path(dir: &Path, id: u64) -> PathBuf {

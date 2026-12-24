@@ -20,7 +20,7 @@ use sextant_core::Game;
 use sextant_net::ninja::{Confidence, Unpriced};
 use sextant_net::secrets::{POESESSID_KEY, Secret, SecretBackend, SecretStore};
 use sextant_net::stash::{
-    CHARACTER_TAB, SnapshotChange, StashClient, StashFetch, StashProgress, StashSnapshot, StashTab, TabLayout, ValuedItem, cap_history_per_series, comparable_snapshots, normalize_account_name, value_items,
+    CHARACTER_TAB, SnapshotChange, StashClient, StashFetch, StashProgress, StashSnapshot, StashTab, TabLayout, ValuedItem, comparable_snapshots, normalize_account_name, value_items,
 };
 use sextant_net::{ClientConfig, NetError, PriceIndex, csv_field};
 
@@ -432,25 +432,20 @@ pub fn snapshot(league: &str, reading: &Reading, prices: &PriceIndex) -> Snapsho
 
 /// Keeps a history (oldest first) within bounds: each account and league keeps its newest
 /// [`KEPT_PER_SERIES`] readings, the newest [`DETAILED_PER_SERIES`] of them in full.
+/// Newest is what was added last, whatever the clock said.
 fn cap(history: &mut Vec<Arc<Snapshot>>) {
-    let mut light: Vec<StashSnapshot> = history.iter().map(|s| s.basis(false)).collect();
-    cap_history_per_series(&mut light, KEPT_PER_SERIES);
-    let mut kept = light.iter().peekable();
-    history.retain(|s| {
-        let keep = kept.peek().is_some_and(|k| k.taken_at == s.snap.taken_at && k.league == s.snap.league && k.account == s.snap.account);
-        if keep {
-            kept.next();
-        }
-        keep
-    });
     let mut seen: std::collections::HashMap<(Option<String>, String), usize> = std::collections::HashMap::new();
-    for s in history.iter_mut().rev() {
+    let mut keep = vec![true; history.len()];
+    for (s, keep) in history.iter_mut().zip(&mut keep).rev() {
         let n = seen.entry((s.snap.account.clone(), s.snap.league.clone())).or_default();
         *n += 1;
+        *keep = *n <= KEPT_PER_SERIES;
         if *n > DETAILED_PER_SERIES && !s.trimmed {
             *s = Arc::new(s.without_items(None));
         }
     }
+    let mut keep = keep.into_iter();
+    history.retain(|_| keep.next().unwrap_or(true));
 }
 
 fn item_note(i: &ValuedItem) -> String {
@@ -1770,6 +1765,8 @@ impl Engine {
             self.stash.newest = id.map(|id| (id, snap));
             self.stash.book = Some(book);
             self.stash.query.compare = None;
+            // Known by their times, which a clock put back can repeat.
+            (self.stash.compared, self.stash.comparing) = (None, None);
         }
         self.refresh_stash_view();
         if self.highlight.is_some() || self.stash.shown.is_some() {
