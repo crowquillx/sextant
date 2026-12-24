@@ -9,6 +9,8 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 use crate::protocol::Reply;
+#[cfg(any(feature = "engine", test))]
+use crate::protocol::Request;
 
 /// What the worker is told on its command line.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -109,7 +111,6 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> i32 {
 #[cfg(feature = "engine")]
 fn serve(args: &Args, out: &mut dyn Write, input: &mut dyn BufRead) -> i32 {
     use crate::engine::{Engine, Paths};
-    use crate::protocol::Request;
     let engine = match Engine::start(&Paths { script_dir: &args.script_dir, lua_dir: args.lua_dir.as_deref(), user_dir: &args.user_dir }) {
         Ok(e) => e,
         Err(message) => {
@@ -120,6 +121,22 @@ fn serve(args: &Args, out: &mut dyn Write, input: &mut dyn BufRead) -> i32 {
     if send(out, &Reply::Ready { version: engine.version().to_owned() }).is_err() {
         return 1;
     }
+    let answer = |request| match request {
+        Request::Quit => None,
+        Request::Load { xml } => Some(engine.load(&xml).map(|baseline| Reply::Loaded { baseline })),
+        Request::Import { character } => Some(engine.import(&character).map(|(baseline, xml)| Reply::Imported { baseline, xml })),
+        Request::Compare { item, slot } => Some(engine.compare(&item, slot.as_deref()).map(|comparison| Reply::Compared { comparison })),
+    };
+    answer_requests(out, input, answer, || {
+        engine.collect_if_grown();
+    })
+}
+
+/// Answers requests until the input closes or `answer` has nothing to say (quit); returns the exit
+/// code. `tidy` runs after each reply, errors too, once the reply is out: nobody waits for it
+/// unless they ask again meanwhile.
+#[cfg(any(feature = "engine", test))]
+fn answer_requests(out: &mut dyn Write, input: &mut dyn BufRead, mut answer: impl FnMut(Request) -> Option<Result<Reply, String>>, mut tidy: impl FnMut()) -> i32 {
     let mut line = String::new();
     loop {
         line.clear();
@@ -131,16 +148,17 @@ fn serve(args: &Args, out: &mut dyn Write, input: &mut dyn BufRead) -> i32 {
             continue;
         }
         let reply = match serde_json::from_str::<Request>(&line) {
-            Ok(Request::Quit) => return 0,
-            Ok(Request::Load { xml }) => engine.load(&xml).map(|baseline| Reply::Loaded { baseline }),
-            Ok(Request::Import { character }) => engine.import(&character).map(|(baseline, xml)| Reply::Imported { baseline, xml }),
-            Ok(Request::Compare { item, slot }) => engine.compare(&item, slot.as_deref()).map(|comparison| Reply::Compared { comparison }),
+            Ok(request) => match answer(request) {
+                Some(reply) => reply,
+                None => return 0,
+            },
             Err(e) => Err(format!("request not understood: {e}")),
         }
         .unwrap_or_else(|message| Reply::Error { message });
         if send(out, &reply).is_err() {
             return 1;
         }
+        tidy();
     }
 }
 
@@ -153,6 +171,7 @@ fn serve(_args: &Args, out: &mut dyn Write, _input: &mut dyn BufRead) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
 
     #[test]
     fn arguments_round_trip() {
@@ -161,5 +180,55 @@ mod tests {
         assert!(Args::parse(Vec::<OsString>::new()).is_err());
         assert!(Args::parse(["--script-dir".into()]).is_err());
         assert!(Args::parse(["--bogus".into(), "x".into()]).is_err());
+    }
+
+    /// Notes what reaches the client and when, in one list with everything else that happens.
+    struct Pipe<'a> {
+        log: &'a RefCell<Vec<String>>,
+        broken: bool,
+    }
+
+    impl Write for Pipe<'_> {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.broken {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.log.borrow_mut().push(String::from_utf8_lossy(data).trim().to_owned());
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.log.borrow_mut().push("flush".into());
+            Ok(())
+        }
+    }
+
+    fn serve_fake(input: &str, broken: bool) -> (i32, Vec<String>) {
+        let log = RefCell::new(Vec::new());
+        let answer = |request| match request {
+            Request::Quit => None,
+            Request::Load { .. } => Some(Ok(Reply::Ready { version: "1".into() })),
+            _ => Some(Err("no such item".into())),
+        };
+        let code = answer_requests(&mut Pipe { log: &log, broken }, &mut input.as_bytes(), answer, || log.borrow_mut().push("tidy".into()));
+        (code, log.into_inner())
+    }
+
+    #[test]
+    fn replies_are_out_before_memory_is_tidied() {
+        let requests = "{\"op\":\"load\",\"xml\":\"x\"}\n\n{\"op\":\"compare\",\"item\":\"x\",\"slot\":null}\nnonsense\n";
+        let (code, log) = serve_fake(requests, false);
+        assert_eq!(code, 0);
+        assert_eq!(log.len(), 9, "{log:?}");
+        for (i, reply) in ["ready", "no such item", "request not understood"].iter().enumerate() {
+            assert!(log[i * 3].contains(reply), "{log:?}");
+            assert_eq!(log[i * 3 + 1..i * 3 + 3], ["flush", "tidy"]);
+        }
+    }
+
+    #[test]
+    fn quitting_or_a_closed_pipe_ends_the_worker_without_tidying() {
+        assert_eq!(serve_fake("{\"op\":\"quit\"}\n{\"op\":\"load\",\"xml\":\"x\"}\n", false), (0, vec![]));
+        assert_eq!(serve_fake("{\"op\":\"load\",\"xml\":\"x\"}\n", true), (1, vec![]));
     }
 }

@@ -1,5 +1,6 @@
 //! Path of Building's Lua code running in LuaJIT, inside the worker process.
 
+use std::cell::Cell;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Instant;
@@ -10,6 +11,15 @@ use crate::stats::{Baseline, Comparison};
 
 const HOST: &str = include_str!("lua/host.lua");
 const SEXTANT: &str = include_str!("lua/sextant.lua");
+
+/// How much Lua's memory may grow between two full collections, in bytes. One collection walks
+/// everything PoB keeps (about 180 MB, 0.4 s); a comparison leaves a few MB behind.
+const GROWTH: usize = 100_000_000;
+
+/// Whether a full collection is worth its time with `used` bytes in use, when the last one left `kept`.
+fn collection_due(kept: Option<usize>, used: usize) -> bool {
+    kept.is_none_or(|kept| used > kept.saturating_add(GROWTH))
+}
 
 /// Where PoB is, and the folder it may treat as its user folder (never created or written).
 pub struct Paths<'a> {
@@ -22,6 +32,8 @@ pub struct Paths<'a> {
 pub struct Engine {
     lua: Lua,
     version: String,
+    /// Bytes in use after the last full collection; `None` before the first.
+    kept: Cell<Option<usize>>,
 }
 
 fn path_text(p: &Path) -> String {
@@ -128,7 +140,7 @@ impl Engine {
         };
         setup().map_err(|e| format!("Path of Building did not start: {}", first_line(&e.to_string())))?;
         let version: String = lua.globals().get::<Function>("sextant_version").and_then(|f| f.call(())).unwrap_or_default();
-        Ok(Engine { lua, version })
+        Ok(Engine { lua, version, kept: Cell::new(None) })
     }
 
     pub fn version(&self) -> &str {
@@ -142,9 +154,18 @@ impl Engine {
         if let Some(e) = json.get("error").and_then(|e| e.as_str()) {
             return Err(e.to_owned());
         }
-        // PoB's tables keep growing garbage between calls; collect it while idle.
-        let _ = self.lua.gc_collect();
         Ok(json)
+    }
+
+    /// Collects the garbage PoB's calls leave behind, if enough has piled up; says whether it did.
+    /// Slow, so for after the answer is out. Failed calls leave garbage too.
+    pub fn collect_if_grown(&self) -> bool {
+        let due = collection_due(self.kept.get(), self.lua.used_memory());
+        if due {
+            let _ = self.lua.gc_collect();
+            self.kept.set(Some(self.lua.used_memory()));
+        }
+        due
     }
 
     /// Loads a build from its PoB XML and returns its numbers.
@@ -214,5 +235,36 @@ mod tests {
         assert_eq!(j["c"], "x");
         assert!(j["d"].is_null());
         assert_eq!(j["e"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_collection_waits_until_memory_has_grown() {
+        assert!(collection_due(None, 0));
+        assert!(!collection_due(Some(180_000_000), 180_000_000));
+        assert!(!collection_due(Some(180_000_000), 180_000_000 + GROWTH));
+        assert!(collection_due(Some(180_000_000), 180_000_001 + GROWTH));
+        // Lua's own collector may have left less than the last full collection did.
+        assert!(!collection_due(Some(180_000_000), 90_000_000));
+    }
+
+    #[test]
+    fn garbage_of_calls_is_collected_now_and_then_even_when_they_fail() {
+        // Stands in for PoB: every call leaves about 5 MB behind, and Lua's own collector is off.
+        let lua = Lua::new();
+        lua.gc_stop();
+        lua.load(r#"local n = 0 function sextant_compare(item) n = n + 1 local s = (item .. n):rep(1000000) return { error = #s > 0 and "no such item" } end"#).exec().unwrap();
+        let engine = Engine { lua, version: "1".into(), kept: Cell::new(None) };
+        let (mut collected, mut most) = (0, 0);
+        for _ in 0..100 {
+            assert_eq!(engine.compare("item", None), Err("no such item".into()));
+            most = most.max(engine.lua.used_memory());
+            if engine.collect_if_grown() {
+                collected += 1;
+                // A full collection turns Lua's own collector on again.
+                engine.lua.gc_stop();
+            }
+        }
+        assert!((2..=20).contains(&collected), "{collected} collections");
+        assert!(most < 2 * GROWTH, "{most} bytes");
     }
 }
