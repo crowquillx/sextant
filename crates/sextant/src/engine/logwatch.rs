@@ -1560,13 +1560,17 @@ mod tests {
     fn follow(path: &Path, set: &mut Set, act: impl FnOnce(&dyn Fn())) -> (Vec<EventKind>, Vec<usize>) {
         let options = TailerOptions { start: StartAt::LastBytes(BACKLOG_BYTES), poll_interval: Duration::from_millis(10), use_notify: false };
         let (tailer, messages) = LogTailer::spawn_with(path, Game::Poe1, options).unwrap();
-        // Long enough for several polls.
+        // Until the tailer has read all there is, or has seen that the file is gone.
         act(&|| {
-            let read = tailer.status().last_read;
-            while tailer.status().last_read == read || !tailer.status().caught_up {
+            let begun = Instant::now();
+            let caught_up = || {
+                let st = tailer.status();
+                st.caught_up && std::fs::metadata(path).map_or(!st.open, |m| st.open && st.position == m.len())
+            };
+            while !caught_up() {
+                assert!(begun.elapsed() < Duration::from_secs(60), "{:?}", tailer.status());
                 std::thread::sleep(Duration::from_millis(5));
             }
-            std::thread::sleep(Duration::from_millis(100));
         });
         drop(tailer);
         let got = std::cell::RefCell::new(Vec::new());
@@ -1602,6 +1606,9 @@ mod tests {
         let done = set.trades.history().len();
         assert!(done > 0, "the sample completes a trade");
         let (news, history) = follow(&path, &mut set, |wait| {
+            wait();
+            // As a copy does it when a poll comes in between: empty first.
+            std::fs::write(&path, "").unwrap();
             wait();
             std::fs::copy(SAMPLE, &path).unwrap();
             wait();

@@ -11,7 +11,9 @@
 //!
 //! A log can also turn up late, go away and come back (a drive mounted late or dropping out).
 //! It is then read no further back than at start-up, and what it held already is reported as
-//! history ([`TailMessage::Backlog`]), not as the game writing now.
+//! history ([`TailMessage::Backlog`]), not as the game writing now. One that is still being
+//! copied into place is waited for (`SETTLE`). A copy slower than that looks like the game
+//! writing: what comes after the first pause passes for new.
 
 use crate::event::{LogEvent, LogTime, line_time, parse_line};
 use sextant_core::game::Game;
@@ -22,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Where to start reading an existing file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +51,22 @@ const KEPT: usize = 256;
 /// How much older than our last look at the path a line or a file may seem and still be new: log
 /// lines are stamped in whole seconds, and FAT drives keep file times in steps of two.
 const CLOCK_SLACK: Duration = Duration::from_secs(3);
+/// An old file still being copied into place is read once it has grown by less than [`CHUNK`]
+/// in this long: more than the game writes in that time, less than a copy does.
+const SETTLE: Duration = Duration::from_secs(1);
+/// How long after its first line a file that turned up may still prove to be an old one that is
+/// being copied into place.
+const WATCHED: Duration = Duration::from_secs(60);
+
+/// A file that was not at the path before, while it is not settled whether the game has just
+/// started it or an old one is being copied there.
+#[derive(Clone, Copy, Debug)]
+struct Arrival {
+    /// When the path was last seen without it, or it was last seen empty.
+    since: SystemTime,
+    /// The time of its first line, in seconds by the log's own clock, and when that was read.
+    first: Option<(i64, Instant)>,
+}
 
 /// Incremental reader of new complete lines. Synchronous and deterministic; the
 /// background [`LogTailer`] drives it, tests call it directly.
@@ -75,6 +93,10 @@ pub struct TailReader {
     /// older lines was not started by the game since.
     looked: SystemTime,
     backlog: Option<usize>,
+    arrival: Option<Arrival>,
+    /// The file is an old one that may still be growing by being copied: nothing is read until it
+    /// settles, so that it comes in one piece and no more than its end. Its length, and when.
+    copying: Option<(Instant, u64)>,
 }
 
 impl TailReader {
@@ -97,6 +119,8 @@ impl TailReader {
             kept: Vec::new(),
             looked: SystemTime::now(),
             backlog: None,
+            arrival: None,
+            copying: None,
         };
         // Position now, so lines appended after construction are never missed.
         match probe(&r.path) {
@@ -163,16 +187,39 @@ impl TailReader {
         self.gone && found.id == self.id && !self.kept.is_empty() && ahead.is_some_and(|n| self.cap.is_none_or(|cap| n <= cap)) && same().unwrap_or(false)
     }
 
-    /// Whether a file that was not at the path when it was last looked at held these lines before
-    /// that: it was last written earlier, or `lines`, all it holds, span more time than has passed
-    /// since.
-    fn is_old(&self, modified: Option<SystemTime>, lines: &[String]) -> bool {
-        let since = SystemTime::now().duration_since(self.looked).unwrap_or_default() + CLOCK_SLACK;
-        let untouched = modified.and_then(|m| SystemTime::now().duration_since(m).ok()).is_some_and(|age| age > since);
-        let first = lines.iter().find_map(|l| line_time(l));
-        let last = lines.iter().rev().find_map(|l| line_time(l));
-        let span = first.zip(last).map_or(0, |(a, b)| (b.unix_secs() - a.unix_secs()).unsigned_abs());
-        untouched || span > since.as_secs()
+    /// Decides what a file that turned up is, from the lines read from it by now: `lines[from..]`
+    /// are the new ones, `more` says it is longer than what is read back, `modified` when it was
+    /// last written (given at the first look only: later it says when the copying went on).
+    ///
+    /// It is old when it was last written before the path was seen without it, or when its lines
+    /// span more time than has passed since then. An empty file says nothing yet: a copy starts
+    /// as one, and so does the game's own log.
+    fn judge(&mut self, mut arrival: Arrival, lines: &mut Vec<String>, from: usize, more: bool, modified: Option<SystemTime>, len: u64) {
+        let now = SystemTime::now();
+        if self.pos == 0 && !more {
+            arrival.since = now;
+            self.arrival = Some(arrival);
+            return;
+        }
+        let since = now.duration_since(arrival.since).unwrap_or_default() + CLOCK_SLACK;
+        let mut times = lines[from..].iter().filter_map(|l| line_time(l)).map(|t| t.unix_secs());
+        if arrival.first.is_none() {
+            arrival.first = lines[from..].iter().find_map(|l| line_time(l)).map(|t| (t.unix_secs(), Instant::now()));
+        }
+        let span = arrival.first.zip(times.next_back()).map_or(0, |((a, _), b)| (b - a).unsigned_abs());
+        let old = more || span > since.as_secs();
+        let untouched = modified.and_then(|m| now.duration_since(m).ok()).is_some_and(|age| age > since);
+        if lines.len() > from && (untouched || old && self.cap.is_none()) {
+            self.backlog = Some(from);
+        } else if old && self.cap.is_some() {
+            lines.truncate(from);
+            self.file = None;
+            self.pos = 0;
+            self.kept.clear();
+            self.copying = Some((Instant::now(), len));
+        } else if self.cap.is_some() && arrival.first.is_none_or(|(_, at)| at.elapsed() < WATCHED) {
+            self.arrival = Some(arrival);
+        }
     }
 
     fn open(&mut self, start: StartAt, found: Probe) -> io::Result<()> {
@@ -192,6 +239,8 @@ impl TailReader {
         self.partial.clear();
         self.overflow = false;
         self.kept.clear();
+        self.arrival = None;
+        self.copying = None;
         self.pos = match start {
             StartAt::End => found.len,
             StartAt::Beginning => 0,
@@ -222,7 +271,7 @@ impl TailReader {
             // it is the same file again (its drive was gone for a while). What was written to the
             // old file before it went is still read through the kept handle.
             if let Some(mut old) = self.file.take() {
-                let _ = self.read_from(&mut old, &mut lines);
+                let _ = self.read_from(&mut old, u64::MAX, &mut lines);
             }
             self.gone |= std::mem::take(&mut self.open);
             self.start = self.from_start();
@@ -234,6 +283,8 @@ impl TailReader {
         let modified = on_disk.modified;
         // Index of the first line of a file that was not there at the last look.
         let mut turned_up = None;
+        let mut settled = false;
+        let arrival = Arrival { since: self.looked, first: None };
         if !self.open && self.is_back(&on_disk) {
             self.open = true;
             self.gone = false;
@@ -242,23 +293,46 @@ impl TailReader {
             self.open(self.start, on_disk.take())?;
             self.rotated |= replaced;
             self.start = self.from_start();
+            self.arrival = Some(arrival);
             turned_up = Some(0);
         } else if id != self.id {
             // Replaced: first the rest of the old file, which the kept handle still reads.
             if let Some(mut old) = self.file.take() {
-                let _ = self.read_from(&mut old, &mut lines);
+                let _ = self.read_from(&mut old, u64::MAX, &mut lines);
             }
             self.open(self.from_start(), on_disk.take())?;
             self.rotated = true;
+            self.arrival = Some(arrival);
             turned_up = Some(lines.len());
+        } else if let Some((at, was)) = self.copying {
+            self.looked = SystemTime::now();
+            if at.elapsed() < SETTLE {
+                return Ok(lines);
+            }
+            if len.abs_diff(was) >= CHUNK as u64 {
+                self.copying = Some((Instant::now(), len));
+                return Ok(lines);
+            }
+            self.open(self.from_start(), on_disk.take())?;
+            turned_up = Some(0);
+            settled = true;
         } else if len < self.pos {
             self.rotated = true;
+            self.arrival = None;
             self.pos = 0;
             self.partial.clear();
             self.overflow = false;
             self.kept.clear();
         }
-        let skipped = self.pos > 0;
+        // Nothing the game starts between two looks is longer than what is read back. While that
+        // is open, no more is read than was there at this look: a copy may be growing.
+        let ahead = len.saturating_sub(self.pos);
+        let more = turned_up.is_some() && self.pos > 0 || self.cap.is_some_and(|cap| ahead > cap);
+        let upto = match self.arrival {
+            Some(_) if more && turned_up.is_none() => self.pos,
+            Some(_) => len,
+            None => u64::MAX,
+        };
         // Windows: read through the handle of this poll (closed when `on_disk` drops).
         let mut file = match (self.file.take(), on_disk.file.take()) {
             (Some(kept), _) => (kept, true),
@@ -266,7 +340,7 @@ impl TailReader {
             // Unix: the file is back, or the handle kept on it stopped working.
             (None, None) => (File::open(&self.path)?, true),
         };
-        let read = self.read_from(&mut file.0, &mut lines);
+        let read = self.read_from(&mut file.0, upto, &mut lines);
         // A handle that fails is not kept: one to a drive that dropped out fails for good, also
         // once the drive is back.
         if file.1 && read.is_ok() {
@@ -279,8 +353,13 @@ impl TailReader {
             self.open = false;
             return if lines.is_empty() { read.map(|()| lines) } else { Ok(lines) };
         }
-        // Nothing the game starts between two looks is longer than what is read back.
-        self.backlog = turned_up.filter(|&i| i < lines.len() && (skipped || self.is_old(modified, &lines[i..])));
+        if settled {
+            self.backlog = (!lines.is_empty()).then_some(0);
+        } else if read.is_ok()
+            && let Some(arrival) = self.arrival.take()
+        {
+            self.judge(arrival, &mut lines, turned_up.unwrap_or(0), more, turned_up.and(modified), len);
+        }
         self.looked = SystemTime::now();
         // Lines read before a failing read are not lost: the position is past them already.
         match read {
@@ -289,9 +368,10 @@ impl TailReader {
         }
     }
 
-    /// Reads `file` from the current position to its end, adding each complete line.
-    fn read_from(&mut self, file: &mut File, lines: &mut Vec<String>) -> io::Result<()> {
+    /// Reads `file` from the current position to its end, or to `upto`, adding each complete line.
+    fn read_from(&mut self, file: &mut File, upto: u64, lines: &mut Vec<String>) -> io::Result<()> {
         file.seek(SeekFrom::Start(self.pos))?;
+        let mut file = file.take(upto.saturating_sub(self.pos));
         let mut buf = vec![0u8; CHUNK];
         loop {
             let n = file.read(&mut buf)?;
@@ -828,11 +908,13 @@ mod tests {
             let mut r = TailReader::new(&path, StartAt::LastBytes(cap));
             assert!(r.read_new().unwrap().is_empty());
             append(&path, all.as_bytes());
+            written(&path, 3600);
             let late = r.read_new().unwrap();
             assert!(late.len() < 8 && whole.ends_with(&late.iter().map(String::as_str).collect::<Vec<_>>()), "{cap}: {late:?}");
             assert_eq!((r.take_backlog(), r.take_backlog(), r.take_rotated()), (Some(0), None, false));
             // Another one in its place.
             append(&dir.path().join("new"), format!("{all}{}", numbered(1000, 1, 60)).as_bytes());
+            written(&dir.path().join("new"), 3600);
             std::fs::rename(dir.path().join("new"), &path).unwrap();
             let swapped = r.read_new().unwrap();
             assert!((1..8).contains(&swapped.len()) && swapped.last().unwrap().ends_with("1000"), "{cap}: {swapped:?}");
@@ -948,11 +1030,92 @@ mod tests {
             r.read_new().unwrap();
             // Written in place: the number stays.
             std::fs::write(&away, &text).unwrap();
+            written(&away, 3600);
             std::fs::rename(&away, &path).unwrap();
             let lines = r.read_new().unwrap();
             assert!(lines.len() < 20 && text.ends_with(&format!("{}\r\n", lines.last().unwrap())), "{lines:?}");
             assert_eq!((r.take_rotated(), r.take_backlog()), (true, Some(0)));
         }
+    }
+
+    /// Reads until something comes, as the tailer's polls do: the lines and where history starts.
+    fn poll(r: &mut TailReader) -> (Vec<String>, Option<usize>) {
+        let begun = Instant::now();
+        loop {
+            let lines = r.read_new().unwrap();
+            if !lines.is_empty() || begun.elapsed() > SETTLE * 10 {
+                return (lines, r.take_backlog());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A copy starts as an empty file, which says nothing about its age: whether the old lines
+    /// follow at once or bit by bit, they are history, in one piece and no more than the cap.
+    #[test]
+    fn an_old_log_copied_into_place_is_history_even_when_first_seen_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let all = numbered(0, 1000, 60);
+        for (i, chunk) in [all.len(), all.len() / 7, 30].into_iter().enumerate() {
+            for cap in [1 << 20, 1000] {
+                let path = dir.path().join(format!("{i}-{cap}"));
+                let mut r = TailReader::new(&path, StartAt::LastBytes(cap));
+                assert!(r.read_new().unwrap().is_empty());
+                append(&path, b"");
+                assert!(r.read_new().unwrap().is_empty() && r.is_open());
+                // The first bits may hold a line or two that could be the game's; no more.
+                let mut early = 0;
+                for part in all.as_bytes().chunks(chunk) {
+                    append(&path, part);
+                    // However slow this machine is, the copy has not paused.
+                    if let Some((at, _)) = &mut r.copying {
+                        *at = Instant::now();
+                    }
+                    early += r.read_new().unwrap().len();
+                    assert_eq!(r.take_backlog(), None);
+                }
+                assert!(early <= 1, "{early} old lines passed for new");
+                let (lines, backlog) = poll(&mut r);
+                assert_eq!((lines.len() == 1000, lines.len() < 20, backlog), (cap > 1000, cap == 1000, Some(0)));
+                assert!(all.ends_with(&format!("{}\r\n", lines.last().unwrap())));
+                append(&path, b"news\n");
+                assert_eq!((poll(&mut r), r.take_rotated()), ((vec!["news".to_owned()], None), false));
+            }
+        }
+    }
+
+    /// The game's own log is empty at first too: its first lines are news, at once.
+    #[test]
+    fn a_new_log_first_seen_empty_is_news() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        let mut r = TailReader::new(&path, StartAt::LastBytes(1 << 20));
+        assert!(r.read_new().unwrap().is_empty());
+        append(&path, b"");
+        for _ in 0..3 {
+            assert!(r.read_new().unwrap().is_empty());
+        }
+        // Whatever the clock of the log says: only how far its lines are apart counts.
+        for i in 0..20 {
+            append(&path, numbered(500, 1, 1).as_bytes());
+            assert_eq!((r.read_new().unwrap().len(), r.take_backlog()), (1, None), "line {i}");
+        }
+    }
+
+    /// A copy that goes away before it is done is not taken for the file when it is back.
+    #[test]
+    fn a_copy_that_breaks_off_is_started_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        let mut r = TailReader::new(&path, StartAt::LastBytes(1 << 20));
+        assert!(r.read_new().unwrap().is_empty());
+        append(&path, numbered(0, 50, 60).as_bytes());
+        assert!(r.read_new().unwrap().is_empty() && r.is_open());
+        std::fs::remove_file(&path).unwrap();
+        assert!(r.read_new().unwrap().is_empty() && !r.is_open());
+        append(&path, numbered(0, 100, 60).as_bytes());
+        let (lines, backlog) = poll(&mut r);
+        assert_eq!((lines.len(), backlog), (100, Some(0)));
     }
 
     /// The message order a listener sees when an old log turns up after the start.
