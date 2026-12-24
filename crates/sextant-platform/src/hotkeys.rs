@@ -103,6 +103,41 @@ struct OpenDevice {
     device: RawDevice,
 }
 
+/// What the kernel queues for us, as `(event type, bits of the codes let through)`, one bit a
+/// code; type 0 holds the types themselves. Everything [`Worker::drain`] acts on must be here:
+/// keys and buttons (no mask of their own, so all of them pass) and the wheel. `EV_SYN`, and with
+/// it `SYN_DROPPED`, is never held back by the kernel.
+///
+/// A bitmap is one `usize`, because the kernel takes only whole longs; codes past its end are
+/// held back, and `REL_CNT` and `EV_CNT` both fit.
+const EVENT_MASKS: [(u16, usize); 2] = [
+    (EV_REL, 1 << REL_WHEEL),
+    (EV_SYN, 1 << EV_SYN | 1 << EV_KEY | 1 << EV_REL),
+];
+
+/// The kernel's `struct input_mask`.
+#[repr(C)]
+struct InputMask {
+    kind: u32,
+    codes_size: u32,
+    codes_ptr: u64,
+}
+
+const EVIOCSMASK: rustix::ioctl::Opcode = rustix::ioctl::opcode::write::<InputMask>(b'E', 0x93);
+
+/// Asks the kernel to queue only the events of [`EVENT_MASKS`] for this open file; other readers
+/// of the device are not affected. A mouse reports motion up to 8000 times a second, and each
+/// report would wake the thread to throw it away. A kernel without event masks (before 4.4)
+/// refuses, and then everything is read and sorted out here, only at a higher price.
+fn mask_events(device: &RawDevice) {
+    for (kind, codes) in EVENT_MASKS {
+        let mask = InputMask { kind: kind.into(), codes_size: size_of_val(&codes) as u32, codes_ptr: (&raw const codes).addr() as u64 };
+        // SAFETY: EVIOCSMASK reads an `input_mask` and the `codes_size` bytes at `codes_ptr`,
+        // and `codes` outlives the call.
+        let _ = unsafe { rustix::ioctl::ioctl(device.as_fd(), rustix::ioctl::Setter::<EVIOCSMASK, InputMask>::new(mask)) };
+    }
+}
+
 /// Opens a device if it is a keyboard or a mouse. `Ok(None)` means "not interesting".
 fn open_device(path: &Path) -> std::io::Result<Option<RawDevice>> {
     let device = RawDevice::open(path)?;
@@ -113,6 +148,7 @@ fn open_device(path: &Path) -> std::io::Result<Option<RawDevice>> {
         device.as_fd(),
         rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
     )?;
+    mask_events(&device);
     Ok(Some(device))
 }
 
@@ -702,6 +738,76 @@ mod tests {
             None,
         )
         .unwrap()
+    }
+
+    /// The kernel's rule (`__evdev_is_filtered` in drivers/input/evdev.c) with our masks set.
+    fn queued(kind: u16, code: u16) -> bool {
+        let bits = |kind| EVENT_MASKS.iter().find(|(k, _)| *k == kind).map(|(_, bits)| *bits);
+        let passes = |bits: Option<usize>, code: u16| bits.is_none_or(|bits| bits.checked_shr(code.into()).unwrap_or(0) & 1 == 1);
+        kind == EV_SYN || passes(bits(EV_SYN), kind) && passes(bits(kind), code)
+    }
+
+    #[test]
+    fn the_kernel_queues_only_what_is_read() {
+        // Of the relative axes only REL_WHEEL (8): not X and Y (0, 1), the horizontal wheel (6),
+        // REL_MISC (9), or the high resolution wheels (11, 12) sent along with every detent.
+        assert_eq!((0..=0xf).filter(|code| queued(EV_REL, *code)).collect::<Vec<_>>(), [8]);
+        // Every key and button up to KEY_MAX, and every EV_SYN code: SYN_REPORT and SYN_DROPPED.
+        assert!((0..=0x2ff).all(|code| queued(EV_KEY, code)));
+        assert!((0..=0xf).all(|code| queued(EV_SYN, code)));
+        // No other type: EV_ABS (3), EV_MSC (4, the scan code sent along with a key), EV_LED (17)...
+        assert_eq!((0..=0x1f).filter(|kind| queued(*kind, 8)).collect::<Vec<_>>(), [EV_SYN, EV_KEY, EV_REL]);
+    }
+
+    #[test]
+    fn the_mask_request_is_the_kernels() {
+        assert_eq!(EVIOCSMASK, 0x4010_4593);
+        assert_eq!((size_of::<InputMask>(), std::mem::offset_of!(InputMask, codes_size), std::mem::offset_of!(InputMask, codes_ptr)), (16, 4, 8));
+        // Whole longs, or the kernel answers EINVAL.
+        assert!(EVENT_MASKS.iter().all(|(_, codes)| size_of_val(codes) % size_of::<std::ffi::c_long>() == 0));
+    }
+
+    /// Opens a real kernel device, which no desktop acts on: udev calls it a bare accelerometer,
+    /// which libinput refuses. It could scroll (what makes it one of ours) and never does.
+    #[test]
+    #[ignore = "creates a virtual input device; needs write access to /dev/uinput"]
+    fn a_report_nobody_reads_does_not_reach_the_listener() {
+        use evdev::{AttributeSet, InputEvent, PropType};
+        const REL_MISC: u16 = 9;
+        let mut virtual_device = evdev::uinput::VirtualDevice::builder()
+            .and_then(|b| b.name("Sextant event mask test").with_relative_axes(&AttributeSet::from_iter([RelativeAxisCode::REL_MISC, RelativeAxisCode::REL_WHEEL])))
+            .and_then(|b| b.with_properties(&AttributeSet::from_iter([PropType::ACCELEROMETER])))
+            .and_then(|b| b.build())
+            .unwrap();
+        let node = virtual_device.enumerate_dev_nodes_blocking().unwrap().flatten().next().unwrap();
+        let until = |what: &str, done: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !done() {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // Readable once udev has applied its rules.
+        until("the device can be opened", &|| std::fs::File::open(&node).is_ok());
+
+        let mut unmasked = RawDevice::open(&node).unwrap();
+        rustix::fs::fcntl_setfl(unmasked.as_fd(), rustix::fs::OFlags::NONBLOCK).unwrap();
+        let mut ours = open_device(&node).unwrap().expect("a device with a wheel is opened");
+        // Plugged in after the start, as inotify tells it.
+        let dir = tempfile::tempdir().unwrap();
+        let listener = HotkeyListener::spawn_in(dir.path(), matcher(), KeymapSource::GeneratedUs).unwrap();
+        assert_eq!(listener.open_devices(), 0);
+        std::os::unix::fs::symlink(&node, dir.path().join("event0")).unwrap();
+        until("the listener opens a device plugged in later", &|| listener.open_devices() == 1);
+
+        for _ in 0..10 {
+            virtual_device.emit(&[InputEvent::new(EV_REL, REL_MISC, 1)]).unwrap();
+        }
+        assert_eq!(unmasked.fetch_events().unwrap().count(), 20);
+        assert_eq!(ours.fetch_events().map(Iterator::count).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        // Unplugging still wakes the listener.
+        drop(virtual_device);
+        until("the listener lets go of an unplugged device", &|| listener.open_devices() == 0);
     }
 
     fn key(code: u16, value: i32) -> RawInput {
