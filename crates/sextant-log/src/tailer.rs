@@ -8,6 +8,10 @@
 //! from creating a new one under the same name). A replaced file is recognised by its
 //! volume serial number and 128-bit file id, which, unlike the creation time, are not
 //! inherited through NTFS file-name tunnelling.
+//!
+//! A log can also turn up late, go away and come back (a drive mounted late or dropping out).
+//! It is then read no further back than at start-up, and what it held already is reported as
+//! history ([`TailMessage::Backlog`]), not as the game writing now.
 
 use crate::event::{LogEvent, LogTime, line_time, parse_line};
 use sextant_core::game::Game;
@@ -30,7 +34,8 @@ pub enum StartAt {
     /// The last so many bytes of the file, from the first complete line in that range, and
     /// everything appended afterwards. This is how the trackers are rebuilt at start-up
     /// (`replay`) without reading a log of several hundred megabytes: 4 MiB cover many
-    /// hours of play.
+    /// hours of play. A log that turns up later or replaces the one being read is read no
+    /// further back either.
     LastBytes(u64),
 }
 
@@ -38,6 +43,12 @@ pub enum StartAt {
 const MAX_LINE: usize = 64 * 1024;
 /// Read chunk size.
 const CHUNK: usize = 64 * 1024;
+/// How many of the bytes read last are kept, to know a file that went away again by: a line's
+/// worth, for the time and the tick count in it.
+const KEPT: usize = 256;
+/// How much older than our last look at the path a line or a file may seem and still be new: log
+/// lines are stamped in whole seconds, and FAT drives keep file times in steps of two.
+const CLOCK_SLACK: Duration = Duration::from_secs(3);
 
 /// Incremental reader of new complete lines. Synchronous and deterministic; the
 /// background [`LogTailer`] drives it, tests call it directly.
@@ -53,14 +64,40 @@ pub struct TailReader {
     partial: Vec<u8>,
     overflow: bool,
     start: StartAt,
+    /// The start asked for reads only the end of a big file: so does every later one.
+    cap: Option<u64>,
     rotated: bool,
+    /// The file being followed went away; `id`, `pos` and `kept` are still its own.
+    gone: bool,
+    /// The bytes just before `pos`, at most [`KEPT`].
+    kept: Vec<u8>,
+    /// When the path was last looked at with success: a file that was not there then and has
+    /// older lines was not started by the game since.
+    looked: SystemTime,
+    backlog: Option<usize>,
 }
 
 impl TailReader {
-    /// Creates a reader. A missing file is fine: it is picked up (from its beginning)
-    /// once it appears.
+    /// Creates a reader. A missing file is fine: it is picked up (from its beginning, or its
+    /// last bytes when `start` is [`StartAt::LastBytes`]) once it appears.
     pub fn new(path: impl Into<PathBuf>, start: StartAt) -> Self {
-        let mut r = Self { path: path.into(), file: None, open: false, id: FileId::default(), pos: 0, partial: Vec::new(), overflow: false, start, rotated: false };
+        let cap = if let StartAt::LastBytes(n) = start { Some(n) } else { None };
+        let mut r = Self {
+            path: path.into(),
+            file: None,
+            open: false,
+            id: FileId::default(),
+            pos: 0,
+            partial: Vec::new(),
+            overflow: false,
+            start,
+            cap,
+            rotated: false,
+            gone: false,
+            kept: Vec::new(),
+            looked: SystemTime::now(),
+            backlog: None,
+        };
         // Position now, so lines appended after construction are never missed.
         match probe(&r.path) {
             Ok(Some(found)) => {
@@ -68,8 +105,8 @@ impl TailReader {
                 // opened where asked once it can be, not read whole as if it were new.
                 let _ = r.open(start, found);
             }
-            // Not there yet: whatever gets created later is new in its entirety.
-            Ok(None) => r.start = StartAt::Beginning,
+            // Not there yet: whatever gets created later is new to us in its entirety.
+            Ok(None) => r.start = r.from_start(),
             Err(_) => {}
         }
         r
@@ -90,10 +127,52 @@ impl TailReader {
         self.open
     }
 
-    /// `true` once after the file was replaced, truncated or deleted (the reader started
-    /// over from the beginning of the new content).
+    /// `true` once after the file was truncated or another one took its place (the reader
+    /// started over with the new content). A file that goes away and comes back as it was is
+    /// read on from where it was left.
     pub fn take_rotated(&mut self) -> bool {
         std::mem::take(&mut self.rotated)
+    }
+
+    /// Once after a read that came upon another file which was not started just now (its drive
+    /// was mounted late, or an old log was put in place): the index of its first line among the
+    /// lines of that read. From there on they are history, not the game writing now.
+    pub fn take_backlog(&mut self) -> Option<usize> {
+        self.backlog.take()
+    }
+
+    /// Where to start in a file that turns up or replaces the one being read: its beginning, but
+    /// no further back than was asked for at first. A log on a drive mounted late is as big as
+    /// one that was there from the start.
+    fn from_start(&self) -> StartAt {
+        self.cap.map_or(StartAt::Beginning, StartAt::LastBytes)
+    }
+
+    /// Whether `found` is the file that went away, unchanged up to where it was read, with no
+    /// more to catch up on than is ever read back. The identity alone does not say so: file
+    /// systems give the number of a deleted file to the next one.
+    fn is_back(&self, found: &Probe) -> bool {
+        let same = || -> io::Result<bool> {
+            let mut f = File::open(&self.path)?;
+            f.seek(SeekFrom::Start(self.pos - self.kept.len() as u64))?;
+            let mut there = vec![0u8; self.kept.len()];
+            f.read_exact(&mut there)?;
+            Ok(there == self.kept)
+        };
+        let ahead = found.len.checked_sub(self.pos);
+        self.gone && found.id == self.id && !self.kept.is_empty() && ahead.is_some_and(|n| self.cap.is_none_or(|cap| n <= cap)) && same().unwrap_or(false)
+    }
+
+    /// Whether a file that was not at the path when it was last looked at held these lines before
+    /// that: it was last written earlier, or `lines`, all it holds, span more time than has passed
+    /// since.
+    fn is_old(&self, modified: Option<SystemTime>, lines: &[String]) -> bool {
+        let since = SystemTime::now().duration_since(self.looked).unwrap_or_default() + CLOCK_SLACK;
+        let untouched = modified.and_then(|m| SystemTime::now().duration_since(m).ok()).is_some_and(|age| age > since);
+        let first = lines.iter().find_map(|l| line_time(l));
+        let last = lines.iter().rev().find_map(|l| line_time(l));
+        let span = first.zip(last).map_or(0, |(a, b)| (b.unix_secs() - a.unix_secs()).unsigned_abs());
+        untouched || span > since.as_secs()
     }
 
     fn open(&mut self, start: StartAt, found: Probe) -> io::Result<()> {
@@ -112,6 +191,7 @@ impl TailReader {
         self.id = found.id;
         self.partial.clear();
         self.overflow = false;
+        self.kept.clear();
         self.pos = match start {
             StartAt::End => found.len,
             StartAt::Beginning => 0,
@@ -125,56 +205,83 @@ impl TailReader {
         };
         self.file = file;
         self.open = true;
+        self.gone = false;
         Ok(())
     }
 
     /// Reads every complete line appended since the last call.
     ///
-    /// Handles truncation (file shorter than our offset: restart from 0), rotation
-    /// (path now points to another inode: reopen from 0) and a file that does not
-    /// exist yet. Invalid UTF-8 is replaced lossily. Line endings are stripped.
+    /// Handles truncation (file shorter than our offset: restart from 0), rotation (path now
+    /// points to another inode: reopen from 0, or the last bytes if only those were asked
+    /// for), a file that goes away and comes back (read on from where it was left) and one that
+    /// does not exist yet. Invalid UTF-8 is replaced lossily. Line endings are stripped.
     pub fn read_new(&mut self) -> io::Result<Vec<String>> {
         let mut lines = Vec::new();
         let Some(mut on_disk) = probe(&self.path)? else {
-            // Deleted (or not created yet): whatever appears next is read from its start. What
-            // was written to the old file before it went is still read through the kept handle.
+            // Deleted (or not created yet): whatever appears next is read from its start, unless
+            // it is the same file again (its drive was gone for a while). What was written to the
+            // old file before it went is still read through the kept handle.
             if let Some(mut old) = self.file.take() {
                 let _ = self.read_from(&mut old, &mut lines);
             }
-            if std::mem::take(&mut self.open) {
-                self.rotated = true;
-            }
-            self.start = StartAt::Beginning;
+            self.gone |= std::mem::take(&mut self.open);
+            self.start = self.from_start();
+            self.looked = SystemTime::now();
             return Ok(lines);
         };
         let len = on_disk.len;
         let id = on_disk.id;
-        if !self.open {
+        let modified = on_disk.modified;
+        // Index of the first line of a file that was not there at the last look.
+        let mut turned_up = None;
+        if !self.open && self.is_back(&on_disk) {
+            self.open = true;
+            self.gone = false;
+        } else if !self.open {
+            let replaced = self.gone;
             self.open(self.start, on_disk.take())?;
-            self.start = StartAt::Beginning;
+            self.rotated |= replaced;
+            self.start = self.from_start();
+            turned_up = Some(0);
         } else if id != self.id {
             // Replaced: first the rest of the old file, which the kept handle still reads.
             if let Some(mut old) = self.file.take() {
                 let _ = self.read_from(&mut old, &mut lines);
             }
-            self.open(StartAt::Beginning, on_disk.take())?;
+            self.open(self.from_start(), on_disk.take())?;
             self.rotated = true;
+            turned_up = Some(lines.len());
         } else if len < self.pos {
             self.rotated = true;
             self.pos = 0;
             self.partial.clear();
             self.overflow = false;
+            self.kept.clear();
         }
+        let skipped = self.pos > 0;
         // Windows: read through the handle of this poll (closed when `on_disk` drops).
         let mut file = match (self.file.take(), on_disk.file.take()) {
             (Some(kept), _) => (kept, true),
             (None, Some(polled)) => (polled, false),
-            (None, None) => return Err(io::Error::other("the log file is not open")),
+            // Unix: the file is back, or the handle kept on it stopped working.
+            (None, None) => (File::open(&self.path)?, true),
         };
         let read = self.read_from(&mut file.0, &mut lines);
-        if file.1 {
+        // A handle that fails is not kept: one to a drive that dropped out fails for good, also
+        // once the drive is back.
+        if file.1 && read.is_ok() {
             self.file = Some(file.0);
         }
+        if let (Err(_), Some(first)) = (&read, turned_up) {
+            // The drive failed again part way: the file is taken up afresh at the next poll, or
+            // the rest of it would pass for new.
+            lines.truncate(first);
+            self.open = false;
+            return if lines.is_empty() { read.map(|()| lines) } else { Ok(lines) };
+        }
+        // Nothing the game starts between two looks is longer than what is read back.
+        self.backlog = turned_up.filter(|&i| i < lines.len() && (skipped || self.is_old(modified, &lines[i..])));
+        self.looked = SystemTime::now();
         // Lines read before a failing read are not lost: the position is past them already.
         match read {
             Err(e) if lines.is_empty() => Err(e),
@@ -192,6 +299,8 @@ impl TailReader {
                 break;
             }
             self.pos += n as u64;
+            self.kept.extend_from_slice(&buf[n.saturating_sub(KEPT)..n]);
+            self.kept.drain(..self.kept.len().saturating_sub(KEPT));
             for &b in &buf[..n] {
                 if b == b'\n' {
                     if !self.overflow {
@@ -241,12 +350,18 @@ pub enum TailMessage {
     /// A parsed log line.
     Event(LogEvent),
     /// Everything that was in the file when the tailer started has been delivered; events
-    /// from here on are live. Sent once (also when the file does not exist yet).
+    /// from here on are live. Sent once (also when the file does not exist yet), and again
+    /// after each [`TailMessage::Backlog`].
     CaughtUp,
+    /// An old log turned up after the tailer had caught up (its drive was mounted late, or it
+    /// was put in the place of the one being followed): the events up to the next
+    /// [`TailMessage::CaughtUp`] are the end of it, not news, and may hold ones sent before.
+    Backlog,
     /// Reading failed (permissions, I/O error). Sent when the error text changes, not on
     /// every poll; [`LogTailer::status`] has the current state.
     Error(String),
-    /// The file was replaced, truncated or deleted and is read from its start again.
+    /// The file was truncated or replaced and is read from its start again (no further back than
+    /// [`StartAt::LastBytes`] asked for). Not sent while it is only missing.
     Rotated,
 }
 
@@ -275,7 +390,7 @@ pub struct TailStatus {
     pub caught_up: bool,
     /// File-change notifications are active (otherwise the file is polled).
     pub notify: bool,
-    /// Times the file was replaced or truncated.
+    /// Times the file was replaced or truncated (not when it only went away for a while).
     pub rotations: u32,
 }
 
@@ -334,51 +449,63 @@ impl LogTailer {
                 while !stop.load(Ordering::Relaxed) {
                     let result = reader.read_new();
                     let rotated = reader.take_rotated();
+                    let backlog = reader.take_backlog();
                     let mut out = Vec::new();
+                    if rotated {
+                        out.push(TailMessage::Rotated);
+                    }
+                    // Parsed before the status is locked: the engine asks for it every second and
+                    // must not wait for a long backlog.
+                    let (mut count, mut events, mut last_time) = (0, 0, None);
+                    let (mut found_new, mut failed) = (false, None);
+                    match result {
+                        Ok(lines) => {
+                            count = lines.len();
+                            // What was in the file before Sextant started, or before the file
+                            // turned up, is not the game writing now.
+                            found_new = caught_up && backlog.unwrap_or(count) > 0;
+                            for (i, line) in lines.into_iter().enumerate() {
+                                if caught_up && backlog == Some(i) {
+                                    out.push(TailMessage::Backlog);
+                                }
+                                last_time = line_time(&line).or(last_time);
+                                if let Some(ev) = parse_line(&line, game) {
+                                    events += 1;
+                                    out.push(TailMessage::Event(ev));
+                                }
+                            }
+                            if !caught_up || backlog.is_some() {
+                                caught_up = true;
+                                out.push(TailMessage::CaughtUp);
+                            }
+                            last_error = None;
+                        }
+                        Err(e) => {
+                            let text = e.to_string();
+                            if last_error.as_deref() != Some(text.as_str()) {
+                                last_error = Some(text.clone());
+                                out.push(TailMessage::Error(text.clone()));
+                            }
+                            failed = Some(text);
+                        }
+                    }
                     {
                         let mut st = status.lock().unwrap_or_else(|e| e.into_inner());
                         st.open = reader.is_open();
                         st.position = reader.position();
-                        if rotated {
-                            st.rotations += 1;
-                            out.push(TailMessage::Rotated);
-                        }
-                        match result {
-                            Ok(lines) => {
-                                let now = SystemTime::now();
-                                st.last_read = Some(now);
-                                st.last_error = None;
-                                last_error = None;
-                                // The backlog read at start was written before Sextant
-                                // started: it is not the game writing now.
-                                if !lines.is_empty() && caught_up {
-                                    st.last_new_data = Some(now);
-                                }
-                                for line in lines {
-                                    st.lines += 1;
-                                    if let Some(time) = line_time(&line) {
-                                        st.last_line_time = Some(time);
-                                    }
-                                    if let Some(ev) = parse_line(&line, game) {
-                                        st.events += 1;
-                                        out.push(TailMessage::Event(ev));
-                                    }
-                                }
-                                if !caught_up {
-                                    caught_up = true;
-                                    st.caught_up = true;
-                                    out.push(TailMessage::CaughtUp);
-                                }
+                        st.rotations += u32::from(rotated);
+                        if failed.is_none() {
+                            let now = SystemTime::now();
+                            st.last_read = Some(now);
+                            if found_new {
+                                st.last_new_data = Some(now);
                             }
-                            Err(e) => {
-                                let text = e.to_string();
-                                st.last_error = Some(text.clone());
-                                if last_error.as_deref() != Some(text.as_str()) {
-                                    last_error = Some(text.clone());
-                                    out.push(TailMessage::Error(text));
-                                }
-                            }
+                            st.last_line_time = last_time.or(st.last_line_time);
+                            st.lines += count as u64;
+                            st.events += events;
+                            st.caught_up = caught_up;
                         }
+                        st.last_error = failed;
                     }
                     for msg in out {
                         if !emit(msg) {
@@ -457,6 +584,8 @@ struct FileId(u64, u128);
 struct Probe {
     id: FileId,
     len: u64,
+    /// When it was last written, where the file system says.
+    modified: Option<SystemTime>,
     /// Windows: the handle this poll reads through; dropped (closed) after the poll.
     #[cfg_attr(not(windows), allow(dead_code))]
     file: Option<File>,
@@ -465,7 +594,7 @@ struct Probe {
 impl Probe {
     /// The identity and length only (the handle stays with the caller for reading).
     fn take(&mut self) -> Probe {
-        Probe { id: self.id, len: self.len, file: None }
+        Probe { id: self.id, len: self.len, modified: self.modified, file: None }
     }
 }
 
@@ -474,7 +603,7 @@ impl Probe {
 fn probe(path: &Path) -> io::Result<Option<Probe>> {
     use std::os::unix::fs::MetadataExt;
     match std::fs::metadata(path) {
-        Ok(m) => Ok(Some(Probe { id: FileId(0, u128::from(m.ino())), len: m.len(), file: None })),
+        Ok(m) => Ok(Some(Probe { id: FileId(0, u128::from(m.ino())), len: m.len(), modified: m.modified().ok(), file: None })),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
@@ -521,7 +650,7 @@ fn probe(path: &Path) -> io::Result<Option<Probe>> {
         }
         FileId(u64::from(bh.dwVolumeSerialNumber), (u128::from(bh.nFileIndexHigh) << 32) | u128::from(bh.nFileIndexLow))
     };
-    Ok(Some(Probe { id, len: meta.len(), file: Some(file) }))
+    Ok(Some(Probe { id, len: meta.len(), modified: meta.modified().ok(), file: Some(file) }))
 }
 
 #[cfg(test)]
@@ -672,6 +801,180 @@ mod tests {
         assert_eq!(r.position(), chunk.len() as u64);
         append(&path, line(2, ": Trade accepted.").as_bytes());
         assert_eq!(r.read_new().unwrap().len(), 1);
+    }
+
+    /// Sets the time a file was last written, as an old log on a drive mounted late has it.
+    fn written(path: &Path, ago: u64) {
+        File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - Duration::from_secs(ago)).unwrap();
+    }
+
+    /// `n` numbered lines, `secs` apart by their own clock; the last byte before each number is
+    /// part of a three byte letter, so a cut lands inside one.
+    fn numbered(from: u32, n: u32, secs: u32) -> String {
+        (from..from + n).map(|i| format!("2024/12/07 {:02}:{:02}:{:02} 1 cff945b9 [INFO Client 1] ประตู{i}\r\n", i * secs / 3600 % 24, i * secs / 60 % 60, i * secs % 60)).collect()
+    }
+
+    /// The cap holds for a file that turns up late, replaces another or comes back: only the
+    /// last bytes are read, from a whole line on, and they are history.
+    #[test]
+    fn a_big_old_file_that_turns_up_is_read_from_its_end_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        let all = numbered(0, 1000, 60);
+        let whole: Vec<&str> = all.lines().collect();
+        // Every cut within a line, among them those inside a letter and on the line's start.
+        for cap in 300..380 {
+            let _ = std::fs::remove_file(&path);
+            let mut r = TailReader::new(&path, StartAt::LastBytes(cap));
+            assert!(r.read_new().unwrap().is_empty());
+            append(&path, all.as_bytes());
+            let late = r.read_new().unwrap();
+            assert!(late.len() < 8 && whole.ends_with(&late.iter().map(String::as_str).collect::<Vec<_>>()), "{cap}: {late:?}");
+            assert_eq!((r.take_backlog(), r.take_backlog(), r.take_rotated()), (Some(0), None, false));
+            // Another one in its place.
+            append(&dir.path().join("new"), format!("{all}{}", numbered(1000, 1, 60)).as_bytes());
+            std::fs::rename(dir.path().join("new"), &path).unwrap();
+            let swapped = r.read_new().unwrap();
+            assert!((1..8).contains(&swapped.len()) && swapped.last().unwrap().ends_with("1000"), "{cap}: {swapped:?}");
+            assert_eq!((r.take_backlog(), r.take_rotated()), (Some(0), true));
+            append(&path, b"news\n");
+            assert_eq!((r.read_new().unwrap(), r.take_backlog()), (vec!["news".to_owned()], None));
+        }
+    }
+
+    /// The rest of the old file is news even when the new one is history.
+    #[cfg(unix)]
+    #[test]
+    fn the_rest_of_a_file_replaced_by_an_old_one_is_still_news() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, other) = (dir.path().join("Client.txt"), dir.path().join("other"));
+        append(&path, b"one\n");
+        let mut r = TailReader::new(&path, StartAt::LastBytes(1 << 20));
+        r.read_new().unwrap();
+        append(&path, b"last words\n");
+        append(&other, b"from last week\n");
+        written(&other, 7 * 86_400);
+        std::fs::rename(&other, &path).unwrap();
+        assert_eq!(r.read_new().unwrap(), vec!["last words", "from last week"]);
+        assert_eq!(r.take_backlog(), Some(1));
+    }
+
+    /// What the game writes into a log it has just started is news, however it came about.
+    #[test]
+    fn a_log_the_game_has_just_started_is_news() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        let mut r = TailReader::new(&path, StartAt::LastBytes(1 << 20));
+        assert!(r.read_new().unwrap().is_empty());
+        for round in 0..3 {
+            append(&path, numbered(round * 10, 3, 1).as_bytes());
+            assert_eq!((r.read_new().unwrap().len(), r.take_backlog(), r.take_rotated()), (3, None, round > 0));
+            // The game deletes its log, or moves it away and starts another between two looks.
+            std::fs::rename(&path, dir.path().join(format!("old{round}"))).unwrap();
+            if round == 0 {
+                assert!(r.read_new().unwrap().is_empty());
+            }
+        }
+    }
+
+    /// A drive that drops out again and again: reading goes on where it was, half a line
+    /// included, and nothing is read twice or missed.
+    #[test]
+    fn a_file_that_comes_back_is_read_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, away) = (dir.path().join("Client.txt"), dir.path().join("away"));
+        append(&path, numbered(0, 500, 60).as_bytes());
+        for start in [StartAt::LastBytes(1000), StartAt::Beginning] {
+            let mut r = TailReader::new(&path, start);
+            assert!(!r.read_new().unwrap().is_empty());
+            for round in 0..20 {
+                append(&path, b"half a ");
+                assert!(r.read_new().unwrap().is_empty());
+                std::fs::rename(&path, &away).unwrap();
+                assert!(r.read_new().unwrap().is_empty() && !r.is_open());
+                if round % 2 == 0 {
+                    append(&away, b"line\nand one more\n");
+                }
+                std::fs::rename(&away, &path).unwrap();
+                let back = r.read_new().unwrap();
+                if round % 2 == 0 {
+                    assert_eq!(back, vec!["half a line", "and one more"]);
+                } else {
+                    assert!(back.is_empty() && r.is_open());
+                    append(&path, b"line\n");
+                    assert_eq!(r.read_new().unwrap(), vec!["half a line"]);
+                }
+                assert_eq!((r.take_rotated(), r.take_backlog()), (false, None));
+            }
+        }
+    }
+
+    /// The handle kept on a drive that dropped out fails for good: it is not used again.
+    #[cfg(unix)]
+    #[test]
+    fn a_dead_handle_is_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        append(&path, b"one\n");
+        let mut r = TailReader::new(&path, StartAt::LastBytes(1 << 20));
+        r.read_new().unwrap();
+        // Reading a directory fails, as reading from a dead mount does.
+        r.file = Some(File::open(dir.path()).unwrap());
+        append(&path, b"two\n");
+        assert!(r.read_new().is_err());
+        assert_eq!((r.read_new().unwrap(), r.take_backlog()), (vec!["two".to_owned()], None));
+        // The same in the middle of a file that turned up: it is taken up afresh, as history.
+        let mut r = TailReader::new(dir.path().join("late"), StartAt::LastBytes(1 << 20));
+        assert!(r.read_new().unwrap().is_empty());
+        std::fs::create_dir(dir.path().join("late")).unwrap();
+        assert!(r.read_new().is_err() && !r.is_open());
+        std::fs::remove_dir(dir.path().join("late")).unwrap();
+        append(&dir.path().join("late"), b"old\n");
+        written(&dir.path().join("late"), 3600);
+        assert_eq!((r.read_new().unwrap(), r.take_backlog()), (vec!["old".to_owned()], Some(0)));
+    }
+
+    /// The same file number does not make it the same file, nor does more than is ever read
+    /// back make a file worth reading on.
+    #[test]
+    fn a_file_that_comes_back_changed_is_another_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, away) = (dir.path().join("Client.txt"), dir.path().join("away"));
+        append(&path, numbered(0, 100, 60).as_bytes());
+        let mut r = TailReader::new(&path, StartAt::LastBytes(1000));
+        r.read_new().unwrap();
+        for text in [numbered(500, 200, 60), numbered(500, 400, 60), numbered(0, 3, 60)] {
+            std::fs::rename(&path, &away).unwrap();
+            r.read_new().unwrap();
+            // Written in place: the number stays.
+            std::fs::write(&away, &text).unwrap();
+            std::fs::rename(&away, &path).unwrap();
+            let lines = r.read_new().unwrap();
+            assert!(lines.len() < 20 && text.ends_with(&format!("{}\r\n", lines.last().unwrap())), "{lines:?}");
+            assert_eq!((r.take_rotated(), r.take_backlog()), (true, Some(0)));
+        }
+    }
+
+    /// The message order a listener sees when an old log turns up after the start.
+    #[test]
+    fn an_old_log_that_turns_up_is_announced_as_backlog() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, other) = (dir.path().join("Client.txt"), dir.path().join("other"));
+        let options = TailerOptions { start: StartAt::LastBytes(1 << 20), poll_interval: Duration::from_millis(10), use_notify: false };
+        let (tailer, rx) = LogTailer::spawn_with(&path, Game::Poe1, options).unwrap();
+        let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(next(), TailMessage::CaughtUp);
+        append(&other, line(1, ": Trade accepted.").as_bytes());
+        written(&other, 3600);
+        std::fs::rename(&other, &path).unwrap();
+        assert_eq!(next(), TailMessage::Backlog);
+        assert!(matches!(next(), TailMessage::Event(_)));
+        assert_eq!(next(), TailMessage::CaughtUp);
+        let st = tailer.status();
+        assert_eq!((st.last_new_data, st.lines, st.events, st.rotations), (None, 1, 1, 0), "an old line is not the game writing now");
+        append(&path, line(2, ": Trade accepted.").as_bytes());
+        assert!(matches!(next(), TailMessage::Event(_)));
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
     }
 
     fn collect(rx: &Receiver<LogEvent>, n: usize) -> Vec<EventKind> {
