@@ -331,14 +331,14 @@ fn source_label(b: &Build) -> &'static str {
     }
 }
 
-fn stored_source(s: &Stored) -> String {
+pub(super) fn stored_source(s: &Stored) -> String {
     match s.origin.strip_prefix("character:") {
         Some(name) => format!("your character {name}"),
         None => source_label(&s.build).to_owned(),
     }
 }
 
-fn class_line(b: &Build) -> String {
+pub(super) fn class_line(b: &Build) -> String {
     let ascendancy = b.ascendancy.as_deref().map(|a| ascendancy_name(a).unwrap_or(a));
     match (ascendancy, b.class.is_empty()) {
         (Some(a), false) if !a.is_empty() && a != b.class => format!("{} · {a}", b.class),
@@ -511,7 +511,7 @@ fn quality_variant(id: &str) -> String {
 /// What the game calls the gem, as far as its data is at hand: a `.build` file holds only an id, and
 /// a Path of Building save may be older than the name. Path of Exile's ids do not tell its
 /// transfigured gems apart, so there the author's name stays.
-fn gem_name<'a>(gem: &'a Gem, data: Option<&'a ModTable>) -> &'a str {
+pub(super) fn gem_name<'a>(gem: &'a Gem, data: Option<&'a ModTable>) -> &'a str {
     gem.id.as_deref().and_then(|id| data?.gem_name(id)).unwrap_or(&gem.name)
 }
 
@@ -636,7 +636,7 @@ fn group_view(g: &SkillGroup, third_set: bool, data: Option<&ModTable>) -> Build
 }
 
 /// The groups of the skill set shown. Sources without sets show every group.
-fn shown_groups(b: &Build, set: usize) -> Vec<&SkillGroup> {
+pub(super) fn shown_groups(b: &Build, set: usize) -> Vec<&SkillGroup> {
     match b.extras.skill_sets.get(set) {
         Some(s) => s.groups.iter().filter_map(|i| b.skill_groups.get(*i)).collect(),
         None => {

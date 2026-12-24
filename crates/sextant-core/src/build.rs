@@ -191,6 +191,10 @@ pub struct BuildExtras {
     /// (the pasted one, or the XML encoded by [`encode_pob_code`]), or the `.build` JSON text.
     #[serde(default)]
     pub raw: Option<String>,
+    /// A character of the official site as the site gave it, in the shape Path of Building's own
+    /// importer reads (see [`parse_character`]). Path of Building calculates it from this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     /// Where Path of Building imported the character from (`<Import>`).
     #[serde(default)]
     pub origin: Option<BuildOrigin>,
@@ -784,6 +788,10 @@ fn classify_url(rest: &str) -> Result<RemoteBuild, BuildError> {
                 format!("https://maxroll.gg/{game}/pob/{id}"),
                 RemoteFormat::PobCode,
             )),
+            // Maxroll's terms do not let programs read its pages; the author's link is one click away.
+            ["poe" | "poe2", "build-guides" | "planner", ..] => {
+                Err(bad("Maxroll does not let other programs read its guide pages: open the guide, use its “Open in PoB” button and paste that link (maxroll.gg/poe/pob/…) here, or the guide's Path of Building code"))
+            }
             _ => Err(no_build()),
         },
         mobalytics::HOST => match mobalytics::links(&segs) {
@@ -3908,6 +3916,7 @@ Driftwood Wand</Item><Slot name="Weapon 1" itemId="1"/></Items></PathOfBuilding>
             "https://poe.ninja/poe1/builds/covens",
             "https://poe.ninja/poe2/pob/raw",
             "https://maxroll.gg/d4/planner/abc",
+            "https://maxroll.gg/poe/build-guides/some-guide",
             "https://app.solvedexile.com/",
             "https://app.solvedexile.com/b/x/y",
             "https://solvedexile.com/b/x",

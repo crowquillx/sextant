@@ -6,7 +6,7 @@
 //! live character: the site needs a logged-in session or a public profile.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::item_text::MARKS;
 use super::{Build, BuildError, BuildExtras, BuildItem, BuildOrigin, BuildSource, Gem, ItemSet, SkillGroup, TreeSpec, json_text, own_rune, slot_order};
@@ -468,6 +468,10 @@ pub fn parse_character(game: Game, items_json: Option<&str>, passives_json: Opti
     }
     extras.origin = Some(BuildOrigin { league: json_text(character, "league"), realm: json_text(character, "realm"), ..BuildOrigin::default() });
 
+    if let Some((items, passives)) = items.as_ref().zip(passives.as_ref()) {
+        extras.site = Some(site_document(character, ascendancy.as_deref().unwrap_or(&class), level, items, passives));
+    }
+
     let (gear, skill_groups) = items.as_ref().map(|i| equipment(game, i)).unwrap_or_default();
     let trees: Vec<TreeSpec> = passives.as_ref().map(|p| passive_tree(game, p, tree, &mut extras)).into_iter().collect();
 
@@ -496,11 +500,37 @@ pub fn parse_character(game: Game, items_json: Option<&str>, passives_json: Opti
     })
 }
 
+/// The character as Path of Building's importer takes it: the shape of the documented character
+/// API, which it also makes of the website's two answers. What it reads without checking is always
+/// there. The bag and the cursor are left out: they are large and say nothing about the build.
+fn site_document(character: &Map<String, Value>, class: &str, level: Option<u32>, items: &Map<String, Value>, passives: &Map<String, Value>) -> String {
+    let equipment: Vec<&Value> = list(items, "items").iter().filter(|i| !matches!(i.get("inventoryId").and_then(Value::as_str), Some("MainInventory" | "Cursor") | None)).collect();
+    let mut tree = passives.clone();
+    let jewels = tree.remove("items").filter(Value::is_array).unwrap_or_else(|| json!([]));
+    for key in ["hashes", "hashes_ex", "quest_stats", "mastery_effects", "jewel_data", "skill_overrides", "specialisations"] {
+        let entry = tree.entry(key).or_insert(Value::Null);
+        if entry.is_null() {
+            *entry = json!([]);
+        }
+    }
+    json!({
+        "name": json_text(character, "name").unwrap_or_default(),
+        "class": class,
+        "league": json_text(character, "league").unwrap_or_default(),
+        "level": level.unwrap_or(1),
+        "equipment": equipment,
+        "guardian": list(items, "guardian"),
+        "skills": list(items, "skills"),
+        "jewels": jewels,
+        "passives": tree,
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tree::{LevellingStep, NodeKind, TreeLayout};
-    use serde_json::json;
 
     fn tree(game: Game) -> PassiveTree {
         PassiveTree::from_json(
@@ -593,6 +623,11 @@ mod tests {
         assert!(build.extras.other.iter().any(|(k, v)| k == "jewel_data.0" && v.contains("JewelStr")));
         // The game's own numbering of cluster passives is used as it is.
         assert!(!build.allocation(0).legacy_cluster_ids);
+        // What Path of Building's importer is handed: worn items only, and nothing missing.
+        let site: Value = serde_json::from_str(build.extras.site.as_deref().unwrap()).unwrap();
+        assert_eq!((site["class"].as_str(), site["level"].as_u64()), (Some("Juggernaut"), Some(93)));
+        assert_eq!((site["equipment"].as_array().unwrap().len(), site["jewels"].as_array().unwrap().len()), (3, 1));
+        assert!(site["passives"]["items"].is_null() && site["passives"]["quest_stats"].is_array());
         // Without the tree the jewel is kept, unplaced, and the class stays what the site calls it.
         let unplaced = character(Game::Poe1, items, passives, None);
         assert!(unplaced.trees[0].jewels.is_empty());

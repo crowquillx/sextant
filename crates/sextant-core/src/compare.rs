@@ -356,6 +356,11 @@ pub fn clipboard_text(item: &BuildItem, item_class: Option<&str>) -> String {
     if let Some(q) = item.quality.filter(|q| *q > 0) {
         sections.push(vec![format!("Quality: +{q}% (augmented)")]);
     }
+    // Path of Exile's coloured sockets: the gems of a build only work in them. Path of Exile 2's
+    // rune sockets are left out, as what the runes add is among the modifiers already.
+    if let Some(sockets) = item.sockets.as_deref().filter(|s| s.contains(['R', 'G', 'B', 'W', 'A']) && !s.contains(['S', 'J'])) {
+        sections.push(vec![format!("Sockets: {sockets}")]);
+    }
     if let Some(level) = item.item_level {
         sections.push(vec![format!("Item Level: {level}")]);
     }
@@ -854,12 +859,13 @@ mod tests {
             implicit_count: 1,
             mods: vec!["+10% to Fire Resistance (enchant)".into(), "+92 to maximum Life".into(), "+(25-30)% to Cold Resistance (crafted)".into()],
             corrupted: true,
+            sockets: Some("R-G-B B".into()),
             ..BuildItem::default()
         };
         let text = clipboard_text(&item, Some("Helmets"));
         assert_eq!(
             text,
-            "Item Class: Helmets\nRarity: Rare\nDread Crown\nRoyal Burgonet\n--------\nQuality: +20% (augmented)\n--------\nItem Level: 86\n--------\n+10% to Fire Resistance (enchant)\n--------\n+92 to maximum Life\n+28% to Cold Resistance (crafted)\n--------\nCorrupted"
+            "Item Class: Helmets\nRarity: Rare\nDread Crown\nRoyal Burgonet\n--------\nQuality: +20% (augmented)\n--------\nSockets: R-G-B B\n--------\nItem Level: 86\n--------\n+10% to Fire Resistance (enchant)\n--------\n+92 to maximum Life\n+28% to Cold Resistance (crafted)\n--------\nCorrupted"
         );
         let parsed = parse_item(&text, Game::Poe1, data(Game::Poe1)).unwrap();
         assert_eq!((parsed.quality, parsed.category.as_deref(), parsed.flags.corrupted), (Some(20), Some("armour.helmet"), true));

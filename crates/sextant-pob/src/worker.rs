@@ -133,6 +133,7 @@ fn serve(args: &Args, out: &mut dyn Write, input: &mut dyn BufRead) -> i32 {
         let reply = match serde_json::from_str::<Request>(&line) {
             Ok(Request::Quit) => return 0,
             Ok(Request::Load { xml }) => engine.load(&xml).map(|baseline| Reply::Loaded { baseline }),
+            Ok(Request::Import { character }) => engine.import(&character).map(|(baseline, xml)| Reply::Imported { baseline, xml }),
             Ok(Request::Compare { item, slot }) => engine.compare(&item, slot.as_deref()).map(|comparison| Reply::Compared { comparison }),
             Err(e) => Err(format!("request not understood: {e}")),
         }

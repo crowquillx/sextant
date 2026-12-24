@@ -124,8 +124,10 @@ remove, the chance of each and what it costs. PoE 1 also covers the crafting ben
 fossils, Harvest, beasts, influences and Eldritch currency; PoE 2 covers essences, alloys,
 abyssal bones and omens. It only shows the odds: Sextant never uses currency for you.
 
-**AI assistants.** `sextant mcp` lets an AI assistant such as Claude use Sextant's price checks,
-modifier tiers, crafting odds, map check, builds, sheets and campaign guide. It never signs in.
+**AI assistants.** `sextant mcp` lets an AI assistant such as Claude compare your character
+with a better build, test upgrades in your Path of Building and price them. It can also use
+Sextant's price checks, modifier tiers, crafting odds, map check, sheets and campaign guide. It
+never signs in.
 See [Using Sextant from an AI assistant](docs/MCP.md).
 
 <details>

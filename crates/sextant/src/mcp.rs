@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
+use crate::engine::mcp_review;
 use crate::engine::mcp_tools::{self, Live, ToolResult, Tools};
 
 /// Revisions where every request names its version (no handshake).
@@ -43,7 +44,7 @@ const DRAIN: Duration = Duration::from_secs(10);
 /// How long the tool list may be cached: it only changes with a new version of Sextant.
 const LIST_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 
-const INSTRUCTIONS: &str = "Sextant is a Path of Exile 1 and 2 overlay. These tools run its own checks on item text copied from the game with Ctrl+C (English client), on Path of Building codes and build links, and on its built-in reference data. Settings such as the league come from the user's Sextant configuration. Nothing here signs in to pathofexile.com, and the trade site's rate limit is respected: when a price check has to wait, it says how long instead of waiting.";
+const INSTRUCTIONS: &str = "Sextant is a Path of Exile 1 and 2 overlay. These tools run its own checks on item text copied from the game with Ctrl+C (English client), on Path of Building codes and build links, and on its built-in reference data. To improve a character, start with saved_builds, then compare_builds against the better version the player names, then simulate_item for each candidate, and price_check for the best few. Settings such as the league come from the user's Sextant configuration. Nothing here signs in to pathofexile.com, and the trade site's rate limit is respected: when a price check has to wait, it says how long instead of waiting.";
 
 /// What the server asks of its tools; [`Tools`] in the app, something smaller in tests.
 pub trait Handler: Send + Sync + 'static {
@@ -297,7 +298,7 @@ impl<W: Write> Server<W> {
                 self.legacy = Some(version.to_owned());
                 self.write(&answer(json!({
                     "protocolVersion": version,
-                    "capabilities": { "tools": { "listChanged": false } },
+                    "capabilities": { "tools": { "listChanged": false }, "prompts": { "listChanged": false } },
                     "serverInfo": server_info(),
                     "instructions": INSTRUCTIONS,
                 })))
@@ -306,7 +307,7 @@ impl<W: Write> Server<W> {
             "ping" if era.is_none() => self.write(&answer(json!({}))),
             "server/discover" => self.write(&answer(modern(json!({
                 "supportedVersions": supported(),
-                "capabilities": { "tools": { "listChanged": false } },
+                "capabilities": { "tools": { "listChanged": false }, "prompts": { "listChanged": false } },
                 "instructions": INSTRUCTIONS,
                 "ttlMs": LIST_TTL_MS,
                 "cacheScope": "public",
@@ -318,6 +319,23 @@ impl<W: Write> Server<W> {
                     result["cacheScope"] = json!("public");
                 }
                 self.write(&answer(wrap(result)))
+            }
+            "prompts/list" => {
+                let mut result = json!({ "prompts": mcp_review::prompts() });
+                if era.is_some() {
+                    result["ttlMs"] = json!(LIST_TTL_MS);
+                    result["cacheScope"] = json!("public");
+                }
+                self.write(&answer(wrap(result)))
+            }
+            "prompts/get" => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+                let none = Map::new();
+                match mcp_review::prompt(name, params.get("arguments").and_then(Value::as_object).unwrap_or(&none)) {
+                    Some(Ok(result)) => self.write(&answer(wrap(result))),
+                    Some(Err(why)) => self.write(&error(id, INVALID_PARAMS, &why, None)),
+                    None => self.write(&error(id, INVALID_PARAMS, &format!("Unknown prompt: {name}"), None)),
+                }
             }
             "tools/call" => {
                 let Some(name) = params.get("name").and_then(Value::as_str) else {
@@ -558,6 +576,23 @@ mod tests {
         }
         let out = session(&[json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "campaign_step", "arguments": { "zone": "The Coast", "game": "poe1" } } })], Arc::new(ToolsOnly));
         assert_eq!(out[0]["result"]["structuredContent"]["visits"][0]["act"], 1, "{out:?}");
+    }
+
+    #[test]
+    fn the_review_prompt_is_offered_and_filled_in() {
+        let out = session(
+            &[
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "prompts/list" }),
+                json!({ "jsonrpc": "2.0", "id": 2, "method": "prompts/get", "params": { "name": "review_character", "arguments": { "target": "https://pobb.in/abc", "budget": "5 divine" } } }),
+                json!({ "jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": { "name": "review_character" } }),
+                json!({ "jsonrpc": "2.0", "id": 4, "method": "prompts/get", "params": { "name": "nope" } }),
+            ],
+            echo(),
+        );
+        assert_eq!(by_id(&out, 1)["result"]["prompts"][0]["name"], "review_character");
+        let text = by_id(&out, 2)["result"]["messages"][0]["content"]["text"].as_str().unwrap();
+        assert!(text.contains("https://pobb.in/abc") && text.contains("5 divine") && text.contains("simulate_item"), "{text}");
+        assert_eq!((by_id(&out, 3)["error"]["code"].as_i64(), by_id(&out, 4)["error"]["code"].as_i64()), (Some(INVALID_PARAMS), Some(INVALID_PARAMS)));
     }
 
     /// The tools that need no data from anywhere.

@@ -1,8 +1,9 @@
 -- Sextant's questions to Path of Building, asked through PoB's own code.
 --
 -- Runs after PoB has started (see host.lua, or PoB's own HeadlessWrapper.lua, which the
--- reference script in tests/ uses). Defines three global functions that return plain tables:
+-- reference script in tests/ uses). Defines four global functions that return plain tables:
 --   sextant_load(xml)                 load a build and return its main numbers
+--   sextant_import(json)              load a character of the official site, as PoB imports it
 --   sextant_compare(itemText, slot)   what equipping a copied item would change
 --   sextant_version()                 PoB's version number from manifest.xml
 --
@@ -92,6 +93,50 @@ function sextant_load(xmlText)
 		mainSkill = mainSkillName(),
 		stats = pick(base or build.calcsTab.mainOutput),
 	}
+end
+
+-- `json` has the shape of GGG's character API, which PoB's importer reads: name, class, league,
+-- level, equipment, guardian, skills, jewels and passives.
+function sextant_import(json)
+	local char, _, problem = require("dkjson").decode(json)
+	if type(char) ~= "table" then
+		return { error = "The character could not be read: " .. tostring(problem) }
+	end
+	__mainObject__.main:SetMode("BUILD", false, "Sextant")
+	runCallback("OnFrame")
+	local err = promptError()
+	if err then
+		return { error = err }
+	end
+	build = __mainObject__.main.modes["BUILD"]
+	local importTab = build and build.importTab
+	if not importTab or not importTab.ImportPassiveTreeAndJewels or not importTab.ImportItemsAndSkills then
+		return { error = "This version of Path of Building cannot import characters this way" }
+	end
+	-- The last arguments are Path of Building 1's; Path of Building 2 has check boxes instead.
+	local ok, why = pcall(function()
+		importTab:ImportPassiveTreeAndJewels(char, true)
+		importTab:ImportItemsAndSkills(char, true, true, false)
+	end)
+	if not ok then
+		return { error = "Path of Building could not import the character: " .. tostring(why) }
+	end
+	runCallback("OnFrame")
+	err = promptError()
+	if err then
+		return { error = err }
+	end
+	local xml = build:SaveDB("code")
+	if type(xml) ~= "string" then
+		return { error = "Path of Building could not save the character" }
+	end
+	-- Messages PoB opened, such as gems it does not know, would stay over the next build.
+	while main.popups and main.popups[1] do
+		main:ClosePopup()
+	end
+	local loaded = sextant_load(xml)
+	loaded.xml = xml
+	return loaded
 end
 
 function sextant_compare(itemText, slotName)

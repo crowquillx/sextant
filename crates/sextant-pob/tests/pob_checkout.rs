@@ -101,3 +101,72 @@ fn path_of_building_2_compares_boots() {
         assert!(close(a.fire_res, -38.0) && close(a.lightning_res, 45.0) && close(a.movement_speed, 1.1));
     }
 }
+
+/// A character as the website answers for it. No recording of a real one exists: the items worn
+/// are real ones, recorded from the trade API (which has the same shape), around a made-up character.
+fn site_character(game: Game, class: &str, worn: &[(&str, serde_json::Value)], skills: serde_json::Value, passives: serde_json::Value) -> String {
+    let items: Vec<serde_json::Value> = worn
+        .iter()
+        .map(|(slot, item)| {
+            let mut item = item.clone();
+            item["inventoryId"] = (*slot).into();
+            item["x"] = 0.into();
+            item["y"] = 0.into();
+            item
+        })
+        .collect();
+    let answer = serde_json::json!({ "character": { "name": "Zap", "league": "Standard", "class": class, "level": 90 }, "items": items, "skills": skills });
+    let build = sextant_core::build::parse_character(game, Some(&answer.to_string()), Some(&passives.to_string()), None).unwrap();
+    build.extras.site.unwrap()
+}
+
+fn recorded(file: &str, index: usize) -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(&testdata(file)).unwrap()["result"][index]["item"].clone()
+}
+
+#[test]
+fn path_of_building_1_imports_a_character() {
+    let Some((pob, _)) = engine("SEXTANT_POB1_DIR", Game::Poe1) else {
+        eprintln!("SEXTANT_POB1_DIR is not set; skipped");
+        return;
+    };
+    let mut robe = recorded("net/poe1_fetch.json", 0);
+    robe["sockets"] = serde_json::json!([{"group": 0, "attr": "S", "sColour": "R"}, {"group": 0, "attr": "S", "sColour": "R"}]);
+    robe["socketedItems"] = serde_json::json!([
+        {"socket": 0, "typeLine": "Cyclone", "baseType": "Cyclone", "support": false, "properties": [{"name": "Level", "values": [["20 (Max)", 0]]}, {"name": "Quality", "values": [["+20%", 1]]}]},
+        {"socket": 1, "typeLine": "Melee Physical Damage Support", "baseType": "Melee Physical Damage Support", "support": true, "properties": [{"name": "Level", "values": [["20", 0]]}]}
+    ]);
+    let ring = serde_json::json!({"frameType": 2, "name": "Pain Circle", "typeLine": "Ruby Ring", "baseType": "Ruby Ring", "ilvl": 84, "identified": true,
+        "implicitMods": ["+25% to Fire Resistance"], "explicitMods": [{"description": "+70 to maximum Life"}]});
+    let character = |worn: &[(&str, serde_json::Value)]| site_character(Game::Poe1, "Juggernaut", worn, serde_json::json!([]), serde_json::json!({"hashes": [47175, 31628], "items": []}));
+    let (bare, _) = pob.import(&character(&[("BodyArmour", robe.clone())])).unwrap();
+    let (base, xml) = pob.import(&character(&[("BodyArmour", robe), ("Ring", ring)])).unwrap();
+    eprintln!("{base:#?}");
+    assert_eq!((base.class.as_deref(), base.ascendancy.as_deref(), base.level), (Some("Marauder"), Some("Juggernaut"), Some(90)));
+    assert_eq!(base.main_skill.as_deref(), Some("Cyclone"));
+    assert!(base.stats.life.unwrap() >= bare.stats.life.unwrap() + 70.0);
+    assert_eq!(base.stats.fire_res.unwrap() - bare.stats.fire_res.unwrap(), 25.0);
+    // The document it returns is the same character, and items compare against it.
+    assert_eq!(pob.load(&xml).unwrap().stats, base.stats);
+    let cmp = pob.compare(&testdata("items/poe1/accessory_twice_corrupted_ring.txt"), Some("Ring 1")).unwrap();
+    assert!(cmp.slots[0].replaces.as_deref().unwrap().contains("Pain Circle"));
+    assert!(pob.import("{").is_err());
+}
+
+#[test]
+fn path_of_building_2_imports_a_character() {
+    let Some((pob, _)) = engine("SEXTANT_POB2_DIR", Game::Poe2) else {
+        eprintln!("SEXTANT_POB2_DIR is not set; skipped");
+        return;
+    };
+    let skills = serde_json::json!([{"typeLine": "Spark", "baseType": "Spark", "support": false, "properties": [{"name": "[Level]", "values": [["20", 1]]}, {"name": "[Quality]", "values": [["+20%", 1]]}], "socketedItems": []}]);
+    let character = |worn: &[(&str, serde_json::Value)]| site_character(Game::Poe2, "Stormweaver", worn, skills.clone(), serde_json::json!({"hashes": [], "specialisations": {}, "items": []}));
+    let (bare, _) = pob.import(&character(&[])).unwrap();
+    let (base, xml) = pob.import(&character(&[("Ring", recorded("net/poe2_fetch.json", 0))])).unwrap();
+    eprintln!("{base:#?}");
+    assert_eq!((base.class.as_deref(), base.ascendancy.as_deref(), base.level), (Some("Sorceress"), Some("Stormweaver"), Some(90)));
+    assert_eq!(base.main_skill.as_deref(), Some("Spark"));
+    assert!(base.stats.combined_dps.is_some_and(|d| d > 0.0));
+    assert_ne!(base.stats, bare.stats);
+    assert_eq!(pob.load(&xml).unwrap().stats, base.stats);
+}

@@ -24,6 +24,7 @@ use sextant_net::{ClientConfig, DataCache, DataKind, NetError, NinjaClient, Pric
 use super::build::{Library, Shown, build_view_with, tree_spec};
 use super::craft::CraftOp;
 use super::listing::fmt_span;
+use super::mcp_review::{self, PobDesk};
 use super::price::{Body, Found, Results, error_text, ninja_estimate, query_defaults, results_view, run_search, start_profile, suggest_query, trade_estimate, unique_candidates};
 use super::reference::modref_view;
 use super::tools::{ToolsState, build_rules, check_item};
@@ -67,6 +68,9 @@ pub trait Sources: Send + Sync {
     /// The saved builds and which is active.
     fn library(&self) -> Library;
     fn map_profile(&self, build: u64) -> Option<MapProfile>;
+    /// Path of Building's numbers for a build (as [`sextant_pob::Pob::load_build`] takes it),
+    /// and what an item would change in one slot or all.
+    fn pob(&self, game: Game, build: String, item: Option<(String, Option<String>)>) -> Result<(sextant_pob::Baseline, Option<sextant_pob::Comparison>), String>;
 }
 
 /// A tool call that went wrong in a way the assistant can act on: it is returned as the tool's
@@ -93,6 +97,9 @@ impl Tools {
             "map_warnings" => map_warnings(s, &a),
             "build_summary" => build_summary(s, &a),
             "passive_plan" => passive_plan(s, &a),
+            "saved_builds" => mcp_review::saved_builds(s, &a),
+            "compare_builds" => mcp_review::compare_builds(s, &a),
+            "simulate_item" => mcp_review::simulate_item(s, &a),
             "reference_sheet" => reference_sheet(&a, self.default_game()),
             "campaign_step" => campaign_step(&a, self.default_game()),
             _ => return None,
@@ -120,9 +127,9 @@ pub fn offline_call(name: &str, args: &Map<String, Value>) -> Option<ToolResult>
 pub fn definitions() -> Vec<Value> {
     let game = json!({ "type": "string", "enum": ["poe1", "poe2"], "description": "Path of Exile 1 (poe1) or Path of Exile 2 (poe2). Defaults to the game chosen in Sextant's settings, else the one played last." });
     let item = json!({ "type": "string", "description": "The item's text exactly as the game copies it with Ctrl+C (Ctrl+Alt+C for modifier tiers). English client text only." });
-    let build = json!({ "type": "string", "description": "A Path of Building code, a build link (pobb.in, poe.ninja, Maxroll, pastebin, Solved Exile), Path of Building XML, a Path of Exile 2 .build file, or the name of a build saved in Sextant. Leave out to use the build active in Sextant for the game." });
+    let build = json!({ "type": "string", "description": "A Path of Building code, a build link (pobb.in, poe.ninja, Mobalytics, Maxroll /pob/, pastebin, Solved Exile), Path of Building XML, a Path of Exile 2 .build file, or the name of a build saved in Sextant. Leave out to use the build active in Sextant for the game." });
     let read_only = |open: bool| json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": open });
-    vec![
+    let mut tools = vec![
         json!({
             "name": "price_check",
             "title": "Price check an item",
@@ -253,15 +260,17 @@ pub fn definitions() -> Vec<Value> {
             },
             "annotations": read_only(false)
         }),
-    ]
+    ];
+    tools.extend(mcp_review::definitions(&build, &game, &item, &read_only));
+    tools
 }
 
 // ---- arguments ---------------------------------------------------------------------------------
 
-struct Args<'a>(&'a Map<String, Value>);
+pub(super) struct Args<'a>(pub(super) &'a Map<String, Value>);
 
 impl Args<'_> {
-    fn text(&self, key: &str) -> Result<Option<&str>, String> {
+    pub(super) fn text(&self, key: &str) -> Result<Option<&str>, String> {
         match self.0.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
@@ -271,7 +280,7 @@ impl Args<'_> {
         }
     }
 
-    fn required(&self, key: &str) -> Result<&str, String> {
+    pub(super) fn required(&self, key: &str) -> Result<&str, String> {
         self.text(key)?.ok_or_else(|| format!("“{key}” is required."))
     }
 
@@ -283,7 +292,7 @@ impl Args<'_> {
         }
     }
 
-    fn number(&self, key: &str, range: std::ops::RangeInclusive<u64>) -> Result<Option<u64>, String> {
+    pub(super) fn number(&self, key: &str, range: std::ops::RangeInclusive<u64>) -> Result<Option<u64>, String> {
         match self.0.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(v) => match v.as_u64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0 && *f >= 0.0).map(|f| f as u64)) {
@@ -303,7 +312,7 @@ impl Args<'_> {
     }
 
     /// The game asked for, or the one Sextant would use.
-    fn game(&self, src: &dyn Sources) -> Result<Game, String> {
+    pub(super) fn game(&self, src: &dyn Sources) -> Result<Game, String> {
         match self.text("game")? {
             None => Ok(default_game(src)),
             Some(g) => parse_game(g).ok_or_else(|| format!("“game” is poe1 or poe2, not “{g}”.")),
@@ -328,7 +337,7 @@ fn default_game(src: &dyn Sources) -> Game {
     }
 }
 
-fn game_id(game: Game) -> &'static str {
+pub(super) fn game_id(game: Game) -> &'static str {
     game.short()
 }
 
@@ -857,11 +866,20 @@ fn saved_build<'a>(library: &'a Library, game: Game, name: &str) -> Option<&'a s
 }
 
 /// The build asked for: a saved one by name, one from a code, document or link, or the active one.
-fn which_build(src: &dyn Sources, a: &Args) -> Result<(Build, String), String> {
+pub(super) fn which_build(src: &dyn Sources, a: &Args) -> Result<(Build, String), String> {
+    match a.text("build")? {
+        Some(input) => named_build(src, a, input),
+        None => {
+            let game = a.game(src)?;
+            src.library().active(game).map(|s| (s.build.clone(), s.name())).ok_or_else(|| format!("No {} build is active in Sextant. Pass one with “build”.", game.label()))
+        }
+    }
+}
+
+/// A saved build by name, or one from a code, document or link.
+pub(super) fn named_build(src: &dyn Sources, a: &Args, input: &str) -> Result<(Build, String), String> {
     let game = a.game(src)?;
     let library = src.library();
-    match a.text("build")? {
-        Some(input) => {
             let explicit = a.text("game")?.is_some();
             let saved = saved_build(&library, game, input).or_else(|| (!explicit).then(|| Game::ALL.iter().find_map(|g| saved_build(&library, *g, input))).flatten());
             match saved {
@@ -872,9 +890,6 @@ fn which_build(src: &dyn Sources, a: &Args) -> Result<(Build, String), String> {
                     Ok((b, name))
                 }
             }
-        }
-        None => library.active(game).map(|s| (s.build.clone(), s.name())).ok_or_else(|| format!("No {} build is active in Sextant. Pass one with “build”.", game.label())),
-    }
 }
 
 fn build_summary(src: &dyn Sources, a: &Args) -> ToolResult {
@@ -1111,6 +1126,7 @@ pub struct Live {
     ninja: Option<NinjaClient>,
     /// One lock for all of it: a second call waits for a download the first one started.
     loaded: Mutex<Loaded>,
+    pob: PobDesk,
 }
 
 impl Live {
@@ -1131,6 +1147,7 @@ impl Live {
             net,
             cfg,
             loaded: Mutex::new(Loaded::default()),
+            pob: PobDesk::default(),
         }
     }
 
@@ -1246,6 +1263,10 @@ impl Sources for Live {
     fn map_profile(&self, build: u64) -> Option<MapProfile> {
         ToolsState::load().profile(build).cloned()
     }
+
+    fn pob(&self, game: Game, build: String, item: Option<(String, Option<String>)>) -> Result<(sextant_pob::Baseline, Option<sextant_pob::Comparison>), String> {
+        self.pob.ask(game, self.cfg.builds.pob_dir(game).map(Into::into), build, item)
+    }
 }
 
 #[cfg(test)]
@@ -1264,6 +1285,7 @@ mod tests {
         searches: Mutex<Vec<Value>>,
         limited: bool,
         library: Library,
+        pob: bool,
     }
 
     impl Fixtures {
@@ -1275,7 +1297,7 @@ mod tests {
             let mut cfg = Config::default();
             cfg.leagues.poe1 = "Standard".into();
             cfg.leagues.poe2 = "Standard".into();
-            Fixtures { cfg, data: [data(Game::Poe1, "trade"), data(Game::Poe2, "trade2")], tables: Mutex::new([None, None]), searches: Mutex::new(Vec::new()), limited: false, library: Library::default() }
+            Fixtures { cfg, data: [data(Game::Poe1, "trade"), data(Game::Poe2, "trade2")], tables: Mutex::new([None, None]), searches: Mutex::new(Vec::new()), limited: false, library: Library::default(), pob: false }
         }
     }
 
@@ -1344,6 +1366,20 @@ mod tests {
         fn map_profile(&self, _: u64) -> Option<MapProfile> {
             None
         }
+        fn pob(&self, _: Game, build: String, item: Option<(String, Option<String>)>) -> Result<(sextant_pob::Baseline, Option<sextant_pob::Comparison>), String> {
+            use sextant_pob::{Baseline, Comparison, SlotComparison, Stats};
+            if !self.pob {
+                return Err("No Path of Building was found.".into());
+            }
+            let before = Stats { life: Some(build.len() as f64), fire_res: Some(75.0), ..Stats::default() };
+            let base = Baseline { pob_version: "9".into(), main_skill: Some("Spark".into()), stats: before.clone(), ..Baseline::default() };
+            let compared = item.map(|(_, slot)| Comparison {
+                item: "Ring".into(),
+                slots: vec![SlotComparison { slot: slot.unwrap_or("Ring 1".into()), after: Stats { fire_res: Some(60.0), ..before.clone() }, ..SlotComparison::default() }],
+                before,
+            });
+            Ok((base, compared))
+        }
     }
 
     fn call(src: Fixtures, name: &str, args: Value) -> (ToolResult, Arc<Fixtures>) {
@@ -1356,7 +1392,7 @@ mod tests {
     fn every_tool_is_defined_once_with_an_object_schema() {
         let defs = definitions();
         let names: Vec<&str> = defs.iter().map(|d| d["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["price_check", "inspect_item", "craft_odds", "map_warnings", "build_summary", "passive_plan", "reference_sheet", "campaign_step"]);
+        assert_eq!(names, ["price_check", "inspect_item", "craft_odds", "map_warnings", "build_summary", "passive_plan", "reference_sheet", "campaign_step", "saved_builds", "compare_builds", "simulate_item"]);
         let tools = Tools::new(Arc::new(Fixtures::new()));
         for d in &defs {
             assert_eq!(d["inputSchema"]["type"], "object", "{d}");
@@ -1490,6 +1526,65 @@ mod tests {
         assert!(out.get("lists").is_some() && out.get("points").is_some(), "{out:#}");
         let (out, _) = call(Fixtures::new(), "passive_plan", json!({ "build": xml, "stage": "nope" }));
         assert!(out.unwrap_err().starts_with("The build has no stage"));
+    }
+
+    fn imported_character() -> Build {
+        let items = json!({
+            "character": { "name": "Zap", "league": "Standard", "class": "Marauder", "level": 71 },
+            "items": [{ "inventoryId": "Helm", "x": 0, "y": 0, "frameType": 3, "name": "Abyssus", "typeLine": "Ezomyte Burgonet", "ilvl": 80, "explicitMods": ["+25 to all Attributes"] }]
+        });
+        sextant_core::build::parse_character(Game::Poe1, Some(&items.to_string()), Some(r#"{"hashes":[47175],"items":[]}"#), None).unwrap()
+    }
+
+    #[test]
+    fn a_character_is_set_beside_a_better_build() {
+        let guide = read("builds/pob_poe1.xml");
+        let mut src = Fixtures::new();
+        src.library.add(imported_character(), "character:Zap".into());
+        // The guide is the active build: the character is still the one compared.
+        src.library.add(sextant_core::build::parse_build(&guide).unwrap(), String::new());
+        src.pob = true;
+        let (out, src) = call(src, "compare_builds", json!({ "target": guide }));
+        let out = out.unwrap();
+        assert_eq!(out["yours"]["name"], "Zap");
+        assert_eq!(out["numbers"]["calculated_by"], "Path of Building 9");
+        assert!(!out["skills"]["only_target"].as_array().unwrap().is_empty(), "{out:#}");
+        let gear = out["gear"].as_array().unwrap();
+        assert!(gear.iter().any(|g| g["slot"] == "Helmet" && g["yours"]["name"] == "Abyssus"), "{out:#}");
+        // The target's items go straight into the other tools.
+        let data = src.trade_data(Game::Poe1).unwrap();
+        let texts: Vec<&str> = gear.iter().filter_map(|g| g["target"]["item_text"].as_str()).collect();
+        assert!(!texts.is_empty());
+        for t in texts {
+            parse_item(t, Game::Poe1, &data).unwrap_or_else(|e| panic!("{e}: {t}"));
+        }
+        assert!(out["passives"]["target_points"].as_u64().unwrap() > 0, "{out:#}");
+        assert!(out["notes"].to_string().contains("official site"));
+
+        let tools = Tools::new(src);
+        let run = |name: &str, args: Value| tools.call(name, args.as_object().unwrap()).unwrap();
+        // A build beside itself has nothing to add.
+        let same = run("compare_builds", json!({ "target": guide, "build": guide })).unwrap();
+        assert!(same["skills"]["only_target"].as_array().unwrap().is_empty() && same["gear"].as_array().unwrap().iter().all(|g| g["same"] == true), "{same:#}");
+        assert!(run("compare_builds", json!({ "target": guide, "stage": "nope" })).unwrap_err().contains("no stage"));
+        assert!(run("compare_builds", json!({ "target": read("builds/pob_poe2.xml"), "build": "Zap" })).unwrap_err().contains("Path of Exile 2"));
+        let list = run("saved_builds", json!({})).unwrap();
+        assert_eq!(list["builds"].as_array().unwrap().len(), 2);
+        assert!(list["builds"][1]["own_character"] == true && list["builds"][1]["path_of_building_can_load_it"] == true, "{list:#}");
+        let sim = run("simulate_item", json!({ "item_text": "Rarity: Rare", "game": "poe1", "slot": "Ring 2" })).unwrap();
+        assert_eq!((sim["build"].as_str(), sim["slots"][0]["slot"].as_str()), (Some("Zap"), Some("Ring 2")));
+        assert_eq!(sim["slots"][0]["changes"][0], json!({ "stat": "Fire resistance", "before": "75%", "after": "60%", "better": false }));
+    }
+
+    #[test]
+    fn without_path_of_building_the_saved_numbers_are_compared() {
+        let guide = read("builds/pob_poe1.xml");
+        let (out, _) = call(Fixtures::new(), "compare_builds", json!({ "target": guide, "build": guide }));
+        let numbers = &out.unwrap()["numbers"];
+        assert!(numbers["calculated_by"].as_str().unwrap().starts_with("saved") && !numbers["rows"].as_array().unwrap().is_empty(), "{numbers:#}");
+        // A guide without a Path of Building document cannot be simulated, and the reason is given.
+        let (out, _) = call(Fixtures::new(), "simulate_item", json!({ "item_text": "x", "build": read("builds/titan_warrior.build") }));
+        assert!(out.unwrap_err().contains("cannot load"));
     }
 
     #[test]

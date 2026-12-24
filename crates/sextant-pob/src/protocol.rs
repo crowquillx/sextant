@@ -13,6 +13,9 @@ use crate::stats::{Baseline, Comparison};
 pub enum Request {
     /// Load a build from its PoB XML. Replaces the build loaded before.
     Load { xml: String },
+    /// Load a character of the official site through PoB's own importer. Replaces the build loaded
+    /// before. `character` is what [`sextant_core::build::BuildExtras::site`] holds.
+    Import { character: String },
     /// Compare an item, as copied from the game, with what the build wears. `slot` limits the
     /// comparison to one of PoB's slots, such as `Ring 1`.
     Compare { item: String, slot: Option<String> },
@@ -25,6 +28,8 @@ pub enum Request {
 pub enum Reply {
     Ready { version: String },
     Loaded { baseline: Baseline },
+    /// `xml` is the imported character as a PoB document, to load it again.
+    Imported { baseline: Baseline, xml: String },
     Compared { comparison: Comparison },
     Error { message: String },
 }

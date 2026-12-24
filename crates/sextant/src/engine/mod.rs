@@ -19,6 +19,7 @@ mod guide;
 pub mod guide_edit;
 mod forward;
 mod keep;
+pub mod mcp_review;
 pub mod mcp_tools;
 mod live;
 mod locale;

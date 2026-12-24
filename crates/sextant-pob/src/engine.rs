@@ -149,16 +149,27 @@ impl Engine {
 
     /// Loads a build from its PoB XML and returns its numbers.
     pub fn load(&self, xml: &str) -> Result<Baseline, String> {
-        let j = self.call("sextant_load", xml)?;
+        Ok(self.baseline(&self.call("sextant_load", xml)?))
+    }
+
+    /// Loads a character of the official site (the JSON [`sextant_core::build::BuildExtras::site`]
+    /// holds) as PoB's own import does. Returns its numbers and the PoB document made of it.
+    pub fn import(&self, character: &str) -> Result<(Baseline, String), String> {
+        let j = self.call("sextant_import", character)?;
+        let xml = j.get("xml").and_then(|x| x.as_str()).ok_or("Path of Building gave no build for the character")?.to_owned();
+        Ok((self.baseline(&j), xml))
+    }
+
+    fn baseline(&self, j: &serde_json::Value) -> Baseline {
         let s = |k: &str| j.get(k).and_then(|v| v.as_str()).map(str::to_owned);
-        Ok(Baseline {
+        Baseline {
             pob_version: self.version.clone(),
             level: j.get("level").and_then(|v| v.as_f64()).map(|v| v as u32),
             class: s("className"),
             ascendancy: s("ascendancy").filter(|a| a != "None"),
             main_skill: s("mainSkill"),
             stats: serde_json::from_value(j.get("stats").cloned().unwrap_or_default()).unwrap_or_default(),
-        })
+        }
     }
 
     /// Compares an item, as copied from the game, with the loaded build's gear.

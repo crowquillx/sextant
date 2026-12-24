@@ -12,7 +12,7 @@ use sextant_pob::stats::Unit;
 use sextant_pob::{Comparison, Pob, StatChange, locate};
 
 use super::Engine;
-use super::build::{Shown, item_set, rarity, tree_spec};
+use super::build::{Shown, item_set, rarity, skill_set, tree_spec};
 use super::price::Done;
 use super::reference::Reference;
 use crate::bus::{Bus, Msg};
@@ -145,7 +145,7 @@ impl Engine {
         }
         let found = compare_with_set(item, gear, &data, reference.as_deref().map(Reference::table));
         let view = compare_view(name, &found, reference.is_some());
-        let xml = (self.cfg.builds.pob_compare && view.slots.iter().any(|s| !s.rows.is_empty())).then(|| pob_xml(b, set, &shown)).flatten();
+        let xml = (self.cfg.builds.pob_compare && view.slots.iter().any(|s| !s.rows.is_empty())).then(|| super::mcp_review::pob_document(b, &shown)).flatten();
         (view, xml)
     }
 
@@ -176,7 +176,7 @@ impl Engine {
             PobNews::Working { generation, version } if generation == current => self.ui.update_panel(move |s| {
                 if s.generation == generation {
                     for slot in s.compare.slots.iter_mut().filter(|s| !s.rows.is_empty()) {
-                        slot.character = Some(CharacterDeltaView { source: source(&version), rows: Vec::new(), note: "Path of Building is working it out…".into() });
+                        slot.character = Some(CharacterDeltaView { source: pob_source(&version), rows: Vec::new(), note: "Path of Building is working it out…".into() });
                     }
                 }
             }),
@@ -190,7 +190,7 @@ impl Engine {
     }
 }
 
-fn source(version: &str) -> String {
+pub(super) fn pob_source(version: &str) -> String {
     if version.is_empty() { "Path of Building".into() } else { format!("Path of Building {version}") }
 }
 
@@ -206,20 +206,20 @@ fn fill_character(view: &mut CompareView, version: &str, result: &Result<Box<Com
                 if let Some(theirs) = cmp.slots.iter().find(|c| c.slot == slot.slot) {
                     let rows: Vec<CompareRow> = cmp.before.changes(&theirs.after).iter().map(character_row).collect();
                     let note = if rows.is_empty() { "No change to your character.".into() } else { String::new() };
-                    slot.character = Some(CharacterDeltaView { source: source(version), rows, note });
+                    slot.character = Some(CharacterDeltaView { source: pob_source(version), rows, note });
                 }
             }
         }
         Err(e) => {
             if let Some(slot) = view.slots.iter_mut().find(|s| !s.rows.is_empty()) {
-                slot.character = Some(CharacterDeltaView { source: source(version), rows: Vec::new(), note: format!("Path of Building could not work this out: {e}") });
+                slot.character = Some(CharacterDeltaView { source: pob_source(version), rows: Vec::new(), note: format!("Path of Building could not work this out: {e}") });
             }
         }
     }
 }
 
 /// A whole-character number as the comparison writes it.
-fn pob_number(unit: Unit, v: f64) -> String {
+pub(super) fn pob_number(unit: Unit, v: f64) -> String {
     match unit {
         Unit::Dps if v.abs() >= 1e6 => format!("{:.2}M", v / 1e6),
         Unit::Dps | Unit::Count if v.abs() >= 1000.0 => grouped(v.round()),
@@ -255,13 +255,17 @@ fn signed(text: &str, v: f64) -> String {
 }
 
 /// The build's Path of Building document with gear set `set` and the tree stage shown made the
-/// active ones, so that Path of Building compares against what the panel shows. `None` for builds
+/// active ones, and the skill set shown with them, so that Path of Building compares against what
+/// the panel shows. `None` for builds
 /// that did not come from Path of Building.
-fn pob_xml(b: &Build, set: usize, shown: &Shown) -> Option<String> {
+pub(super) fn pob_xml(b: &Build, set: usize, shown: &Shown) -> Option<String> {
     let code = b.pob_code()?;
     let mut xml = if code.trim_start().starts_with('<') { code.to_owned() } else { sextant_core::build::decode_pob_code(code.trim()).ok()? };
     if let Some(id) = b.item_sets.get(set).and_then(|s| s.id) {
         xml = set_attribute(&xml, "Items", "activeItemSet", &id.to_string());
+    }
+    if let Some(id) = b.extras.skill_sets.get(skill_set(b, shown).0).and_then(|s| s.id) {
+        xml = set_attribute(&xml, "Skills", "activeSkillSet", &id.to_string());
     }
     if !b.trees.is_empty() {
         let (spec, _) = tree_spec(b, shown);

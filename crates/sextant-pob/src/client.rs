@@ -250,9 +250,19 @@ impl Pob {
         }
     }
 
-    /// Loads a build: PoB XML or a PoB code. Starts PoB if it isn't running.
+    /// Loads a build: PoB XML, a PoB code, or a character of the official site as
+    /// [`sextant_core::build::BuildExtras::site`] keeps it. Starts PoB if it isn't running.
     pub fn load_build(&mut self, build: &str) -> Result<Baseline, PobError> {
         let text = build.trim();
+        if text.starts_with('{') {
+            let (baseline, xml) = match self.ask(&Request::Import { character: text.to_owned() }, self.limits.load, "import the character")? {
+                Reply::Imported { baseline, xml } => (baseline, xml),
+                Reply::Error { message } => return Err(PobError::Pob(message)),
+                other => return Err(PobError::Pob(format!("unexpected reply {other:?}"))),
+            };
+            self.build = Some((xml, baseline.clone()));
+            return Ok(baseline);
+        }
         let xml = if text.starts_with('<') { text.to_owned() } else { sextant_core::build::decode_pob_code(text).map_err(|e| PobError::BadBuild(e.to_string()))? };
         let baseline = self.load_xml(&xml)?;
         self.build = Some((xml, baseline.clone()));
