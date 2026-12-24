@@ -73,6 +73,10 @@ pub enum Done {
     Locale { game: Game, language: sextant_core::locale::Language, result: Result<std::sync::Arc<sextant_core::locale::LocaleTable>, String> },
     UsageSent { report: sextant_net::usage::Report, at: u64, result: Result<(), NetError> },
     Stash { league: String, result: Result<Box<super::stash::Reading>, super::stash::StashError> },
+    /// The stash history was saved, with a new reading or converted from an older version's.
+    StashSaved(Box<super::stash::Saved>),
+    /// What changed between two readings, or the number of an item list that is lost.
+    StashCompared { pair: super::stash::Compared, result: Result<Option<Vec<sextant_net::stash::SnapshotChange>>, u64> },
 }
 
 /// What a request through the trade site did.
@@ -786,6 +790,8 @@ impl Engine {
             Done::Sales { game, league, account, manual, result } => self.on_sales(game, league, account, manual, result),
             Done::UsageSent { report, at, result } => self.on_usage_sent(report, at, result),
             Done::Stash { league, result } => self.on_stash(league, result),
+            Done::StashSaved(saved) => self.on_stash_saved(*saved),
+            Done::StashCompared { pair, result } => self.on_stash_compared(pair, result),
             Done::Leagues { game, names } => self.ui.update_settings(move |s| s.leagues[game as usize] = names),
             Done::Filters { game, result } => self.on_filters(game, result),
             Done::DefaultLeague { game, result } => self.on_default_league(game, result),

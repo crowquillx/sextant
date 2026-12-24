@@ -284,7 +284,7 @@ pub struct Engine {
     telegram_token: Option<sextant_net::secrets::Secret>,
     discord_webhook: Option<sextant_net::secrets::Secret>,
     account_error: String,
-    stash_history: Vec<stash::Snapshot>,
+    stash_history: stash::History,
     /// Non-empty while the stash is being read.
     stash_progress: String,
     stash_error: String,
@@ -493,7 +493,7 @@ impl Engine {
             telegram_token: None,
             discord_webhook: None,
             account_error: String::new(),
-            stash_history: stash::load_history(),
+            stash_history: stash::History::load(Config::state_dir()),
             stash_progress: String::new(),
             stash_error: String::new(),
             stash_export_note: String::new(),
@@ -644,6 +644,7 @@ impl Engine {
         if self.game_settled {
             self.sync_game();
         }
+        self.save_older_history();
         self.open_secrets();
         self.report_clicks();
         // The map check's rules are compiled once and kept; doing it now, away from this
@@ -674,6 +675,7 @@ impl Engine {
         self.save_logs();
         self.save_kept(true);
         self.save_usage();
+        self.finish_stash();
     }
 
     fn on_msg(&mut self, msg: Msg) {
