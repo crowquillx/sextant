@@ -621,11 +621,15 @@ fn random_life() {
         let mut rnd = move |n: u64| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x % n };
         let (d, tmp) = (dir("life"), dir("life-tmp"));
         let mut t = 1000_u64;
+        let mut serial = 0.0;
         let mut old: Vec<Snapshot> = Vec::new();
         let mut all: Vec<Snapshot> = Vec::new();
         let mut make = |rnd: &mut dyn FnMut(u64) -> u64| {
             t = if rnd(5) == 0 { t.saturating_sub(rnd(900)).max(1) } else { t + 1 + rnd(50) };
             let mut s = at(&b, t);
+            // Amounts are not whole numbers, and tell the readings of one second apart.
+            serial += 1.0;
+            s.snap.total_chaos = serial * 1234.567 / 7.3 + 0.1 / serial;
             s.snap.league = ["A", "A", "A", "B"][rnd(4) as usize].into();
             if rnd(6) == 0 { s.snap.account = Some("Other#1".into()); }
             s
@@ -681,7 +685,7 @@ fn random_life() {
                 }
                 _ => { if !h.taking_over() { h = History::load(d.clone()); } }
             }
-            let of = |s: &Snapshot| (s.snap.taken_at, s.snap.league.clone(), s.snap.account.clone());
+            let of = |s: &Snapshot| (s.snap.taken_at, s.snap.league.clone(), s.snap.account.clone(), s.snap.total_chaos);
             assert_eq!(h.readings.iter().map(|r| of(r)).collect::<Vec<_>>(), all.iter().map(of).collect::<Vec<_>>(), "seed {seed} {log:?}");
             // Each series' newest thirty have their own list (less one list per damaged-totals trip,
             // which the backup still names).
@@ -705,7 +709,9 @@ fn a_second_that_comes_twice_hides_nothing_an_older_version_added() {
     let mut old = vec![at(&b, 1_000), at(&b, 2_000)];
     write_whole(&d, &old);
     assert!(History::load(d.clone()).save());
-    old.extend([at(&b, 1_500), at(&b, 2_000)]);
+    let mut twin = at(&b, 2_000);
+    twin.snap.total_chaos = 77.0;
+    old.extend([at(&b, 1_500), twin]);
     write_whole(&d, &old);
     let mut h = History::load(d.clone());
     assert!(h.save());
@@ -732,4 +738,137 @@ fn what_the_limits_dropped_stays_dropped_after_a_downgrade() {
     let expected: Vec<u64> = (5_001..5_000 + KEPT_PER_SERIES as u64).chain([3_000]).collect();
     assert_eq!(times(&History::load(d.clone())), expected);
     let _ = std::fs::remove_dir_all(d);
+}
+
+/// `n` readings taken over and one of ours.
+fn setup(name: &str, n: u64) -> (PathBuf, Snapshot, Vec<Snapshot>) {
+    let (d, b) = (dir(name), small());
+    let old: Vec<Snapshot> = (1..=n).map(|t| at(&b, t * 1000)).collect();
+    write_whole(&d, &old);
+    let mut h = History::load(d.clone());
+    h.push(Arc::new(at(&b, 50_000)));
+    assert!(h.save());
+    (d, b, old)
+}
+
+/// The readings after another start and save.
+fn again(d: &Path) -> Vec<u64> {
+    let mut h = History::load(d.to_owned());
+    h.save();
+    times(&History::load(d.to_owned()))
+}
+
+#[test]
+fn old_file_replaced_by_its_bak_then_restored() {
+    let (d, _, old) = setup("bak", 3);
+    write_whole(&d, &old[..2]);
+    assert_eq!(again(&d), [1000, 2000, 3000, 50_000]);
+    write_whole(&d, &old);
+    assert_eq!(again(&d), [1000, 2000, 3000, 50_000]);
+}
+
+#[test]
+fn old_file_damaged_with_bak_then_put_back() {
+    let (d, _, old) = setup("dmg", 3);
+    std::fs::write(d.join(format!("{WHOLE}.bak")), serde_json::to_vec(&old[..2]).unwrap()).unwrap();
+    std::fs::write(d.join(WHOLE), "[{").unwrap();
+    assert_eq!(again(&d), [1000, 2000, 3000, 50_000]);
+    write_whole(&d, &old);
+    assert_eq!(again(&d), [1000, 2000, 3000, 50_000]);
+}
+
+#[test]
+fn an_older_version_that_ran_past_its_limit_is_taken_over() {
+    // Another series keeps early readings in front; the other series ran past 400.
+    let (d, b) = (dir("gone"), small());
+    let hc = |t| { let mut s = at(&b, t); s.snap.league = "Hardcore".into(); s };
+    let mut old = vec![hc(10), hc(20), at(&b, 1000)];
+    write_whole(&d, &old);
+    let mut h = History::load(d.clone());
+    h.push(Arc::new(hc(30)));
+    assert!(h.save());
+    for n in 0..405 { old.push(at(&b, 100_000 + n)); }
+    old.retain(|s| s.snap.league == "Hardcore" || s.snap.taken_at >= 100_005);
+    let l = old.len(); for s in &mut old[2..l - 30] { *s = s.without_items(None); }
+    write_whole(&d, &old);
+    let mut want = vec![10, 20, 30]; want.extend(100_005..100_405);
+    assert_eq!(again(&d), want);
+    assert_eq!(again(&d), want);
+    let h = History::load(d.clone());
+    assert_eq!(h.readings.iter().filter(|r| !r.trimmed && h.whole(r).is_some()).count(), 33);
+}
+
+/// The older file is at its limit, so its count no longer says where the last one taken over was.
+#[test]
+fn a_second_repeated_at_the_older_limit_hides_nothing() {
+    let (d, b) = (dir("rep"), small());
+    let mut old: Vec<Snapshot> = (0..400).map(|n| at(&b, 1000 + n)).collect();
+    write_whole(&d, &old);
+    assert!(History::load(d.clone()).save());
+    // Two readings by the older version; the clock was put back, the second one is in the
+    // same second as the last one taken over.
+    old.drain(..2);
+    old.push(at(&b, 700));
+    let mut twin = at(&b, 1399);
+    twin.snap.total_chaos = 77.0;
+    old.push(twin);
+    write_whole(&d, &old);
+    assert_eq!(again(&d)[397..], [1398, 1399, 700, 1399][1..]);
+}
+
+#[test]
+fn a_second_repeated_before_any_take_over_hides_nothing() {
+    let (d, b) = (dir("rep2"), small());
+    let mut h = History::load(d.clone());
+    h.push(Arc::new(at(&b, 1000)));
+    assert!(h.save());
+    let mut twin = at(&b, 1000);
+    twin.snap.total_chaos = 77.0;
+    write_whole(&d, &[at(&b, 900), twin]);
+    assert_eq!(again(&d), [1000, 900, 1000]);
+}
+
+/// Long use of this version, then a trip to the older one whose damaged file came back from its
+/// backup, which lacks its last reading.
+#[test]
+fn a_backup_of_the_older_file_after_the_limit_brings_nothing_back() {
+    let (d, b) = (dir("res"), small());
+    let old: Vec<Snapshot> = (0..30).map(|n| at(&b, 1000 + n)).collect();
+    write_whole(&d, &old);
+    let mut h = History::load(d.clone());
+    for n in 0..400 { h.push(Arc::new(at(&b, 5000 + n))); }
+    assert!(h.save());
+    let mut theirs = old[..29].to_vec();
+    theirs.push(at(&b, 9000));
+    write_whole(&d, &theirs);
+    again(&d);
+    let h = History::load(d.clone());
+    let back = h.readings.iter().filter(|r| r.snap.taken_at < 5000).count();
+    let lists = h.readings.iter().filter(|r| (5370..5400).contains(&r.snap.taken_at) && !r.trimmed).count();
+    let ours = h.readings.iter().filter(|r| (5000..5400).contains(&r.snap.taken_at)).count();
+    assert_eq!((back, lists, ours), (0, 29, 399), "(dropped readings back, our newest lists left, our readings left)");
+}
+
+/// Both versions in turn, past the 400 limit, each with its own limits.
+#[test]
+fn long_life_past_the_limit() {
+    let (d, b) = (dir("long"), small());
+    let (mut all, mut old): (Vec<Snapshot>, Vec<Snapshot>) = (Vec::new(), Vec::new());
+    let mut t = 500_000u64;
+    let mut n = 0u64;
+    let mut next = |all: &mut Vec<Snapshot>| { n += 1; t = if n % 37 == 0 { t - 3000 } else { t + (n % 3) * 60 }; let mut s = at(&b, t); s.snap.total_chaos = n as f64; s.snap.items[0].count = n as u32; all.push(s.clone()); s };
+    for round in 0..8 {
+        let k = [120, 90, 3, 200, 60, 410, 5, 40][round];
+        for _ in 0..k { let s = next(&mut all); old.push(s); let l = old.len(); if l > 400 { old.remove(0); } let l = old.len(); if l > 30 { old[l - 31] = old[l - 31].without_items(None); } }
+        write_whole(&d, &old);
+        let mut h = History::load(d.clone());
+        assert!(h.save());
+        for _ in 0..[45, 200, 1, 0, 33, 7, 380, 2][round] { h.push(Arc::new(next(&mut all))); }
+        assert!(h.save());
+        let h = History::load(d.clone());
+        let got: Vec<f64> = h.readings.iter().map(|r| r.snap.total_chaos).collect();
+        let want: Vec<f64> = all[all.len().saturating_sub(400)..].iter().map(|r| r.snap.total_chaos).collect();
+        assert_eq!(got, want, "round {round}");
+        for r in h.readings.iter().rev().take(30) { assert_eq!(h.whole(r).unwrap().snap.items[0].count, r.snap.total_chaos as u32, "round {round}"); }
+    }
 }
