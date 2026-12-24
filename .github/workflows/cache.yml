@@ -1,0 +1,81 @@
+# Compiles the dependencies on main, so that a release does not have to.
+#
+# GitHub lets a tag read the caches of the default branch and its own, never those of another
+# tag. The release workflow runs on tags, so without this file every release after a change of
+# the dependencies or of the Rust toolchain compiles all of them, tests and release build both.
+#
+# The key covers Cargo.lock (without this workspace's own versions), the manifests and the Rust
+# version. When a cache with that exact key exists, a run ends after restoring it. The twice-weekly
+# run picks up a new Rust release, which comes out on a Thursday before this time, and keeps the
+# cache from expiring, which it does after seven unused days.
+name: Dependency cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - .github/workflows/cache.yml
+  schedule:
+    - cron: '41 17 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-cache
+  cancel-in-progress: true
+
+env:
+  # Part of the cache key, as in release.yml.
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Put the root manifest in the cache key
+        # rust-cache hashes the members' manifests and every RUST* variable, but not this one.
+        # It holds the build profiles and dependency features. A version bump must not count.
+        shell: bash
+        run: echo "RUST_CACHE_ROOT_MANIFEST=$(sed '/^version = /d' Cargo.toml | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: linux
+      - name: Build dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libasound2-dev libdbus-1-dev pkg-config
+      # The two builds of release.yml: the tests, and packaging/linux/build-tarball.sh.
+      - name: Compile
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cargo test --workspace --locked --no-run
+          cargo build --release --locked -p sextant
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Put the root manifest in the cache key
+        # rust-cache hashes the members' manifests and every RUST* variable, but not this one.
+        # It holds the build profiles and dependency features. A version bump must not count.
+        shell: bash
+        run: echo "RUST_CACHE_ROOT_MANIFEST=$(sed '/^version = /d' Cargo.toml | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: windows
+      # The build of packaging/windows/package.ps1.
+      - name: Compile
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          AWS_LC_SYS_PREBUILT_NASM: '1'
+        run: cargo build --release --locked -p sextant --target x86_64-pc-windows-msvc

@@ -35,7 +35,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libasound2-dev libdbus-1-dev pkg-config rpm
       - uses: dtolnay/rust-toolchain@stable
+      - name: Put the root manifest in the cache key
+        # Must match cache.yml.
+        shell: bash
+        run: echo "RUST_CACHE_ROOT_MANIFEST=$(sed '/^version = /d' Cargo.toml | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Filled by cache.yml on main: a tag cannot read what another tag saved.
+          shared-key: linux
+          save-if: false
       - name: Tests
         run: cargo test --workspace --locked
       - name: Binary and tarball
@@ -92,7 +100,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Put the root manifest in the cache key
+        # Must match cache.yml.
+        shell: bash
+        run: echo "RUST_CACHE_ROOT_MANIFEST=$(sed '/^version = /d' Cargo.toml | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Filled by cache.yml on main: a tag cannot read what another tag saved.
+          shared-key: windows
+          save-if: false
       - name: Build and package
         shell: pwsh
         run: packaging\windows\package.ps1
