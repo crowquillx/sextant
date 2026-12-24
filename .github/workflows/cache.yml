@@ -5,8 +5,9 @@
 # the dependencies or of the Rust toolchain compiles all of them, tests and release build both.
 #
 # The key covers Cargo.lock (without this workspace's own versions), the manifests and the Rust
-# version. When a cache with that exact key exists, a run ends after looking it up. The twice-weekly
-# run notices a new Rust release and keeps the cache from expiring, which it does after seven unused days.
+# version. When a cache with that exact key exists, a run ends after restoring it. The twice-weekly
+# run picks up a new Rust release, which comes out on a Thursday before this time, and keeps the
+# cache from expiring, which it does after seven unused days.
 name: Dependency cache
 
 on:
@@ -17,7 +18,7 @@ on:
       - '**/Cargo.toml'
       - .github/workflows/cache.yml
   schedule:
-    - cron: '41 5 * * 1,4'
+    - cron: '41 17 * * 1,4'
   workflow_dispatch:
 
 permissions:
@@ -37,6 +38,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Put the root manifest in the cache key
+        # rust-cache hashes the members' manifests and every RUST* variable, but not this one.
+        # It holds the build profiles and dependency features. A version bump must not count.
+        shell: bash
+        run: echo "RUST_CACHE_ROOT_MANIFEST=$(sed '/^version = /d' Cargo.toml | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         id: cache
         with:
@@ -58,6 +64,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Put the root manifest in the cache key
+        # rust-cache hashes the members' manifests and every RUST* variable, but not this one.
+        # It holds the build profiles and dependency features. A version bump must not count.
+        shell: bash
+        run: echo "RUST_CACHE_ROOT_MANIFEST=$(sed '/^version = /d' Cargo.toml | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         id: cache
         with:
