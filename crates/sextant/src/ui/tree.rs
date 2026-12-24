@@ -6,11 +6,13 @@
 //! Passives are drawn as plain shapes, and with the game's own icons on top once the icon
 //! sheets have been downloaded (see `engine::tree`); the shapes stay as the fallback.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use rune::{Color, Cx, El, Key, KeyEvent, Phase, Pixels, PixelsWrap, ScrollSpec, Shape, TextEdit, Tx, canvas_with, col, el, row, spacer, text, text_input};
+use rune::{Color, Cx, El, Key, KeyEvent, LineCap, Phase, Pixels, PixelsWrap, ScrollSpec, Shape, TextEdit, Tx, canvas_with, col, el, memo, row, spacer, text, text_input};
 
 use super::model::{NodeKind, TreeList, TreeListRow, TreeNodeView, TreeView};
 use super::theme::{self, Btn, pal};
@@ -30,6 +32,8 @@ const ART_MIN_DIAMETER: f32 = 15.0;
 const MAX_ART: usize = 320;
 /// How close a list or search jump zooms in.
 const JUMP_ZOOM: f32 = 0.3;
+/// How far the ring round a found or hovered passive reaches past it.
+const RING: f32 = 5.0;
 const TOOLTIP_LINES: usize = 40;
 const SEARCH_ROWS: usize = 200;
 
@@ -75,6 +79,9 @@ pub enum Menu {
 pub struct TreeState {
     pub bus: Bus,
     pub view: Arc<TreeView>,
+    /// Counts the trees shown. It stands for `view` in what the drawing is remembered by: an
+    /// address would not do, since a new tree can be given the one an old tree just left.
+    rev: u64,
     /// The tree point at the centre of the canvas.
     pub cam: [f32; 2],
     /// Screen points per tree unit. Zero means "fit the build", resolved when drawn.
@@ -97,6 +104,18 @@ pub struct TreeState {
     art_seen: u32,
     /// A passive to centre on once the tree that has it is shown (it was still loading).
     pending: Option<u32>,
+    searched: RefCell<Searched>,
+}
+
+/// The last search and what it found, kept so that a commit which changes neither the tree nor
+/// the needle (every move of the pointer) does not read all the passives again.
+#[derive(Clone, Default)]
+struct Searched {
+    rev: u64,
+    needle: String,
+    hits: Rc<[usize]>,
+    /// Per node, whether it is among the hits; empty when there are none.
+    mask: Rc<[bool]>,
 }
 
 impl TreeState {
@@ -104,6 +123,7 @@ impl TreeState {
         TreeState {
             bus,
             view: Arc::default(),
+            rev: 0,
             cam: [0.0; 2],
             zoom: 0.0,
             grab: [0.0; 2],
@@ -118,7 +138,28 @@ impl TreeState {
             pending: None,
             size: [AtomicU32::new(0), AtomicU32::new(0)],
             art_seen: 0,
+            searched: RefCell::default(),
         }
+    }
+
+    fn show(&mut self, view: TreeView) {
+        self.view = Arc::new(view);
+        self.rev += 1;
+    }
+
+    /// What the search finds in the tree shown.
+    fn search(&self) -> Searched {
+        let needle = self.find.text.trim().to_lowercase();
+        let mut last = self.searched.borrow_mut();
+        if last.rev != self.rev || last.needle != needle {
+            let hits = found(&self.view, &needle);
+            let mut mask = vec![false; if hits.is_empty() { 0 } else { self.view.nodes.len() }];
+            for i in &hits {
+                mask[*i] = true;
+            }
+            *last = Searched { rev: self.rev, needle, hits: hits.into(), mask: mask.into() };
+        }
+        last.clone()
     }
 
     fn keep_list(&mut self, before: Option<String>) {
@@ -135,7 +176,7 @@ impl TreeState {
     /// Swaps the drawing but keeps the camera: another stage of the same tree.
     pub fn replace(&mut self, view: TreeView) {
         let before = self.view.lists.get(self.list).map(|l| l.title.clone());
-        self.view = Arc::new(view);
+        self.show(view);
         self.hover = None;
         self.menu = Menu::None;
         self.keep_list(before);
@@ -145,7 +186,7 @@ impl TreeState {
     /// Shows another tree, framed on what the build takes.
     pub fn set(&mut self, view: TreeView) {
         let before = self.view.lists.get(self.list).map(|l| l.title.clone());
-        self.view = Arc::new(view);
+        self.show(view);
         self.zoom = 0.0;
         self.hover = None;
         self.selected = None;
@@ -200,8 +241,7 @@ impl TreeState {
 
     /// Jumps to the next (`1`) or previous (`-1`) search match.
     pub fn step_match(&mut self, by: i32) {
-        let needle = self.find.text.trim().to_lowercase();
-        let found = found(&self.view, &needle);
+        let found = self.search().hits;
         if found.is_empty() {
             return;
         }
@@ -304,6 +344,7 @@ fn found(view: &TreeView, needle: &str) -> Vec<usize> {
     out
 }
 
+#[derive(Clone, Copy, Hash)]
 struct Paint {
     line: Color,
     taken: Color,
@@ -318,18 +359,6 @@ struct Paint {
     /// Taken only in this stage, taken only in the one compared with.
     added: Color,
     removed: Color,
-}
-
-/// Appends a segment as two triangles, `half` points to either side.
-fn quad(out: &mut Vec<[f32; 2]>, a: [f32; 2], b: [f32; 2], half: f32) {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let len = dx.hypot(dy);
-    if len < 0.01 {
-        return;
-    }
-    let (nx, ny) = (-dy / len * half, dx / len * half);
-    let (a1, a2, b1, b2) = ([a[0] + nx, a[1] + ny], [a[0] - nx, a[1] - ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny]);
-    out.extend([a1, a2, b2, a1, b2, b1]);
 }
 
 fn disc(shape: Shape, c: [f32; 2], r: f32, color: Color) -> Shape {
@@ -349,32 +378,60 @@ struct Marks<'a> {
     selected: Option<u32>,
 }
 
+/// The connections and passives, all but the ring round the one under the pointer (see `ring`).
 fn draw(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], marks: Marks<'_>, k: &Paint) -> Shape {
-    let on_screen = |p: [f32; 2], slack: f32| p[0] > -slack && p[1] > -slack && p[0] < size[0] + slack && p[1] < size[1] + slack;
-    let (mut idle, mut taken) = (Vec::new(), Vec::new());
+    #[cfg(test)]
+    tests::count(|c| c.draws += 1);
+    let on_screen = |p: [f32; 2]| p[0] > -200.0 && p[1] > -200.0 && p[0] < size[0] + 200.0 && p[1] < size[1] + 200.0;
     let (thin, thick) = ((4.0 * zoom).clamp(0.5, 1.2), (7.0 * zoom).clamp(1.0, 2.6));
+    let mut shape = Shape::with_capacity(view.edges.len() + view.nodes.len() + 4);
+    let mut taken = Vec::new();
     for (points, on) in &view.edges {
-        let screen: Vec<[f32; 2]> = points.iter().map(|p| to_screen(*p, cam, zoom, size)).collect();
-        if !screen.iter().any(|p| on_screen(*p, 200.0)) {
+        let line: Vec<[f32; 2]> = points.iter().map(|p| to_screen(*p, cam, zoom, size)).collect();
+        if !line.iter().any(|p| on_screen(*p)) {
             continue;
         }
-        for w in screen.windows(2) {
-            if *on {
-                quad(&mut taken, w[0], w[1], thick);
-            } else {
-                quad(&mut idle, w[0], w[1], thin);
-            }
+        if *on {
+            taken.push(line);
+        } else {
+            shape = shape.stroke_with(line, false, thin * 2.0, LineCap::Butt, k.line);
         }
     }
-    let mut shape = Shape::with_capacity(view.nodes.len() + 4).triangles(idle, [k.line]).triangles(taken, [k.taken]);
+    for line in taken {
+        shape = shape.stroke_with(line, false, thick * 2.0, LineCap::Butt, k.taken);
+    }
+    passives(shape, view, cam, zoom, size, marks, k)
+}
+
+/// Radius of a passive on screen: never too small to see.
+fn drawn_radius(n: &TreeNodeView, zoom: f32) -> f32 {
+    (radius(n.kind) * zoom).max(if n.taken { 1.6 } else { 1.0 })
+}
+
+/// Paints the passives over `shape`. With `marks.hover`, only that one and whatever is painted
+/// after it that its ring touches.
+fn passives(mut shape: Shape, view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], marks: Marks<'_>, k: &Paint) -> Shape {
+    let on_screen = |p: [f32; 2], slack: f32| p[0] > -slack && p[1] > -slack && p[0] < size[0] + slack && p[1] < size[1] + slack;
+    let ringed = marks.hover.and_then(|i| Some((i, view.nodes.get(i)?)));
     // Allocated passives are painted last so they sit on top of their neighbours.
     for pass in [false, true] {
         for (i, n) in view.nodes.iter().enumerate() {
             if n.taken != pass {
                 continue;
             }
+            // Painted before the ringed passive: the ring covers it.
+            if ringed.is_some_and(|(j, m)| (n.taken, i) < (m.taken, j)) {
+                continue;
+            }
             let c = to_screen(n.pos, cam, zoom, size);
-            let r = (radius(n.kind) * zoom).max(if n.taken { 1.6 } else { 1.0 });
+            let r = drawn_radius(n, zoom);
+            if let Some((_, m)) = ringed {
+                let o = to_screen(m.pos, cam, zoom, size);
+                // As far as the ring can reach, and the furthest corner or mark of the other.
+                if (o[0] - c[0]).hypot(o[1] - c[1]) > drawn_radius(m, zoom) + RING + r * 1.5 + 9.0 {
+                    continue;
+                }
+            }
             if !on_screen(c, r + 12.0) {
                 continue;
             }
@@ -387,7 +444,7 @@ fn draw(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], marks: Marks<
                 shape = disc(shape, c, r + 1.5, k.bg);
             }
             if found || chosen || marks.hover == Some(i) {
-                shape = disc(shape, c, r + if chosen { 8.0 } else { 5.0 }, if marks.hover == Some(i) || chosen { k.hover } else { k.found });
+                shape = disc(shape, c, r + if chosen { 8.0 } else { RING }, if marks.hover == Some(i) || chosen { k.hover } else { k.found });
                 shape = disc(shape, c, r + 2.0, k.bg);
             }
             let color = if n.taken && n.tint != 0 { k.attrs[usize::from(n.tint - 1).min(2)] } else if n.taken { k.taken } else if n.diff < 0 { k.removed } else if found { k.found } else if n.kind == NodeKind::Small { k.idle } else { k.idle_strong };
@@ -428,9 +485,33 @@ fn draw(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], marks: Marks<
     shape
 }
 
+/// The ring round the passive under the pointer, laid over the finished drawing, so that moving
+/// from one passive to the next redraws a few shapes and not the whole tree. It is cut to a circle:
+/// inside it everything below is covered and painted again in the same order, so a neighbour that
+/// was on top of the ring still is; outside it nothing (some of it see-through) is painted twice.
+fn ring(s: &TreeState, i: usize, cam: [f32; 2], zoom: f32, size: [f32; 2], mask: Rc<[bool]>, k: Paint) -> Option<El> {
+    let (view, selected) = (s.view.clone(), s.selected);
+    let n = view.nodes.get(i)?;
+    if selected == Some(n.id) && n.id != 0 {
+        // The drawing has it already: a selected passive's ring is the same, and wider.
+        return None;
+    }
+    // One point more than the ring, whose own soft edge must not be cut.
+    let reach = drawn_radius(n, zoom) + RING + 1.0;
+    let c = to_screen(n.pos, cam, zoom, size);
+    let at = [c[0] - reach, c[1] - reach];
+    let marks = move |shape| passives(shape, &view, cam, zoom, size, Marks { found: &mask, hover: Some(i), selected }, &k);
+    Some(
+        el().key("tree-ring").size(reach * 2.0, reach * 2.0).clip_rounded(reach).inert().pin(Some(at[0]), Some(at[1]), None, None)
+            .child(canvas_with(move |_, _| marks(Shape::new())).size(size[0], size[1]).pin(Some(-at[0]), Some(-at[1]), None, None)),
+    )
+}
+
 /// The icon elements to lay over the shapes: one per passive that is big enough on screen and
 /// whose sheet has arrived. Each shows its rectangle of the shared sheet, clipped to a circle.
 fn icons(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], k: &Paint) -> Vec<El> {
+    #[cfg(test)]
+    tests::count(|c| c.icons += 1);
     if view.sheets.is_empty() {
         return Vec::new();
     }
@@ -475,6 +556,31 @@ fn icons(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], k: &Paint) -
                     .pin(Some(c[0] - d / 2.0), Some(c[1] - d / 2.0), None, None),
             );
         }
+    }
+    out
+}
+
+/// Names beside the bigger passives, once there is room for them.
+fn names(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], k: &Paint) -> Vec<El> {
+    let mut out = Vec::new();
+    if zoom < LABEL_ZOOM {
+        return out;
+    }
+    let mut shown = 0;
+    for n in view.nodes.iter().filter(|n| matches!(n.kind, NodeKind::Notable | NodeKind::Keystone) && !n.name.is_empty()) {
+        let c = to_screen(n.pos, cam, zoom, size);
+        if c[0] < 0.0 || c[1] < 0.0 || c[0] > size[0] - 60.0 || c[1] > size[1] - 16.0 {
+            continue;
+        }
+        if shown >= MAX_LABELS {
+            break;
+        }
+        shown += 1;
+        let r = radius(n.kind) * zoom;
+        out.push(
+            text(n.name.clone()).font(theme::SMALL_STRONG).color(if n.taken { k.taken } else { k.idle_strong }).inert()
+                .pin(Some(c[0] + r + 5.0), Some(c[1] - 7.0), None, None),
+        );
     }
     out
 }
@@ -773,8 +879,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
     s.size[1].store(size[1].to_bits(), Ordering::Relaxed);
     let v = &s.view;
     let (cam, zoom) = camera(s, size);
-    let needle = s.find.text.trim().to_lowercase();
-    let matches = found(v, &needle);
+    let Searched { needle, hits: matches, mask, .. } = s.search();
 
     // Header: what is shown, the stage, search, and the lists.
     let mut head = row().w_full().h(HEADER).px(14.0).gap(8.0).center_y().fill(p.surface).border_sides([0.0, 0.0, 1.0, 0.0], p.border)
@@ -838,15 +943,19 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
 
     // The drawing itself. The closure owns a snapshot, so panning repaints without a rebuild.
     let paint = Paint { line: p.border_strong.alpha(0.7), taken: p.accent, idle: p.faint.alpha(0.75), idle_strong: p.muted, bg: p.bg, socket: p.info, found: p.warn, hover: p.text, attrs: [rune::color::hex("#e2604f").unwrap_or(p.bad), p.good, p.info], added: p.good, removed: p.bad };
-    // Found once here, so that panning with a search open repaints without searching again.
-    let mut found_mask = vec![false; if matches.is_empty() { 0 } else { v.nodes.len() }];
-    for i in &matches {
-        found_mask[*i] = true;
-    }
-    let (snapshot, hover, selected) = (s.view.clone(), s.hover, s.selected);
-    let art_layer = icons(v, cam, zoom, size, &paint);
+    // Moving the pointer builds this view again, but not the tree: that is thousands of shapes, and
+    // is drawn again only when something it is made of changes. Whatever `draw`, `icons` and
+    // `names` read has to be in these versions (the window's scale and theme always are).
+    let placed = (s.rev, cam.map(f32::to_bits), zoom.to_bits(), size.map(f32::to_bits), paint);
+    let layer = |e: El| e.size(size[0], size[1]).pin(Some(0.0), Some(0.0), None, None);
+    let selected = s.selected;
+    let drawing = memo("tree-drawing", (placed, selected, &needle), || {
+        let (view, found) = (s.view.clone(), mask.clone());
+        layer(canvas_with(move |_, _| draw(&view, cam, zoom, size, Marks { found: &found, hover: None, selected }, &paint)))
+    });
+    let over = memo("tree-icons", (placed, s.art_seen), || layer(el().inert()).children(icons(v, cam, zoom, size, &paint)).children(names(v, cam, zoom, size, &paint)));
     let mut stage = el().key("tree-canvas").size(size[0], size[1]).clip_rounded(0.0).cursor(rune::Cursor::Grab)
-        .child(canvas_with(move |_, _| draw(&snapshot, cam, zoom, size, Marks { found: &found_mask, hover, selected }, &paint)).size(size[0], size[1]).pin(Some(0.0), Some(0.0), None, None))
+        .child(drawing)
         .on_drag(move |s: &mut TreeState, d, _| {
             let (cam, zoom) = camera(s, size);
             match d.phase {
@@ -866,22 +975,30 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
             zoom_about(s, size, [e.x, e.y], step);
             true
         })
-        .on_pointer_move_local(move |s: &mut TreeState, e, _| {
+        .on_pointer_move_local(move |s: &mut TreeState, e, tx| {
             if e.pressing {
                 return;
             }
             let (cam, zoom) = camera(s, size);
             s.pointer = [e.x, e.y];
+            let was = s.hover;
             s.hover = hit(&s.view, [e.x, e.y], cam, zoom, size);
+            // From nothing to nothing shows nothing new. Over a passive its tooltip follows the pointer.
+            if was.is_none() && s.hover.is_none() {
+                tx.live_only();
+            }
         })
-        .on_hover_change(|s: &mut TreeState, inside, _| {
-            if !inside {
+        .on_hover_change(|s: &mut TreeState, inside, tx| {
+            if inside || s.hover.is_none() {
+                tx.live_only();
+            } else if !inside {
                 s.hover = None;
             }
         });
-    for icon in art_layer {
-        stage = stage.child(icon);
+    if let Some(ring) = s.hover.and_then(|i| ring(s, i, cam, zoom, size, mask, paint)) {
+        stage = stage.child(ring);
     }
+    stage = stage.child(over);
 
     if v.nodes.is_empty() {
         stage = stage.child(col().w_full().h_full().center().gap(6.0)
@@ -889,25 +1006,6 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
             .child(text(if v.note.is_empty() { "Import a build that has a passive tree, then open it here.".to_owned() } else { v.note.clone() }).font(theme::BODY).color(p.muted).wrap().max_w(460.0)));
     }
 
-    // Names beside the bigger passives, once there is room for them.
-    if zoom >= LABEL_ZOOM {
-        let mut shown = 0;
-        for n in v.nodes.iter().filter(|n| matches!(n.kind, NodeKind::Notable | NodeKind::Keystone) && !n.name.is_empty()) {
-            let c = to_screen(n.pos, cam, zoom, size);
-            if c[0] < 0.0 || c[1] < 0.0 || c[0] > size[0] - 60.0 || c[1] > size[1] - 16.0 {
-                continue;
-            }
-            if shown >= MAX_LABELS {
-                break;
-            }
-            shown += 1;
-            let r = radius(n.kind) * zoom;
-            stage = stage.child(
-                text(n.name.clone()).font(theme::SMALL_STRONG).color(if n.taken { p.accent } else { p.muted }).inert()
-                    .pin(Some(c[0] + r + 5.0), Some(c[1] - 7.0), None, None),
-            );
-        }
-    }
     if let Some(n) = s.hover.and_then(|i| v.nodes.get(i)) {
         stage = stage.child(tooltip(n, s.pointer, size));
     }
@@ -955,6 +1053,8 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
 
 #[cfg(test)]
 mod tests {
+    use rune::Runtime;
+
     use super::*;
 
     fn node(x: f32, y: f32, taken: bool) -> TreeNodeView {
@@ -970,6 +1070,189 @@ mod tests {
 
     fn paint() -> Paint {
         Paint { line: Color::WHITE, taken: Color::WHITE, idle: Color::WHITE, idle_strong: Color::WHITE, bg: Color::BLACK, socket: Color::WHITE, found: Color::WHITE, hover: Color::WHITE, attrs: [Color::WHITE; 3], added: Color::WHITE, removed: Color::WHITE }
+    }
+
+    /// How often the costly parts of the view have run on this thread.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub(super) struct Counts {
+        pub draws: u32,
+        pub icons: u32,
+    }
+
+    thread_local! {
+        static COUNTS: std::cell::Cell<Counts> = std::cell::Cell::default();
+    }
+
+    pub(super) fn count(f: impl FnOnce(&mut Counts)) {
+        COUNTS.with(|c| {
+            let mut now = c.get();
+            f(&mut now);
+            c.set(now);
+        });
+    }
+
+    /// The colour-blind setting is global: the tests that count what is redrawn take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    const WINDOW: (f32, f32) = (1400.0, 900.0);
+
+    /// The viewer with two notables 400 apart, one taken, seen at a zoom that shows icons and names.
+    fn shown() -> Runtime<TreeState> {
+        let mut nodes = vec![node(0.0, 0.0, true), node(400.0, 0.0, false)];
+        for (i, n) in nodes.iter_mut().enumerate() {
+            n.kind = NodeKind::Notable;
+            n.id = i as u32 + 1;
+            n.stats = vec!["+30 to Dexterity".into()];
+        }
+        let mut s = state(nodes);
+        (s.cam, s.zoom, s.side) = ([200.0, 0.0], 0.5, false);
+        let mut rt = Runtime::new(s, view, WINDOW, rune::Env::new(true, 1.0));
+        rt.check_live_only(false);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt
+    }
+
+    /// What `act` and the frames after it draw again.
+    fn redrawn(rt: &mut Runtime<TreeState>, act: impl FnOnce(&mut Runtime<TreeState>)) -> Counts {
+        // The lists slide in, which moves the canvas for a few frames.
+        for _ in 0..240 {
+            if !rt.frame(1.0 / 60.0) {
+                break;
+            }
+        }
+        let before = COUNTS.get();
+        act(rt);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        let now = COUNTS.get();
+        Counts { draws: now.draws - before.draws, icons: now.icons - before.icons }
+    }
+
+    /// The window point over a tree point, with the camera of `shown`.
+    fn over(x: f32, y: f32) -> (f32, f32) {
+        let size = [WINDOW.0 - MARGIN * 2.0, WINDOW.1 - MARGIN * 2.0 - HEADER];
+        let p = to_screen([x, y], [200.0, 0.0], 0.5, size);
+        (MARGIN + p[0], MARGIN + HEADER + p[1])
+    }
+
+    #[test]
+    fn moving_the_pointer_never_draws_the_tree_again() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rt = shown();
+        let point = |rt: &mut Runtime<TreeState>, x: f32, y: f32| {
+            let commits = rt.stats.commits;
+            let (px, py) = over(x, y);
+            assert_eq!(redrawn(rt, |rt| rt.pointer_move(px, py)), Counts::default(), "at {x}, {y}");
+            rt.stats.commits - commits
+        };
+        point(&mut rt, 200.0, 200.0);
+        // Over nothing, the view is not even built.
+        assert_eq!(point(&mut rt, 210.0, 205.0), 0);
+        assert_eq!(rt.state.hover, None);
+        // Onto a passive, on to the next, and off: only the ring and the tooltip change.
+        assert!(point(&mut rt, 0.0, 0.0) > 0);
+        assert_eq!(rt.state.hover, Some(0));
+        assert!(rt.find("tree-ring").is_some());
+        // Still on it: the tooltip follows the pointer.
+        assert!(point(&mut rt, 10.0, 4.0) > 0);
+        assert!(point(&mut rt, 400.0, 0.0) > 0);
+        assert_eq!(rt.state.hover, Some(1));
+        assert!(point(&mut rt, 200.0, 200.0) > 0);
+        assert!(rt.find("tree-ring").is_none());
+        // A selected passive wears its ring in the drawing already.
+        rt.update(|s, _| s.selected = Some(1));
+        rt.frame(1.0 / 60.0);
+        assert!(point(&mut rt, 0.0, 0.0) > 0);
+        assert!(rt.state.hover == Some(0) && rt.find("tree-ring").is_none());
+    }
+
+    #[test]
+    fn whatever_the_drawing_shows_draws_it_again() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rt = shown();
+        // Whether the drawing and the icons over it are made again (rune may paint a drawing twice).
+        let (both, rings) = ((true, true), (true, false));
+        let mut check = |what: &str, want: (bool, bool), act: &dyn Fn(&mut Runtime<TreeState>)| {
+            let n = redrawn(&mut rt, act);
+            assert_eq!((n.draws > 0, n.icons > 0), want, "{what}: {n:?}");
+        };
+        check("nothing", (false, false), &|rt| rt.update(|_, _| {}));
+        check("pan", both, &|rt| rt.update(|s, _| s.cam[0] += 10.0));
+        check("zoom", both, &|rt| rt.update(|s, _| s.zoom = 0.4));
+        check("wheel", both, &|rt| rt.wheel_xy(700.0, 450.0, 0.0, 60.0));
+        check("another stage, with the camera kept", both, &|rt| rt.update(|s, _| { let v = (*s.view).clone(); s.replace(v); }));
+        check("another build", both, &|rt| rt.update(|s, _| { let (v, cam, zoom) = ((*s.view).clone(), s.cam, s.zoom); s.set(v); (s.cam, s.zoom) = (cam, zoom); }));
+        check("the other game's colours", both, &|rt| rt.update(|s, _| { let v = TreeView { poe2: true, ..(*s.view).clone() }; s.replace(v); }));
+        check("the colour-blind palette", both, &|rt| { theme::set_color_blind(true); rt.update(|_, _| {}); });
+        check("the usual palette", both, &|rt| { theme::set_color_blind(false); rt.update(|_, _| {}); });
+        check("the size of the window", both, &|rt| rt.set_viewport((1300.0, 800.0), 1.0));
+        check("the scale of the screen", both, &|rt| rt.set_viewport((1300.0, 800.0), 2.0));
+        check("opening the lists", both, &|rt| rt.update(|s, _| s.side = true));
+        // The search and the selected passive are rings, which the icons do not show.
+        check("a search", rings, &|rt| rt.update(|s, _| s.find = TextEdit::new("dexterity")));
+        check("a selected passive", rings, &|rt| rt.update(|s, _| s.selected = Some(2)));
+        check("an icon sheet", (false, true), &|rt| rt.update(|s, _| s.art_arrived()));
+    }
+
+    #[test]
+    fn icons_appear_when_their_sheet_arrives() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rt = shown();
+        rt.update(|s, _| {
+            let mut v = (*s.view).clone();
+            v.sheets = vec!["test-sheet-late".into()];
+            v.nodes[0].art = Some((0, [0, 0, 64, 64]));
+            s.replace(v);
+        });
+        rt.frame(1.0 / 60.0);
+        let before = rt.elements().len();
+        put_art("test-sheet-late", 64, 64, vec![255; 64 * 64 * 4]);
+        rt.update(|s, _| s.art_arrived());
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.elements().len(), before + 1);
+    }
+
+    #[test]
+    fn the_search_is_read_again_for_another_tree_or_needle() {
+        let mut s = state(vec![node(0.0, 0.0, false), node(100.0, 0.0, false)]);
+        s.find = TextEdit::new("node");
+        let first = s.search();
+        assert_eq!((&*first.hits, &*first.mask), (&[0, 1][..], &[true, true][..]));
+        assert!(Rc::ptr_eq(&first.hits, &s.search().hits), "kept while nothing changes");
+        let mut v = (*s.view).clone();
+        v.nodes[0].name = "Other".into();
+        s.replace(v);
+        assert_eq!(*s.search().hits, [1]);
+        s.find = TextEdit::new("other");
+        assert_eq!(*s.search().hits, [0]);
+        s.find = TextEdit::default();
+        assert!(s.search().mask.is_empty());
+    }
+
+    #[test]
+    fn the_ring_keeps_taken_neighbours_on_top() {
+        // The passive under the pointer is not taken; one taken neighbour touches its ring, another
+        // is far off, and one before it in the same pass is under the ring.
+        let s = state(vec![node(-8.0, 0.0, false), node(0.0, 0.0, false), node(8.0, 0.0, true), node(900.0, 0.0, true)]);
+        let ops = |hover| passives(Shape::new(), &s.view, [0.0, 0.0], 0.2, [800.0, 600.0], Marks { hover, ..Marks::default() }, &paint()).ops.len();
+        // Ring and cut-out, the passive (a disc and its hole), then the taken neighbour's disc.
+        assert_eq!(ops(Some(1)), 2 + 2 + 1);
+        // A taken one is painted after everything else, so nothing goes over its ring.
+        assert_eq!(ops(Some(3)), 2 + 1);
+    }
+
+    #[test]
+    fn connections_are_one_stroke_each_with_the_taken_ones_last() {
+        use rune::shape::Op;
+        let mut v = (*state(vec![node(0.0, 0.0, true)]).view).clone();
+        let arc: Vec<[f32; 2]> = (0..=10).map(|i| [i as f32 * 10.0, 0.0]).collect();
+        v.edges = vec![(arc.clone(), true), (arc.clone(), false), (vec![[9000.0, 0.0], [9100.0, 0.0]], false)];
+        let ops = draw(&v, [0.0, 0.0], 0.2, [800.0, 600.0], Marks::default(), &paint()).ops;
+        let strokes: Vec<(usize, f32)> = ops.iter().filter_map(|op| if let Op::Stroke { points, width, .. } = op { Some((points.len(), *width)) } else { None }).collect();
+        // The one off the canvas is left out. Widths are twice the old half-widths.
+        assert_eq!(strokes, [(11, 1.6), (11, 2.8)]);
+        assert!(matches!(ops[2], Op::Rect { .. }), "passives go over the connections");
     }
 
     #[test]
