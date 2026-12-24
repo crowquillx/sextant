@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sextant_core::Game;
@@ -766,7 +766,7 @@ pub fn read_stash(client: &StashClient, account: &str, league: &str, only_tabs: 
     let fail = |e: &NetError| StashError { expired: matches!(e, NetError::SessionExpired), text: net_text(e) };
     say("Checking the session…".to_owned());
     match client.validate_session() {
-        Err(NetError::SessionExpired) => return Err(StashError { expired: true, text: "pathofexile.com no longer accepts the stored session. Sign in again under Settings → General.".into() }),
+        Err(NetError::SessionExpired) => return Err(StashError { expired: true, text: net_text(&NetError::SessionExpired) }),
         Ok(Some(name)) if !same_account(&name, account) => {
             return Err(StashError { expired: false, text: format!("The session belongs to the account {name}, but Settings → General has {account}. Update the account name under Settings → General.") });
         }
@@ -1020,11 +1020,19 @@ impl TabBook {
     }
 }
 
+/// How long a session the account page did not call over is believed before it is asked again.
+const RECHECK: Duration = Duration::from_secs(60);
+const SESSION_KEPT: &str = "pathofexile.com turned down this request, but did not say your session is over, so you stay signed in. Try again in a minute. If it keeps happening, check the account name under Settings → General, including #1234.";
+
 /// What the stash tracker keeps besides the readings themselves.
 #[derive(Default)]
 pub struct StashState {
     /// The site refused the stored session; nothing is asked of it until the player signs in again.
     pub expired: bool,
+    /// The account page is being asked whether a refused session is really over.
+    checking: bool,
+    /// When it last did not say so: refusals right after are not asked about again.
+    kept: Option<Instant>,
     /// When a reading was last started (Unix seconds), for the timer.
     last_attempt: u64,
     pub query: ViewQuery,
@@ -1035,7 +1043,36 @@ pub struct StashState {
     paused: String,
 }
 
+/// What to do about a refused session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refusal {
+    /// Known to be over, or being asked about.
+    Nothing,
+    /// The account page did not call it over a moment ago.
+    Keep,
+    Ask,
+}
+
 impl StashState {
+    fn refused(&mut self) -> Refusal {
+        if self.expired || self.checking {
+            return Refusal::Nothing;
+        }
+        if self.kept.is_some_and(|t| t.elapsed() < RECHECK) {
+            return Refusal::Keep;
+        }
+        self.checking = true;
+        Refusal::Ask
+    }
+
+    /// Takes the account page's answer; whether the session is over. Only its own word ends it.
+    fn answered(&mut self, over: Option<bool>) -> bool {
+        self.checking = false;
+        let over = over == Some(true);
+        self.kept = (!over).then(Instant::now);
+        over
+    }
+
     fn book(&mut self) -> &TabBook {
         self.book.get_or_insert_with(|| crate::store::load(&book_path(), "Stash tab layouts"))
     }
@@ -1123,6 +1160,7 @@ impl Engine {
                 self.px.session_refused = None;
                 self.session = Some(s.session);
                 self.stash.expired = false;
+                self.stash.kept = None;
                 crate::status::clear("session");
                 // What the refused session left on the two tabs no longer applies.
                 self.stash_error.clear();
@@ -1170,15 +1208,56 @@ impl Engine {
         self.push_account();
     }
 
-    /// The site refused the session. It is kept (signing in again replaces it) but nothing
-    /// more is asked with it, and the player is told once where to go.
-    pub(super) fn session_refused(&mut self, text: &str) {
+    /// A page of the site refused the session. The site also refuses things that have nothing to do
+    /// with being signed in, so the account page is asked before the session is given up.
+    pub(super) fn session_refused(&mut self) {
+        let Some(session) = self.session.clone() else { return };
+        match self.stash.refused() {
+            Refusal::Nothing => return,
+            Refusal::Keep => return self.session_kept(),
+            Refusal::Ask => {}
+        }
+        let (cfg, bus) = (self.net_config(), self.bus.clone());
+        spawn("session-check", move || {
+            let over = StashClient::new(&cfg, session.clone()).ok().and_then(|c| c.session_over());
+            bus.post(Msg::Done(Done::SessionChecked { session, over }));
+        });
+    }
+
+    /// What the account page said about a refused session; `None` when it could not be asked.
+    pub(super) fn on_session_checked(&mut self, session: &Secret, over: Option<bool>) {
+        // Signed out, or in with another session, while the site was answering.
+        if self.session.as_ref().is_none_or(|s| s.expose() != session.expose()) {
+            self.stash.checking = false;
+            return;
+        }
+        if self.stash.answered(over) {
+            return self.session_over("pathofexile.com no longer accepts the stored session. Sign in again under Settings → General.");
+        }
+        self.session_kept();
+    }
+
+    /// The session stays: what was refused says so instead of asking to sign in again.
+    fn session_kept(&mut self) {
+        let refused = net_text(&NetError::SessionExpired);
+        for text in std::iter::once(&mut self.stash_error).chain(self.sales.errors_mut()).filter(|t| **t == refused) {
+            *text = SESSION_KEPT.to_owned();
+        }
+        crate::status::warn("session", "pathofexile.com session", SESSION_KEPT, "");
+        self.refresh_stash_view();
+        self.refresh_sales_view();
+    }
+
+    /// The session is over. It is kept (signing in again replaces it) but nothing more is asked
+    /// with it, and the player is told once where to go.
+    fn session_over(&mut self, text: &str) {
         let first = !std::mem::replace(&mut self.stash.expired, true);
         self.drop_trade_session();
         self.account_error = text.to_owned();
         crate::status::error("session", "pathofexile.com session", "The site no longer accepts the stored session.", "Sign in again under Settings → General. Signed-in features are paused until then.");
         self.push_account();
         if first {
+            crate::status::warn("trade.session", "Trade site session", "The stored session has expired. Searches will continue signed out.", "Sign in again under Settings → General to travel to hideouts, whisper through the site or search private leagues.");
             self.toast("Your Path of Exile session has expired. Sign in again under Settings → General.", Tone::Warn, 8);
         }
     }
@@ -1522,12 +1601,12 @@ impl Engine {
                 None => self.stash_error = "The league changed while the stash was being read; refresh again.".into(),
             },
             Err(e) => {
+                self.stash_error.clone_from(&e.text);
                 if e.expired {
-                    self.session_refused(&e.text);
+                    self.session_refused();
                 } else {
-                    crate::status::warn("stash.read", "Stash tracker", e.text.clone(), "");
+                    crate::status::warn("stash.read", "Stash tracker", e.text, "");
                 }
-                self.stash_error = e.text;
             }
         }
         self.refresh_stash_view();
@@ -1685,11 +1764,26 @@ mod tests {
     }
 
     #[test]
+    fn only_the_account_page_ends_a_session() {
+        let mut s = StashState::default();
+        assert_eq!((s.refused(), s.refused()), (Refusal::Ask, Refusal::Nothing), "one question at a time");
+        // Still signed in, or no answer: it stays, and is not asked about again at once.
+        for alive in [Some(false), None] {
+            s.checking = true;
+            assert!(!s.answered(alive));
+            assert_eq!(s.refused(), Refusal::Keep);
+        }
+        s.kept = Instant::now().checked_sub(RECHECK);
+        assert_eq!(s.refused(), Refusal::Ask);
+        assert!(s.answered(Some(true)));
+    }
+
+    #[test]
     fn a_refused_session_is_reported_as_expired_before_anything_is_read() {
         let site = Arc::new(Site { account_page: (401, String::new()), ..Site::plain() });
         let e = read(&site, ACCOUNT, &[], true).err().expect("refused");
         assert!(e.expired);
-        assert!(e.text.contains("Settings"), "{}", e.text);
+        assert!(e.text.contains("refused the session"), "{}", e.text);
         assert!(!e.text.contains(SESSION));
         assert_eq!(site.seen.lock().unwrap().len(), 1, "nothing else is requested with a refused session");
     }

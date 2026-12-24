@@ -1702,12 +1702,13 @@ fn account(s: &SettingsState) -> El {
                         .child(theme::button("Open pathofexile.com", Btn::Normal).key("sign-in-site").help("Log in there first, then copy the cookie").on_press(|s: &mut SettingsState| s.bus.send(Cmd::OpenUrl(LOGIN_URL.into())))),
                 ),
         )
-        .child(section_title("Getting your POESESSID", "Log in at pathofexile.com in your browser, then:"));
+        .child(section_title("Getting your POESESSID", "Log in at pathofexile.com in a private browser window, then:"));
     for (n, line) in [
         "Press F12 to open the developer tools.",
         "Chrome, Edge, Brave or Opera: open the Application tab, then Storage → Cookies → https://www.pathofexile.com. Firefox: open the Storage tab, then Cookies → https://www.pathofexile.com.",
         "Find the POESESSID row, double-click its Value and copy it (Ctrl+C).",
         "Come back here and press Paste from clipboard. Copying the whole row or a Cookie header works too: Sextant picks the value out.",
+        "Close the private window without logging out: logging out on the website ends Sextant's session too.",
     ]
     .into_iter()
     .enumerate()
@@ -1716,7 +1717,7 @@ fn account(s: &SettingsState) -> El {
     }
     c = c.child(theme::divider()).child(section_title("What this is, plainly", ""));
     for line in [
-        "Grinding Gear Games offers proper sign-in (OAuth) only to registered applications, which Sextant is not. Like other community tools it therefore uses your website session cookie.",
+        "Grinding Gear Games offers proper sign-in (OAuth) only to registered applications, and it is not taking new ones. Like other community tools it therefore uses your website session cookie.",
         "Treat it like a password: anyone holding it can act as you on the website until it expires. Never paste it into chat or a screenshot.",
         "Sextant sends it only to https://www.pathofexile.com for the signed-in features you use, and never follows a redirect elsewhere with it.",
         "Sign out removes it from this computer. To invalidate it everywhere, log out on the website.",

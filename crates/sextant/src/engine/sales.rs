@@ -60,6 +60,13 @@ pub struct SalesState {
     export: (String, bool),
 }
 
+impl SalesState {
+    /// The error each game's page shows.
+    pub(super) fn errors_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        self.per.iter_mut().map(|p| &mut p.error)
+    }
+}
+
 /// Why sales could not be read.
 pub struct SalesError {
     pub text: String,
@@ -602,7 +609,9 @@ impl Engine {
                     per.error = scrub(&e.text);
                 }
                 if e.expired {
-                    self.session_refused("pathofexile.com no longer accepts the stored session. Sign in again under Settings → General.");
+                    // Not again on the next tick, should the session turn out to be good.
+                    self.sales.per[game as usize].not_before = Some(Instant::now() + Duration::from_secs(5 * 60));
+                    self.session_refused();
                 } else if e.wait.is_none() && !e.ended {
                     crate::status::warn(key, label, scrub(&e.text), "");
                     // Back off: a failing site is not asked again on the next tick.

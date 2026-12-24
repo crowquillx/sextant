@@ -412,8 +412,12 @@ impl Engine {
             }
             What::Id(id) => self.live.watches[at].id = id,
             What::SessionRefused => {
-                self.live.watches.clear();
-                self.trade_session_refused();
+                // The other watches go on; they stop when the session turns out to be over.
+                let w = &mut self.live.watches[at];
+                w.state = LiveState::Ended("the trade site refused your session; start it again once you are signed in".into());
+                let text = format!("Live search “{}” stopped: the trade site refused your session", w.name);
+                self.toast(text, Tone::Bad, 6);
+                self.session_refused();
             }
             What::Found(listings) => {
                 let w = &mut self.live.watches[at];

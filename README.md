@@ -163,7 +163,13 @@ your browser's developer tools (the steps are in **Settings → General**) and p
 header, and reads your account name from the site if you leave it empty.
 
 - Sextant sends the cookie only to `https://www.pathofexile.com` and refuses redirects.
-  It checks the session before saving it and stops using it if the site rejects it.
+  It checks the session before saving it. If the site refuses it later, Sextant asks your
+  account page first and only stops using it when that says you're signed out.
+- Sextant shares the session with the browser you copied it from: logging out there ends it here
+  too. To keep them apart, log in in a private window, copy the cookie and close the window without
+  logging out.
+- There is no better way to sign in for now. Grinding Gear Games isn't accepting new OAuth
+  applications, and OAuth covers neither the trade site nor PoE 2 stashes.
 - The cookie stays in the system keyring or, if unavailable, in memory until Sextant exits.
   Sextant excludes it from configuration, history, caches and logs.
 - Signing out removes the local cookie. Log out on the website to invalidate the session.

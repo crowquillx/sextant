@@ -2087,6 +2087,22 @@ fn api_error(v: &Value) -> Option<NetError> {
 }
 
 /// Builds a [`NetError::Http`] from a non-2xx response, using the API's error message when present.
+/// What an answer that is not a success says about the session cookie sent with the request.
+///
+/// 401 and a redirect to the login page are a refusal. So is a plain 403 on most of the site, which
+/// answers it to visitors who are not signed in, but it also means "not yours to see"; the app asks
+/// the account page before it believes one. Cloudflare's own refusals and redirects to anywhere
+/// else (maintenance) say nothing about the session.
+pub(crate) fn session_error(resp: &HttpResponse) -> NetError {
+    let login = || resp.header("location").is_none_or(|l| l.to_ascii_lowercase().contains("login"));
+    match resp.status {
+        401 => NetError::SessionExpired,
+        403 if resp.header("cf-mitigated").is_none() => NetError::SessionExpired,
+        300..=399 if login() => NetError::SessionExpired,
+        _ => http_error(resp),
+    }
+}
+
 pub(crate) fn http_error(resp: &HttpResponse) -> NetError {
     let message = serde_json::from_str::<Value>(&resp.body)
         .ok()

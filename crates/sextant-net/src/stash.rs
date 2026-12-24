@@ -40,7 +40,7 @@ use crate::http::{HttpRequest, HttpResponse, Transport, UreqTransport, url_encod
 use crate::ninja::{Confidence, LookupHints, PriceIndex, PricedItem, Rates, Unpriced};
 use crate::ratelimit::{LimitMode, LimiterConfig, RateLimiter, RateRule};
 use crate::secrets::{Secret, valid_poesessid};
-use crate::trade::{ClientConfig, ListedItem, http_error, parse_listed_item};
+use crate::trade::{ClientConfig, ListedItem, session_error, parse_listed_item};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -823,9 +823,7 @@ impl StashClient {
                 policy: resp.header("x-rate-limit-policy").map(str::to_string),
                 local: false,
             }),
-            // A redirect here means "go to the login page".
-            401 | 403 | 300..=399 => Err(NetError::SessionExpired),
-            _ if !resp.is_success() => Err(http_error(&resp)),
+            _ if !resp.is_success() => Err(session_error(&resp)),
             _ => Ok(resp),
         }
     }
@@ -850,6 +848,19 @@ impl StashClient {
     pub fn validate_session(&self) -> Result<Option<String>, NetError> {
         let resp = self.send(ACCOUNT_ENDPOINT, "/my-account", "text/html")?;
         Ok(parse_account_name(&resp.body))
+    }
+
+    /// Whether the session is really over, asked after another page refused it: `Some(false)` when
+    /// the account page loads, `Some(true)` when it asks to sign in, `None` when it did not say
+    /// (offline, rate limited, blocked).
+    pub fn session_over(&self) -> Option<bool> {
+        match self.validate_session() {
+            // Signed out, the page is a 401; it has no 403 of its own.
+            Err(NetError::SessionExpired) => Some(true),
+            // A page that names nobody may be a notice in place of the account.
+            Ok(name) => name.map(|_| false),
+            Err(_) => None,
+        }
     }
 
     /// The account's characters (every league).
@@ -1639,6 +1650,17 @@ mod tests {
             assert!(err.to_string().contains("session expired or invalid"));
             assert!(!err.to_string().contains(SESSION) && !format!("{err:?}").contains(SESSION));
         }
+        // Neither Cloudflare nor maintenance signs anyone out.
+        mock.push(403, &[("cf-mitigated", "challenge")], "");
+        assert!(matches!(c.tab_page("a#0001", "Standard", 0, true), Err(NetError::Http { status: 403, .. })));
+        mock.push(302, &[("Location", "https://www.pathofexile.com/maintenance")], "");
+        assert!(matches!(c.tab_page("a#0001", "Standard", 0, true), Err(NetError::Http { status: 302, .. })));
+        mock.push(200, &[], MY_ACCOUNT);
+        assert_eq!(c.session_over(), Some(false));
+        mock.push(401, &[], "");
+        assert_eq!(c.session_over(), Some(true));
+        mock.push(503, &[], "");
+        assert_eq!(c.session_over(), None);
         mock.push(500, &[], "oops");
         assert!(matches!(c.tab_page("a#0001", "Standard", 0, true), Err(NetError::Http { status: 500, .. })));
         mock.push_err(NetError::Offline("down".into()));

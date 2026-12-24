@@ -544,7 +544,7 @@ impl Engine {
                 c.test.running = false;
                 c.test.note = format!("Stopped early: {}", error.unwrap_or_default());
                 if matches!(e, NetError::SessionExpired) {
-                    self.trade_session_refused();
+                    self.session_refused();
                 }
             }
         }

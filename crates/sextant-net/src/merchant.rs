@@ -44,7 +44,7 @@ use crate::http::{HttpRequest, HttpResponse, Transport, UreqTransport, url_encod
 use crate::ratelimit::{LimitMode, LimiterConfig, RateLimiter, RateRule};
 use crate::secrets::{Secret, valid_poesessid};
 use crate::ninja::Rates;
-use crate::trade::{ClientConfig, ListedItem, http_error, parse_listed_item, strip_markup};
+use crate::trade::{ClientConfig, ListedItem, session_error, parse_listed_item, strip_markup};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sextant_core::game::Game;
@@ -552,9 +552,7 @@ impl MerchantClient {
                 policy: resp.header("x-rate-limit-policy").map(str::to_string),
                 local: false,
             }),
-            // A redirect here means "go to the login page".
-            401 | 403 | 300..=399 => Err(NetError::SessionExpired),
-            _ if !resp.is_success() => Err(http_error(&resp)),
+            _ if !resp.is_success() => Err(session_error(&resp)),
             _ => Ok(resp),
         }
     }

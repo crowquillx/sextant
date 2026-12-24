@@ -291,9 +291,7 @@ impl CharacterImporter {
         let blocked = self.limiter.update(CHARACTER_ENDPOINT, &resp);
         match resp.status {
             429 => Err(NetError::RateLimited { retry_after: blocked.unwrap_or(Duration::from_secs(60)), policy: resp.header("x-rate-limit-policy").map(str::to_string), local: false }),
-            // A redirect here means "go to the login page".
-            401 | 403 | 300..=399 => Err(NetError::SessionExpired),
-            _ if !resp.is_success() => Err(NetError::Http { status: resp.status, message: resp.body.chars().take(200).collect() }),
+            _ if !resp.is_success() => Err(crate::trade::session_error(&resp)),
             _ => Ok(resp.body),
         }
     }

@@ -54,6 +54,8 @@ pub enum Done {
     Secrets(super::stash::Opened),
     SignedIn(Result<super::stash::SignedIn, String>),
     AccountError(String),
+    /// Whether the account page called a refused session over; `None` when it could not be asked.
+    SessionChecked { session: Secret, over: Option<bool> },
     TelegramStored(Result<sextant_net::secrets::Secret, String>),
     DiscordStored(Result<sextant_net::secrets::Secret, String>),
     StashProgress(String),
@@ -364,7 +366,7 @@ pub(super) fn error_text(e: &NetError) -> String {
         NetError::Http { status: 400, message } => format!("The trade site rejected this search: {message}"),
         NetError::Http { status: 403, .. } => "The trade site refused the request. It may be down for maintenance.".into(),
         NetError::SessionRequired => format!("This needs your pathofexile.com session. {SIGN_IN_HINT}."),
-        NetError::SessionExpired => format!("The trade site refused your session: it has expired. {SIGN_IN_AGAIN_HINT}."),
+        NetError::SessionExpired => format!("The trade site refused your session. Try again; if it stays that way: {SIGN_IN_AGAIN_HINT}."),
         NetError::RateLimited { retry_after, .. } => format!("Rate limited by the trade site: wait {}.", fmt_span(retry_after.as_secs().max(1) as i64)),
         other => other.to_string(),
     }
@@ -770,6 +772,7 @@ impl Engine {
                 self.sync_trade_session();
             }
             Done::AccountError(text) => self.on_account_error(text),
+            Done::SessionChecked { session, over } => self.on_session_checked(&session, over),
             Done::TelegramStored(result) => self.on_telegram_stored(result),
             Done::DiscordStored(result) => self.on_discord_stored(result),
             Done::StashProgress(text) => self.on_stash_progress(text),
@@ -865,14 +868,6 @@ impl Engine {
         self.live_follow_session();
         // With a session the league list also names the account's private leagues.
         self.load_leagues();
-    }
-
-    /// The trade site refused the session: stop sending it, and say so once.
-    pub(super) fn trade_session_refused(&mut self) {
-        self.drop_trade_session();
-        // The stash and merchant pages use the same cookie on the same site: it is gone there too.
-        self.session_refused("pathofexile.com no longer accepts the stored session. Sign in again under Settings → General.");
-        crate::status::warn("trade.session", "Trade site session", "The trade site refused the stored session (it has expired). Searches will continue signed out.", format!("{SIGN_IN_AGAIN_HINT} to travel to hideouts, whisper through the site or search private leagues."));
     }
 
     /// Stops sending a session the site has refused, without telling the player (the caller does).
@@ -1568,7 +1563,7 @@ impl Engine {
                     }
                 };
                 if matches!(e, NetError::SessionExpired) {
-                    self.trade_session_refused();
+                    self.session_refused();
                 }
                 if let Some(c) = self.check.as_mut().filter(|_| !market) {
                     c.test_pending = false;
@@ -1585,7 +1580,7 @@ impl Engine {
         let wait = found.fetch_error.as_ref().and_then(NetError::retry_after);
         let fetch_note = found.fetch_error.as_ref().map(|e| format!("Loading the listings stopped early: {}. Use “Load more” for the rest.", self.net_text(e).trim_end_matches('.')));
         if matches!(found.fetch_error, Some(NetError::SessionExpired)) {
-            self.trade_session_refused();
+            self.session_refused();
         }
         let results = Results {
             game,
@@ -1681,7 +1676,7 @@ impl Engine {
         r.listings.extend(got.listings);
         r.fetch_note = note;
         if expired {
-            self.trade_session_refused();
+            self.session_refused();
         }
         self.push_results(market, generation, wait);
     }
@@ -1926,7 +1921,7 @@ impl Engine {
             }
             Err(e) => {
                 if matches!(e, NetError::SessionExpired) {
-                    return self.trade_session_refused();
+                    return self.session_refused();
                 }
                 let text = self.net_text(&e);
                 self.toast(text, Tone::Bad, 6);
@@ -1939,7 +1934,7 @@ impl Engine {
             Ok(list) => list.into_iter().find(|l| l.id == listing),
             Err(e) => {
                 if matches!(e, NetError::SessionExpired) {
-                    return self.trade_session_refused();
+                    return self.session_refused();
                 }
                 let text = self.net_text(&e);
                 return self.toast(format!("The listing could not be refreshed: {text}"), Tone::Bad, 5);
