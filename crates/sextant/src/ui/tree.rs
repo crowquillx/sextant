@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use rune::{Color, Cx, El, Key, KeyEvent, Phase, Pixels, PixelsWrap, ScrollSpec, Shape, TextEdit, Tx, canvas_with, col, el, row, spacer, text, text_input};
+use rune::{Color, Cx, El, Key, KeyEvent, LineCap, Phase, Pixels, PixelsWrap, ScrollSpec, Shape, TextEdit, Tx, canvas_with, col, el, row, spacer, text, text_input};
 
 use super::model::{NodeKind, TreeList, TreeListRow, TreeNodeView, TreeView};
 use super::theme::{self, Btn, pal};
@@ -320,18 +320,6 @@ struct Paint {
     removed: Color,
 }
 
-/// Appends a segment as two triangles, `half` points to either side.
-fn quad(out: &mut Vec<[f32; 2]>, a: [f32; 2], b: [f32; 2], half: f32) {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let len = dx.hypot(dy);
-    if len < 0.01 {
-        return;
-    }
-    let (nx, ny) = (-dy / len * half, dx / len * half);
-    let (a1, a2, b1, b2) = ([a[0] + nx, a[1] + ny], [a[0] - nx, a[1] - ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny]);
-    out.extend([a1, a2, b2, a1, b2, b1]);
-}
-
 fn disc(shape: Shape, c: [f32; 2], r: f32, color: Color) -> Shape {
     shape.rounded_rect([c[0] - r, c[1] - r, r * 2.0, r * 2.0], r, color)
 }
@@ -351,22 +339,23 @@ struct Marks<'a> {
 
 fn draw(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], marks: Marks<'_>, k: &Paint) -> Shape {
     let on_screen = |p: [f32; 2], slack: f32| p[0] > -slack && p[1] > -slack && p[0] < size[0] + slack && p[1] < size[1] + slack;
-    let (mut idle, mut taken) = (Vec::new(), Vec::new());
     let (thin, thick) = ((4.0 * zoom).clamp(0.5, 1.2), (7.0 * zoom).clamp(1.0, 2.6));
+    let mut shape = Shape::with_capacity(view.edges.len() + view.nodes.len() + 4);
+    let mut taken = Vec::new();
     for (points, on) in &view.edges {
-        let screen: Vec<[f32; 2]> = points.iter().map(|p| to_screen(*p, cam, zoom, size)).collect();
-        if !screen.iter().any(|p| on_screen(*p, 200.0)) {
+        let line: Vec<[f32; 2]> = points.iter().map(|p| to_screen(*p, cam, zoom, size)).collect();
+        if !line.iter().any(|p| on_screen(*p, 200.0)) {
             continue;
         }
-        for w in screen.windows(2) {
-            if *on {
-                quad(&mut taken, w[0], w[1], thick);
-            } else {
-                quad(&mut idle, w[0], w[1], thin);
-            }
+        if *on {
+            taken.push(line);
+        } else {
+            shape = shape.stroke_with(line, false, thin * 2.0, LineCap::Butt, k.line);
         }
     }
-    let mut shape = Shape::with_capacity(view.nodes.len() + 4).triangles(idle, [k.line]).triangles(taken, [k.taken]);
+    for line in taken {
+        shape = shape.stroke_with(line, false, thick * 2.0, LineCap::Butt, k.taken);
+    }
     // Allocated passives are painted last so they sit on top of their neighbours.
     for pass in [false, true] {
         for (i, n) in view.nodes.iter().enumerate() {
@@ -970,6 +959,19 @@ mod tests {
 
     fn paint() -> Paint {
         Paint { line: Color::WHITE, taken: Color::WHITE, idle: Color::WHITE, idle_strong: Color::WHITE, bg: Color::BLACK, socket: Color::WHITE, found: Color::WHITE, hover: Color::WHITE, attrs: [Color::WHITE; 3], added: Color::WHITE, removed: Color::WHITE }
+    }
+
+    #[test]
+    fn connections_are_one_stroke_each_with_the_taken_ones_last() {
+        use rune::shape::Op;
+        let mut v = (*state(vec![node(0.0, 0.0, true)]).view).clone();
+        let arc: Vec<[f32; 2]> = (0..=10).map(|i| [i as f32 * 10.0, 0.0]).collect();
+        v.edges = vec![(arc.clone(), true), (arc.clone(), false), (vec![[9000.0, 0.0], [9100.0, 0.0]], false)];
+        let ops = draw(&v, [0.0, 0.0], 0.2, [800.0, 600.0], Marks::default(), &paint()).ops;
+        let strokes: Vec<(usize, f32)> = ops.iter().filter_map(|op| if let Op::Stroke { points, width, .. } = op { Some((points.len(), *width)) } else { None }).collect();
+        // The one off the canvas is left out. Widths are twice the old half-widths.
+        assert_eq!(strokes, [(11, 1.6), (11, 2.8)]);
+        assert!(matches!(ops[2], Op::Rect { .. }), "passives go over the connections");
     }
 
     #[test]
