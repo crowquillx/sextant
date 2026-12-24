@@ -37,9 +37,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
 
 use rune::{Align, OverlayPlacement, ScreenEdge};
-use sextant_core::{Game, GameData};
+use sextant_core::{Game, GameData, ParsedItem, parse_item};
 use sextant_log::{CampaignProgress, LogTime, SessionTracker, TradeTracker};
-use sextant_net::{ClientConfig, DataCache, DataKind, NinjaClient, PoePricesClient, PriceIndex, TradeClient};
+use sextant_net::{ClientConfig, DataCache, LoadedData, NinjaClient, PoePricesClient, PriceIndex, TradeClient};
 use sextant_platform::clicks::ClickWatcher;
 use sextant_platform::{BackendState, Binding, Chord, Clipboard, FocusStatus, FocusTracker, GameMatcher, HotkeyEvent, HotkeyListener, KeySender, Modifiers, ResilientSender, ShortcutWatchdog, TrackerEvent, WheelDirection, WindowInfo};
 
@@ -74,6 +74,29 @@ fn core_game(g: sextant_platform::Game) -> Game {
         sextant_platform::Game::Poe1 => Game::Poe1,
         sextant_platform::Game::Poe2 => Game::Poe2,
     }
+}
+
+/// What to tell someone looking at `item` when the trade site's lists are replaced: that they
+/// name more modifiers than before, or that the item reads differently now, as one does that was
+/// checked with the lists of an earlier league.
+fn lists_changed(before: &GameData, after: &GameData, item: &ParsedItem) -> Option<String> {
+    let grown = after.stats.len().saturating_sub(before.stats.len());
+    if grown > 0 && item.modifiers.iter().any(|m| m.stat.is_none()) {
+        return Some(if grown == 1 {
+            "The trade site lists 1 new modifier; check the item again to search it.".to_owned()
+        } else {
+            format!("The trade site lists {grown} new modifiers; check the item again to search them.")
+        });
+    }
+    let read = |data| parse_item(&item.raw, item.game, data).ok();
+    (read(before) != read(after)).then(|| "The trade site's lists have changed; check the item again to search it with the new ones.".to_owned())
+}
+
+/// Whether the trade site's lists are worth fetching again for something they do not name.
+/// While they are being loaded they are not: what is on its way may name it, and the asking
+/// must not count as done.
+fn data_wanted(loading: bool, unrefreshed: bool, age: Option<Duration>) -> bool {
+    !loading && (unrefreshed || age.is_none_or(|t| t > DATA_REFRESH_WANTED))
 }
 
 /// How long the computer slept between two moments, each read from the wall clock and from the
@@ -1357,7 +1380,7 @@ impl Engine {
     /// them again unless that was done a moment ago.
     fn data_outdated(&mut self, game: Game) {
         let ctx = self.g(game);
-        if ctx.data.is_some() && ctx.data_at.is_none_or(|t| t.elapsed() > DATA_REFRESH_WANTED || ctx.data_unrefreshed) {
+        if ctx.data.is_some() && data_wanted(ctx.data_loading, ctx.data_unrefreshed, ctx.data_at.map(|t| t.elapsed())) {
             self.g_mut(game).data_unrefreshed = false;
             self.reload_data(game, DATA_REFRESH_WANTED);
         }
@@ -1372,21 +1395,18 @@ impl Engine {
         }
     }
 
+    /// With nothing loaded yet, a copy on disk serves whatever its age until the refresh is
+    /// done: price checks need not wait for the trade site after a day away. `data_loading`
+    /// stays set until then, so nothing is downloaded twice.
     fn load_data(&mut self, game: Game, max_age: Duration) {
         let ctx = self.g_mut(game);
         ctx.data_loading = true;
         ctx.data_at = Some(Instant::now());
+        let saved_first = ctx.data.is_none();
         let (client, cache, bus) = (ctx.client.clone(), (*self.cache).clone().with_max_age(max_age), self.bus.clone());
         price::spawn("data", move || {
-            let load = || -> Result<(GameData, bool), String> {
-                let stats = cache.trade_data(&client, DataKind::Stats).map_err(|e| e.to_string())?;
-                let items = cache.trade_data(&client, DataKind::Items).map_err(|e| e.to_string())?;
-                let statics = cache.trade_data(&client, DataKind::Static).map_err(|e| e.to_string())?;
-                let stale = stats.stale || items.stale || statics.stale;
-                let data = GameData::from_json(game, &stats.body, &items.body, &statics.body).map_err(|e| e.to_string())?;
-                Ok((data, stale))
-            };
-            bus.post(Msg::Done(Done::Data { game, result: load().map(|(d, stale)| (Box::new(d), stale)) }));
+            let result = cache.game_data(&client, saved_first, |data| bus.post(Msg::Done(Done::SavedData { game, data })));
+            bus.post(Msg::Done(Done::Data { game, result: result.map_err(|e| e.to_string()) }));
         });
     }
 
@@ -1433,29 +1453,32 @@ impl Engine {
         });
     }
 
-    fn on_data(&mut self, game: Game, result: Result<(Box<GameData>, bool), String>) {
+    /// Puts newly loaded trade data to use.
+    fn take_data(&mut self, game: Game, data: Box<GameData>) {
+        crate::status::clear(&format!("data.{}", game.label()));
+        let after: Arc<GameData> = Arc::from(data);
+        let before = self.g_mut(game).data.replace(after.clone());
+        if let Some(before) = before {
+            // The open check's choices are places in lists made from this data.
+            self.rebuild_check_view(game, true);
+            // Said only to someone looking at an item this may matter to.
+            if let Some(msg) = self.check.as_ref().filter(|c| c.game == game).and_then(|c| lists_changed(&before, &after, &c.item)) {
+                self.toast(msg, Tone::Info, 5);
+            }
+        }
+        if game == self.active {
+            self.preload_icons();
+        }
+    }
+
+    fn on_data(&mut self, game: Game, result: Result<LoadedData, String>) {
         self.g_mut(game).data_loading = false;
         match result {
-            Ok((data, stale)) => {
-                crate::status::clear(&format!("data.{}", game.label()));
-                let before = self.g_mut(game).data.replace(Arc::new(*data));
-                let after = self.g(game).data.as_ref().map_or(0, |d| d.stats.len());
-                // Said only to someone looking at an item these may be on.
-                let unknown = self.check.as_ref().is_some_and(|c| c.game == game && c.item.modifiers.iter().any(|m| m.stat.is_none()));
-                if unknown
-                    && let Some(grown) = before.and_then(|b| after.checked_sub(b.stats.len())).filter(|n| *n > 0)
-                {
-                    let msg = if grown == 1 {
-                        "The trade site lists 1 new modifier; check the item again to search it.".to_owned()
-                    } else {
-                        format!("The trade site lists {grown} new modifiers; check the item again to search them.")
-                    };
-                    self.toast(msg, Tone::Info, 5);
+            Ok(loaded) => {
+                if let Some(data) = loaded.data {
+                    self.take_data(game, data);
                 }
-                if game == self.active {
-                    self.preload_icons();
-                }
-                if stale {
+                if loaded.stale {
                     self.toast("The trade site's lists could not be refreshed: using the last copy", Tone::Warn, 4);
                 }
             }
@@ -1779,5 +1802,44 @@ mod focus_tests {
         assert!(!lost_game_focus(false, false), "terminal retitled, or terminal → browser: a panel opened from there stays");
         assert!(!lost_game_focus(false, true), "back into the game");
         assert!(!lost_game_focus(true, true), "the game window moved");
+    }
+}
+
+#[cfg(test)]
+mod data_tests {
+    use std::time::Duration;
+
+    use sextant_core::{Game, GameData, parse_item};
+
+    use super::{data_wanted, lists_changed};
+
+    #[test]
+    fn asking_for_newer_lists_waits_for_the_refresh_under_way() {
+        let (now, hour) = (Some(Duration::ZERO), Some(Duration::from_secs(3600)));
+        assert!(!data_wanted(true, true, now) && !data_wanted(true, false, hour), "they would be downloaded twice");
+        assert!(data_wanted(false, true, now), "a copy from disk nobody asked to renew");
+        assert!(!data_wanted(false, false, now) && data_wanted(false, false, hour));
+    }
+
+    #[test]
+    fn someone_with_an_item_open_hears_when_the_lists_change_for_it() {
+        let lists = |stats: &[(&str, &str)]| {
+            let entries: Vec<String> = stats.iter().map(|(id, text)| format!(r#"{{"id":"explicit.{id}","text":"{text}","type":"explicit"}}"#)).collect();
+            let stats = format!(r#"{{"result":[{{"id":"explicit","label":"Explicit","entries":[{}]}}]}}"#, entries.join(","));
+            GameData::from_json(Game::Poe1, &stats, r#"{"result":[{"id":"armour","label":"Armour","entries":[{"type":"Astral Plate"}]}]}"#, r#"{"result":[]}"#).unwrap()
+        };
+        let text = "Item Class: Body Armours\nRarity: Rare\nDoom Shell\nAstral Plate\n--------\nItem Level: 80\n--------\n+50 to maximum Life\nCannot be Frozen";
+        let (life, frozen, other) = (("stat_1", "+# to maximum Life"), ("stat_2", "Cannot be Frozen"), ("stat_3", "Something else"));
+        let said = |before: &[(&str, &str)], after: &[(&str, &str)]| {
+            let (before, after) = (lists(before), lists(after));
+            lists_changed(&before, &after, &parse_item(text, Game::Poe1, &before).unwrap())
+        };
+        assert_eq!(said(&[life], &[life, frozen]).unwrap(), "The trade site lists 1 new modifier; check the item again to search it.");
+        assert_eq!(said(&[life], &[life, frozen, other]).unwrap(), "The trade site lists 2 new modifiers; check the item again to search them.");
+        // An earlier league's lists: as many as before, but the item's modifier has another id.
+        let renamed = said(&[life, frozen], &[("stat_9", life.1), frozen]).unwrap();
+        assert!(renamed.contains("have changed"), "{renamed}");
+        assert_eq!(said(&[life, frozen], &[life, frozen, other]), None, "nothing about this item");
+        assert_eq!(said(&[life], &[life]), None);
     }
 }
