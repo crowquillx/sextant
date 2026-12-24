@@ -11,7 +11,7 @@ use sextant_core::query::{ExchangeQuery, RangeFilter};
 use sextant_core::{FilterSchema, resolve_exchange_paying};
 use sextant_net::ninja::Unpriced;
 use sextant_net::secrets::Secret;
-use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, Listing, LookupHints, NetError, OnlineStatus, PriceEntry, PriceEstimate, PriceIndex, PricedItem, Rates, SearchResult, TradeClient, TravelOutcome, is_private_league};
+use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, Listing, LoadedData, LookupHints, NetError, OnlineStatus, PriceEntry, PriceEstimate, PriceIndex, PricedItem, Rates, SearchResult, TradeClient, TravelOutcome, is_private_league};
 use sextant_platform::Modifiers;
 
 use super::listing::{RowOpts, Summary, exchange_rows, fmt_span, listing_rows, row_action, summarize, summarize_asks};
@@ -25,7 +25,10 @@ use crate::ui::panel::Tab;
 
 /// A finished background job.
 pub enum Done {
-    Data { game: Game, result: Result<(Box<GameData>, bool), String> },
+    /// The trade site's lists as they were on disk, past their age; `Data` follows once they
+    /// are refreshed.
+    SavedData { game: Game, data: Box<GameData> },
+    Data { game: Game, result: Result<LoadedData, String> },
     /// `wait`: poe.ninja did not answer (old prices may have been used instead); how long to
     /// leave it alone.
     Prices { game: Game, league: String, result: Result<Box<PriceIndex>, String>, wait: Option<Duration> },
@@ -73,6 +76,10 @@ pub enum Done {
     Locale { game: Game, language: sextant_core::locale::Language, result: Result<std::sync::Arc<sextant_core::locale::LocaleTable>, String> },
     UsageSent { report: sextant_net::usage::Report, at: u64, result: Result<(), NetError> },
     Stash { league: String, result: Result<Box<super::stash::Reading>, super::stash::StashError> },
+    /// The stash history was saved, with a new reading or converted from an older version's.
+    StashSaved(Box<super::stash::Saved>),
+    /// What changed between two readings, or the number of an item list that is lost.
+    StashCompared { pair: super::stash::Compared, result: Result<Option<Vec<sextant_net::stash::SnapshotChange>>, u64> },
 }
 
 /// What a request through the trade site did.
@@ -756,9 +763,17 @@ impl PriceHold {
 impl Engine {
     pub(super) fn on_done(&mut self, done: Done) {
         match done {
-            Done::Data { game, result } => {
-                self.on_data(game, result);
+            Done::SavedData { game, data } => {
+                self.take_data(game, data);
                 self.ensure_filters(game);
+            }
+            Done::Data { game, result } => {
+                // Asked for along with the saved copy, and not again if that failed.
+                let refreshed = result.as_ref().is_ok_and(|l| l.refreshed);
+                self.on_data(game, result);
+                if !refreshed {
+                    self.ensure_filters(game);
+                }
             }
             Done::Prices { game, league, result, wait } => self.on_prices(game, league, result, wait),
             Done::Live(news) => self.on_live(news),
@@ -786,6 +801,8 @@ impl Engine {
             Done::Sales { game, league, account, manual, result } => self.on_sales(game, league, account, manual, result),
             Done::UsageSent { report, at, result } => self.on_usage_sent(report, at, result),
             Done::Stash { league, result } => self.on_stash(league, result),
+            Done::StashSaved(saved) => self.on_stash_saved(*saved),
+            Done::StashCompared { pair, result } => self.on_stash_compared(pair, result),
             Done::Leagues { game, names } => self.ui.update_settings(move |s| s.leagues[game as usize] = names),
             Done::Filters { game, result } => self.on_filters(game, result),
             Done::DefaultLeague { game, result } => self.on_default_league(game, result),
@@ -1149,7 +1166,7 @@ impl Engine {
     /// Rebuilds the open check's filter list (the site's filter list arrived, or its shape changed).
     /// Derives the open search's view again. `same_search` says the query itself did not
     /// change (only the lists it is shown with), so edits not yet sent are kept in the panel.
-    fn rebuild_check_view(&mut self, game: Game, same_search: bool) {
+    pub(super) fn rebuild_check_view(&mut self, game: Game, same_search: bool) {
         let Some(c) = self.check.as_ref().filter(|c| c.game == game) else { return };
         let view = self.view_of(game, Some(&c.item), &c.query, &c.pinned);
         let generation = c.generation;

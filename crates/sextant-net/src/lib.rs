@@ -38,7 +38,7 @@ pub use builds::{
     BuildFetcher, MAX_BUILD_BYTES, MAX_BUILD_FILE_BYTES, build_planner_dirs, build_planner_dirs_in, list_build_files, write_build_file,
 };
 pub use builds::{CharacterImporter, PlannerBuildFile, PlannerDir, PlannerOrigin, find_build_planner_dirs, find_build_planner_dirs_for_user, planner_build_files, write_build_file_with};
-pub use cache::{Cached, DEFAULT_DATA_MAX_AGE, DataCache};
+pub use cache::{Cached, DEFAULT_DATA_MAX_AGE, DataCache, LoadedData};
 pub use error::NetError;
 pub use http::{DEFAULT_USER_AGENT, HttpBytes, HttpRequest, HttpResponse, Method, Transport, UreqTransport};
 pub use icons::{ICON_CDN, ICON_HOSTS, IconCache, MAX_ICON_BYTES, static_icon_url};
