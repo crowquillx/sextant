@@ -400,7 +400,10 @@ fn draw(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], marks: Marks<
     for line in taken {
         shape = shape.stroke_with(line, false, thick * 2.0, LineCap::Butt, k.taken);
     }
-    passives(shape, view, cam, zoom, size, marks, k)
+    let shape = passives(shape, view, cam, zoom, size, marks, k);
+    #[cfg(test)]
+    let shape = tests::drawn(shape);
+    shape
 }
 
 /// Radius of a passive on screen: never too small to see.
@@ -511,7 +514,7 @@ fn ring(s: &TreeState, i: usize, cam: [f32; 2], zoom: f32, size: [f32; 2], mask:
 /// whose sheet has arrived. Each shows its rectangle of the shared sheet, clipped to a circle.
 fn icons(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], k: &Paint) -> Vec<El> {
     #[cfg(test)]
-    tests::count(|c| c.icons += 1);
+    tests::icons_begin();
     if view.sheets.is_empty() {
         return Vec::new();
     }
@@ -547,6 +550,8 @@ fn icons(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], k: &Paint) -
             let (kx, ky) = (d / rect[2] as f32, d / rect[3] as f32);
             let ring = (d * 0.07).clamp(1.0, 3.0);
             let edge = if n.taken && n.tint != 0 { k.attrs[usize::from(n.tint - 1).min(2)] } else if n.taken { k.taken } else { k.idle_strong };
+            #[cfg(test)]
+            tests::icon(&view.sheets[usize::from(sheet)], rect);
             out.push(
                 el().size(d, d)
                     .radius(d / 2.0)
@@ -1081,6 +1086,24 @@ mod tests {
 
     thread_local! {
         static COUNTS: std::cell::Cell<Counts> = std::cell::Cell::default();
+        /// The shapes of the last whole drawing made on this thread.
+        static DRAWN: RefCell<Vec<rune::shape::Op>> = RefCell::default();
+        /// The sheet and the part of it each icon last made on this thread shows.
+        static ICONS: RefCell<Vec<(String, [u32; 4])>> = RefCell::default();
+    }
+
+    pub(super) fn drawn(shape: Shape) -> Shape {
+        DRAWN.set(shape.ops.clone());
+        shape
+    }
+
+    pub(super) fn icons_begin() {
+        count(|c| c.icons += 1);
+        ICONS.take();
+    }
+
+    pub(super) fn icon(sheet: &str, rect: [u32; 4]) {
+        ICONS.with_borrow_mut(|i| i.push((sheet.to_owned(), rect)));
     }
 
     pub(super) fn count(f: impl FnOnce(&mut Counts)) {
@@ -1193,6 +1216,142 @@ mod tests {
         check("a search", rings, &|rt| rt.update(|s, _| s.find = TextEdit::new("dexterity")));
         check("a selected passive", rings, &|rt| rt.update(|s, _| s.selected = Some(2)));
         check("an icon sheet", (false, true), &|rt| rt.update(|s, _| s.art_arrived()));
+    }
+
+    /// Everything on screen: what each element is, where and in which colours, and the shapes of the
+    /// drawing and parts of the sheets last made (`draw` and `icons` leave them here, so what is
+    /// kept from before stays).
+    #[derive(Clone, PartialEq)]
+    struct Picture {
+        shapes: Vec<rune::shape::Op>,
+        icons: Vec<(String, [u32; 4])>,
+        elements: Vec<String>,
+    }
+
+    fn picture(rt: &mut Runtime<TreeState>) -> Picture {
+        for _ in 0..240 {
+            if !rt.frame(1.0 / 60.0) {
+                break;
+            }
+        }
+        // `path` holds numbers that count builds, which a new window starts again.
+        let elements = rt.elements().iter().map(|e| format!("{:?} {:?} {:?} {:?} {:?} {:?} {:?} {}", e.key, e.text, e.rect, e.visible, e.fill, e.border_color, e.text_color, e.radius)).collect();
+        Picture { shapes: DRAWN.with_borrow(Clone::clone), icons: ICONS.with_borrow(Clone::clone), elements }
+    }
+
+    /// What a window opened now would show of the same state, with nothing kept from before.
+    fn fresh(rt: &Runtime<TreeState>, window: (f32, f32), scale: f32) -> Picture {
+        // Every field by name: a new one has to be thought about here.
+        let TreeState { bus: _, view: shown, rev: _, cam, zoom, grab, hover, pointer, find, side, list, selected, menu, hit, size: _, art_seen: _, pending, searched: _ } = &rt.state;
+        let mut s = TreeState::new(Bus::dead());
+        (s.view, s.rev, s.cam, s.zoom, s.grab, s.hover, s.pointer) = (shown.clone(), 1, *cam, *zoom, *grab, *hover, *pointer);
+        (s.find, s.side, s.list, s.selected, s.menu, s.hit, s.pending) = (find.clone(), *side, *list, *selected, *menu, *hit, *pending);
+        let kept = (DRAWN.take(), ICONS.take());
+        let mut new = Runtime::new(s, view, window, rune::Env::new(true, scale));
+        new.check_live_only(false);
+        let out = picture(&mut new);
+        DRAWN.set(kept.0);
+        ICONS.set(kept.1);
+        out
+    }
+
+    /// Changes, one after another, everything the picture is made of, and compares what the window
+    /// shows (some of it kept from before) with what a new window would show.
+    #[test]
+    fn a_kept_drawing_is_what_a_fresh_one_would_be() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        type Act = Box<dyn Fn(&mut Runtime<TreeState>)>;
+        // One change to the state, or to the tree shown with the camera kept.
+        fn state(f: impl Fn(&mut TreeState) + 'static) -> Act {
+            Box::new(move |rt| rt.update(|s, _| f(s)))
+        }
+        fn tree(f: impl Fn(&mut TreeView) + 'static) -> Act {
+            state(move |s| {
+                let mut v = (*s.view).clone();
+                f(&mut v);
+                s.replace(v);
+            })
+        }
+        fn window(w: f32, h: f32, scale: f32) -> Act {
+            Box::new(move |rt| rt.set_viewport((w, h), scale))
+        }
+        let sheet = |key: &'static str| state(move |s| { put_art(key, 128, 64, vec![255; 128 * 64 * 4]); s.art_arrived(); });
+
+        let mut rt = shown();
+        let (mut size, mut scale) = (WINDOW, 1.0);
+        let mut before = picture(&mut rt);
+        assert!(!before.shapes.is_empty());
+        // The changes, whether each must be seen (or only might), and the window after it.
+        let mut check = |what: &str, seen: bool, act: Act, now: Option<((f32, f32), f32)>| {
+            act(&mut rt);
+            if let Some(now) = now {
+                (size, scale) = now;
+            }
+            let kept = picture(&mut rt);
+            let new = fresh(&rt, size, scale);
+            assert!(kept.shapes == new.shapes, "{what}: the drawing is not what a new window shows");
+            assert_eq!((&kept.icons, &kept.elements), (&new.icons, &new.elements), "{what}");
+            assert_eq!(kept != before, seen, "{what}: whether the picture changed");
+            before = kept;
+        };
+
+        // The tree itself.
+        check("a connection", true, tree(|v| v.edges = vec![(vec![[0.0, 0.0], [400.0, 0.0]], false)]), None);
+        check("a connection taken", true, tree(|v| v.edges[0].1 = true), None);
+        check("a connection moved", true, tree(|v| v.edges[0].0.insert(1, [200.0, 60.0])), None);
+        check("a passive taken", true, tree(|v| v.nodes[1].taken = true), None);
+        check("a passive given back", true, tree(|v| v.nodes[1].taken = false), None);
+        check("a passive moved", true, tree(|v| v.nodes[1].pos = [380.0, 40.0]), None);
+        check("another name", true, tree(|v| v.nodes[1].name = "Heart of Oak".into()), None);
+        check("a chosen attribute", true, tree(|v| v.nodes[0].tint = 2), None);
+        for kind in [NodeKind::Small, NodeKind::Keystone, NodeKind::Socket, NodeKind::Mastery, NodeKind::Start, NodeKind::Notable] {
+            check(&format!("{kind:?}"), true, tree(move |v| v.nodes[1].kind = kind), None);
+        }
+        check("one passive more", true, tree(|v| v.nodes.push(TreeNodeView { id: 3, ..node(200.0, -150.0, true) })), None);
+        check("a stage compared with", true, tree(|v| v.nodes[0].diff = 1), None);
+        check("dropped from the stage", true, tree(|v| v.nodes[1].diff = -1), None);
+        check("no stage compared with", true, tree(|v| v.nodes.iter_mut().for_each(|n| n.diff = 0)), None);
+        check("the same tree again", false, tree(|_| {}), None);
+        // Its icons, whose sheets arrive later and one at a time.
+        check("an icon still loading", false, tree(|v| { v.sheets = vec!["test-kept-a".into(), "test-kept-b".into()]; v.nodes[0].art = Some((0, [0, 0, 64, 64])); }), None);
+        check("its sheet", true, sheet("test-kept-a"), None);
+        check("an icon of the other sheet", false, tree(|v| v.nodes[1].art = Some((1, [64, 0, 64, 64]))), None);
+        check("the other sheet", true, sheet("test-kept-b"), None);
+        check("another icon of that sheet", true, tree(|v| v.nodes[1].art = Some((1, [0, 0, 64, 64]))), None);
+        // Where it is seen from.
+        check("panned", true, state(|s| s.cam[0] += 10.0), None);
+        check("panned down", true, state(|s| s.cam[1] -= 7.0), None);
+        check("zoomed", true, state(|s| s.zoom = 0.4), None);
+        check("zoomed out past names and icons", true, state(|s| s.zoom = 0.1), None);
+        check("the wheel", true, Box::new(|rt| rt.wheel_xy(700.0, 450.0, 0.0, 60.0)), None);
+        check("dragged", true, Box::new(|rt| { rt.pointer_move(500.0, 600.0); rt.pointer_down(500.0, 600.0); rt.pointer_move(540.0, 580.0); rt.pointer_up(540.0, 580.0); }), None);
+        check("framed on the build", true, state(|s| s.zoom = 0.0), None);
+        // Framed on what is taken: the camera follows the tree without being set.
+        check("another passive to frame", true, tree(|v| v.nodes.push(TreeNodeView { id: 4, ..node(3000.0, 900.0, true) })), None);
+        check("what to frame", true, tree(|v| v.focus = Some([-500.0, -500.0, 500.0, 500.0])), None);
+        check("a camera again", true, state(|s| (s.cam, s.zoom) = ([200.0, 0.0], 0.5)), None);
+        // What is marked.
+        check("a search", true, state(|s| s.find = TextEdit::new("oak")), None);
+        check("a search for all of them", true, state(|s| s.find = TextEdit::new("dexterity")), None);
+        check("what the search finds", true, tree(|v| v.nodes[0].stats.clear()), None);
+        check("a selected passive", true, state(|s| s.selected = Some(2)), None);
+        check("the next one", true, state(|s| s.step_match(1)), None);
+        check("nothing selected", true, state(|s| s.selected = None), None);
+        check("no search", true, state(|s| s.find = TextEdit::default()), None);
+        check("under the pointer", true, state(|s| s.hover = Some(0)), None);
+        check("off it", true, state(|s| s.hover = None), None);
+        // The colours and the window.
+        check("the other game's colours", true, tree(|v| v.poe2 = true), None);
+        check("the colour-blind palette", true, Box::new(|rt| { theme::set_color_blind(true); rt.update(|_, _| {}); }), None);
+        check("the usual palette", true, Box::new(|rt| { theme::set_color_blind(false); rt.update(|_, _| {}); }), None);
+        check("a wider window", true, window(1600.0, 900.0, 1.0), Some(((1600.0, 900.0), 1.0)));
+        check("a lower window", true, window(1600.0, 700.0, 1.0), Some(((1600.0, 700.0), 1.0)));
+        check("a finer screen", false, window(1600.0, 700.0, 1.5), Some(((1600.0, 700.0), 1.5)));
+        check("the lists beside it", true, state(|s| s.side = true), None);
+        check("without them", true, state(|s| s.side = false), None);
+        // Another build, which has the same passives in other places.
+        check("another build", true, state(|s| { let mut v = (*s.view).clone(); v.nodes.reverse(); v.nodes[0].taken = false; s.set(v); }), None);
+        check("no tree at all", true, state(|s| s.set(TreeView::default())), None);
     }
 
     #[test]
