@@ -89,7 +89,7 @@ fn lists_changed(before: &GameData, after: &GameData, item: &ParsedItem) -> Opti
         });
     }
     let read = |data| parse_item(&item.raw, item.game, data).ok();
-    (read(before) != read(after)).then(|| "The trade site's lists have changed; check the item again to search it with the new ones.".to_owned())
+    (read(before) != read(after)).then(|| "The trade site's lists have changed; check the item again.".to_owned())
 }
 
 /// Whether the trade site's lists are worth fetching again for something they do not name.
@@ -745,6 +745,7 @@ impl Engine {
                 }
             }
             Cmd::Search { generation, edits } => self.search(generation, edits),
+            Cmd::ReadAgain { generation, edits, note } => self.read_again(generation, &edits, note),
             Cmd::Profile { generation, profile, edits } => self.set_profile(generation, profile, edits),
             Cmd::LoadMore { generation } => self.load_more(generation),
             Cmd::OpenTradeSite { generation } => self.open_trade_site(generation),
@@ -1464,8 +1465,18 @@ impl Engine {
             // The open check's choices are places in lists made from this data.
             self.rebuild_check_view(game, true);
             // Said only to someone looking at an item this may matter to.
-            if let Some(msg) = self.check.as_ref().filter(|c| c.game == game).and_then(|c| lists_changed(&before, &after, &c.item)) {
-                self.toast(msg, Tone::Info, 5);
+            let changed = self.check.as_ref().filter(|c| c.game == game).and_then(|c| Some((c.generation, lists_changed(&before, &after, &c.item)?)));
+            if let Some((generation, note)) = changed {
+                if self.ui.panel_shown() {
+                    // Only the panel knows what was typed and not searched yet.
+                    self.ui.update_panel(move |s| {
+                        if s.generation == generation {
+                            s.bus.send(Cmd::ReadAgain { generation, edits: s.edits(), note });
+                        }
+                    });
+                } else {
+                    self.toast(note, Tone::Info, 5);
+                }
             }
         }
         if game == self.active {

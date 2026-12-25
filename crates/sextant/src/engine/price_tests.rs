@@ -714,7 +714,73 @@ fn check2(name: &str) -> Check {
     let mut query = PriceQuery::suggest(&item, Profile::QuickPrice, &defaults);
     crate::engine::value::tick_key_rows(&item, &mut query);
     let view = translate::query_view(Some(&item), &query, &ViewCtx { schema: None, data: Some(&data), pinned: &[] });
-    Check { generation: 1, game: Game::Poe2, league: "Standard".into(), item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None, serial: 0 }
+    Check { generation: 1, game: Game::Poe2, league: "Standard".into(), item, suggested: query.clone(), query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None, serial: 0 }
+}
+
+/// The edits the panel sends for a view nobody has touched.
+fn untouched(view: &QueryView) -> QueryEdits {
+    let mut panel = crate::ui::panel::PanelState::new(crate::bus::Bus::dead());
+    panel.set_item(1, ItemView::default(), view.clone());
+    panel.edits()
+}
+
+/// An item checked with an earlier league's lists asks for ids the site may have dropped, which
+/// it refuses: with the new lists the item is read again, unless the user has changed the search.
+#[test]
+fn new_lists_read_an_open_item_again_unless_its_search_was_changed() {
+    let new = data(Game::Poe2);
+    let sent = |c: &Check| c.query.to_trade_json().to_string();
+    let suggest = |item: &ParsedItem| suggest_query(&Default::default(), item, Profile::QuickPrice, &QueryDefaults::default());
+    let mut c = check2("boot_victory_hoof.txt");
+    let id = c.query.stats.iter().find(|s| s.enabled && s.id.starts_with("explicit.")).expect("a modifier is searched").id.clone();
+    let renamed = format!("{id}0");
+    let doc = |what: &str| read(&format!("testdata/api/trade2_data_{what}.json"));
+    let old = GameData::from_json(Game::Poe2, &doc("stats").replace(&format!("\"{id}\""), &format!("\"{renamed}\"")), &doc("items"), &doc("static")).unwrap();
+    c.item = parse_item(&c.item.raw, Game::Poe2, &old).unwrap();
+    c.query = suggest(&c.item);
+    c.suggested = c.query.clone();
+    c.view = translate::query_view(Some(&c.item), &c.query, &ViewCtx { schema: None, data: Some(&old), pinned: &[] });
+    assert!(sent(&c).contains(&renamed), "the old id is what the site is asked for");
+
+    let (as_old, as_new) = (ViewCtx { schema: None, data: Some(&old), pinned: &[] }, ViewCtx { schema: None, data: Some(&new), pinned: &[] });
+    let edits = untouched(&c.view);
+    assert!(c.read_again(&edits, &as_old, &[]).is_none(), "nothing changed for this item");
+    let item = c.read_again(&edits, &as_new, &[]).expect("it reads differently now");
+    let again = suggest(&item).to_trade_json().to_string();
+    assert!(again.contains(&id) && !again.contains(&renamed));
+
+    // Typed and not searched yet, and searched: what the user chose stays.
+    let mut typed = edits.clone();
+    typed.stats[0].1 = Some(1234.0);
+    assert!(c.read_again(&typed, &as_new, &[]).is_none());
+    c.query.stats[0].enabled = !c.query.stats[0].enabled;
+    c.view = translate::query_view(Some(&c.item), &c.query, &as_old);
+    assert!(c.read_again(&untouched(&c.view), &as_new, &[]).is_none());
+}
+
+/// What the panel sends back for a search nobody touched is that search, whatever the item: else
+/// it would pass for changed and never be read again.
+#[test]
+fn an_untouched_search_comes_back_from_the_panel_as_it_was() {
+    let mut changed = Vec::new();
+    for game in Game::ALL {
+        let (data, schema) = (data(game), schema(game));
+        let ctx = ViewCtx { schema: Some(&schema), data: Some(&data), pinned: &[] };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/items").join(game.short());
+        for file in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()) {
+            let Ok(item) = parse_item(&std::fs::read_to_string(&file).unwrap(), game, &data) else { continue };
+            for profile in Profile::ALL {
+                let query = PriceQuery::suggest(&item, profile, &query_defaults(&Default::default(), game, Some(&schema), Some(&data)));
+                let view = translate::query_view(Some(&item), &query, &ctx);
+                let mut back = query.clone();
+                translate::apply_edits(&mut back, &view, &untouched(&view), &ctx, &[]).unwrap();
+                if back != query {
+                    changed.push(format!("{} {profile:?}", file.file_name().unwrap().to_string_lossy()));
+                }
+            }
+        }
+    }
+    assert!(changed.is_empty(), "{} pass for changed: {changed:#?}", changed.len());
 }
 
 #[test]

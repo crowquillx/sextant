@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, TradeLinkError, parse_trade_link};
+use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, TradeLinkError, parse_item, parse_trade_link};
 use sextant_core::query::{ExchangeQuery, RangeFilter};
 use sextant_core::{FilterSchema, resolve_exchange_paying};
 use sextant_net::ninja::Unpriced;
@@ -203,6 +203,8 @@ pub struct Check {
     pub league: String,
     pub item: ParsedItem,
     pub query: PriceQuery,
+    /// The query as Sextant suggested it, to tell whether the user has changed it since.
+    pub suggested: PriceQuery,
     pub view: QueryView,
     pub results: Option<Results>,
     /// Filters the user added that hold no value yet (see [`translate::ViewCtx`]).
@@ -224,6 +226,17 @@ impl Check {
     /// Whether an answer to search `serial` of item `generation` is the one to show.
     pub fn wants(&self, generation: u64, serial: u64) -> bool {
         self.generation == generation && self.serial == serial
+    }
+
+    /// The item as the lists in `ctx` read it, when that is not how it was read. `None` also when
+    /// the user has changed the search, `edits` not sent yet included: that is not thrown away.
+    pub fn read_again(&self, edits: &QueryEdits, ctx: &ViewCtx, usual: &[String]) -> Option<ParsedItem> {
+        let mut query = self.query.clone();
+        translate::apply_edits(&mut query, &self.view, edits, ctx, usual).ok()?;
+        if query != self.suggested || !self.pinned.is_empty() {
+            return None;
+        }
+        parse_item(&self.item.raw, self.game, ctx.data?).ok().filter(|item| *item != self.item)
     }
 }
 
@@ -1109,11 +1122,16 @@ impl Engine {
             self.refresh_sales_view();
         }
         // An item checked while the prices were still loading gets its estimate now.
-        if let (Some(index), Some(c)) = (prices, &self.check)
+        self.refresh_estimate(game);
+    }
+
+    /// The open check's poe.ninja estimate, from the prices and the item as they are now.
+    fn refresh_estimate(&self, game: Game) {
+        if let (Some(index), Some(c)) = (&self.g(game).prices, &self.check)
             && c.game == game
             && c.league == index.league
         {
-            let (generation, estimate, candidates) = (c.generation, ninja_estimate(&c.item, &index), unique_candidates(&c.item, &index));
+            let (generation, estimate, candidates) = (c.generation, ninja_estimate(&c.item, index), unique_candidates(&c.item, index));
             self.ui.update_panel(move |s| {
                 if s.generation != generation {
                     return;
@@ -1333,7 +1351,7 @@ impl Engine {
             });
         }
         self.px.recent.remember(&item, generation, estimates_value(&estimates_for_recent));
-        self.check = Some(Check { generation, game, league, item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None, serial: 0 });
+        self.check = Some(Check { generation, game, league, item, suggested: query.clone(), query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None, serial: 0 });
         self.push_recent();
         self.push_value();
         self.refresh_modref();
@@ -1342,6 +1360,39 @@ impl Engine {
         if self.cfg.price_check.auto_search {
             self.run_check_search();
         }
+    }
+
+    /// The trade site's lists were replaced and the open item reads differently with the new
+    /// ones: a modifier has another id, or one it did not know. A search nobody has changed is
+    /// made anew from them, and sent again if one was sent and it asks for something else now.
+    pub(super) fn read_again(&mut self, generation: u64, edits: &QueryEdits, note: String) {
+        let Some(c) = self.check.as_ref().filter(|c| c.generation == generation) else { return };
+        let (game, profile, asked) = (c.game, c.query.profile, c.serial > 0);
+        let (schema, data) = (self.px.schema[game as usize].clone(), self.g(game).data.clone());
+        let ctx = ViewCtx { schema: schema.as_deref(), data: data.as_deref(), pinned: &c.pinned };
+        let Some(item) = c.read_again(edits, &ctx, &self.query_defaults(game).exchange_have) else { return self.toast(note, Tone::Info, 5) };
+        let query = self.suggest(&item, profile);
+        let same = c.query.to_trade_json() == query.to_trade_json() && c.query.to_exchange_json() == query.to_exchange_json();
+        let mut item_view = translate::item_view(&item, &self.danger_rules(game));
+        if let Some(map) = &mut item_view.map {
+            self.label_map_check(game, map);
+        }
+        let c = self.check.as_mut().expect("checked above");
+        (c.item, c.suggested, c.query) = (item, query.clone(), query);
+        c.test = Default::default();
+        self.ui.update_panel(move |s| {
+            if s.generation == generation {
+                s.item = Some(item_view);
+            }
+        });
+        self.rebuild_check_view(game, false);
+        self.refresh_estimate(game);
+        self.refresh_modref();
+        self.refresh_compare();
+        if asked && !same {
+            self.run_check_search();
+        }
+        self.toast("Item read again with the trade site's new lists.", Tone::Info, 5);
     }
 
     pub(super) fn set_status(&self, market: bool, generation: u64, status: SearchStatus) {
@@ -1501,6 +1552,9 @@ impl Engine {
         let game = c.game;
         let c = self.check.as_mut().expect("checked above");
         let kept_rows = broaden && query.profile == Profile::Broad && c.query.profile != Profile::CraftingBase;
+        if !broaden {
+            c.suggested = query.clone();
+        }
         c.query = query;
         if !kept_rows {
             c.pinned.clear();

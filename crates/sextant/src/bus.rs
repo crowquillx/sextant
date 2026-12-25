@@ -17,6 +17,9 @@ pub enum Cmd {
     Portal(Action),
     /// Run the search for the item generation `generation` with the user's current edits.
     Search { generation: u64, edits: QueryEdits },
+    /// The trade site's lists changed while item generation `generation` was open: read it again
+    /// with the new ones, or say `note` when the user has changed the search.
+    ReadAgain { generation: u64, edits: QueryEdits, note: String },
     /// Switch the query profile (rebuilds the suggested filters; Broad keeps the user's choices,
     /// including the edits not searched yet).
     Profile { generation: u64, profile: usize, edits: QueryEdits },
