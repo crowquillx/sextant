@@ -2175,3 +2175,7 @@ mod tests {
         assert_eq!(other.marks("Standard", tab, 0.0).unwrap().read_at, 5_000);
     }
 }
+
+#[cfg(test)]
+#[path = "huntbench.rs"]
+mod huntbench;
