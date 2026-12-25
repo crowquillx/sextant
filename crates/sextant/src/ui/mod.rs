@@ -19,3 +19,6 @@ pub mod shell;
 pub mod theme;
 pub mod trades;
 pub mod tree;
+
+#[cfg(test)]
+mod bench;

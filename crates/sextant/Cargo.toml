@@ -7,7 +7,7 @@ license.workspace = true
 build = "build.rs"
 
 [dependencies]
-rune = { workspace = true }
+rune = { workspace = true, features = ["frame-profile"] }
 rune-kit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -13,7 +13,7 @@ pub use guide::{BANDIT_IDS, BANDIT_LABELS, bandit_index};
 pub use tree::tree_view;
 mod extra;
 mod stash;
-mod tools;
+pub(crate) mod tools;
 pub mod listing;
 mod guide;
 pub mod guide_edit;
