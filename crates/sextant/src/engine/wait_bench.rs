@@ -1,7 +1,7 @@
 //! Research bench (not for merging): waiting time and requests of whole online actions against a
 //! simulated site with the real sites' rate limits. Virtual time unless noted.
 //! cargo test --release -p sextant wait_bench -- --ignored --nocapture --test-threads 16
-use super::price::{Body, run_search};
+use super::price::{Body, Found, run_search};
 use super::stash::{RETRY_DROPS, Reading, StashError, read_stash};
 use sextant_core::Game;
 use sextant_net::http::{HttpRequest, HttpResponse, Transport};
@@ -344,4 +344,68 @@ fn h_live_burst() {
     std::thread::sleep(s(3) - ms(1));
     c.fetch(&ids[10..], "q").unwrap();
     println!("\n== live search, 12 messages of one listing at once ==\ntoday {n} requests, last shown after {:.1} s; queued ids joined: 2 requests, {:.1} s", one.as_secs_f64(), t.elapsed().as_secs_f64());
+}
+
+#[test]
+#[ignore]
+fn i_mcp_tables() {
+    use super::mcp_tools::{Live, Sources};
+    // `before` is what `Live` did: every list downloaded first, then the filters.
+    let run = |before: bool, delay: Duration| {
+        let web = site(delay, 2_000_000);
+        let c = real(&web);
+        let dir = std::path::PathBuf::from(format!("{}/wait-bench-mcp-{}-{before}-{}", std::env::var("TMPDIR").unwrap(), std::process::id(), delay.as_secs()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for k in ["stats", "items", "static", "filters"] {
+            let to = dir.join(format!("poe1_{k}.json"));
+            std::fs::copy(format!("{}/../../{}", env!("CARGO_MANIFEST_DIR"), if k == "filters" { "crates/sextant-core/testdata/trade_data_filters.json".to_owned() } else { format!("testdata/api/trade_data_{k}.json") }), &to).unwrap();
+            std::fs::File::options().write(true).open(&to).unwrap().set_modified(std::time::SystemTime::now() - s(2 * 86400)).unwrap();
+        }
+        let t = Instant::now();
+        let (tables, all);
+        if before {
+            let cache = DataCache::new(&dir);
+            let d: Vec<_> = [DataKind::Stats, DataKind::Items, DataKind::Static].iter().map(|k| cache.trade_data(&c, *k).unwrap().body).collect();
+            sextant_core::GameData::from_json(Game::Poe1, &d[0], &d[1], &d[2]).unwrap();
+            tables = t.elapsed();
+            sextant_core::FilterSchema::from_json(Game::Poe1, &cache.trade_data(&c, DataKind::Filters).unwrap().body).unwrap();
+            all = t.elapsed();
+        } else {
+            let live = Live::at(c, &dir);
+            live.trade_data(Game::Poe1).unwrap();
+            tables = t.elapsed();
+            live.filters(Game::Poe1).unwrap();
+            all = t.elapsed();
+            if delay < s(10) { std::thread::sleep(s(9)); }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        format!("tables {:.3} s, price check can search {:.3} s, {} requests in all", tables.as_secs_f64(), all.as_secs_f64(), web.asked.load(Ordering::Relaxed))
+    };
+    let out: Vec<String> = std::thread::scope(|sc| {
+        let jobs: Vec<_> = [(true, ms(250)), (false, ms(250)), (true, s(600)), (false, s(600))].into_iter().map(|(b, d)| (b, d, sc.spawn(move || run(b, d)))).collect();
+        jobs.into_iter().map(|(b, d, j)| format!("{} {}: {}", if d > s(10) { "site never answers" } else { "250 ms, 2 MB/s" }, if b { "before" } else { "after" }, j.join().unwrap())).collect()
+    });
+    println!("\n== sextant mcp, first call with lists two days old ==\n{}", out.join("\n"));
+}
+
+#[test]
+#[ignore]
+fn j_exchange_hold() {
+    // Price checks at the player's pace until a limit holds the next one, then a bulk search.
+    println!("\n== bulk search right after item searches were held ==\nseconds between checks | checks before the hold | item hold s = bulk wait today | bulk wait by its own limits");
+    for pace in [2, 5, 10, 12, 20] {
+        let (clock, w) = wire(1, ms(250));
+        let c = trade(&clock, &w);
+        let mut n = 0;
+        let hold = loop {
+            match run_search(&c, "Standard", &query(), 20) {
+                Ok(Found { fetch_error: None, .. }) if n < 200 => n += 1,
+                Ok(f) => break f.fetch_error.and_then(|e| e.retry_after()).unwrap_or_default(),
+                Err(e) => break e.retry_after().unwrap(),
+            }
+            clock.go(s(pace));
+        };
+        let bulk = super::price::own_wait(c.limiter(), &Body::Exchange(serde_json::json!({})));
+        println!("{pace} | {n} | {:.1} | {:.1}", hold.as_secs_f64(), bulk.as_secs_f64());
+    }
 }

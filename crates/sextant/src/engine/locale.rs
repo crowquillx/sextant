@@ -41,6 +41,9 @@ impl Engine {
             return parse_item(text, game, data).map_err(ItemError::Parse);
         };
         let key = (game, language);
+        if !self.locale.tables.contains_key(&key) {
+            self.saved_locale(game, language);
+        }
         let Some(table) = self.locale.tables.get(&key).cloned() else {
             return Err(ItemError::Language(self.ask_for_locale(game, language)));
         };
@@ -48,6 +51,16 @@ impl Engine {
         let item = parse_item(&translation.text, game, data).map_err(ItemError::Parse)?;
         self.locale.note = Some(note(language, &translation.left_out));
         Ok(item)
+    }
+
+    /// Takes the language's table from disk, so that the first item of a session is read at once.
+    /// One past its week serves while a newer one is downloaded.
+    fn saved_locale(&mut self, game: Game, language: Language) {
+        let Some(saved) = LocaleClient::new(game, &self.net_config()).ok().and_then(|c| c.saved_table(&self.cache, language)) else { return };
+        self.locale.tables.insert((game, language), Arc::new(saved.table));
+        if saved.stale {
+            self.ask_for_locale(game, language);
+        }
     }
 
     /// Starts downloading a language's table unless that is under way or failed a moment ago, and

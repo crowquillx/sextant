@@ -255,6 +255,14 @@ impl RepoeClient {
         }
     }
 
+    /// The table on disk, whatever its age, to go by while [`RepoeClient::mod_table`] brings a newer
+    /// one. `None` when there is none in today's form.
+    pub fn saved_table(&self, cache: &DataCache) -> Option<CachedModTable> {
+        let c = cache.clone().with_max_age(self.max_age).read(&self.table_key())?;
+        let table = from_compact_json(&c.body).ok().filter(|t| t.game() == self.game && !t.is_outdated())?;
+        Some(CachedModTable { table, age: c.age, stale: c.stale, from_cache: true })
+    }
+
     /// A new table in place of `table`, when the site's documents are by now from another version
     /// of the game: a patch came out since. Asks the site once a day; `None` when there is nothing
     /// new or it cannot be had.
@@ -362,6 +370,24 @@ mod tests {
         let recipes = first.table.recipes();
         assert!(!recipes.bench.is_empty() && !recipes.essences.is_empty() && !recipes.fossils.is_empty());
         assert_eq!(from_compact_json(&to_compact_json(&first.table)).unwrap(), first.table);
+    }
+
+    #[test]
+    fn a_saved_table_past_its_age_is_there_without_a_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DataCache::new(dir.path());
+        let (client, mock) = client(Game::Poe2);
+        assert!(client.saved_table(&cache).is_none());
+        push_game(&mock, Game::Poe2);
+        let built = client.mod_table(&cache).unwrap();
+        let sent = mock.sent().len();
+        std::thread::sleep(Duration::from_millis(5));
+        let old = client.clone().with_max_age(Duration::ZERO).saved_table(&cache).unwrap();
+        assert!(old.stale && old.from_cache && old.table == built.table);
+        assert!(!client.saved_table(&cache).unwrap().stale);
+        assert_eq!(mock.sent().len(), sent);
+        cache.write("poe2_modref", "{").unwrap();
+        assert!(client.saved_table(&cache).is_none());
     }
 
     #[test]

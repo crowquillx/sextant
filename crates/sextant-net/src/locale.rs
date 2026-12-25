@@ -165,6 +165,14 @@ impl LocaleClient {
         Ok(b.finish()?)
     }
 
+    /// The table on disk, whatever its age, to go by while [`LocaleClient::table`] brings a newer
+    /// one. `None` when there is none in today's form.
+    pub fn saved_table(&self, cache: &DataCache, language: Language) -> Option<CachedLocaleTable> {
+        let c = cache.clone().with_max_age(self.max_age).read(&self.table_key(language))?;
+        let table = LocaleTable::from_json(&c.body).ok().filter(|t| t.game() == self.game && t.language() == language && !t.is_outdated())?;
+        Some(CachedLocaleTable { table, age: c.age, stale: c.stale })
+    }
+
     /// A language's table: from the cache when it is fresh, otherwise built and stored. When building
     /// fails and an old table exists, the old one is returned with `stale = true`.
     pub fn table(&self, cache: &DataCache, language: Language) -> Result<CachedLocaleTable, NetError> {

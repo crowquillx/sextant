@@ -156,6 +156,14 @@ impl Body {
     }
 }
 
+/// How long the trade site's limits hold up a search of this kind, its listings included.
+pub(super) fn own_wait(limits: &sextant_net::RateLimiter, body: &Body) -> Duration {
+    match body {
+        Body::Exchange(_) => limits.wait_time("exchange"),
+        Body::Search(_) => limits.wait_time("search").max(limits.wait_time("fetch")),
+    }
+}
+
 /// What a search worker brings back.
 pub struct Found {
     /// The search itself: id, total and every listing id it returned.
@@ -1442,6 +1450,9 @@ impl Engine {
             return self.set_status(market, generation, SearchStatus::Error(format!("{league} is a private league: the trade site only shows it to a signed-in member. {SIGN_IN_HINT}.")));
         }
         let hold = self.retry[slot].map_or(0, |until| secs_left(until, Instant::now()));
+        // Bulk exchange and item searches have limits of their own: one's wait is not the other's.
+        let limits = self.g(game).client.limiter().clone();
+        let hold = if own_wait(&limits, &body).is_zero() { 0 } else { hold };
         self.pending[slot] = Some(Pending { generation, game, league: league.clone(), body: body.clone(), waiting: hold > 0 });
         if hold > 0 {
             // `tick_retry` sends it when the time is up.

@@ -19,13 +19,13 @@ use sextant_log::campaign::{self, Bandit, RouteOptions};
 use sextant_net::builds::BuildFetcher;
 use sextant_net::repoe::RepoeClient;
 use sextant_net::treedata::TreeClient;
-use sextant_net::{ClientConfig, DataCache, DataKind, NetError, NinjaClient, PriceIndex, TradeClient, is_private_league};
+use sextant_net::{ClientConfig, DataCache, DataKind, LoadedData, NetError, NinjaClient, PriceIndex, TradeClient, is_private_league};
 
 use super::build::{Library, Shown, build_view_with, tree_spec};
 use super::craft::CraftOp;
 use super::listing::fmt_span;
 use super::mcp_review::{self, PobDesk};
-use super::price::{Body, Found, Results, error_text, ninja_estimate, query_defaults, results_view, run_search, start_profile, suggest_query, trade_estimate, unique_candidates};
+use super::price::{spawn, Body, Found, Results, error_text, ninja_estimate, query_defaults, results_view, run_search, start_profile, suggest_query, trade_estimate, unique_candidates};
 use super::reference::modref_view;
 use super::tools::{ToolsState, build_rules, check_item};
 use super::translate::{self, ViewCtx};
@@ -1125,7 +1125,7 @@ pub struct Live {
     clients: [Arc<TradeClient>; 2],
     ninja: Option<NinjaClient>,
     /// One lock for all of it: a second call waits for a download the first one started.
-    loaded: Mutex<Loaded>,
+    loaded: Arc<Mutex<Loaded>>,
     pob: PobDesk,
 }
 
@@ -1146,9 +1146,16 @@ impl Live {
             price_cache: DataCache::for_prices(Config::cache_dir()),
             net,
             cfg,
-            loaded: Mutex::new(Loaded::default()),
+            loaded: Default::default(),
             pob: PobDesk::default(),
         }
+    }
+
+    /// On a local site and a folder of its own.
+    #[cfg(test)]
+    pub(super) fn at(client: TradeClient, dir: &std::path::Path) -> Live {
+        let client = Arc::new(client);
+        Live { clients: [client.clone(), client], cache: DataCache::new(dir), price_cache: DataCache::for_prices(dir), ninja: None, ..Live::new(Config::default()) }
     }
 
     fn loaded(&self) -> std::sync::MutexGuard<'_, Loaded> {
@@ -1173,9 +1180,25 @@ impl Sources for Live {
             return Ok(d.clone());
         }
         let client = &self.clients[game as usize];
-        let doc = |kind| self.cache.trade_data(client, kind).map_err(|e| error_text(&e));
-        let (stats, items, statics) = (doc(DataKind::Stats)?, doc(DataKind::Items)?, doc(DataKind::Static)?);
-        let data = Arc::new(GameData::from_json(game, &stats.body, &items.body, &statics.body).map_err(|e| e.to_string())?);
+        // Lists past their age serve while newer ones are downloaded, as in the app.
+        let old = self.cache.clone().with_max_age(Duration::MAX);
+        if [DataKind::Stats, DataKind::Items, DataKind::Static].iter().all(|k| self.cache.read(&format!("{}_{}", game.short(), k.as_str())).is_some())
+            && let Ok(LoadedData { data: Some(data), .. }) = old.game_data(client, true, |_| ())
+        {
+            let data: Arc<GameData> = Arc::from(data);
+            l.data[game as usize] = Some((data.clone(), Instant::now()));
+            let (client, cache, loaded) = (client.clone(), self.cache.clone(), self.loaded.clone());
+            spawn("mcp-lists", move || {
+                if let Ok(LoadedData { data: Some(new), refreshed: true, .. }) = cache.game_data(&client, true, |_| ()) {
+                    loaded.lock().unwrap_or_else(|e| e.into_inner()).data[game as usize] = Some((Arc::from(new), Instant::now()));
+                }
+                // For the next run: this one goes on with the filters it has.
+                let _ = cache.trade_data(&client, DataKind::Filters);
+            });
+            return Ok(data);
+        }
+        let new = self.cache.game_data(client, false, |_| ()).map_err(|e| error_text(&e))?;
+        let data: Arc<GameData> = Arc::from(new.data.ok_or("the trade lists could not be read")?);
         l.data[game as usize] = Some((data.clone(), Instant::now()));
         Ok(data)
     }
@@ -1185,7 +1208,8 @@ impl Sources for Live {
         let i = game as usize;
         if !l.filters_tried[i] {
             l.filters_tried[i] = true;
-            l.filters[i] = self.cache.trade_data(&self.clients[i], DataKind::Filters).ok().and_then(|doc| FilterSchema::from_json(game, &doc.body).ok()).map(Arc::new);
+            let saved = self.cache.clone().with_max_age(Duration::MAX);
+            l.filters[i] = saved.trade_data(&self.clients[i], DataKind::Filters).ok().and_then(|doc| FilterSchema::from_json(game, &doc.body).ok()).map(Arc::new);
         }
         l.filters[i].clone()
     }
@@ -1195,8 +1219,22 @@ impl Sources for Live {
         if let Some(t) = &l.tables[game as usize] {
             return Ok(t.clone());
         }
-        let table = RepoeClient::new(game, &self.net).and_then(|c| c.mod_table(&self.cache)).map_err(|e| e.to_string())?;
-        let table = Arc::new(table.table);
+        let client = RepoeClient::new(game, &self.net).map_err(|e| e.to_string())?;
+        let table = match client.saved_table(&self.cache) {
+            Some(saved) => {
+                if saved.stale {
+                    let (cache, loaded) = (self.cache.clone(), self.loaded.clone());
+                    spawn("mcp-modifiers", move || {
+                        if let Ok(new) = client.mod_table(&cache) {
+                            loaded.lock().unwrap_or_else(|e| e.into_inner()).tables[game as usize] = Some(Arc::new(new.table));
+                        }
+                    });
+                }
+                saved.table
+            }
+            None => client.mod_table(&self.cache).map_err(|e| e.to_string())?.table,
+        };
+        let table = Arc::new(table);
         l.tables[game as usize] = Some(table.clone());
         Ok(table)
     }

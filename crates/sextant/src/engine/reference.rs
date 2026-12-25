@@ -264,10 +264,17 @@ impl Engine {
     /// Loads the game's modifier table on a worker: from the cache, or downloaded.
     fn load_reference(&mut self, game: Game) {
         self.reference.loading[game as usize] = true;
+        let first = self.reference.tables[game as usize].is_none();
         let (cfg, cache, bus) = (self.net_config(), self.cache.clone(), self.bus.clone());
         spawn("reference", move || {
             let post = |result: Result<Arc<Reference>, String>| bus.post(Msg::Done(Done::Reference { game, result }));
-            let found = RepoeClient::new(game, &cfg).and_then(|client| Ok((client.mod_table(&cache)?, client)));
+            let found = RepoeClient::new(game, &cfg).and_then(|client| {
+                // Past its week it serves meanwhile, and is called old only if the download fails.
+                if let Some(saved) = client.saved_table(&cache).filter(|s| first && s.stale) {
+                    post(Ok(Arc::new(Reference::new(CachedModTable { stale: false, ..saved }))));
+                }
+                Ok((client.mod_table(&cache)?, client))
+            });
             let (kept, client) = match found {
                 Ok(found) => found,
                 Err(e) => return post(Err(e.to_string())),
