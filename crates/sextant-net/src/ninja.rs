@@ -1035,17 +1035,14 @@ impl PriceIndex {
                 return Err(Unpriced::UnidentifiedUnique);
             }
             let mut hints = hints.clone();
-            if hints.relic.is_none() {
-                hints.relic = Some(item.frame_type != 3);
-            }
+            // A foil and a normal unique are different items: never price one as the other.
+            let foil = *hints.relic.get_or_insert(item.frame_type != 3);
             if matches!(item.name, "Forbidden Flame" | "Forbidden Flesh") {
                 let passive = hints.mod_lines.iter().flat_map(|l| l.split('\n')).find_map(|l| {
                     let rest = l.trim().strip_prefix("Allocates ")?;
                     Some(rest.split(" if you have the matching modifier on").next()?.trim().to_string())
                 });
                 let Some(passive) = passive else { return Err(Unpriced::UnknownUnique) };
-                // A foil and a normal jewel are different items: never price one as the other.
-                let foil = hints.relic.unwrap_or(false);
                 return self
                     .lookup_all(&passive)
                     .into_iter()
@@ -1055,7 +1052,7 @@ impl PriceIndex {
             }
             let foulborn = hints.foulborn && !item.name.starts_with("Foulborn ");
             let name = if foulborn { format!("Foulborn {}", item.name) } else { item.name.to_string() };
-            let candidates: Vec<&PriceEntry> = self.lookup_all(&name).into_iter().filter(|e| !e.category.contains("Gem") && e.trade_id.is_none()).collect();
+            let candidates: Vec<&PriceEntry> = self.lookup_all(&name).into_iter().filter(|e| !e.category.contains("Gem") && e.trade_id.is_none() && e.is_relic() == foil).collect();
             let base_hint = if base.is_empty() { None } else { Some(base) };
             // A unique map's base on poe.ninja is `Map (Tier N)`; do not let an old-style
             // base name (`Vaal Temple Map`) count against the only entry there is.
@@ -2106,6 +2103,9 @@ mod tests {
         let m = idx.price_item(&item("Death's Door", "Crusader Boots", 10)).unwrap();
         assert_eq!((m.entry.value.chaos, m.entry.item_class), (Some(5296.0), Some(10)));
         assert!(idx.category("UniqueRelic").count() == 12);
+        // With only the other version listed there is no price, whichever that is.
+        assert_eq!(idx.price_item(&item("Death's Door", "Crusader Boots", 3)), Err(Unpriced::UnknownUnique));
+        assert_eq!(idx.price_item(&item("Mageblood", "Heavy Belt", 10)), Err(Unpriced::UnknownUnique));
     }
 
     #[test]
