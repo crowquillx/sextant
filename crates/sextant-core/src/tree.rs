@@ -2401,6 +2401,76 @@ const GROWN_PASSIVES: [[u32; 4]; 6] = [
     [11849, 44094, 64935, 58805],
 ];
 
+/// Hunt prototype: `true` runs the original search, to compare with.
+pub static HUNT_OLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The passives a respec touches with their connections, looked up once.
+struct Web {
+    ids: Vec<u32>,
+    links: Vec<Vec<usize>>,
+}
+
+impl Web {
+    fn new(ids: impl Iterator<Item = u32>, neighbours: &dyn Fn(u32) -> Vec<u32>) -> Web {
+        let mut ids: Vec<u32> = ids.collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let links = ids.iter().map(|id| neighbours(*id).into_iter().filter(|n| n != id).filter_map(|n| ids.binary_search(&n).ok()).collect()).collect();
+        Web { ids, links }
+    }
+
+    /// The passives whose removal would cut a piece of `held` and `anchors` in two (the cut
+    /// vertices, found in one walk).
+    fn cuts(&self, held: &HashSet<u32>, anchors: &HashSet<u32>) -> HashSet<u32> {
+        let n = self.ids.len();
+        let there: Vec<bool> = self.ids.iter().map(|id| held.contains(id) || anchors.contains(id)).collect();
+        let (mut seen, mut low, mut clock) = (vec![0usize; n], vec![0usize; n], 0usize);
+        let mut cuts = HashSet::new();
+        // (passive, the one it was reached from, next connection to look at)
+        let mut stack: Vec<(usize, usize, usize)> = Vec::new();
+        for root in 0..n {
+            if !there[root] || seen[root] != 0 {
+                continue;
+            }
+            clock += 1;
+            (seen[root], low[root]) = (clock, clock);
+            stack.push((root, usize::MAX, 0));
+            let mut branches = 0;
+            while let Some(top) = stack.last_mut() {
+                let (at, from) = (top.0, top.1);
+                if let Some(&to) = self.links[at].get(top.2) {
+                    top.2 += 1;
+                    if !there[to] || to == from {
+                        continue;
+                    }
+                    if seen[to] != 0 {
+                        low[at] = low[at].min(seen[to]);
+                    } else {
+                        clock += 1;
+                        (seen[to], low[to]) = (clock, clock);
+                        stack.push((to, at, 0));
+                    }
+                } else {
+                    stack.pop();
+                    if from == usize::MAX {
+                        continue;
+                    }
+                    low[from] = low[from].min(low[at]);
+                    if from == root {
+                        branches += 1;
+                    } else if low[at] >= seen[from] {
+                        cuts.insert(self.ids[from]);
+                    }
+                }
+            }
+            if branches > 1 {
+                cuts.insert(self.ids[root]);
+            }
+        }
+        cuts
+    }
+}
+
 /// What a build has allocated ([`PassiveTree::held`]): tree passives and cluster-jewel
 /// passives, in the build's order, with the connections the cluster jewels add and what the
 /// build chose on them.
@@ -2916,15 +2986,21 @@ impl PassiveTree {
         let neighbours = |id: u32| -> Vec<u32> { e.neighbours(self, id).chain(now.neighbours(self, id)).collect() };
         let mut held: HashSet<u32> = all.iter().copied().filter(|id| !mastery(*id)).collect();
         let anchors = self.anchors(&held.iter().copied().chain(adds.iter().copied()).collect(), p.class.as_deref().or(alloc.class.as_deref()));
+        let web = Web::new(held.iter().copied().chain(anchors.iter().copied()).chain(adds.iter().copied()), &neighbours);
         let mut adds = adds.into_iter();
         let mut out: Vec<LevellingStep> = Vec::new();
         while !refunds.is_empty() {
-            let pieces = self.pieces(&held, &anchors, &neighbours);
-            let allowed = refunds.iter().position(|r| {
-                let mut without = held.clone();
-                without.remove(r);
-                self.pieces(&without, &anchors, &neighbours) <= pieces
-            });
+            let allowed = if HUNT_OLD.load(std::sync::atomic::Ordering::Relaxed) {
+                let pieces = self.pieces(&held, &anchors, &neighbours);
+                refunds.iter().position(|r| {
+                    let mut without = held.clone();
+                    without.remove(r);
+                    self.pieces(&without, &anchors, &neighbours) <= pieces
+                })
+            } else {
+                let cuts = web.cuts(&held, &anchors);
+                refunds.iter().position(|r| !held.contains(r) || anchors.contains(r) || !cuts.contains(r))
+            };
             if let Some(i) = allowed {
                 let id = refunds.remove(i);
                 held.remove(&id);

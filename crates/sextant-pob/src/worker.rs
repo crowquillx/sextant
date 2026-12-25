@@ -121,6 +121,7 @@ fn serve(args: &Args, out: &mut dyn Write, input: &mut dyn BufRead) -> i32 {
         return 1;
     }
     let mut line = String::new();
+    let mut floor = 0;
     loop {
         line.clear();
         match input.read_line(&mut line) {
@@ -140,6 +141,9 @@ fn serve(args: &Args, out: &mut dyn Write, input: &mut dyn BufRead) -> i32 {
         .unwrap_or_else(|message| Reply::Error { message });
         if send(out, &reply).is_err() {
             return 1;
+        }
+        if std::env::var_os("HUNT_LAZYGC").is_some() {
+            engine.tidy(&mut floor);
         }
     }
 }

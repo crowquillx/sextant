@@ -2,6 +2,8 @@
 //! watcher and background jobs all post [`Msg`]s; the engine answers by updating overlay state.
 
 mod build;
+#[cfg(test)]
+mod hunt;
 mod compare;
 pub mod craft;
 pub mod craft_poe1;

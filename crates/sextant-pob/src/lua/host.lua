@@ -189,6 +189,9 @@ function LoadModule(name, ...)
 	end
 	local func, err = loadfile(name)
 	if func then
+		if __hunt_modcache and name:match("ModCache%.lua$") then
+			return __hunt_modcache(func(...))
+		end
 		return func(...)
 	end
 	error("LoadModule() error loading '" .. name .. "': " .. err)
