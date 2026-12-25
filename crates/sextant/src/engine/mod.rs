@@ -1086,6 +1086,8 @@ impl Engine {
         // After the panel shows the game's own lists.
         if switched {
             self.redraw_dropped_loads();
+            // Prices that arrived while the other game was on screen.
+            self.estimate_open_check(game);
         }
     }
 

@@ -1182,8 +1182,13 @@ impl Engine {
         if game == self.active {
             self.refresh_sales_view();
         }
-        // An item checked while the prices were still loading gets its estimate now.
-        if let (Some(index), Some(c)) = (prices, &self.check)
+        self.estimate_open_check(game);
+    }
+
+    /// Gives the open check the estimate of the prices held now: it may have been made while they
+    /// were still loading, or have been put aside with its game when they arrived.
+    pub(super) fn estimate_open_check(&mut self, game: Game) {
+        if let (Some(index), Some(c)) = (self.g(game).prices.clone(), &self.check)
             && c.game == game
             && c.league == index.league
         {
