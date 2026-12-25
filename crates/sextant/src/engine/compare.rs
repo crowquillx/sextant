@@ -445,3 +445,8 @@ mod tests {
         assert!(v.slots.is_empty() && v.note.contains("nothing"));
     }
 }
+
+#[cfg(test)]
+pub(super) fn compare_with_set_for_bench(item: &ParsedItem, set: &sextant_core::build::ItemSet, data: &sextant_core::GameData, table: &sextant_core::modref::ModTable) -> Vec<SlotComparison> {
+    compare_with_set(item, set, data, Some(table))
+}

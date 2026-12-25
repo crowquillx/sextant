@@ -245,6 +245,13 @@ fn wordings(game: Game) -> &'static HashMap<String, Vec<Wording>> {
     })
 }
 
+/// PROTOTYPE switch, for the benchmark to compare both ways.
+pub static PREFILTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub(crate) fn wording_coarse_keys(game: Game) -> std::collections::HashSet<String> {
+    wordings(game).keys().map(|k| crate::data::coarse_key(&fuzzy_key(k))).collect()
+}
+
 fn group_order(kind: ModKind) -> &'static [&'static str] {
     match kind {
         ModKind::Implicit => &["implicit", "enchant", "explicit"],
@@ -410,6 +417,9 @@ impl Search<'_> {
     }
 
     fn direct(&self, text: &str, inverted: bool) -> Option<Found> {
+        if PREFILTER.load(std::sync::atomic::Ordering::Relaxed) && !self.data.may_match(text) {
+            return None;
+        }
         let line = readings(text);
         self.exact(&line, inverted).or_else(|| self.loose(&line, inverted))
     }
@@ -461,7 +471,7 @@ pub fn match_stat(data: &GameData, text: &str, ctx: &MatchContext) -> Option<Sta
 }
 
 fn find_stat(data: &GameData, text: &str, ctx: &MatchContext) -> Option<Found> {
-    let line = readings(text);
+    let line = if PREFILTER.load(std::sync::atomic::Ordering::Relaxed) && !data.may_match(text) { Vec::new() } else { readings(text) };
     // The modifier's own kind goes first, in whichever way it matches: another kind can have the
     // same text with a value where this one has a fixed number.
     [Among::Own, Among::Others].into_iter().find_map(|among| {

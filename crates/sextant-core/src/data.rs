@@ -80,6 +80,8 @@ pub struct GameData {
     by_template: HashMap<String, Vec<u32>>,
     by_fuzzy: HashMap<String, Vec<u32>>,
     by_id: HashMap<String, u32>,
+    /// PROTOTYPE: letters of every text a line could match, see `coarse_key`.
+    coarse: std::collections::HashSet<String>,
     base_types: HashMap<String, u32>,
     item_texts: HashMap<String, u32>,
     uniques: HashMap<String, Vec<u32>>,
@@ -151,6 +153,19 @@ pub(crate) fn fuzzy_key(key: &str) -> String {
     words.join(" ")
 }
 
+/// PROTOTYPE. What is left of a fuzzy key without its numbers: the same for every reading of a line.
+pub(crate) fn coarse_key(fuzzy: &str) -> String {
+    let mut out = String::with_capacity(fuzzy.len());
+    for w in fuzzy.split(' ') {
+        let from = out.len();
+        out.extend(w.chars().filter(|c| c.is_alphabetic()));
+        if out.ends_with('s') && out.len() > from {
+            out.pop();
+        }
+    }
+    out
+}
+
 /// Splits the `(Local)` marker and any other trailing `(Scope)` disambiguator off an API stat text.
 fn strip_scope(text: &str) -> (String, bool, Option<String>) {
     let mut local = false;
@@ -188,6 +203,7 @@ impl GameData {
             by_template: HashMap::new(),
             by_fuzzy: HashMap::new(),
             by_id: HashMap::new(),
+            coarse: crate::stats::wording_coarse_keys(game),
             base_types: HashMap::new(),
             item_texts: HashMap::new(),
             uniques: HashMap::new(),
@@ -280,7 +296,9 @@ impl GameData {
     fn push_stat(&mut self, entry: StatEntry) {
         let idx = self.stats.len() as u32;
         let key = template_key(&entry.text);
-        self.by_fuzzy.entry(fuzzy_key(&key)).or_default().push(idx);
+        let fuzzy = fuzzy_key(&key);
+        self.coarse.insert(coarse_key(&fuzzy));
+        self.by_fuzzy.entry(fuzzy).or_default().push(idx);
         self.by_template.entry(key).or_default().push(idx);
         self.by_id.entry(entry.id.clone()).or_insert(idx);
         self.stats.push(entry);
@@ -289,6 +307,11 @@ impl GameData {
     /// Stat entries whose normalised text equals `key` (see the `stats` module).
     pub(crate) fn stats_by_template(&self, key: &str) -> &[u32] {
         self.by_template.get(key).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// PROTOTYPE: whether any reading of `text` can match a text of the site or a wording.
+    pub(crate) fn may_match(&self, text: &str) -> bool {
+        self.coarse.contains(&coarse_key(&fuzzy_key(&template_key(text))))
     }
 
     /// Stat entries whose fuzzy key equals `key`.

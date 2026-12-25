@@ -25,6 +25,8 @@ mod live;
 mod locale;
 pub mod logwatch;
 mod price;
+#[cfg(test)]
+mod hotbench;
 mod session;
 pub mod share;
 mod trade;
