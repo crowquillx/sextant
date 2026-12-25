@@ -354,7 +354,8 @@ fn write(cfg: &mut Config, f: F, text: &str) -> Result<(), String> {
     let t = text.trim();
     let opt = || (!t.is_empty()).then(|| t.to_owned());
     fn num<T: std::str::FromStr>(t: &str, what: &str) -> Result<T, String> {
-        t.parse::<T>().map_err(|_| format!("{what}: “{t}” is not a valid number"))
+        // The texts here write negative numbers with a minus sign, not a hyphen.
+        t.replace('−', "-").parse::<T>().map_err(|_| format!("{what}: “{t}” is not a valid number"))
     }
     match f {
         // Empty: the current challenge league is looked up and filled in.
@@ -1997,6 +1998,10 @@ mod tests {
         write(&mut cfg, F::SalesOffset, "-5.5").unwrap();
         assert_eq!(cfg.sales.utc_offset_minutes, Some(-330));
         assert_eq!(read(&cfg, F::SalesOffset), "-5.5");
+        write(&mut cfg, F::SalesOffset, "").unwrap();
+        assert_eq!(cfg.sales.utc_offset_minutes, None);
+        write(&mut cfg, F::SalesOffset, "UTC−5.5").unwrap();
+        assert_eq!(cfg.sales.utc_offset_minutes, Some(-330), "as the hint writes it");
         write(&mut cfg, F::SalesOffset, "").unwrap();
         assert_eq!(cfg.sales.utc_offset_minutes, None);
         assert!(write(&mut cfg, F::SalesOffset, "30").is_err());
