@@ -693,7 +693,7 @@ impl Saved {
             session: Some(session.clone()),
             level: Some(level.clone()),
             splits: Some(splits.clone()),
-            trades: tracker_with_history(trades, &[]).and_then(|t| serde_json::to_value(t).ok()),
+            trades: serde_json::to_value(trades.without_history()).ok(),
             book: book.clone(),
         }
     }
@@ -1758,6 +1758,8 @@ mod tests {
                     first.trackers().feed(ev);
                 }
                 let saved = Saved::of(None, &first.session, &first.level, &first.splits, &first.trades, &first.book);
+                let whole = tracker_with_history(&first.trades, &[]).unwrap();
+                assert_eq!(saved.trades, serde_json::to_value(whole).ok(), "{lang} cut at {cut}: only the history is left out");
                 let text = serde_json::to_string(&saved).unwrap();
                 let back: Saved = serde_json::from_str(&text).unwrap();
                 let mut second = Set::new(Game::Poe1);

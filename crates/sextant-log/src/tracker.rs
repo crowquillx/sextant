@@ -263,6 +263,27 @@ impl TradeTracker {
         Self { history, ..Self::default() }
     }
 
+    /// A copy without the completed trades, for a state file that keeps them elsewhere.
+    pub fn without_history(&self) -> Self {
+        // Every field named, so that a new one cannot be left out unnoticed.
+        let Self { next_id, requests, history: _, present, away, ignored, ignored_whispers, auto_dismiss_on_leave, area_id, awaiting_name, hideout_visits, home_hideout, trading } = self;
+        Self {
+            next_id: *next_id,
+            requests: requests.clone(),
+            history: Vec::new(),
+            present: present.clone(),
+            away: away.clone(),
+            ignored: ignored.clone(),
+            ignored_whispers: *ignored_whispers,
+            auto_dismiss_on_leave: *auto_dismiss_on_leave,
+            area_id: area_id.clone(),
+            awaiting_name: *awaiting_name,
+            hideout_visits: hideout_visits.clone(),
+            home_hideout: home_hideout.clone(),
+            trading: *trading,
+        }
+    }
+
     /// Active requests, oldest first.
     pub fn requests(&self) -> &[TradeRequest] {
         &self.requests
@@ -814,6 +835,38 @@ mod tests {
         let back: Vec<CompletedTrade> = serde_json::from_str(&json).unwrap();
         assert_eq!(back, trades);
         assert_eq!(TradeTracker::with_history(back).history().len(), 2);
+    }
+
+    #[test]
+    fn a_copy_without_the_history_keeps_everything_else() {
+        // Every field set to something, as it would be saved.
+        let trade = serde_json::json!({"time": LogTime::new(2024, 12, 7, 12, 1, 5), "game": Game::Poe1, "direction": TradeDirection::Incoming, "player": "Buyer", "item": "Tabula Rasa", "item_amount": null, "price_amount": 15.0, "price_currency": "chaos", "league": "Standard", "duration_secs": 65});
+        let mut t = TradeTracker::new();
+        t.feed(&ev("12:00:00", BUY_TABULA));
+        let mut full = serde_json::to_value(&t).unwrap();
+        for (field, value) in [
+            ("history", serde_json::json!([trade])),
+            ("away", serde_json::json!({"afk": true, "afk_reply": "back soon", "dnd": false, "dnd_reply": null})),
+            ("present", serde_json::json!(["Buyer"])),
+            ("ignored", serde_json::json!(["Spammer"])),
+            ("ignored_whispers", serde_json::json!(3)),
+            ("auto_dismiss_on_leave", serde_json::json!(true)),
+            ("area_id", serde_json::json!("HideoutCelestial")),
+            ("awaiting_name", serde_json::json!(true)),
+            ("hideout_visits", serde_json::json!({"HideoutCelestial": 4, "HideoutCoastal": 1})),
+            ("home_hideout", serde_json::json!("HideoutCelestial")),
+            ("trading", serde_json::json!(1)),
+        ] {
+            full[field] = value;
+        }
+        let empty = serde_json::to_value(TradeTracker::new()).unwrap();
+        for (field, value) in full.as_object().unwrap() {
+            assert_ne!(*value, empty[field], "{field} is left at its default, so the test says nothing about it");
+        }
+        let t: TradeTracker = serde_json::from_value(full.clone()).unwrap();
+        assert_eq!(t.history().len(), 1);
+        full["history"] = serde_json::json!([]);
+        assert_eq!(serde_json::to_value(t.without_history()).unwrap(), full);
     }
 
     #[test]
