@@ -739,6 +739,12 @@ pub(super) fn none_loaded(loaded: Option<&PriceIndex>, league: &str) -> bool {
     loaded.is_none_or(|p| p.league != league)
 }
 
+/// Whether loading `league`'s prices now would only bring `held` back unchanged: the copy on disk
+/// is the same one, and it is used without asking the network for as long as it is this young.
+pub(super) fn still_fresh(held: &PriceIndex, league: &str) -> bool {
+    held.league == league && !held.stale && held.age() < super::PRICE_REFRESH
+}
+
 /// Loads a league's prices on a worker thread: always ends with one [`Done::Prices`]. With
 /// `none_yet`, old ones on disk are posted first, so that a check need not wait for the network.
 pub(super) fn load_prices(ninja: &sextant_net::NinjaClient, cache: &DataCache, game: Game, league: String, none_yet: bool, post: impl Fn(Done)) {

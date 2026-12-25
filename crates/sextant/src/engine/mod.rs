@@ -1442,6 +1442,11 @@ impl Engine {
         let ctx = self.g_mut(game);
         // The league was changed during its first load: its old prices are not this one's.
         ctx.prices.take_if(|p| p.is_refreshing() && p.league != league);
+        // Fresh prices already held would only be read from disk again, all their megabytes, and
+        // every view drawn anew with the same numbers.
+        if ctx.prices.as_deref().is_some_and(|p| price::still_fresh(p, &league)) {
+            return;
+        }
         // Every view that finds no prices asks for them, also the one that shows a failed load.
         if ctx.prices_loading || !ctx.prices_hold.allows(&league, Instant::now()) {
             return;
