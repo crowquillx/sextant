@@ -360,6 +360,8 @@ const POE2_STEAM_APP_IDS: &[&str] = &["2694490", "2315204395"];
 pub enum PlannerOrigin {
     /// A folder the user named.
     Chosen,
+    /// The user's own document folder (Windows).
+    Documents,
     /// A Proton prefix of a Steam library.
     Steam,
     /// A Lutris prefix.
@@ -377,6 +379,7 @@ impl PlannerOrigin {
     pub fn label(self) -> &'static str {
         match self {
             PlannerOrigin::Chosen => "Chosen folder",
+            PlannerOrigin::Documents => "Documents",
             PlannerOrigin::Steam => "Steam",
             PlannerOrigin::Lutris => "Lutris",
             PlannerOrigin::Bottles => "Bottles",
@@ -443,7 +446,7 @@ fn configured_prefixes(dir: &Path, key: &str) -> Vec<PathBuf> {
     out
 }
 
-fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf]) -> Vec<PlannerDir> {
+fn find_planner_dirs(home: &Path, chosen: &[PathBuf], documents: Option<&Path>, wine_prefixes: &[PathBuf]) -> Vec<PlannerDir> {
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut out: Vec<PlannerDir> = Vec::new();
     // `planner` is false for a folder to use as it is, true for the game's document folder.
@@ -474,6 +477,11 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
                 add_dir(documents, true, PlannerOrigin::Chosen);
             }
         }
+    }
+
+    // Windows: the game runs without a prefix and uses the user's own documents.
+    if let Some(dir) = documents.map(|d| d.join("My Games").join("Path of Exile 2")).filter(|d| d.is_dir()) {
+        add_dir(dir, true, PlannerOrigin::Documents);
     }
 
     // Steam: every installation, every library folder, every prefix.
@@ -564,15 +572,16 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
 /// (and `My Documents`) as `My Games/Path of Exile 2`; a prefix counts once that folder exists.
 /// Each real directory is reported once, however many links lead to it.
 pub fn find_build_planner_dirs(home: &Path, chosen: &[PathBuf]) -> Vec<PlannerDir> {
-    find_planner_dirs(home, chosen, &[])
+    find_planner_dirs(home, chosen, None, &[])
 }
 
-/// [`find_build_planner_dirs`] for the current user (`$HOME`), also looking in `$WINEPREFIX`.
-pub fn find_build_planner_dirs_for_user(chosen: &[PathBuf]) -> Vec<PlannerDir> {
+/// [`find_build_planner_dirs`] for the current user (`$HOME`), also looking in `$WINEPREFIX`
+/// and, on Windows, in `documents`, the user's own document folder.
+pub fn find_build_planner_dirs_for_user(chosen: &[PathBuf], documents: Option<&Path>) -> Vec<PlannerDir> {
     let wine: Vec<PathBuf> = std::env::var_os("WINEPREFIX").filter(|p| !p.is_empty()).map(PathBuf::from).into_iter().collect();
     match std::env::var_os("HOME") {
-        Some(home) if !home.is_empty() => find_planner_dirs(Path::new(&home), chosen, &wine),
-        _ => find_planner_dirs(Path::new("/nonexistent"), chosen, &wine),
+        Some(home) if !home.is_empty() => find_planner_dirs(Path::new(&home), chosen, documents, &wine),
+        _ => find_planner_dirs(Path::new("/nonexistent"), chosen, documents, &wine),
     }
 }
 
@@ -1107,6 +1116,17 @@ mod tests {
         assert_eq!(write_build_file_with(dir, &other, None, Some((&second, &held))).unwrap().0, second);
         assert_eq!(read_build_file(&second).unwrap().name, "Renamed");
         assert_eq!(list_build_files(dir).len(), 1);
+    }
+
+    #[test]
+    fn finds_the_planner_folder_in_the_users_own_documents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let documents = tmp.path().join("Documents");
+        let game = documents.join("My Games").join("Path of Exile 2");
+        let find = || find_planner_dirs(Path::new("/nonexistent"), &[], Some(&documents), &[]);
+        assert!(find().is_empty());
+        fs::create_dir_all(&game).unwrap();
+        assert_eq!(find(), [PlannerDir { path: game.join("BuildPlanner"), origin: PlannerOrigin::Documents, exists: false }]);
     }
 
     #[test]

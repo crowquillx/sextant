@@ -1389,7 +1389,7 @@ impl Engine {
         self.builds.planner_loading = true;
         let (chosen, bus) = (self.planner_chosen(), self.bus.clone());
         spawn("planner", move || {
-            let dirs = find_build_planner_dirs_for_user(&chosen);
+            let dirs = find_build_planner_dirs_for_user(&chosen, crate::os::documents_dir().as_deref());
             let files = planner_build_files(&dirs);
             bus.post(Msg::Done(Done::BuildJob(Job::Planner { dirs, files })));
         });
@@ -1421,7 +1421,7 @@ impl Engine {
         self.builds.export_note.clear();
         self.refresh_build_view();
         spawn("build-export", move || {
-            let dirs = find_build_planner_dirs_for_user(&chosen);
+            let dirs = find_build_planner_dirs_for_user(&chosen, crate::os::documents_dir().as_deref());
             // A folder that exists wins; a chosen one is created when only its last part is missing.
             let Some(dir) = dirs.iter().find(|d| d.exists).or(dirs.first()) else {
                 let location = if cfg!(windows) {

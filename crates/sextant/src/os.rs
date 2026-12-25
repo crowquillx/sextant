@@ -11,6 +11,19 @@ pub fn home_dir() -> Option<PathBuf> {
     home_from(std::env::var_os("HOME"), if cfg!(windows) { std::env::var_os("USERPROFILE") } else { None })
 }
 
+/// The user's document folder on Windows, wherever it was moved to (OneDrive, another drive).
+/// `None` elsewhere: there the game's documents are inside its Wine or Proton prefix.
+pub fn documents_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        win::known_folder("Documents").map(PathBuf::from).or_else(|| home_dir().map(|h| h.join("Documents")))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// A path typed in settings, with a leading `~/` taken as the home folder as a shell would.
 pub fn expand_home(path: &str) -> PathBuf {
     match path.trim().strip_prefix("~/") {
@@ -118,7 +131,7 @@ pub mod win {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
-    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_Programs, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_Programs, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
     /// A NUL-terminated UTF-16 copy of `s`.
     pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
@@ -315,12 +328,13 @@ pub mod win {
     }
 
     /// A shell known folder, for the variable names [`super::windows_dirs`] asks about and
-    /// `Programs` (the Start Menu's programs folder).
+    /// `Documents` and `Programs` (the Start Menu's programs folder).
     pub fn known_folder(name: &str) -> Option<String> {
         let id = match name {
             "APPDATA" => FOLDERID_RoamingAppData,
             "LOCALAPPDATA" => FOLDERID_LocalAppData,
             "USERPROFILE" => FOLDERID_Profile,
+            "Documents" => FOLDERID_Documents,
             "Programs" => FOLDERID_Programs,
             _ => return None,
         };
@@ -436,7 +450,7 @@ pub mod win {
 
         #[test]
         fn known_folders_exist() {
-            for name in ["APPDATA", "LOCALAPPDATA", "USERPROFILE", "Programs"] {
+            for name in ["APPDATA", "LOCALAPPDATA", "USERPROFILE", "Documents", "Programs"] {
                 let path = known_folder(name).unwrap_or_else(|| panic!("{name}"));
                 assert!(std::path::Path::new(&path).is_absolute(), "{name}: {path}");
             }
