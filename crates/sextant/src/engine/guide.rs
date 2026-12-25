@@ -482,7 +482,7 @@ impl Engine {
             return self.toast("The built-in route has nothing to share: create a custom guide first.", Tone::Warn, 4);
         };
         let (code, name) = (guide_edit::encode(g), g.name.clone());
-        match self.clipboard.as_ref().map(|cb| cb.set_text(&code)) {
+        match self.clipboard.as_mut().map(|cb| cb.get().set_text(&code)) {
             Some(Ok(())) => self.toast(format!("Copied “{name}” as a code. Import it under Tools → Guide."), Tone::Good, 4),
             Some(Err(e)) => self.toast(format!("Could not copy: {e}"), Tone::Bad, 4),
             None => self.toast("Clipboard is unavailable. See Settings → System for details.", Tone::Bad, 4),
@@ -492,7 +492,7 @@ impl Engine {
     /// Adds the guide in the code on the clipboard, checked whole before anything is kept.
     pub(super) fn guide_import(&mut self) {
         let game = self.active;
-        let text = self.clipboard.as_ref().and_then(|cb| cb.get_text().ok().flatten()).unwrap_or_default();
+        let text = self.clipboard.as_mut().and_then(|cb| cb.get().get_text().ok().flatten()).unwrap_or_default();
         if !guide_edit::is_code(&text) {
             return self.toast("No guide code found on the clipboard; guide codes start with “sextant-guide:”.", Tone::Warn, 4);
         }

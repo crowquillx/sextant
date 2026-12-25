@@ -6,7 +6,8 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use wayland_client::backend::ObjectId;
@@ -305,7 +306,7 @@ impl Worker {
             });
     }
 
-    /// Reads every format of the current selection (see `Clipboard::save`).
+    /// Asks for every format of the current selection (see `Clipboard::save`).
     fn save(&mut self, conn: &Connection) -> Saved {
         if let Some((_, data)) = &self.own {
             return Saved::Data(data.clone());
@@ -338,59 +339,20 @@ impl Worker {
             reads.push(FormatRead { name: mime.clone(), index, pipe: File::from(read), data: Some(Vec::new()), done: false });
             ends.push(write);
         }
-        // The write ends travel with the requests; they are closed once sent, so that each
+        // The compositor handles requests in order and hands each on to the owner as it does. When
+        // it answers this round trip, all of them are on their way to the owner, ahead of the news
+        // that its selection was replaced. So whatever comes after may replace it, also over
+        // another connection (the copy key, the game's answer): the owner still writes to the pipes.
+        // The write ends travel with the requests; ours are closed once sent, so that each
         // pipe reports end-of-file when its writer is done.
-        let _ = conn.flush();
+        let _ = conn.roundtrip();
         drop(ends);
-        let deadline = Instant::now() + SAVE_TIME;
-        let mut total = 0usize;
-        let mut chunk = vec![0u8; 64 * 1024];
-        while reads.iter().any(|r| !r.done) {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
-            let waiting: Vec<std::os::fd::BorrowedFd<'_>> = reads.iter().filter(|r| !r.done).map(|r| r.pipe.as_fd()).collect();
-            let _ = wl::poll_readable(&waiting, Some(left.min(Duration::from_millis(50))));
-            for read in reads.iter_mut().filter(|r| !r.done) {
-                loop {
-                    match read.pipe.read(&mut chunk) {
-                        Ok(0) => {
-                            read.done = true;
-                            break;
-                        }
-                        Ok(n) => {
-                            total += n;
-                            match read.data.as_mut() {
-                                // Too much to keep: this format is left out.
-                                Some(_) if total > MAX_SAVED => {
-                                    read.data = None;
-                                    read.done = true;
-                                    break;
-                                }
-                                Some(data) => data.extend_from_slice(&chunk[..n]),
-                                None => {}
-                            }
-                        }
-                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
-                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
-                        Err(_) => {
-                            read.data = None;
-                            read.done = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        // A format that did not arrive in time, or in full, is left out.
-        reads.sort_by_key(|r| r.index);
-        let formats: Vec<Format> = reads
-            .into_iter()
-            .filter(|r| r.done)
-            .filter_map(|r| Some(Format { kind: r.name.clone(), name: r.name, unit: 8, data: r.data?.into() }))
-            .collect();
-        if formats.iter().all(|f| f.data.is_empty()) {
-            return Saved::Unreadable;
-        }
-        Saved::Data(ClipboardData::from_formats(formats))
+        let (answer, coming) = channel();
+        let shared = Arc::clone(&self.shared);
+        let _ = std::thread::Builder::new().name("sextant-clipboard-save".into()).spawn(move || {
+            let _ = answer.send(collect(reads, &shared));
+        });
+        Saved::Coming(coming)
     }
 
     fn source_cancelled(&mut self, id: ObjectId) {
@@ -403,6 +365,63 @@ impl Worker {
             self.replaced.swap_remove(at).destroy();
         }
     }
+}
+
+/// Reads the formats the owner was asked for as they come, for [`SAVE_TIME`]; for twice that if
+/// none has come in full by then and nobody waits for the clipboard, so that a busy computer does
+/// not cost the player a large image.
+fn collect(mut reads: Vec<FormatRead>, shared: &Shared) -> Saved {
+    let started = Instant::now();
+    let mut total = 0usize;
+    let mut chunk = vec![0u8; 64 * 1024];
+    while reads.iter().any(|r| !r.done) {
+        let some = reads.iter().any(|r| r.done && r.data.as_ref().is_some_and(|d| !d.is_empty()));
+        let limit = if some || shared.awaited.load(Ordering::Relaxed) { SAVE_TIME } else { SAVE_TIME * 2 };
+        let Some(left) = limit.checked_sub(started.elapsed()) else { break };
+        let waiting: Vec<std::os::fd::BorrowedFd<'_>> = reads.iter().filter(|r| !r.done).map(|r| r.pipe.as_fd()).collect();
+        let _ = wl::poll_readable(&waiting, Some(left.min(Duration::from_millis(50))));
+        for read in reads.iter_mut().filter(|r| !r.done) {
+            loop {
+                match read.pipe.read(&mut chunk) {
+                    Ok(0) => {
+                        read.done = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        total += n;
+                        match read.data.as_mut() {
+                            // Too much to keep: this format is left out.
+                            Some(_) if total > MAX_SAVED => {
+                                read.data = None;
+                                read.done = true;
+                                break;
+                            }
+                            Some(data) => data.extend_from_slice(&chunk[..n]),
+                            None => {}
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => {
+                        read.data = None;
+                        read.done = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    // A format that did not arrive in time, or in full, is left out.
+    reads.sort_by_key(|r| r.index);
+    let formats: Vec<Format> = reads
+        .into_iter()
+        .filter(|r| r.done)
+        .filter_map(|r| Some(Format { kind: r.name.clone(), name: r.name, unit: 8, data: r.data?.into() }))
+        .collect();
+    if formats.iter().all(|f| f.data.is_empty()) {
+        return Saved::Unreadable;
+    }
+    Saved::Data(ClipboardData::from_formats(formats))
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Worker {

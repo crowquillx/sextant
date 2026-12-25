@@ -21,7 +21,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use sextant_platform::Chord;
-use sextant_platform::clipboard::{Clipboard, ClipboardContent, ClipboardData, ClipboardProtocol};
+use sextant_platform::clipboard::{BorrowedClipboard, Clipboard, ClipboardContent, ClipboardData, ClipboardProtocol};
 use sextant_platform::env::Capabilities;
 use sextant_platform::input::{KeySender, ModifierProbe, ResilientSender, VirtualKeyboard, X11Probe};
 use sextant_platform::windows::{
@@ -450,6 +450,186 @@ fn inner_clipboard_puts_back_more_than_text() {
     assert!(clipboard.wait_for_read_since(reads, Duration::from_secs(2)).is_some());
 }
 
+/// The slowest owner there can be: it writes what it was asked for only after its selection has
+/// been replaced, if at all.
+mod slow_owner {
+    use std::fs::File;
+    use std::io::Write;
+    use std::os::fd::OwnedFd;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::thread::JoinHandle;
+
+    use wayland_client::globals::{GlobalListContents, registry_queue_init};
+    use wayland_client::protocol::{wl_registry, wl_seat};
+    use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop, event_created_child};
+    use wayland_protocols::ext::data_control::v1::client::{
+        ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+        ext_data_control_manager_v1::ExtDataControlManagerV1,
+        ext_data_control_offer_v1::ExtDataControlOfferV1,
+        ext_data_control_source_v1::{self, ExtDataControlSourceV1},
+    };
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Then {
+        Write,
+        /// After more than a second, as a large image can take on a busy computer.
+        WriteSlowly,
+        Quit,
+        KeepSilent,
+    }
+
+    #[derive(Default)]
+    struct Owner {
+        asked: Vec<(String, OwnedFd)>,
+        replaced: bool,
+    }
+
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Owner {
+        fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    }
+    delegate_noop!(Owner: ignore wl_seat::WlSeat);
+    delegate_noop!(Owner: ignore ExtDataControlManagerV1);
+    delegate_noop!(Owner: ignore ExtDataControlOfferV1);
+    impl Dispatch<ExtDataControlDeviceV1, ()> for Owner {
+        fn event(_: &mut Self, _: &ExtDataControlDeviceV1, _: ext_data_control_device_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+        event_created_child!(Owner, ExtDataControlDeviceV1, [
+            ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
+        ]);
+    }
+    impl Dispatch<ExtDataControlSourceV1, ()> for Owner {
+        fn event(owner: &mut Self, _: &ExtDataControlSourceV1, event: ext_data_control_source_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+            match event {
+                ext_data_control_source_v1::Event::Send { mime_type, fd } => owner.asked.push((mime_type, fd)),
+                ext_data_control_source_v1::Event::Cancelled => owner.replaced = true,
+                _ => {}
+            }
+        }
+    }
+
+    /// Takes the selection with `formats`. The thread ends with the names of those it was asked
+    /// for before it was replaced.
+    pub fn spawn(formats: Vec<(&'static str, Vec<u8>)>, then: Then) -> (JoinHandle<Vec<String>>, Receiver<()>) {
+        let (ready, taken) = channel();
+        let thread = std::thread::spawn(move || {
+            let conn = Connection::connect_to_env().unwrap();
+            let (globals, mut queue) = registry_queue_init::<Owner>(&conn).unwrap();
+            let qh = queue.handle();
+            let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=1, ()).unwrap();
+            let manager: ExtDataControlManagerV1 = globals.bind(&qh, 1..=1, ()).unwrap();
+            let device = manager.get_data_device(&seat, &qh, ());
+            let source = manager.create_data_source(&qh, ());
+            formats.iter().for_each(|(name, _)| source.offer(name.to_string()));
+            device.set_selection(Some(&source));
+            let mut owner = Owner::default();
+            queue.roundtrip(&mut owner).unwrap();
+            ready.send(()).unwrap();
+            while !owner.replaced {
+                queue.blocking_dispatch(&mut owner).unwrap();
+            }
+            let names = owner.asked.iter().map(|(name, _)| name.clone()).collect();
+            std::thread::sleep(std::time::Duration::from_millis(match then {
+                Then::Write => 200,
+                Then::WriteSlowly => 1300,
+                Then::Quit => 0,
+                Then::KeepSilent => 3000,
+            }));
+            if matches!(then, Then::Write | Then::WriteSlowly) {
+                for (name, fd) in owner.asked {
+                    let bytes = &formats.iter().find(|(n, _)| *n == name).unwrap().1;
+                    let _ = File::from(fd).write_all(bytes);
+                }
+            }
+            names
+        });
+        (thread, taken)
+    }
+}
+
+/// The copy key may be pressed before the clipboard's owner has written anything: the compositor
+/// has handed it every request by then, and it can still write once its selection is replaced.
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_clipboard_does_not_wait_for_a_slow_owner() {
+    use slow_owner::Then;
+    if !inside() {
+        return;
+    }
+    let image: Vec<u8> = b"\x89PNG".iter().copied().chain((0..3_000_000u32).map(|n| (n * 7 % 251) as u8)).collect();
+    let formats = || vec![("image/png", image.clone()), ("image/bmp", b"BM".to_vec()), ("text/html", b"<img>".to_vec())];
+    for protocol in [ClipboardProtocol::Ext, ClipboardProtocol::Wlr] {
+        let clipboard = match Clipboard::connect_with(Some(protocol)) {
+            Ok(clipboard) => clipboard,
+            Err(err) => {
+                eprintln!("{} not offered, skipping: {err}", protocol.name());
+                continue;
+            }
+        };
+        // Another program (the game) replaces the selection, over a connection of its own.
+        let price_check = |cb: &Clipboard, asked: Instant| {
+            assert!(asked.elapsed() < Duration::from_millis(500), "{}: {:?} until the copy key", protocol.name(), asked.elapsed());
+            let mark = cb.mark();
+            wl_copy(&["--type", "text/plain;charset=utf-8"], b"Rarity: Rare");
+            assert!(cb.wait_for_change_since(mark, Duration::from_secs(5), |t| t == "Rarity: Rare").is_some());
+        };
+        let own = |then| {
+            let mark = clipboard.mark();
+            let (owner, taken) = slow_owner::spawn(formats(), then);
+            taken.recv().unwrap();
+            wait_for("the image to be noticed", || clipboard.mark() != mark && clipboard.content().unwrap() == ClipboardContent::NonText);
+            owner
+        };
+
+        for then in [Then::Write, Then::WriteSlowly] {
+            let owner = own(then);
+            let asked = Instant::now();
+            clipboard.with_restored(|cb| price_check(cb, asked));
+            assert_eq!(owner.join().unwrap(), ["image/png", "image/bmp", "text/html"], "asked for before it was replaced");
+            let types = output_of("wl-paste", &["--list-types"]);
+            assert_eq!(types.lines().collect::<Vec<_>>(), ["image/png", "image/bmp", "text/html"]);
+            for (name, bytes) in formats() {
+                assert!(bytes_of("wl-paste", &["--no-newline", "--type", name]) == bytes, "{name}");
+            }
+        }
+
+        // One that quits, or never writes, has nothing to put back, and holds nothing up either.
+        for then in [Then::Quit, Then::KeepSilent] {
+            let owner = own(then);
+            let asked = Instant::now();
+            clipboard.with_restored(|cb| price_check(cb, asked));
+            assert!(asked.elapsed() < Duration::from_millis(2900), "{:?}", asked.elapsed());
+            assert_eq!(clipboard.get_text().unwrap().as_deref(), Some("Rarity: Rare"));
+            owner.join().unwrap();
+        }
+
+        // A check's answer is there while the image is still coming; what uses the clipboard
+        // next waits for it, and finds the image.
+        let owner = own(Then::Write);
+        let mut borrowed = BorrowedClipboard::new(clipboard);
+        for check in 0..2 {
+            let asked = Instant::now();
+            borrowed.borrow(|cb| {
+                assert!(check == 1 || cb.content().unwrap() == ClipboardContent::NonText);
+                price_check(cb, if check == 0 { asked } else { Instant::now() });
+                ((), None)
+            });
+        }
+        assert_eq!(borrowed.get().content().unwrap(), ClipboardContent::NonText);
+        assert!(bytes_of("wl-paste", &["--type", "image/png"]) == image);
+        owner.join().unwrap();
+
+        // It waits no longer than a second for one that has written nothing yet.
+        let mark = borrowed.get().mark();
+        let (owner, taken) = slow_owner::spawn(formats(), Then::WriteSlowly);
+        taken.recv().unwrap();
+        wait_for("the image to be noticed", || borrowed.get().mark() != mark && borrowed.get().content().unwrap() == ClipboardContent::NonText);
+        let asked = Instant::now();
+        borrowed.borrow(|cb| (price_check(cb, asked), None));
+        borrowed.get();
+        assert!(asked.elapsed() < Duration::from_millis(1250), "{:?}", asked.elapsed());
+        let _ = owner.join();
+    }
+}
+
 #[test]
 #[ignore = "runs inside labwc_suite"]
 fn inner_xwayland_client_clipboard_and_keys() {
@@ -513,6 +693,20 @@ fn inner_xwayland_client_clipboard_and_keys() {
         output_of("xclip", &["-selection", "clipboard", "-o"]),
         "/hideout"
     );
+
+    // An image an X11 program copied comes back after the game, an X11 program too, has
+    // replaced it.
+    let image: Vec<u8> = (0..700_000u32).map(|n| (n * 7 % 251) as u8).collect();
+    let mark = clipboard.mark();
+    xclip_copy(&["-t", "image/png"], &image);
+    wait_for("the X11 image to be noticed", || clipboard.mark() != mark && clipboard.content().unwrap() == ClipboardContent::NonText);
+    clipboard.with_restored(|cb| {
+        let mark = cb.mark();
+        xclip_copy(&[], b"Rarity: Rare");
+        assert!(cb.wait_for_change_since(mark, Duration::from_secs(5), |t| t == "Rarity: Rare").is_some());
+    });
+    assert_eq!(clipboard.content().unwrap(), ClipboardContent::NonText);
+    assert!(bytes_of("wl-paste", &["--type", "image/png"]) == image);
 
     // Chords reach the X11 client with exactly the chord's modifier state.
     let mut keyboard = VirtualKeyboard::connect().unwrap();

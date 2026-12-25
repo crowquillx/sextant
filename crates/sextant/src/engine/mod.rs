@@ -41,6 +41,7 @@ use sextant_core::{Game, GameData, ParsedItem, parse_item};
 use sextant_log::{CampaignProgress, LogTime, SessionTracker, TradeTracker};
 use sextant_net::{ClientConfig, DataCache, LoadedData, NinjaClient, PoePricesClient, PriceIndex, TradeClient};
 use sextant_platform::clicks::ClickWatcher;
+use sextant_platform::clipboard::{BorrowedClipboard, LateCopy};
 use sextant_platform::{BackendState, Binding, Chord, Clipboard, FocusStatus, FocusTracker, GameMatcher, HotkeyEvent, HotkeyListener, KeySender, Modifiers, ResilientSender, ShortcutWatchdog, TrackerEvent, WheelDirection, WindowInfo};
 
 use crate::action::Action;
@@ -239,7 +240,7 @@ pub struct Engine {
     /// Present while portal hotkeys are shadowed by the input devices: it tells a portal that
     /// registers hotkeys and never delivers them from one that works.
     watchdog: Option<ShortcutWatchdog>,
-    clipboard: Option<Clipboard>,
+    clipboard: Option<BorrowedClipboard>,
     /// Presses in the game, which close the panel (see [`Engine::on_game_click`]), and whether
     /// it reports them now.
     clicks: Option<ClickWatcher>,
@@ -406,7 +407,7 @@ impl Engine {
         };
         let _ = keys.connect_now();
         let clipboard = match Clipboard::resilient() {
-            Ok(c) => Some(c),
+            Ok(c) => Some(BorrowedClipboard::new(c)),
             Err(e) => {
                 crate::status::error("clipboard", "Clipboard", format!("{e}"), "Every item feature reads the game's Ctrl+C through the clipboard. Run “sextant doctor” for details.");
                 None
@@ -1576,12 +1577,12 @@ impl Engine {
             self.ui.set_panel_keys(false);
             std::thread::sleep(Duration::from_millis(90));
         }
-        let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_ref()) else { return false };
-        let reported = cb.reports_reads();
+        let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_mut()) else { return false };
+        let reported = cb.get().reports_reads();
         let late = if reported && self.paste_reads.wait() { LATE_PASTE_READ } else { Duration::ZERO };
         let chords = [open, "ctrl+a", "ctrl+v", "enter"].map(|c| Chord::parse(c).expect("chord"));
         // How long after Ctrl+V the game read the paste, if that was seen.
-        let result = cb.with_restored(|cb| -> sextant_platform::Result<Option<Duration>> {
+        let mut typed = |cb: &Clipboard| -> sextant_platform::Result<Option<Duration>> {
             cb.set_text(text)?;
             keys.tap_clean(&chords[0], held)?;
             std::thread::sleep(Duration::from_millis(35));
@@ -1598,8 +1599,8 @@ impl Engine {
             // that hitched reads it later still (see `PasteReads`).
             std::thread::sleep(Duration::from_millis(120));
             Ok(cb.wait_for_read_since(reads, late).map(|at| at.saturating_duration_since(pasted)))
-        });
-        match result {
+        };
+        match cb.borrow(|cb| (typed(cb), None)) {
             Ok(read) => {
                 if reported {
                     let first = !self.paste_reads.seen;
@@ -1635,7 +1636,7 @@ impl Engine {
         let timeout = Duration::from_millis(self.cfg.price_check.clipboard_timeout_ms.clamp(100, 3000));
         let advanced = self.cfg.price_check.advanced_copy;
         let restore = self.cfg.price_check.restore_clipboard;
-        let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_ref()) else {
+        let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_mut()) else {
             return Err("Sextant cannot read the clipboard on this desktop. Settings → System says what is missing.".into());
         };
         // The text, and whether a copy may still be on its way.
@@ -1663,16 +1664,13 @@ impl Engine {
             (Err("Nothing was copied. Hover over an item in game and press the hotkey again.".into()), true)
         };
         if !restore {
-            return copy(cb).0;
+            return copy(cb.get()).0;
         }
-        cb.with_restored(|cb| {
+        cb.borrow(|cb| {
             let (text, late) = copy(cb);
-            if late {
-                // A game that hitched answers late: restoring before that copy lands would
-                // leave the item's text in the player's clipboard.
-                cb.wait_until_quiet(timeout, Duration::from_millis(150));
-            }
-            text
+            // A game that hitched answers late: restoring before that copy lands would leave the
+            // item's text in the player's clipboard.
+            (text, late.then_some(LateCopy { late: timeout, quiet: Duration::from_millis(150) }))
         })
     }
 

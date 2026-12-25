@@ -548,7 +548,7 @@ impl Engine {
             (all, held) if held < all => format!("the first {held} of {all} searches (as many as one code holds)"),
             (all, _) => format!("{all} searches"),
         };
-        match self.clipboard.as_ref().map(|cb| cb.set_text(&code)) {
+        match self.clipboard.as_mut().map(|cb| cb.get().set_text(&code)) {
             Some(Ok(())) => self.toast(format!("Copied {what} as a code. Anyone can paste it into the Market search box."), Tone::Good, 4),
             Some(Err(e)) => self.toast(format!("Could not copy: {e}"), Tone::Bad, 4),
             None => self.toast("Clipboard is unavailable. See Settings → System for details.", Tone::Bad, 4),
@@ -556,7 +556,7 @@ impl Engine {
     }
 
     pub(super) fn paste_saved(&mut self) {
-        match self.clipboard.as_ref().and_then(|cb| cb.get_text().ok().flatten()) {
+        match self.clipboard.as_mut().and_then(|cb| cb.get().get_text().ok().flatten()) {
             Some(text) if super::share::is_code(&text) => self.import_saved(&text),
             _ => self.toast("No search code found on the clipboard; search codes start with “sextant-search:”.", Tone::Warn, 4),
         }

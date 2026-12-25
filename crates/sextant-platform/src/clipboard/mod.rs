@@ -24,8 +24,9 @@
 //!
 //! [`Clipboard::with_restored`] puts the clipboard back after Sextant used it.
 //! On Linux that includes content in other formats (an image, copied files,
-//! rich text), read in full before and offered again after; on Windows text
-//! only. On Linux, too, what Sextant put on the clipboard passes through it on
+//! rich text), asked for before and offered again after; on Windows text
+//! only. [`BorrowedClipboard`] does the same without keeping its user waiting
+//! for a slow owner or a late copy. On Linux, too, what Sextant put on the clipboard passes through it on
 //! each read, so [`Clipboard::wait_for_read_since`] tells when the game has
 //! pasted it.
 //!
@@ -42,6 +43,7 @@
 //! # Ok::<(), sextant_platform::Error>(())
 //! ```
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -213,8 +215,29 @@ enum Saved {
     /// Text only, or nothing: the snapshot's content restores it.
     Plain,
     Data(ClipboardData),
+    /// The owner has been asked for every format, so the clipboard may change now; what it
+    /// writes comes here.
+    Coming(Receiver<Saved>),
     /// The formats could not be read.
     Unreadable,
+}
+
+impl Saved {
+    /// The formats, waited for if they are still coming.
+    fn wait(self) -> Option<ClipboardData> {
+        match self {
+            Saved::Data(data) => Some(data),
+            Saved::Coming(rest) => rest.recv_timeout(SAVE_TIME + SET_TIMEOUT).ok()?.wait(),
+            Saved::Plain | Saved::Unreadable => None,
+        }
+    }
+}
+
+/// What the clipboard held, from [`Clipboard::remember`].
+struct Remembered {
+    content: Option<ClipboardContent>,
+    formats: Option<Saved>,
+    mark: ClipboardMark,
 }
 
 /// A point in the count of reads of Sextant's own clipboard content, from [`Clipboard::reads`].
@@ -239,6 +262,8 @@ struct Snapshot {
 struct Shared {
     snapshot: Mutex<Snapshot>,
     changed: Condvar,
+    /// Somebody waits for the clipboard to be put back ([`BorrowedClipboard::get`]).
+    awaited: AtomicBool,
 }
 
 impl Shared {
@@ -573,6 +598,7 @@ impl Clipboard {
                 state: BackendState::unavailable("not connected yet", NO_CLIPBOARD_REMEDY),
             }),
             changed: Condvar::new(),
+            awaited: AtomicBool::new(false),
         })
     }
 
@@ -797,14 +823,17 @@ impl Clipboard {
     /// [`restore`](Self::restore). `None` when it holds plain text only, or nothing, which
     /// [`content`](Self::content) already tells, and when its formats could not be read.
     ///
-    /// Reading is bounded: at most 32 formats and 64 MiB in all, in about a second.
+    /// Reading is bounded: at most 32 formats and 64 MiB in all, in about a second (on Wayland
+    /// two, if nothing has come in full by then).
     pub fn save(&self) -> Option<ClipboardData> {
+        self.ask_formats()?.wait()
+    }
+
+    /// Asks for every format of the clipboard. Once this returns, the clipboard may change.
+    fn ask_formats(&self) -> Option<Saved> {
         let (answer, reply) = channel();
         self.send(Command::Save(answer)).ok()?;
-        match reply.recv_timeout(SAVE_TIME + SET_TIMEOUT) {
-            Ok(Saved::Data(data)) => Some(data),
-            Ok(Saved::Plain | Saved::Unreadable) | Err(_) => None,
-        }
+        reply.recv_timeout(SAVE_TIME + SET_TIMEOUT).ok()
     }
 
     /// Puts `data` on the clipboard, offered in each of its formats, and waits until the
@@ -852,24 +881,114 @@ impl Clipboard {
     /// files, rich text) as far as [`save`](Self::save) could read it. Restoration is skipped
     /// when `operation` did not change the clipboard.
     pub fn with_restored<T>(&self, operation: impl FnOnce(&Clipboard) -> T) -> T {
-        let saved = self.content().ok();
-        // Plain text is in the snapshot already; anything more is read now, before it is gone.
-        let data = match saved {
-            Some(ClipboardContent::Text(_) | ClipboardContent::NonText) => self.save(),
+        let was = self.remember();
+        let result = operation(self);
+        self.put_back(was);
+        result
+    }
+
+    /// Remembers what the clipboard holds. On Wayland this does not wait for its owner, which
+    /// may take a second to write an image in every format it offers.
+    fn remember(&self) -> Remembered {
+        let content = self.content().ok();
+        // Plain text is in the snapshot already; anything more is asked for now, before it is gone.
+        let formats = match content {
+            Some(ClipboardContent::Text(_) | ClipboardContent::NonText) => self.ask_formats(),
             _ => None,
         };
-        let mark = self.mark();
-        let result = operation(self);
-        if self.mark() != mark {
-            let _ = match (data, saved) {
-                (Some(data), Some(ClipboardContent::Text(text))) => self.restore(&data.with_text(&text)),
-                (Some(data), _) => self.restore(&data),
-                (None, Some(ClipboardContent::Text(text))) => self.set_text(&text),
-                (None, Some(ClipboardContent::Empty)) => self.clear(),
-                (None, Some(ClipboardContent::NonText) | None) => Ok(()),
-            };
+        Remembered { content, formats, mark: self.mark() }
+    }
+
+    /// Puts back what [`remember`](Self::remember) found, if the clipboard has changed since.
+    fn put_back(&self, was: Remembered) {
+        if self.mark() == was.mark {
+            return;
+        }
+        let data = match was.formats {
+            Some(Saved::Coming(rest)) => {
+                let left = self.content().ok();
+                let data = Saved::Coming(rest).wait();
+                // Copied by the player while the old content was still coming: theirs to keep.
+                if self.content().is_ok_and(|now| now != ClipboardContent::Empty && Some(&now) != left.as_ref()) {
+                    return;
+                }
+                data
+            }
+            formats => formats.and_then(Saved::wait),
+        };
+        let _ = match (data, was.content) {
+            (Some(data), Some(ClipboardContent::Text(text))) => self.restore(&data.with_text(&text)),
+            (Some(data), _) => self.restore(&data),
+            (None, Some(ClipboardContent::Text(text))) => self.set_text(&text),
+            (None, Some(ClipboardContent::Empty)) => self.clear(),
+            (None, Some(ClipboardContent::NonText) | None) => Ok(()),
+        };
+    }
+}
+
+/// How long a copy that may still be on its way is waited for: the arguments of
+/// [`Clipboard::wait_until_quiet`].
+#[derive(Clone, Copy, Debug)]
+pub struct LateCopy {
+    pub late: Duration,
+    pub quiet: Duration,
+}
+
+/// The player's clipboard, borrowed for a moment and put back without keeping the borrower
+/// waiting for it.
+#[derive(Debug)]
+pub struct BorrowedClipboard {
+    clipboard: Arc<Clipboard>,
+    putting_back: Option<JoinHandle<()>>,
+}
+
+impl BorrowedClipboard {
+    pub fn new(clipboard: Clipboard) -> BorrowedClipboard {
+        BorrowedClipboard { clipboard: Arc::new(clipboard), putting_back: None }
+    }
+
+    /// The clipboard, once it holds the player's own content again.
+    pub fn get(&mut self) -> &Clipboard {
+        if let Some(thread) = self.putting_back.take() {
+            let awaited = &self.clipboard.shared.awaited;
+            awaited.store(true, Ordering::Relaxed);
+            let _ = thread.join();
+            awaited.store(false, Ordering::Relaxed);
+        }
+        &self.clipboard
+    }
+
+    /// See [`Clipboard::status`]. Waits for nothing.
+    pub fn status(&self) -> BackendStatus {
+        self.clipboard.status()
+    }
+
+    /// Runs `operation` like [`Clipboard::with_restored`], but on Wayland returns as soon as it
+    /// is done: a copy it says may come late is waited for, and the clipboard put back, on
+    /// another thread. Whatever uses the clipboard next waits for that in [`get`](Self::get).
+    pub fn borrow<T>(&mut self, operation: impl FnOnce(&Clipboard) -> (T, Option<LateCopy>)) -> T {
+        let clipboard = self.get();
+        let was = clipboard.remember();
+        let (result, late) = operation(clipboard);
+        let finish = move |clipboard: &Clipboard| {
+            if let Some(LateCopy { late, quiet }) = late {
+                clipboard.wait_until_quiet(late, quiet);
+            }
+            clipboard.put_back(was);
+        };
+        if matches!(clipboard.protocol(), Some(ClipboardProtocol::Ext | ClipboardProtocol::Wlr)) {
+            let clipboard = Arc::clone(&self.clipboard);
+            self.putting_back = Some(std::thread::spawn(move || finish(&clipboard)));
+        } else {
+            finish(clipboard);
         }
         result
+    }
+}
+
+impl Drop for BorrowedClipboard {
+    fn drop(&mut self) {
+        self.get();
     }
 }
 
@@ -884,7 +1003,7 @@ impl Drop for Clipboard {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use super::*;
 
@@ -892,11 +1011,14 @@ mod tests {
     struct FakeSession {
         shared: Arc<Shared>,
         fail: Arc<AtomicBool>,
+        protocol: ClipboardProtocol,
+        saved: Arc<Mutex<Option<Saved>>>,
+        restored: Arc<Mutex<Option<ClipboardData>>>,
     }
 
     impl Session for FakeSession {
         fn protocol(&self) -> ClipboardProtocol {
-            ClipboardProtocol::Ext
+            self.protocol
         }
 
         fn run(self: Box<Self>, inbox: &Receiver<Command>, wake: &WakerRead) -> Exit {
@@ -911,9 +1033,12 @@ mod tests {
                             self.shared.publish(ClipboardContent::Text(text));
                         }
                         Ok(Command::Clear) => self.shared.publish(ClipboardContent::Empty),
-                        Ok(Command::SetData(_)) => self.shared.publish(ClipboardContent::NonText),
+                        Ok(Command::SetData(data)) => {
+                            *self.restored.lock().unwrap() = Some(data);
+                            self.shared.publish(ClipboardContent::NonText);
+                        }
                         Ok(Command::Save(answer)) => {
-                            let _ = answer.send(Saved::Plain);
+                            let _ = answer.send(self.saved.lock().unwrap().take().unwrap_or(Saved::Plain));
                         }
                         Ok(Command::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                             return Exit::Stop;
@@ -932,19 +1057,30 @@ mod tests {
         /// Makes the running session fail.
         fail: Arc<AtomicBool>,
         connects: Arc<AtomicUsize>,
+        /// The answer to the next request for every format; plain text if there is none.
+        saved: Arc<Mutex<Option<Saved>>>,
+        /// The formats last put on the clipboard.
+        restored: Arc<Mutex<Option<ClipboardData>>>,
     }
 
     fn clipboard(up: bool) -> (World, Clipboard) {
+        clipboard_over(ClipboardProtocol::Ext, up)
+    }
+
+    fn clipboard_over(protocol: ClipboardProtocol, up: bool) -> (World, Clipboard) {
         let world = World {
             up: Arc::new(AtomicBool::new(up)),
             fail: Arc::default(),
             connects: Arc::default(),
+            saved: Arc::default(),
+            restored: Arc::default(),
         };
         let (up, fail, connects) = (
             Arc::clone(&world.up),
             Arc::clone(&world.fail),
             Arc::clone(&world.connects),
         );
+        let (saved, restored) = (Arc::clone(&world.saved), Arc::clone(&world.restored));
         let shared = Clipboard::new_shared();
         shared.down(
             "not connected yet".into(),
@@ -959,6 +1095,9 @@ mod tests {
             Ok(Box::new(FakeSession {
                 shared: Arc::clone(shared),
                 fail: Arc::clone(&fail),
+                protocol,
+                saved: Arc::clone(&saved),
+                restored: Arc::clone(&restored),
             }) as Box<dyn Session>)
         })
         .unwrap();
@@ -1048,6 +1187,122 @@ mod tests {
         clipboard.wait_until_quiet(Duration::from_millis(50), Duration::from_millis(50));
         assert!(started.elapsed() >= Duration::from_millis(50));
         assert!(started.elapsed() < Duration::from_millis(300));
+    }
+
+    const ITEM: &str = "Rarity: Rare\nDoom Grip";
+
+    fn image() -> ClipboardData {
+        ClipboardData::new([("image/png".to_string(), b"\x89PNG".to_vec())])
+    }
+
+    /// A clipboard that holds an image whose owner writes it when the test sends it.
+    fn slow_image(protocol: ClipboardProtocol) -> (World, BorrowedClipboard, Sender<Saved>) {
+        let (world, clipboard) = clipboard_over(protocol, true);
+        wait_for("the connection", || clipboard.protocol().is_some());
+        clipboard.restore(&image()).unwrap();
+        *world.restored.lock().unwrap() = None;
+        let (owner, coming) = channel();
+        *world.saved.lock().unwrap() = Some(Saved::Coming(coming));
+        (world, BorrowedClipboard::new(clipboard), owner)
+    }
+
+    #[test]
+    fn an_owner_slow_to_write_its_image_keeps_nobody_waiting_but_the_next_user() {
+        let (world, mut clipboard, owner) = slow_image(ClipboardProtocol::Ext);
+        clipboard.borrow(|cb| (cb.set_text(ITEM).unwrap(), None));
+        // Back before the owner has written anything, with the item still there.
+        assert_eq!(clipboard.clipboard.get_text().unwrap().as_deref(), Some(ITEM));
+        assert!(world.restored.lock().unwrap().is_none());
+        let writes = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            owner.send(Saved::Data(image())).unwrap();
+        });
+        // Whoever uses the clipboard next finds the player's content, not the item.
+        assert_eq!(clipboard.get().content().unwrap(), ClipboardContent::NonText);
+        assert_eq!(*world.restored.lock().unwrap(), Some(image()));
+        writes.join().unwrap();
+    }
+
+    #[test]
+    fn a_paste_does_not_wait_for_a_slow_owner_before_it_starts() {
+        let (world, mut clipboard, owner) = slow_image(ClipboardProtocol::Ext);
+        // The owner writes only once the clipboard is in use: waiting for it first would lose the image.
+        clipboard.get().with_restored(|cb| {
+            cb.set_text("/hideout").unwrap();
+            owner.send(Saved::Data(image())).unwrap();
+        });
+        assert_eq!(*world.restored.lock().unwrap(), Some(image()));
+    }
+
+    #[test]
+    fn what_the_player_copies_while_the_old_image_is_coming_is_kept() {
+        let (world, mut clipboard, owner) = slow_image(ClipboardProtocol::Ext);
+        clipboard.borrow(|cb| (cb.set_text(ITEM).unwrap(), None));
+        std::thread::sleep(Duration::from_millis(100));
+        clipboard.clipboard.set_text("copied by the player").unwrap();
+        owner.send(Saved::Data(image())).unwrap();
+        assert_eq!(clipboard.get().get_text().unwrap().as_deref(), Some("copied by the player"));
+        assert!(world.restored.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn an_owner_that_quits_leaves_the_clipboard_usable() {
+        let (_world, mut clipboard, owner) = slow_image(ClipboardProtocol::Ext);
+        clipboard.borrow(|cb| (cb.set_text(ITEM).unwrap(), None));
+        drop(owner);
+        // There is nothing left to put back.
+        assert_eq!(clipboard.get().get_text().unwrap().as_deref(), Some(ITEM));
+    }
+
+    #[test]
+    fn a_late_copy_is_waited_for_after_the_borrower_has_its_answer() {
+        let (_world, clipboard) = clipboard(true);
+        wait_for("the connection", || clipboard.state().is_working());
+        clipboard.set_text("the player's text").unwrap();
+        let shared = Arc::clone(&clipboard.shared);
+        let mut clipboard = BorrowedClipboard::new(clipboard);
+        let wait = LateCopy { late: Duration::from_millis(400), quiet: Duration::from_millis(60) };
+        clipboard.borrow(|_| ((), Some(wait)));
+        // The game answers now, after the borrower was told that nothing was copied.
+        shared.publish(ClipboardContent::Text(ITEM.into()));
+        assert_eq!(clipboard.get().get_text().unwrap().as_deref(), Some("the player's text"));
+    }
+
+    #[test]
+    fn a_second_check_at_once_does_not_take_the_first_item_for_the_players() {
+        let (world, mut clipboard, owner) = slow_image(ClipboardProtocol::Ext);
+        clipboard.borrow(|cb| (cb.set_text(ITEM).unwrap(), None));
+        owner.send(Saved::Data(image())).unwrap();
+        // The image is Sextant's own by the time the second check looks.
+        *world.saved.lock().unwrap() = Some(Saved::Data(image()));
+        clipboard.borrow(|cb| {
+            assert_eq!(world.restored.lock().unwrap().take(), Some(image()));
+            (cb.set_text(ITEM).unwrap(), None)
+        });
+        clipboard.get();
+        assert_eq!(*world.restored.lock().unwrap(), Some(image()));
+    }
+
+    #[test]
+    fn quitting_right_after_a_check_still_puts_the_clipboard_back() {
+        let (world, mut clipboard, owner) = slow_image(ClipboardProtocol::Ext);
+        clipboard.borrow(|cb| (cb.set_text(ITEM).unwrap(), None));
+        owner.send(Saved::Data(image())).unwrap();
+        drop(clipboard);
+        assert_eq!(*world.restored.lock().unwrap(), Some(image()));
+    }
+
+    #[test]
+    fn elsewhere_the_clipboard_is_put_back_before_the_borrower_goes_on() {
+        for protocol in [ClipboardProtocol::X11, ClipboardProtocol::Win32] {
+            let (_world, clipboard) = clipboard_over(protocol, true);
+            wait_for("the connection", || clipboard.protocol().is_some());
+            clipboard.set_text("the player's text").unwrap();
+            let mut clipboard = BorrowedClipboard::new(clipboard);
+            clipboard.borrow(|cb| (cb.set_text(ITEM).unwrap(), None));
+            assert!(clipboard.putting_back.is_none());
+            assert_eq!(clipboard.clipboard.get_text().unwrap().as_deref(), Some("the player's text"));
+        }
     }
 
     #[test]
