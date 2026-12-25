@@ -62,8 +62,13 @@ fn open_log() -> Option<LogFile> {
 
 /// Appends a line to the log file and to stderr. Never put a secret in `line`.
 pub fn log(line: &str) {
-    eprintln!("sextant: {line}");
+    eprintln!("{}", marked(line));
     append(line);
+}
+
+/// `text` with every line marked as Sextant's own, which `recover::tee_stderr` goes by.
+fn marked(text: &str) -> String {
+    format!("sextant: {}", text.replace('\n', "\nsextant: "))
 }
 
 /// Appends a line to the log file only (for what already went to stderr, see `os::tee_stderr`).
@@ -181,6 +186,12 @@ pub fn revision() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_line_of_a_message_is_marked_as_our_own() {
+        assert_eq!(marked("starting"), "sextant: starting");
+        assert_eq!(marked("bad file\n  |\n3 | x = ="), "sextant: bad file\nsextant:   |\nsextant: 3 | x = =");
+    }
 
     #[test]
     fn stamps_are_civil_dates() {
