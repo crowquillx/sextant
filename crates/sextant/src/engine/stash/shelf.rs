@@ -309,3 +309,7 @@ fn read_items(dir: &Path, id: u64, of: Option<&Snapshot>) -> Option<Snapshot> {
 #[cfg(test)]
 #[path = "shelf_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "review_tests.rs"]
+mod review_tests;
