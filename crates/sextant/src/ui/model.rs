@@ -430,6 +430,8 @@ pub struct OfferRow {
 pub enum SearchStatus {
     #[default]
     Idle,
+    /// Not sent by itself: poe.ninja's price is good enough. Search still works.
+    Skipped,
     Loading,
     Done,
     /// The list is incomplete: this many seconds until the next request is allowed.

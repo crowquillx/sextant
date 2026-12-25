@@ -67,7 +67,9 @@ whispered you and `{char}` to your character name.
 **Price checks.** Start with a quick search, then tick the stats that matter or loosen
 the bounds with Broad. Open **Why this price?** to see how Sextant calculated the estimate
 and test how much each filter changes it. **Copy price note** gives you a stash listing
-such as `~b/o 55 chaos`.
+such as `~b/o 55 chaos`. Items with a reliable poe.ninja price, such as currency, are not searched
+until you press **Search**. Checking the same item again within two minutes shows the same
+listings, and **Search** gets new ones.
 
 **Market.** Enter an item name or paste a trade URL. For bulk trades, compare the unit
 price and how much stock each seller has. Save searches, share them by code or watch up

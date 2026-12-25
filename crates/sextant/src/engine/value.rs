@@ -467,7 +467,7 @@ impl Engine {
             self.start_test();
         } else {
             c.test_pending = true;
-            self.run_check_search();
+            self.run_check_search(false);
         }
     }
 
@@ -552,7 +552,8 @@ impl Engine {
     /// floor for this one's.
     pub(super) fn look_for_similar(&mut self) {
         let Some(c) = &self.check else { return };
-        let Some(r) = c.results.as_ref().filter(|r| !r.bulk && r.summary.as_ref().is_none_or(thin)) else { return };
+        // With more of its own listings to load, the search has something better to go by.
+        let Some(r) = c.results.as_ref().filter(|r| !r.bulk && r.fetched >= r.search.result.len() && r.summary.as_ref().is_none_or(thin)) else { return };
         if !c.item.rarity.is_gear() || c.item.rarity == Rarity::Unique {
             return;
         }
@@ -569,18 +570,25 @@ impl Engine {
     pub(super) fn on_similar(&mut self, generation: u64, of: &Value, found: &Found) {
         let Some(c) = self.check.as_ref().filter(|c| c.generation == generation && c.results.as_ref().is_some_and(|r| r.body.as_ref() == Some(of))) else { return };
         let rates = self.g(c.game).prices.as_ref().map(|p| &p.rates);
-        let Some(s) = summarize_asks(&asks(&found.listings, super::price::unix_now()), rates) else { return };
         // Only worth saying when it found more than the search itself did.
-        if s.sample <= c.results.as_ref().and_then(|r| r.summary.as_ref()).map_or(0, |x| x.sample) {
-            return;
+        let had = c.results.as_ref().and_then(|r| r.summary.as_ref()).map_or(0, |x| x.sample);
+        let similar = summarize_asks(&asks(&found.listings, super::price::unix_now()), rates).filter(|s| s.sample > had).map(|s| (s.median, found.search.total));
+        if let Some(o) = self.check.as_mut().and_then(|c| c.results.as_mut()).and_then(|r| r.origin.as_mut()) {
+            o.similar = Some(similar.clone());
         }
-        if let Some(c) = self.check.as_mut() {
-            c.similar = Some((s.median.clone(), found.search.total));
+        if let Some(similar) = similar {
+            self.show_similar(similar);
         }
+    }
+
+    pub(super) fn show_similar(&mut self, (median, total): (Money, u64)) {
+        let Some(c) = self.check.as_mut() else { return };
+        c.similar = Some((median.clone(), total));
+        let generation = c.generation;
         let e = Estimate {
             source: SIMILAR.into(),
-            value: format!("from {} {}", fmt_amount(s.median.amount), currency_short(&s.median.currency)),
-            detail: format!("{} a little worse than yours", count(found.search.total as usize, "listing", "listings")),
+            value: format!("from {} {}", fmt_amount(median.amount), currency_short(&median.currency)),
+            detail: format!("{} a little worse than yours", count(total as usize, "listing", "listings")),
             tone: Tone::Info,
             notes: vec!["One of the ticked stats may be missing and the rolls up to 15% lower, so yours should be worth at least this.".into()],
             ..Estimate::default()

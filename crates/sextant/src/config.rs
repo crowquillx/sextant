@@ -199,6 +199,11 @@ pub struct PriceCheck {
     pub exclude_corrupted: bool,
     /// How many listings to fetch per search (multiples of 10, max 100).
     pub fetch_count: u8,
+    /// The old default of 20 listings was lowered once: the second request for them is what used
+    /// up the trade site's limits first. A file from before reads as `false` (not the struct's
+    /// default, which is `true`).
+    #[serde(default)]
+    pub fetch_lowered: bool,
     /// Ask poeprices.info for a machine-learned estimate on PoE1 rares. Off by default: in
     /// December 2026 its address showed a domain parking page (see [`PriceCheck::migrate`]).
     pub poeprices: bool,
@@ -552,6 +557,7 @@ impl PriceCheck {
     /// * poeprices.info is turned off: its address now shows a domain parking page, and the item
     ///   text would go to whoever holds the domain. It can be turned on again in Settings.
     /// * Broad moves below Quick where both still hold the old default of 90.
+    /// * A search loads 10 listings where it still holds the old default of 20.
     pub fn migrate(&mut self) -> bool {
         let mut changed = false;
         if !std::mem::replace(&mut self.poeprices_retired, true) {
@@ -559,6 +565,10 @@ impl PriceCheck {
         }
         if !std::mem::replace(&mut self.broad_widened, true) && (self.min_roll_percent, self.broad_roll_percent) == (90, 90) {
             self.broad_roll_percent = Self::default().broad_roll_percent;
+            changed = true;
+        }
+        if !std::mem::replace(&mut self.fetch_lowered, true) && self.fetch_count == 20 {
+            self.fetch_count = Self::default().fetch_count;
             changed = true;
         }
         changed
@@ -580,7 +590,8 @@ impl Default for PriceCheck {
             listed_within: "any".into(),
             include_item_level: false,
             exclude_corrupted: true,
-            fetch_count: 20,
+            fetch_count: 10,
+            fetch_lowered: true,
             poeprices: false,
             poeprices_retired: true,
             ninja: true,
@@ -1124,6 +1135,18 @@ mod tests {
         assert_eq!(load(&format!("{old}min_roll_percent = 85\nbroad_roll_percent = 90\n")), (85, 90, false));
         assert_eq!(load(&format!("{old}min_roll_percent = 90\nbroad_roll_percent = 60\n")), (90, 60, false));
         assert_eq!(load(&format!("{old}broad_widened = true\nmin_roll_percent = 90\nbroad_roll_percent = 90\n")), (90, 90, false));
+    }
+
+    #[test]
+    fn fewer_listings_are_loaded_once() {
+        let load = |text: &str| {
+            let mut cfg: Config = toml::from_str(&format!("[price_check]\npoeprices_retired = true\nbroad_widened = true\n{text}")).unwrap();
+            let changed = cfg.price_check.migrate();
+            (cfg.price_check.fetch_count, changed)
+        };
+        assert_eq!(load("fetch_count = 20\n"), (10, true));
+        assert_eq!(load("fetch_count = 40\n"), (40, false));
+        assert_eq!(load("fetch_count = 20\nfetch_lowered = true\n"), (20, false), "chosen since");
     }
 
     #[test]

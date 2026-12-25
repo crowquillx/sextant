@@ -1358,7 +1358,7 @@ fn price(s: &SettingsState) -> El {
     let listed = crate::engine::translate::listed_within_from(&d.price_check.listed_within).map_or("", |w| w.option());
     col().w_full().gap(4.0)
         .child(section_title("Price check", ""))
-        .child(toggle("Search as soon as the panel opens", "Off: review the filters first, then press Search. Easier on the trade site's rate limit.", d, |c| &mut c.price_check.auto_search))
+        .child(toggle("Search as soon as the panel opens", "Items with a reliable poe.ninja price, such as currency, wait for you to press Search. Off: every item does. Easier on the trade site's rate limit.", d, |c| &mut c.price_check.auto_search))
         .child(choice_row(
             "Default filters",
             "Quick picks the modifiers that matter; Exact matches every roll.",
@@ -1370,7 +1370,7 @@ fn price(s: &SettingsState) -> El {
         .child(field_row(s, "Minimum roll", "Percent of the item's own roll used as the search minimum.", F::MinRoll, 80.0, "90"))
         .child(field_row(s, "Broad minimum roll", "Percent of the item's roll used as the minimum for Broad filters.", F::BroadRoll, 80.0, "75"))
         .child(toggle("Exact filters also set a maximum", "Exact then matches the item's rolls on both sides instead of “at least”.", d, |c| &mut c.price_check.exact_sets_max))
-        .child(field_row(s, "Listings to load", "10–100. Every 10 listings is one request to the trade site, so higher numbers are slower.", F::FetchCount, 80.0, "20"))
+        .child(field_row(s, "Listings to load", "10–100. Every 10 listings is one request to the trade site, so higher numbers are slower and reach its rate limit sooner.", F::FetchCount, 80.0, "10"))
         .child(choice_row(
             "Sellers",
             "Which listings a search starts with. “From the switches” follows the two switches below.",
