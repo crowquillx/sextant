@@ -119,6 +119,31 @@ fn old_prices_do_not_outlive_a_change_of_league() {
     drop_other_league(&mut None, "Covens");
 }
 
+/// Opening a tab or searching the sales asks for prices each time: those held are kept unless a
+/// load could bring others.
+#[test]
+fn fresh_prices_are_not_loaded_again() {
+    let aged = |secs: u64| {
+        let mut index = ninja_index();
+        index.fetched_at -= secs;
+        index
+    };
+    let refresh = crate::engine::PRICE_REFRESH.as_secs();
+    assert!(still_fresh(&aged(0), "Standard") && still_fresh(&aged(refresh - 60), "Standard"));
+    assert!(!still_fresh(&aged(refresh), "Standard"), "due");
+    assert!(!still_fresh(&aged(0), "Covens"), "another league's");
+    // Old ones, whether newer ones are on their way or could not be loaded.
+    let mut old = aged(0);
+    old.stale = true;
+    assert!(!still_fresh(&old, "Standard"));
+    old.refresh_error = Some("no route".into());
+    assert!(!still_fresh(&old, "Standard"));
+    // Dated by a clock that was ahead.
+    let mut ahead = aged(0);
+    ahead.fetched_at += 86_400;
+    assert!(!still_fresh(&ahead, "Standard"));
+}
+
 /// Old prices say how old they are and that newer ones are coming, not that something failed;
 /// the newer ones then take their place on the open check, whatever either has to say.
 #[test]

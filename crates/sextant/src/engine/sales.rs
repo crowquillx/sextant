@@ -500,6 +500,8 @@ impl Engine {
         self.sales.query = (window.min(WINDOWS.len() - 1), filter);
         self.refresh_prices(self.active);
         self.refresh_sales_view();
+        // The view may just have opened the log: prices that came before that are noted now.
+        self.keep_sale_rates(self.active);
         if self.sales.per[self.active as usize].asked.is_none_or(|t| t.elapsed() >= MERCHANT_MIN_POLL) {
             self.read_sales(self.active, false);
         }
