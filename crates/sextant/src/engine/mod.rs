@@ -248,6 +248,8 @@ pub struct Engine {
     focus_tracked: bool,
     /// One of Sextant's own windows (settings) has the keyboard: overlays stay, nothing is typed.
     own_focused: bool,
+    /// The panel has been shown since the start: its graphics device exists.
+    panel_opened: bool,
     /// The last game window seen focused (geometry, output).
     window: Option<WindowInfo>,
     /// Whether the active game is known to be the one played: from its window, from last time,
@@ -476,6 +478,7 @@ impl Engine {
             clicks_armed: false,
             focus_tracked,
             own_focused: false,
+            panel_opened: false,
             window,
             game_settled,
             in_game,
@@ -1117,6 +1120,7 @@ impl Engine {
     }
 
     fn show_panel(&mut self, keys: bool) {
+        self.panel_opened = true;
         let placement = self.panel_placement();
         self.ui.show_panel(placement, keys);
     }
@@ -1228,6 +1232,11 @@ impl Engine {
         self.refresh_status();
         self.tick_retry(now);
         self.tick_trades(now);
+        // The first panel would otherwise wait for the graphics device to be made. Rune keeps a
+        // device made ahead for half a minute after the last call, so away from the game it goes.
+        if !self.panel_opened && self.enabled && self.game_focused() {
+            rune::warm_gpu(Default::default());
+        }
         if self.cfg.hud.guide || self.cfg.hud.session {
             self.refresh_hud();
         }
