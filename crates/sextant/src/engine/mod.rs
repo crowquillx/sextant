@@ -350,6 +350,11 @@ pub struct Engine {
     pob_wanted: Option<compare::PobJob>,
 }
 
+/// Whether `prices` are the ones a load for `league` would bring back from disk unchanged.
+fn holds_fresh_prices(prices: &PriceIndex, league: &str) -> bool {
+    prices.league == league && !prices.stale && prices.age() < PRICE_REFRESH
+}
+
 impl Engine {
     /// Connects to the compositor and starts the helper threads. `portal_hotkeys` says whether
     /// the UI registered the hotkeys with the GlobalShortcuts portal.
@@ -1440,6 +1445,10 @@ impl Engine {
         }
         let Some(ninja) = self.ninja.clone() else { return };
         let ctx = self.g_mut(game);
+        // Fresh prices already held would only be read from disk again.
+        if ctx.prices.as_ref().is_some_and(|p| holds_fresh_prices(p, &league)) {
+            return;
+        }
         // Every view that finds no prices asks for them, also the one that shows a failed load.
         if ctx.prices_loading || !ctx.prices_hold.allows(&league, Instant::now()) {
             return;

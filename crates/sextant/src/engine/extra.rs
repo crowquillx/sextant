@@ -374,6 +374,7 @@ impl Engine {
         self.refresh_sales_view();
         self.push_filter_catalog();
         self.push_price_footer();
+        self.refresh_modref();
         // A fresh install has no league yet: find the current one (once the game is known).
         if self.game_settled {
             self.ensure_league(game);

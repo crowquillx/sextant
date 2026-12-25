@@ -109,10 +109,11 @@ fn guide(s: &HudState) -> El {
 
 /// A ticking time beside a truncated title. Its box is sized by the number of characters, not by
 /// the glyphs, so the title's room stays put as the digits change: otherwise "Shoreline Hideout ·
-/// level 65" truncates and untruncates every few seconds.
+/// level 65" truncates and untruncates every few seconds. The digits land at once: a glide of a
+/// fraction of a pixel cannot be seen and draws the overlay some 25 times for every second shown.
 fn clock(time: &str, color: rune::Color) -> El {
     let width = time.chars().count() as f32 * 7.6;
-    row().w(width).justify_end().child(text(time.to_owned()).font(theme::NUM).color(color))
+    row().w(width).justify_end().instant_changes().child(text(time.to_owned()).font(theme::NUM).color(color))
 }
 
 fn session(s: &HudState) -> El {
@@ -161,7 +162,7 @@ fn session(s: &HudState) -> El {
     }
     if let Some((time, running)) = &v.timer {
         c = c.child(
-            row().w_full().gap(6.0).center_y()
+            row().w_full().gap(6.0).center_y().instant_changes()
                 .child(theme::caption("Stopwatch"))
                 .child(text(time.clone()).font(theme::NUM).color(if *running { p.accent } else { p.muted }))
                 .child(spacer())
@@ -170,10 +171,10 @@ fn session(s: &HudState) -> El {
         );
     }
     for (label, time) in &v.splits {
-        c = c.child(row().w_full().gap(6.0).center_y().child(theme::caption(label)).child(spacer()).child(text(time.clone()).font(theme::NUM).color(p.text)));
+        c = c.child(row().w_full().gap(6.0).center_y().instant_changes().child(theme::caption(label)).child(spacer()).child(text(time.clone()).font(theme::NUM).color(p.text)));
     }
     if !v.stats.is_empty() {
-        let mut grid = row().w_full().gap(12.0).flex_wrap();
+        let mut grid = row().w_full().gap(12.0).flex_wrap().instant_changes();
         for (k, val) in &v.stats {
             grid = grid.child(col().gap(1.0).child(theme::caption(k)).child(text(val.clone()).font(theme::NUM).color(p.text)));
         }

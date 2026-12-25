@@ -66,7 +66,8 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
     let p = pal();
     let id = c.id;
     let accent = if c.incoming { p.good } else { p.info };
-    let mut head = row().w_full().gap(6.0).center_y()
+    // The age ticks: what it moves beside it lands at once instead of gliding part of a pixel.
+    let mut head = row().w_full().gap(6.0).center_y().instant_changes()
         .child(el().px(5.0).h(16.0).center().radius(theme::R).fill(accent.alpha(0.16)).child(text(if c.incoming { "SELL" } else { "BUY" }).font(theme::CAPTION).color(accent)))
         .child(text(c.player.clone()).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(c.player.clone()));
     if c.selected {
