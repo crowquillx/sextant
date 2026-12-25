@@ -890,3 +890,85 @@ fn long_life_past_the_limit() {
         for r in h.readings.iter().rev().take(30) { assert_eq!(h.whole(r).unwrap().snap.items[0].count, r.snap.total_chaos as u32, "round {round}"); }
     }
 }
+
+/// The older file and its backup, byte for byte and with their times and modes.
+fn older_files(d: &Path) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
+    let all = names(d).into_iter().filter(|n| n.starts_with(WHOLE) || n.starts_with(EARLIEST));
+    all.map(|n| (n.clone(), std::fs::read(d.join(&n)).unwrap_or_default(), std::fs::metadata(d.join(&n)).unwrap().modified().unwrap())).collect()
+}
+
+#[test]
+fn a_damaged_older_file_is_left_alone_and_taken_in_once_it_is_whole() {
+    for (file, damage) in [(WHOLE, "[{"), (WHOLE, " "), (WHOLE, "[null]"), (EARLIEST, "{")] {
+        let (d, b) = (dir("older-damaged"), small());
+        std::fs::write(d.join(file), damage).unwrap();
+        let before = older_files(&d);
+        let (mut h, unsaved) = load(d.clone());
+        assert!(!unsaved && h.readings.is_empty());
+        for t in 0..DETAILED_PER_SERIES as u64 {
+            h.push(Arc::new(at(&b, 50_000 + t)));
+        }
+        assert!(h.save());
+        assert!(!load(d.clone()).1, "nothing new to convert");
+        assert_eq!(older_files(&d), before, "{file} is neither moved nor written");
+        // Repaired: its readings are older than ours, which lose neither list nor place.
+        std::fs::remove_file(d.join(file)).unwrap();
+        write_whole(&d, &[at(&b, 1_000), at(&b, 2_000)]);
+        let before = older_files(&d);
+        let ours: Vec<u64> = (50_000..50_000 + DETAILED_PER_SERIES as u64).collect();
+        assert_eq!(again(&d), [vec![1_000, 2_000], ours].concat());
+        let h = load(d.clone()).0;
+        assert!(h.readings[2..].iter().all(|r| h.whole(r).is_some_and(|w| !w.snap.items.is_empty())));
+        assert_eq!(older_files(&d), before);
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[test]
+fn the_backup_of_a_damaged_older_file_is_used_and_neither_is_touched() {
+    let (d, b) = (dir("older-bak"), small());
+    let old: Vec<Snapshot> = (1..=3).map(|t| at(&b, t * 1000)).collect();
+    std::fs::write(d.join(format!("{WHOLE}.bak")), serde_json::to_vec(&old[..2]).unwrap()).unwrap();
+    std::fs::write(d.join(WHOLE), "[{").unwrap();
+    let before = older_files(&d);
+    for _ in 0..2 {
+        assert_eq!(again(&d), [1000, 2000]);
+    }
+    assert!(!load(d.clone()).1, "converted once");
+    assert_eq!(older_files(&d), before);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_older_file_that_may_not_be_read_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (d, b) = (dir("older-mode"), small());
+    write_whole(&d, &[at(&b, 1_000)]);
+    let mode = |m| std::fs::set_permissions(d.join(WHOLE), std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    if std::fs::read(d.join(WHOLE)).is_err() {
+        assert!(again(&d).is_empty());
+        assert_eq!(names(&d).iter().filter(|n| n.starts_with(WHOLE)).count(), 1);
+        // Only its mode changes, not its time.
+        mode(0o600);
+        assert_eq!(again(&d), [1_000]);
+    }
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// A value that JSON cannot hold would make a file that no start can read.
+#[test]
+fn a_reading_that_would_not_read_back_never_replaces_a_good_file() {
+    let d = dir("unreadable-back");
+    let (mut h, mut player) = saved(&d, 3);
+    let before = std::fs::read(d.join(TOTALS)).unwrap();
+    let mut odd = player.next();
+    odd.snap.total_chaos = f64::INFINITY;
+    h.push(Arc::new(odd));
+    assert!(!h.save());
+    assert_eq!(std::fs::read(d.join(TOTALS)).unwrap(), before);
+    assert_eq!(names(&d.join(ITEMS)).len(), 3);
+    assert_eq!(load(d.clone()).0.readings.len(), 3);
+    let _ = std::fs::remove_dir_all(d);
+}

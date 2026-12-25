@@ -10,6 +10,8 @@
 //! or subtracted when they describe the same thing; when they do not, the reason is shown.
 
 mod shelf;
+#[path = "../../../../target/hunt/harness.rs"]
+pub mod harness;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1478,6 +1480,7 @@ impl Engine {
     /// The answer; `Err` is an item list that could not be read. That is no problem when a save
     /// removed it meanwhile.
     pub(super) fn on_stash_compared(&mut self, pair: Compared, result: Result<Option<Vec<SnapshotChange>>, LostItems>) {
+        harness::compared(&result);
         if let Err(lost) = &result {
             self.stash_history.lose(lost);
         }
@@ -1717,6 +1720,7 @@ impl Engine {
     }
 
     pub(super) fn on_stash_progress(&mut self, text: String) {
+        if text == "harness" { return self.harness_tick(); }
         if !self.stash_progress.is_empty() {
             self.stash_progress = text.clone();
             self.ui.update_panel(move |s| s.stash.progress = text);
@@ -1764,6 +1768,7 @@ impl Engine {
     }
 
     pub(super) fn on_stash_saved(&mut self, saved: Saved) {
+        self.harness_saved(&saved);
         self.stash_progress.clear();
         self.stash_history = saved.history;
         if let Some((snap, book)) = saved.read {
@@ -2408,3 +2413,7 @@ mod tests {
         assert_eq!(other.marks("Standard", tab, 0.0).unwrap().read_at, 5_000);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../target/hunt/stashbench.rs"]
+mod huntbench;

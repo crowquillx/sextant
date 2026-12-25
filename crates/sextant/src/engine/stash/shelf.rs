@@ -14,6 +14,10 @@
 //! computer's clock can run ahead and be put right. What an older version adds to its own file
 //! was added after everything here, since a start of this version takes it in at once.
 //!
+//! Nothing is relied on before it was checked: a file is only replaced by one that reads back as
+//! what is in memory, and is compared with what was meant once it is written. The file of an
+//! older version is only ever read, damaged or not.
+//!
 //! The names are numbers rather than anything made from the account or the league, so no name
 //! can point elsewhere or be shared by two series.
 
@@ -66,6 +70,8 @@ struct Totals {
     #[serde(default)]
     taken_over: Option<Stamp>,
     #[serde(default)]
+    older_unread: bool,
+    #[serde(default)]
     taken: Vec<Mark>,
     readings: Vec<Snapshot>,
 }
@@ -74,6 +80,7 @@ struct Totals {
 struct TotalsRef<'a> {
     last_id: u64,
     taken_over: &'a Option<Stamp>,
+    older_unread: bool,
     taken: &'a [Mark],
     readings: Vec<Cow<'a, Snapshot>>,
 }
@@ -89,6 +96,9 @@ pub struct History {
     taken_over: Option<Stamp>,
     /// Every reading ever taken over from such a file, those the limits have dropped here too.
     taken: Vec<Mark>,
+    /// Such a file could not be read, or not all of it. What it turns out to have later is older
+    /// than what was added here meanwhile.
+    older_unread: bool,
     /// Readings of an older version's file are in here and not all saved yet.
     taking_over: bool,
 }
@@ -98,7 +108,7 @@ impl History {
     /// when that version has added to it since; its file is left as it is.
     pub fn load(dir: PathBuf) -> History {
         let kept: Totals = store::load(&dir.join(TOTALS), LABEL);
-        let mut history = History { readings: kept.readings.into_iter().map(Arc::new).collect(), dir, last_id: kept.last_id, taken_over: kept.taken_over, taken: kept.taken, taking_over: false };
+        let mut history = History { readings: kept.readings.into_iter().map(Arc::new).collect(), dir, last_id: kept.last_id, taken_over: kept.taken_over, taken: kept.taken, older_unread: kept.older_unread, taking_over: false };
         let named = history.readings.len();
         history.take_in_unnamed();
         history.take_over(named);
@@ -145,19 +155,18 @@ impl History {
             return;
         }
         let path = self.dir.join(&found.file);
-        let old: Vec<Snapshot> = if found.file == WHOLE {
-            store::load(&path, LABEL)
-        } else {
-            store::load::<Vec<Legacy>>(&path, "Stash history (earlier format)").into_iter().map(Snapshot::from).collect()
-        };
+        let (old, all_read) = read_older(&path);
         let here: Vec<Mark> = self.readings[..named].iter().map(|r| mark(r)).collect();
         let mut unnamed = self.readings.split_off(named);
         let mut first_taken = None;
         let mut added = Vec::new();
         let mut taken = Vec::new();
+        // A file with nothing in it that was there before is one the older version began anew.
+        let mut repaired = self.taken.is_empty();
         for s in old {
             let m = mark(&s);
             if self.taken.iter().any(|t| same_reading(t, &m)) {
+                repaired = true;
                 continue;
             }
             taken.push(m.clone());
@@ -177,14 +186,25 @@ impl History {
         // lists were written after some of its own. With no totals, that file came first; that
         // misplaces, but does not lose, a first reading whose save was cut short before them.
         let (before, after): (Vec<_>, Vec<_>) = unnamed.into_iter().partition(|r| named > 0 && first_taken.is_none_or(|id| r.items_file < Some(id)));
-        self.readings.extend(before.into_iter().chain(added).chain(after));
+        let new = !taken.is_empty();
+        self.taken.extend(taken);
+        if self.older_unread && repaired && named > 0 {
+            // In front, where the limits drop first: nothing kept here makes room for it.
+            self.readings.splice(..0, added);
+            self.readings.extend(before.into_iter().chain(after));
+        } else {
+            self.readings.extend(before.into_iter().chain(added).chain(after));
+        }
         if named > 0 {
             cap(&mut self.readings);
         }
-        self.taken.extend(taken);
-        // Taken after reading: a damaged file was replaced by its backup meanwhile.
-        self.taken_over = Stamp::of(&self.dir, &found.file);
-        self.taking_over = true;
+        if all_read {
+            self.taken_over = Some(found);
+        }
+        // One that was not read is tried again at every start: making it readable need not
+        // change its time.
+        self.older_unread = !all_read;
+        self.taking_over = new || all_read;
     }
 
     /// Adds a reading and keeps the history within bounds.
@@ -207,9 +227,11 @@ impl History {
                 id += 1;
             }
             let path = item_path(&self.dir, id);
-            if let Err(e) = store::save(&path, &**r, true) {
-                // What there was room for would only be in the way of the totals.
+            let same = |bytes: &[u8]| serde_json::from_slice::<Snapshot>(bytes).is_ok_and(|back| back == **r);
+            if let Err(e) = write_checked(&path, &**r, same) {
+                // No totals name it, and what there was room for would only be in their way.
                 let _ = std::fs::remove_file(path.with_extension("json.tmp"));
+                let _ = std::fs::remove_file(&path);
                 status::error(ITEMS_SAVE, LABEL, format!("Cannot save {}: {e}", path.display()), "Check free space and permissions of the state directory.");
                 all_written = false;
                 break;
@@ -230,9 +252,18 @@ impl History {
             store::sync_dir(&self.dir);
         }
         let readings = self.readings.iter().map(|r| if r.trimmed || r.items_file.is_some() { Cow::Borrowed(&**r) } else { Cow::Owned(r.without_items(None)) }).collect();
-        if !store::save_reporting(&self.dir.join(TOTALS), LABEL, &TotalsRef { last_id: self.last_id, taken_over: &self.taken_over, taken: &self.taken, readings }, true) {
+        let totals = TotalsRef { last_id: self.last_id, taken_over: &self.taken_over, older_unread: self.older_unread, taken: &self.taken, readings };
+        let same = |bytes: &[u8]| {
+            serde_json::from_slice::<Totals>(bytes).is_ok_and(|back| {
+                back.last_id == totals.last_id && back.taken_over == *totals.taken_over && back.older_unread == totals.older_unread && back.taken == totals.taken && back.readings.iter().eq(totals.readings.iter().map(|r| &**r))
+            })
+        };
+        let (path, key) = (self.dir.join(TOTALS), format!("state.{TOTALS}.save"));
+        if let Err(e) = write_checked(&path, &totals, same) {
+            status::error(&key, LABEL, format!("Cannot save {}: {e}", path.display()), "Check free space and permissions of the state directory.");
             return false;
         }
+        status::clear(&key);
         self.taking_over = false;
         self.sweep();
         all_written
@@ -312,6 +343,57 @@ fn item_path(dir: &Path, id: u64) -> PathBuf {
     dir.join(ITEMS).join(format!("{id}.json"))
 }
 
+/// Saves `value` if `same` says that its text reads back as it, and compares the file with that
+/// text afterwards.
+fn write_checked<T: Serialize>(path: &Path, value: &T, same: impl Fn(&[u8]) -> bool) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(value).map_err(std::io::Error::other)?;
+    if !same(&bytes) {
+        return Err(std::io::Error::other("it would not read back the same"));
+    }
+    store::save_bytes(path, &bytes, true)?;
+    if std::fs::read(path)? != bytes {
+        return Err(std::io::Error::other("the file does not hold what was written"));
+    }
+    Ok(())
+}
+
+/// Reads the history file of an older version, or its backup when it cannot be used, and says
+/// whether it was the file itself. Neither is moved, repaired or written: unlike the files of
+/// this version they are the only copy of what is in them.
+fn read_older(path: &Path) -> (Vec<Snapshot>, bool) {
+    const READ: &str = "state.stash-older";
+    let parse = |path: &Path| -> Result<Vec<Snapshot>, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot be read ({e})"))?;
+        if text.trim().is_empty() {
+            return Err("is empty".to_owned());
+        }
+        let damaged = |e: serde_json::Error| format!("is damaged ({e})");
+        if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(EARLIEST)) {
+            return serde_json::from_str::<Vec<Legacy>>(&text).map(|old| old.into_iter().map(Snapshot::from).collect()).map_err(damaged);
+        }
+        serde_json::from_str(&text).map_err(damaged)
+    };
+    let problem = match parse(path) {
+        Ok(old) => {
+            status::clear(READ);
+            return (old, true);
+        }
+        Err(problem) => problem,
+    };
+    let bak = path.with_extension("json.bak");
+    let empty = std::fs::metadata(path).is_ok_and(|m| m.len() == 0);
+    if empty && !bak.exists() {
+        // Nothing yet, as for every other state file.
+        return (Vec::new(), true);
+    }
+    let (old, used) = match parse(&bak) {
+        Ok(old) => (old, "its backup was used"),
+        Err(_) => (Vec::new(), "the readings in it are not shown"),
+    };
+    status::warn(READ, LABEL, format!("{} {problem}; {used}.", path.display()), "It was left as it is and is tried again at the next start.");
+    (old, false)
+}
+
 /// The item lists on disk, and the unfinished ones a crash left (`.json.tmp`). Files that were
 /// put aside as damaged are not among them.
 fn item_files(dir: &Path) -> Vec<(u64, PathBuf)> {
@@ -364,3 +446,7 @@ fn read_items(dir: &Path, id: u64, of: Option<&Snapshot>) -> Result<Snapshot, Lo
 #[cfg(test)]
 #[path = "shelf_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../../target/hunt/review2.rs"]
+mod review_tests;

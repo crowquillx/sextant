@@ -452,6 +452,7 @@ impl Engine {
             .ok()
         };
 
+        stash::harness::make();
         let (active, game_settled) = match cfg.general.game {
             GameChoice::Poe1 => (Game::Poe1, true),
             GameChoice::Poe2 => (Game::Poe2, true),
@@ -667,6 +668,7 @@ impl Engine {
         if self.game_settled {
             self.sync_game();
         }
+        self.harness_start();
         self.save_older_history();
         self.open_secrets();
         self.report_clicks();
