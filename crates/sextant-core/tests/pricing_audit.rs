@@ -834,6 +834,12 @@ fn market_text_resolves_uniques() {
     assert!(matches!(d.market_target(" Chaos Orb "), Some(MarketTarget::Exchange(e)) if e.id == "chaos"));
     let chaos = PriceQuery::for_market_target(Game::Poe1, &d.market_target("Chaos Orb").unwrap(), &QueryDefaults::default());
     assert_eq!(chaos.to_exchange_json().unwrap()["query"], json!({ "status": { "option": "online" }, "have": ["divine"], "want": ["chaos"] }));
+    // Nothing of the user's own list left to pay with: the game's usual currencies.
+    let only_divine = QueryDefaults { exchange_have: vec!["divine".into()], ..QueryDefaults::default() };
+    let divine = PriceQuery::for_market_target(Game::Poe1, &d.market_target("Divine Orb").unwrap(), &only_divine);
+    assert_eq!(divine.exchange.unwrap().have, ["chaos"]);
+    let copied = parse_item("Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 1/20\n", Game::Poe1, d).unwrap();
+    assert_eq!(PriceQuery::suggest(&copied, Profile::QuickPrice, &only_divine).exchange.unwrap().have, ["chaos"]);
     assert!(matches!(d.market_target("Vaal Regalia"), Some(MarketTarget::Item(e)) if e.base_type == "Vaal Regalia"));
     assert!(matches!(d.market_target("Kinetic Blast of Clustering"), Some(MarketTarget::Item(e)) if e.disc.is_some()));
     assert_eq!(d.market_target("some words that name nothing"), None);

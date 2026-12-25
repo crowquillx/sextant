@@ -658,6 +658,18 @@ pub fn default_exchange_have(game: Game) -> Vec<String> {
     ids.iter().map(|s| s.to_string()).collect()
 }
 
+/// What to pay for `want` with: the user's own currencies without it, and the game's usual ones
+/// when none is left.
+fn exchange_have_for(game: Game, want: &str, defaults: &QueryDefaults) -> Vec<String> {
+    let mut have = defaults.exchange_have.clone();
+    have.retain(|h| h != want);
+    if have.is_empty() {
+        have = default_exchange_have(game);
+        have.retain(|h| h != want);
+    }
+    have
+}
+
 /// Builds a bulk exchange query from what the user typed: names as shown in game, or exchange ids.
 /// `have` may list several currencies separated by commas; empty means the game's usual currencies.
 pub fn resolve_exchange(data: &GameData, have: &str, want: &str) -> Result<ExchangeQuery, ExchangeError> {
@@ -897,6 +909,23 @@ fn less_is_better(text: &str) -> bool {
         || any(&["enemies", "exposure", "abyssal wasting"]) && text.contains("resistance");
     // "#% reduced Effect of Curses on you" counts the other way round.
     burden != any(&["reduced", " less ", "fewer", "slower"])
+}
+
+/// Whether a positive value of a trade text is a drawback. Stricter than [`less_is_better`]: "#% of
+/// Damage taken Recouped as Life" and "#% increased Damage per Curse on you" are good to have.
+fn is_drawback(text: &str) -> bool {
+    let text = text.to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if any(&["% of ", "chance", "aura", "reduced", " less "]) {
+        return false;
+    }
+    any(&[
+        "increased attribute requirements", "cost of skills", "to total mana cost", "skills cost +#", "reservation of skills", "charges per use", "speed penalty",
+        "seconds to cooldown", "minions take #%", "soul gain prevention duration", "souls per use", "mana cost of lightning skills", "reservation multiplier",
+    ]) || text.ends_with(" reservation")
+        || text.trim_start_matches('+').starts_with('#') && any(&["damage taken", " requirement"])
+        || any(&["effect of", "duration of", "magnitude of", "duration on you"]) && text.contains(" on you") && any(&["curse", "ailment", "bleed", "poison", "stun", "freeze", "chill", "shock"])
+        || text.starts_with("enemies") && text.contains("resistance")
 }
 
 /// Filters the item provides beyond the typed fields of [`MiscFilters`].
@@ -1159,10 +1188,8 @@ impl PriceQuery {
         let mut q = PriceQuery::empty(game, defaults);
         match target {
             MarketTarget::Exchange(entry) => {
-                let mut have = if defaults.exchange_have.is_empty() { default_exchange_have(game) } else { defaults.exchange_have.clone() };
-                have.retain(|h| *h != entry.id);
                 q.exchange_id = Some(entry.id.clone());
-                q.exchange = Some(ExchangeQuery::new(have, vec![entry.id.clone()]));
+                q.exchange = Some(ExchangeQuery::new(exchange_have_for(game, &entry.id, defaults), vec![entry.id.clone()]));
                 q.base_type = Some(entry.text.clone());
                 q.use_base_type = true;
             }
@@ -1375,7 +1402,11 @@ impl PriceQuery {
                     Says::Version | Says::Nothing => {}
                 }
                 let exact_max = profile == Profile::ExactMatch && defaults.exact_sets_max;
-                if v >= 0.0 {
+                if v > 0.0 && is_drawback(text) {
+                    // As bad as this one or milder.
+                    max = Some(v);
+                    min = exact_max.then_some(v);
+                } else if v >= 0.0 {
                     min = Some(scaled(v, fraction));
                     max = exact_max.then_some(v);
                 } else if less_is_better(text) {
@@ -1619,12 +1650,7 @@ impl PriceQuery {
         // --- bulk exchange -----------------------------------------------------------------
         let exchange = item.is_bulk().then(|| {
             let id = item.exchange_id.clone().unwrap_or_default();
-            let mut have = defaults.exchange_have.clone();
-            if have.is_empty() {
-                have = default_exchange_have(game);
-            }
-            have.retain(|h| *h != id);
-            let mut ex = ExchangeQuery::new(have, vec![id]);
+            let mut ex = ExchangeQuery::new(exchange_have_for(game, &id, defaults), vec![id]);
             // The stack the user is holding is the quantity they are pricing; it scales offers through
             // `exchange_lots` but is not sent as a minimum stock unless the user asks for that.
             ex.quantity = item.stack_size.map(|s| s.count).filter(|c| *c > 1);

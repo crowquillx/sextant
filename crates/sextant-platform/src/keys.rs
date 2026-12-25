@@ -790,7 +790,7 @@ impl Chord {
         let unsupported = || {
             Error::unsupported(
                 format!("`{self}` as a portal shortcut"),
-                "the GlobalShortcuts portal backend cannot express this key; bind it through the                  evdev listener or a compositor keybind running `sextant trigger <action>`",
+                "the GlobalShortcuts portal backend cannot express this key; bind it through the evdev listener or a compositor keybind running `sextant trigger <action>`",
             )
         };
         let key = match self.key {
@@ -1014,6 +1014,16 @@ impl<'de> Deserialize<'de> for Chord {
         let text = String::deserialize(deserializer)?;
         Chord::parse(&text).map_err(serde::de::Error::custom)
     }
+}
+
+/// The other case of a letter, when it is one character that turns back into `c`: `ß`
+/// (upper case "SS") or a dotless `ı` (upper case `I`, which lowers to `i`) have none, so
+/// a hotkey on them is not quietly put on another key.
+pub(crate) fn other_case<I: Iterator<Item = char>>(c: char, change: impl Fn(char) -> I) -> Option<char> {
+    let mut it = change(c);
+    let (one, more) = (it.next()?, it.next());
+    let back: String = if one.is_lowercase() { one.to_uppercase().collect() } else { one.to_lowercase().collect() };
+    (more.is_none() && one != c && back == c.to_string()).then_some(one)
 }
 
 #[cfg(test)]

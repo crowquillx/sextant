@@ -61,8 +61,9 @@ sleep 1
 stamp() { date '+%Y/%m/%d %H:%M:%S'; }
 say() { printf '%s 1000 cff945b9 [INFO Client 4242] %s\n' "$(stamp)" "$1" >> "$log"; }
 dbg() { printf '%s 1000 1186a0e0 [DEBUG Client 4242] %s\n' "$(stamp)" "$1" >> "$log"; }
-# Wait for the trade data (first run downloads a few megabytes).
-for _ in $(seq 60); do sleep 1; "$bin" check "$item" >/dev/null 2>&1 || continue; grep -q "Still loading" "$out/sextant.log" 2>/dev/null || true; [ -n "$(ls "$cache/sextant" 2>/dev/null | grep -c stats || true)" ] && break; done
+# Wait for the trade data (first run downloads a few megabytes); the static list comes last.
+data=poe1; [ "${E2E_GAME:-}" = poe2 ] && data=poe2
+for _ in $(seq 60); do sleep 1; "$bin" check "$item" >/dev/null 2>&1 || continue; [ -s "$cache/sextant/${data}_static.json" ] && break; done
 sleep 6
 "$bin" check "$item" || true
 sleep ${E2E_WAIT:-7}; grim "$out/1-price.png"

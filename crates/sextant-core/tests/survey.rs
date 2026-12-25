@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use sextant_core::{Game, parse_item};
+use sextant_core::{Game, Profile, parse_item};
 
 /// Every fixture parses, and the overall stat match rate stays high.
 #[test]
@@ -62,8 +62,10 @@ fn dump_query() {
     for spec in spec.split(',') {
         let (g, name) = spec.split_once('/').expect("game/name");
         let game = if g == "poe1" { Game::Poe1 } else { Game::Poe2 };
+        let (name, profile) = name.split_once(':').unwrap_or((name, "QuickPrice"));
+        let profile = Profile::ALL.into_iter().find(|p| format!("{p:?}") == profile).unwrap_or_else(|| panic!("no profile {profile}"));
         let item = item(game, name);
-        let q = sextant_core::PriceQuery::suggest(&item, sextant_core::Profile::QuickPrice, &sextant_core::QueryDefaults::default());
+        let q = sextant_core::PriceQuery::suggest(&item, profile, &sextant_core::QueryDefaults::default());
         println!("TRADE {spec} {}", q.to_trade_json());
         if let Some(ex) = q.to_exchange_json() {
             println!("EXCHANGE {spec} {ex}");

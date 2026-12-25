@@ -345,8 +345,12 @@ impl Emitter {
 pub(crate) struct Running {
     pub(crate) thread: JoinHandle<()>,
     pub(crate) stop: StopFn,
-    /// What this instance found beyond its backend's inherent limits.
-    pub(crate) state: Option<BackendState>,
+    pub(crate) found: Option<Arc<Mutex<Found>>>,
+}
+
+/// What a running backend found beyond its inherent limits. It may change while it runs.
+pub(crate) struct Found {
+    pub(crate) state: BackendState,
     /// Extra detail for [`FocusWatcher::reason`].
     pub(crate) note: Option<String>,
 }
@@ -356,8 +360,7 @@ impl Running {
         Running {
             thread,
             stop,
-            state: None,
-            note: None,
+            found: None,
         }
     }
 }
@@ -368,7 +371,7 @@ impl Running {
 pub struct FocusWatcher {
     backend: FocusBackend,
     reason: String,
-    state: BackendState,
+    found: Option<Arc<Mutex<Found>>>,
     events: Receiver<FocusEvent>,
     current: Arc<Mutex<Option<WindowInfo>>>,
     stop: Option<StopFn>,
@@ -488,24 +491,14 @@ impl FocusWatcher {
                 (None, "focus is assumed".to_string())
             }
         };
-        let mut state = backend.inherent_state();
-        let mut reason = reason;
-        let (thread, stop) = match running {
-            Some(running) => {
-                if let Some(found) = running.state {
-                    state = found;
-                }
-                if let Some(note) = running.note {
-                    reason = format!("{reason}; {note}");
-                }
-                (Some(running.thread), Some(running.stop))
-            }
-            None => (None, None),
+        let (thread, stop, found) = match running {
+            Some(running) => (Some(running.thread), Some(running.stop), running.found),
+            None => (None, None, None),
         };
         Ok(FocusWatcher {
             backend,
             reason,
-            state,
+            found,
             events,
             current,
             stop,
@@ -521,7 +514,7 @@ impl FocusWatcher {
         let watcher = FocusWatcher {
             backend,
             reason: "test double".to_string(),
-            state: backend.inherent_state(),
+            found: None,
             events,
             current,
             stop: None,
@@ -552,7 +545,7 @@ impl FocusWatcher {
         Ok(FocusWatcher {
             backend: FocusBackend::Umbriel,
             reason: "explicit Umbriel socket".to_string(),
-            state: BackendState::Working,
+            found: running.found,
             events,
             current,
             stop: Some(running.stop),
@@ -567,8 +560,12 @@ impl FocusWatcher {
     }
 
     /// Why this backend was chosen (and why better ones were skipped).
-    pub fn reason(&self) -> &str {
-        &self.reason
+    pub fn reason(&self) -> String {
+        let note = self.found.as_ref().and_then(|found| found.lock().unwrap_or_else(|p| p.into_inner()).note.clone());
+        match note {
+            Some(note) => format!("{}; {note}", self.reason),
+            None => self.reason.clone(),
+        }
     }
 
     /// True when focus cannot be tracked. Callers then have nothing but the
@@ -579,9 +576,13 @@ impl FocusWatcher {
     }
 
     /// How well focus tracking works here: the backend's limits, or
-    /// unavailable (with remedy) when focus is merely assumed.
-    pub fn state(&self) -> &BackendState {
-        &self.state
+    /// unavailable (with remedy) when focus is merely assumed. It can change
+    /// while the watcher runs (XWayland coming up or going away).
+    pub fn state(&self) -> BackendState {
+        match &self.found {
+            Some(found) => found.lock().unwrap_or_else(|p| p.into_inner()).state.clone(),
+            None => self.backend.inherent_state(),
+        }
     }
 
     /// The most recently reported focused window.

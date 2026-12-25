@@ -16,7 +16,7 @@ use std::path::Path;
 use crate::config::APP_ID;
 
 fn exe() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(|e| format!("cannot tell where the sextant binary is: {e}"))
+    crate::os::current_exe().map_err(|e| format!("cannot tell where the sextant binary is: {e}"))
 }
 
 #[cfg(not(windows))]

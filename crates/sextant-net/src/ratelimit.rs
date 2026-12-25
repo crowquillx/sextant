@@ -54,7 +54,7 @@ impl Clock for SystemClock {
 pub struct FakeClock {
     now: Mutex<Duration>,
     /// Wall-clock time (since the Unix epoch) when this clock's time was zero.
-    wall_at_zero: Duration,
+    wall_at_zero: Mutex<Duration>,
 }
 
 impl Default for FakeClock {
@@ -67,12 +67,17 @@ impl FakeClock {
     /// A clock whose time zero is `wall` on the wall clock (since the Unix epoch): two of them
     /// stand for two processes started at different times.
     pub fn with_wall(wall: Duration) -> Self {
-        Self { now: Mutex::new(Duration::ZERO), wall_at_zero: wall }
+        Self { now: Mutex::new(Duration::ZERO), wall_at_zero: Mutex::new(wall) }
     }
 
     /// Moves time forward.
     pub fn advance(&self, d: Duration) {
         *self.now.lock().unwrap() += d;
+    }
+
+    /// Moves only the wall clock forward, as when the computer was suspended for `d`.
+    pub fn suspend(&self, d: Duration) {
+        *self.wall_at_zero.lock().unwrap() += d;
     }
 }
 
@@ -84,7 +89,7 @@ impl Clock for FakeClock {
         self.advance(d);
     }
     fn wall(&self) -> Duration {
-        self.wall_at_zero + self.now()
+        *self.wall_at_zero.lock().unwrap() + self.now()
     }
 }
 
@@ -464,7 +469,7 @@ struct Store {
     path: PathBuf,
     name: String,
     id: String,
-    /// Wall-clock time (since the epoch) at the limiter's time zero.
+    /// Wall-clock time (since the epoch) at the limiter's time zero ([`RateLimiter::rebase`]).
     base: Duration,
     /// Length and modification time of the file when this limiter last read or wrote it.
     seen: Option<(u64, SystemTime)>,
@@ -709,12 +714,26 @@ impl RateLimiter {
         self.shared(&mut inner, now, &cfg, |_| ());
     }
 
+    /// Dates the limiter's times anew when the two clocks have come apart: the monotonic one
+    /// stands still while the computer is suspended, and the wall clock can be set. Returns
+    /// whether they had. Less than a second is left alone, or every reading would give the
+    /// same hits other dates and the file would be written each time.
+    fn rebase(&self, store: &mut Store) -> bool {
+        let base = self.clock.wall().saturating_sub(self.now());
+        let apart = base.abs_diff(store.base) >= Duration::from_secs(1);
+        if apart {
+            store.base = base;
+        }
+        apart
+    }
+
     /// Runs `f` on the state with what other processes wrote to the state file taken in, then
     /// writes this limiter's own part back if `f` changed it. The file stays locked meanwhile,
     /// so that two processes cannot both take the last free slot.
     fn shared<R>(&self, inner: &mut Inner, now: Duration, cfg: &LimiterConfig, f: impl FnOnce(&mut Inner) -> R) -> R {
         let Some(mut store) = inner.store.take() else { return f(inner) };
         let _lock = store.lock();
+        self.rebase(&mut store);
         let mut file = store.read();
         inner.take_in(&file, &store, now, cfg);
         let out = f(inner);
@@ -726,7 +745,7 @@ impl RateLimiter {
     /// Takes in the state file again if another process has written it since it was last read.
     fn refresh(&self, inner: &mut Inner, now: Duration, cfg: &LimiterConfig) {
         let Some(mut store) = inner.store.take() else { return };
-        if store.changed() {
+        if self.rebase(&mut store) || store.changed() {
             let file = store.read();
             inner.take_in(&file, &store, now, cfg);
         }
@@ -1480,6 +1499,26 @@ mod tests {
         assert_eq!(b.snapshot().iter().find(|p| p.policy == "trade-search-request-limit").unwrap().blocked_for, Some(Duration::from_millis(50_500)));
         clock.advance(Duration::from_millis(50_500));
         b.acquire("search").unwrap();
+    }
+
+    #[test]
+    fn a_lockout_after_a_suspend_is_dated_by_the_wall_clock() {
+        let (_dir, path) = state_path();
+        let (clock, a) = process(&path, 0);
+        let (_clock, other) = process(&path, 3600);
+        clock.suspend(S(3600));
+        a.update("search", &resp(429, &[("Retry-After", "60")]));
+        // Started within the lockout, and one that was not suspended.
+        let (_clock, b) = process(&path, 3610);
+        assert_eq!(refused_for(b.acquire("search")), Duration::from_millis(50_500));
+        assert_eq!(refused_for(other.acquire("search")), Duration::from_millis(60_500));
+        // The other way round, times other processes write are read as what they are.
+        let (_dir, path) = state_path();
+        let (clock, a) = process(&path, 0);
+        clock.suspend(S(3600));
+        let (_clock, b) = process(&path, 3600);
+        b.update("search", &resp(429, &[("Retry-After", "10")]));
+        assert_eq!(a.wait_time("search"), Duration::from_millis(10_500));
     }
 
     #[test]

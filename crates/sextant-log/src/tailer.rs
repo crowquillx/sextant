@@ -260,10 +260,10 @@ impl TailReader {
 
     /// Reads every complete line appended since the last call.
     ///
-    /// Handles truncation (file shorter than our offset: restart from 0), rotation (path now
-    /// points to another inode: reopen from 0, or the last bytes if only those were asked
-    /// for), a file that goes away and comes back (read on from where it was left) and one that
-    /// does not exist yet. Invalid UTF-8 is replaced lossily. Line endings are stripped.
+    /// Handles truncation (file shorter than our offset) and rotation (path now points to
+    /// another inode), both read from 0, or the last bytes if only those were asked for, a file
+    /// that goes away and comes back (read on from where it was left) and one that does not
+    /// exist yet. Invalid UTF-8 is replaced lossily. Line endings are stripped.
     pub fn read_new(&mut self) -> io::Result<Vec<String>> {
         let mut lines = Vec::new();
         let Some(mut on_disk) = probe(&self.path)? else {
@@ -317,12 +317,11 @@ impl TailReader {
             turned_up = Some(0);
             settled = true;
         } else if len < self.pos {
+            // Cut short in place: what is in it now may be a whole old log, as in a replaced one.
+            self.open(self.restart_at(), on_disk.take())?;
             self.rotated = true;
-            self.arrival = None;
-            self.pos = 0;
-            self.partial.clear();
-            self.overflow = false;
-            self.kept.clear();
+            self.arrival = Some(arrival);
+            turned_up = Some(0);
         }
         // Nothing the game starts between two looks is longer than what is read back. While that
         // is open, no more is read than was there at this look: a copy may be growing.
@@ -905,6 +904,24 @@ mod tests {
             append(&path, b"news\n");
             assert_eq!((r.read_new().unwrap(), r.take_backlog()), (vec!["news".to_owned()], None));
         }
+    }
+
+    /// The cap holds for a file trimmed in place too, and what is left of it is history.
+    #[test]
+    fn a_log_trimmed_in_place_is_read_from_its_end_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        append(&path, numbered(0, 1000, 60).as_bytes());
+        let mut r = TailReader::new(&path, StartAt::LastBytes(300));
+        r.read_new().unwrap();
+        let rest = numbered(500, 500, 60);
+        std::fs::write(&path, &rest).unwrap();
+        written(&path, 3600);
+        let lines = r.read_new().unwrap();
+        assert!((1..8).contains(&lines.len()) && rest.lines().collect::<Vec<_>>().ends_with(&lines.iter().map(String::as_str).collect::<Vec<_>>()), "{lines:?}");
+        assert_eq!((r.take_backlog(), r.take_rotated()), (Some(0), true));
+        append(&path, b"news\n");
+        assert_eq!((r.read_new().unwrap(), r.take_backlog()), (vec!["news".to_owned()], None));
     }
 
     /// The rest of the old file is news even when the new one is history.

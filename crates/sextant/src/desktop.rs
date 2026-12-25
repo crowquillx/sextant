@@ -13,7 +13,7 @@ use sextant_platform::{HotkeyListener, SwallowSwitch, TrackerEvent};
 // The Windows keyboard and mouse hooks can keep a hotkey from the focused application, the way a
 // compositor's own shortcuts do on Linux. They do that only while the game has focus: elsewhere
 // the keys are observed, so Alt+D still works in a browser and Ctrl+wheel still zooms. The
-// engine reports focus through `crate::ipc::set_game_focused`, which forwards it here.
+// engine reports focus through [`game_focused`].
 
 static SWITCH: Mutex<Option<SwallowSwitch>> = Mutex::new(None);
 static FOCUSED: AtomicBool = AtomicBool::new(false);

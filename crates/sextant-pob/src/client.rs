@@ -25,8 +25,14 @@ pub struct WorkerCommand {
 impl WorkerCommand {
     /// This program with the `pob-worker` command.
     pub fn current_exe() -> std::io::Result<WorkerCommand> {
-        Ok(WorkerCommand { program: std::env::current_exe()?, args: vec!["pob-worker".into()] })
+        Ok(WorkerCommand { program: startable(std::env::current_exe()?), args: vec!["pob-worker".into()] })
     }
+}
+
+/// Once an upgrade has replaced the running program, Linux gives a path that does not exist
+/// (`… (deleted)`), but can still start the program itself.
+fn startable(exe: PathBuf) -> PathBuf {
+    if cfg!(target_os = "linux") && !exe.exists() { "/proc/self/exe".into() } else { exe }
 }
 
 /// How long and how much the worker may take.
@@ -338,6 +344,13 @@ mod tests {
 
     fn install() -> Install {
         Install { game: Game::Poe1, root: "/pob".into(), script_dir: "/pob".into(), lua_dir: None, version: "2.69.1".into(), kind: InstallKind::Configured }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_program_still_starts_as_the_worker() {
+        assert_eq!(startable("/bin/sh".into()), PathBuf::from("/bin/sh"));
+        assert_eq!(startable("/nonexistent/sextant (deleted)".into()), PathBuf::from("/proc/self/exe"));
     }
 
     /// A stand-in worker: a shell script reading requests and printing canned replies.

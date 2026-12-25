@@ -1427,7 +1427,8 @@ impl<'a> Bench<'a> {
         let list = self.corrupted_implicits();
         if !list.is_empty() {
             out.implicits.push(("Corrupted implicits".into(), list));
-            out.notes.push("The four outcomes are equally likely as far as players can tell; it is not published. The implicits' percentages hold once it gives an implicit.".into());
+            let odds = if out.results.len() == 4 { "The four outcomes are equally likely as far as players can tell; it is not published." } else { "The outcomes' chances are what players have found; they are not published." };
+            out.notes.push(format!("{odds} The implicits' percentages hold once it gives an implicit."));
         }
         out.notes.push("The item is corrupted either way and can hardly be changed any more.".into());
         if self.metamod() && self.is_equipment() {

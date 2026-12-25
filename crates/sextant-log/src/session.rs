@@ -561,7 +561,8 @@ impl SessionTracker {
                 if let Some(i) = self.current_run {
                     match self.run_kills_base {
                         Some((run, base)) if run == i => self.runs[i].kills = Some(kills.saturating_sub(base)),
-                        _ => self.run_kills_base = Some((i, *kills)),
+                        // Kills an earlier pair of replies counted here stay in the run's count.
+                        _ => self.run_kills_base = Some((i, kills.saturating_sub(self.runs[i].kills.unwrap_or(0)))),
                     }
                 } else if let Some((run, base)) = self.run_kills_base.take() {
                     // Asked again back in the hideout: the difference is the map's kills.

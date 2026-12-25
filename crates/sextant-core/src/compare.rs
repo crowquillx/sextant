@@ -482,13 +482,13 @@ impl Local {
                     "# to armour" => l.global[0] += at(0),
                     "# to evasion rating" => l.global[1] += at(0),
                     "# to maximum energy shield" if armour => l.flat[2] += at(0),
-                    "# to ward" if armour => l.flat[3] += at(0),
+                    "# to ward" | "# to maximum runic ward" if armour => l.flat[3] += at(0),
                     _ if armour => {
                         let raised: &[usize] = match key.as_str() {
                             "#% increased armour" => &[0],
                             "#% increased evasion rating" => &[1],
                             "#% increased energy shield" | "#% increased maximum energy shield" => &[2],
-                            "#% increased ward" => &[3],
+                            "#% increased ward" | "#% increased runic ward" => &[3],
                             "#% increased armour and evasion" | "#% increased armour and evasion rating" => &[0, 1],
                             "#% increased armour and energy shield" => &[0, 2],
                             "#% increased evasion and energy shield" | "#% increased evasion rating and energy shield" => &[1, 2],
@@ -731,6 +731,14 @@ mod tests {
         let mut bare = havoc.clone();
         bare.defences = Defences::default();
         assert_eq!(item_numbers(&bare, None, &WrittenDefences::default()).get(CompareStat::Armour), None);
+    }
+
+    #[test]
+    fn runic_ward_modifiers_count_as_ward() {
+        let text = "Item Class: Body Armours\nRarity: Rare\nDoom Shell\nTest Vest\n--------\nItem Level: 80\n--------\n+25 to maximum Runic Ward (rune)\n20% increased Runic Ward\n";
+        let item = parse_item(text, Game::Poe2, data(Game::Poe2)).unwrap();
+        let base = BaseProps { ward: Some((75, 75)), ..BaseProps::default() };
+        assert_eq!(item_numbers(&item, Some(&base), &WrittenDefences::default()).get(CompareStat::Ward), Some(120.0));
     }
 
     #[test]

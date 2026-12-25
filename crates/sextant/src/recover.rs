@@ -70,7 +70,7 @@ pub fn display_reachable() -> bool {
 pub fn restart(history: &str) -> std::io::Error {
     use std::os::unix::process::CommandExt;
     restore_stderr();
-    let exe = std::env::current_exe().unwrap_or_else(|_| "/proc/self/exe".into());
+    let exe = crate::os::current_exe().ok().filter(|exe| exe.exists()).unwrap_or_else(|| "/proc/self/exe".into());
     std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(RESTARTS_ENV, history).exec()
 }
 

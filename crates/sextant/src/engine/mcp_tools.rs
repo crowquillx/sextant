@@ -469,10 +469,13 @@ fn price_check(src: &dyn Sources, a: &Args) -> ToolResult {
                 Body::Search(b) => Some(b.clone()),
                 Body::Exchange(_) => None,
             };
-            let count = usize::from(pc.fetch_count).clamp(10, 100);
+            let count = usize::from(pc.fetch_count).clamp(10, 100).max(want);
             match src.search(game, &league, &body, count) {
                 Err(e) => match e.retry_after() {
-                    Some(wait) => return Err(format!("The trade site's rate limit is reached: Sextant may search again in {}. Nothing was sent.", fmt_span(wait.as_secs().max(1) as i64))),
+                    Some(wait) => {
+                        let sent = if matches!(e, NetError::RateLimited { local: true, .. }) { "Nothing was sent." } else { "The site refused this search." };
+                        return Err(format!("The trade site's rate limit is reached: Sextant may search again in {}. {sent}", fmt_span(wait.as_secs().max(1) as i64)));
+                    }
                     None => notes.push(format!("The trade search failed: {}", error_text(&e))),
                 },
                 Ok(found) => {
@@ -713,7 +716,7 @@ fn craft_odds(src: &dyn Sources, a: &Args) -> ToolResult {
     let (item, data) = item(src, a, game)?;
     let table = src.mod_table(game).map_err(|e| format!("The game's modifier data could not be loaded: {e}"))?;
     // Prices make the costs; without poe.ninja the odds are still there.
-    let prices = src.prices(game, &src.league(game).unwrap_or_default()).ok();
+    let prices = if src.settings().price_check.ninja { src.league(game).and_then(|league| src.prices(game, &league)).ok() } else { None };
     let mut bench = CraftBench { table: &table, item: &item, data: Some(&data), prices: prices.as_deref(), poe2: None, poe1: Default::default() };
     let bare = bench.view();
     if bare.orbs.is_empty() {
@@ -1091,14 +1094,13 @@ fn campaign_step(a: &Args, fallback: Game) -> ToolResult {
 
 // ---- the live sources --------------------------------------------------------------------------
 
-/// What is loaded once and kept while the server runs.
+/// What is loaded and kept while the server runs.
 #[derive(Default)]
 struct Loaded {
     data: [Option<(Arc<GameData>, Instant)>; 2],
-    filters: [Option<Arc<FilterSchema>>; 2],
-    filters_tried: [bool; 2],
+    filters: [Option<(Arc<FilterSchema>, Instant)>; 2],
     tables: [Option<Arc<ModTable>>; 2],
-    leagues: [Option<String>; 2],
+    leagues: [Option<(String, Instant)>; 2],
     prices: HashMap<(Game, String), Arc<PriceIndex>>,
     trees: HashMap<(Game, String), (Arc<PassiveTree>, String)>,
 }
@@ -1159,8 +1161,8 @@ impl Sources for Live {
         {
             return Ok(d.clone());
         }
-        let client = &self.clients[game as usize];
-        let doc = |kind| self.cache.trade_data(client, kind).map_err(|e| error_text(&e));
+        let (client, cache) = (&self.clients[game as usize], self.cache.clone().with_max_age(DATA_REFRESH));
+        let doc = |kind| cache.trade_data(client, kind).map_err(|e| error_text(&e));
         let (stats, items, statics) = (doc(DataKind::Stats)?, doc(DataKind::Items)?, doc(DataKind::Static)?);
         let data = Arc::new(GameData::from_json(game, &stats.body, &items.body, &statics.body).map_err(|e| e.to_string())?);
         l.data[game as usize] = Some((data.clone(), Instant::now()));
@@ -1170,11 +1172,13 @@ impl Sources for Live {
     fn filters(&self, game: Game) -> Option<Arc<FilterSchema>> {
         let mut l = self.loaded();
         let i = game as usize;
-        if !l.filters_tried[i] {
-            l.filters_tried[i] = true;
-            l.filters[i] = self.cache.trade_data(&self.clients[i], DataKind::Filters).ok().and_then(|doc| FilterSchema::from_json(game, &doc.body).ok()).map(Arc::new);
+        if l.filters[i].as_ref().is_none_or(|(_, at)| at.elapsed() >= DATA_REFRESH) {
+            let doc = self.cache.clone().with_max_age(DATA_REFRESH).trade_data(&self.clients[i], DataKind::Filters).ok();
+            if let Some(schema) = doc.and_then(|doc| FilterSchema::from_json(game, &doc.body).ok()) {
+                l.filters[i] = Some((Arc::new(schema), Instant::now()));
+            }
         }
-        l.filters[i].clone()
+        l.filters[i].as_ref().map(|(schema, _)| schema.clone())
     }
 
     fn mod_table(&self, game: Game) -> Result<Arc<ModTable>, String> {
@@ -1193,16 +1197,23 @@ impl Sources for Live {
             Game::Poe1 => &self.cfg.leagues.poe1,
             Game::Poe2 => &self.cfg.leagues.poe2,
         };
-        if !set.trim().is_empty() {
-            return Ok(set.trim().to_owned());
+        let set = set.trim();
+        // One the app looked up is looked up again, as the app does; one the user chose is not.
+        if !set.is_empty() && (!self.cfg.leagues.is_auto(game as usize) || is_private_league(set)) {
+            return Ok(set.to_owned());
         }
         let mut l = self.loaded();
-        if let Some(found) = &l.leagues[game as usize] {
-            return Ok(found.clone());
+        let kept = &mut l.leagues[game as usize];
+        if let Some((league, at)) = kept
+            && at.elapsed() < super::LEAGUE_RECHECK
+        {
+            return Ok(league.clone());
         }
-        let found = current_league(&self.clients[game as usize], self.ninja.as_ref(), game)?;
-        l.leagues[game as usize] = Some(found.clone());
-        Ok(found)
+        let last = kept.take().map(|(league, _)| league).or_else(|| Some(set.to_owned()).filter(|s| !s.is_empty()));
+        // Offline or the sites are down: what was found last time stays.
+        let league = current_league(&self.clients[game as usize], self.ninja.as_ref(), game).or_else(|e| last.ok_or(e))?;
+        *kept = Some((league.clone(), Instant::now()));
+        Ok(league)
     }
 
     fn prices(&self, game: Game, league: &str) -> Result<Arc<PriceIndex>, String> {
@@ -1264,7 +1275,13 @@ mod tests {
         data: [Arc<GameData>; 2],
         tables: Mutex<[Option<Arc<ModTable>>; 2]>,
         searches: Mutex<Vec<Value>>,
-        limited: bool,
+        /// How many listings each search asked for.
+        counts: Mutex<Vec<usize>>,
+        /// The rate limit refuses searches: here (`true`) or on the site.
+        limited: Option<bool>,
+        no_league: bool,
+        /// The leagues prices were asked for.
+        priced: Mutex<Vec<String>>,
         library: Library,
         pob: bool,
     }
@@ -1278,7 +1295,7 @@ mod tests {
             let mut cfg = Config::default();
             cfg.leagues.poe1 = "Standard".into();
             cfg.leagues.poe2 = "Standard".into();
-            Fixtures { cfg, data: [data(Game::Poe1, "trade"), data(Game::Poe2, "trade2")], tables: Mutex::new([None, None]), searches: Mutex::new(Vec::new()), limited: false, library: Library::default(), pob: false }
+            Fixtures { cfg, data: [data(Game::Poe1, "trade"), data(Game::Poe2, "trade2")], tables: Mutex::new([None, None]), searches: Mutex::new(Vec::new()), counts: Mutex::new(Vec::new()), limited: None, no_league: false, priced: Mutex::new(Vec::new()), library: Library::default(), pob: false }
         }
     }
 
@@ -1313,9 +1330,13 @@ mod tests {
             Ok(table)
         }
         fn league(&self, _: Game) -> Result<String, String> {
+            if self.no_league {
+                return Err("offline".into());
+            }
             Ok("Standard".into())
         }
         fn prices(&self, game: Game, league: &str) -> Result<Arc<PriceIndex>, String> {
+            self.priced.lock().unwrap().push(league.to_owned());
             let mut index = PriceIndex::new(game, league);
             if game == Game::Poe1 {
                 index.add_exchange_overview("Currency", &read("net/ninja_poe1_exchange_currency.json")).unwrap();
@@ -1323,9 +1344,10 @@ mod tests {
             }
             Ok(Arc::new(index))
         }
-        fn search(&self, _: Game, _: &str, body: &Body, _: usize) -> Result<Found, NetError> {
-            if self.limited {
-                return Err(NetError::RateLimited { retry_after: Duration::from_secs(42), policy: None, local: true });
+        fn search(&self, _: Game, _: &str, body: &Body, count: usize) -> Result<Found, NetError> {
+            self.counts.lock().unwrap().push(count);
+            if let Some(local) = self.limited {
+                return Err(NetError::RateLimited { retry_after: Duration::from_secs(42), policy: None, local });
             }
             let Body::Search(b) = body else { panic!("an item search") };
             self.searches.lock().unwrap().push(b.clone());
@@ -1412,13 +1434,134 @@ mod tests {
     fn a_price_check_never_waits_on_the_rate_limit_or_signs_in() {
         let text = read("items/poe1/bodyarmour_carcass_jack.txt");
         let mut f = Fixtures::new();
-        f.limited = true;
+        f.limited = Some(true);
         let (out, _) = call(f, "price_check", json!({ "item_text": text, "game": "poe1" }));
         let e = out.unwrap_err();
         assert!(e.contains("may search again in 42s") && e.contains("Nothing was sent"), "{e}");
+        // The site's own refusal comes after the search was sent.
+        let mut f = Fixtures::new();
+        f.limited = Some(false);
+        let (out, _) = call(f, "price_check", json!({ "item_text": text, "game": "poe1" }));
+        let e = out.unwrap_err();
+        assert!(e.contains("may search again in 42s") && !e.contains("Nothing was sent"), "{e}");
         let (out, src) = call(Fixtures::new(), "price_check", json!({ "item_text": text, "game": "poe1", "league": "My League (PL12345)" }));
         assert!(out.unwrap_err().contains("never signs in"));
         assert!(src.searches.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn as_many_listings_are_loaded_as_were_asked_for() {
+        let text = read("items/poe1/bodyarmour_carcass_jack.txt");
+        for (listings, loaded) in [(5, 20), (40, 40)] {
+            let (_, src) = call(Fixtures::new(), "price_check", json!({ "item_text": text, "game": "poe1", "listings": listings }));
+            assert_eq!(*src.counts.lock().unwrap(), [loaded]);
+        }
+    }
+
+    #[test]
+    fn craft_odds_ask_for_prices_only_when_they_are_on_and_the_league_is_known() {
+        let args = json!({ "item_text": RING, "game": "poe2", "currency": "chaos" });
+        let (out, src) = call(Fixtures::new(), "craft_odds", args.clone());
+        assert!(out.is_ok());
+        assert_eq!(*src.priced.lock().unwrap(), ["Standard"]);
+        let mut off = Fixtures::new();
+        off.cfg.price_check.ninja = false;
+        let mut lost = Fixtures::new();
+        lost.no_league = true;
+        for f in [off, lost] {
+            let (out, src) = call(f, "craft_odds", args.clone());
+            assert!(out.is_ok());
+            assert!(src.priced.lock().unwrap().is_empty());
+        }
+    }
+
+    /// The trade site's data documents, as many as are up.
+    #[derive(Default)]
+    struct Site {
+        bodies: Mutex<HashMap<&'static str, String>>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl sextant_net::http::Transport for Site {
+        fn execute(&self, req: &sextant_net::http::HttpRequest) -> Result<sextant_net::http::HttpResponse, NetError> {
+            let what = req.url.rsplit('/').next().unwrap_or_default();
+            self.asked.lock().unwrap().push(what.to_owned());
+            let body = self.bodies.lock().unwrap().get(what).cloned().ok_or_else(|| NetError::Offline("down".into()))?;
+            Ok(sextant_net::http::HttpResponse { status: 200, headers: Vec::new(), body })
+        }
+    }
+
+    /// The live sources on that site, with an empty cache folder of their own.
+    fn live(name: &str, cfg: Config) -> (Live, Arc<Site>, std::path::PathBuf) {
+        use sextant_net::ratelimit::{LimiterConfig, RateLimiter};
+        let dir = std::env::temp_dir().join(format!("sextant-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let site = Arc::new(Site::default());
+        let live = Live {
+            clients: Game::ALL.map(|game| Arc::new(TradeClient::with_parts(game, ClientConfig::default(), site.clone(), Arc::new(RateLimiter::new(LimiterConfig::default()))))),
+            ninja: None,
+            cache: DataCache::new(&dir),
+            price_cache: DataCache::for_prices(&dir),
+            net: ClientConfig::default(),
+            cfg,
+            loaded: Mutex::new(Loaded::default()),
+            pob: PobDesk::default(),
+        };
+        (live, site, dir)
+    }
+
+    #[test]
+    fn trade_tables_older_than_the_refresh_are_downloaded_again() {
+        let (live, site, dir) = live("tables", Config::default());
+        for what in ["stats", "items", "static"] {
+            let body = read(&format!("api/trade_data_{what}.json"));
+            let key = format!("poe1_{what}");
+            live.cache.write(&key, &body).unwrap();
+            let old = std::time::SystemTime::now() - DATA_REFRESH - Duration::from_secs(60);
+            std::fs::File::options().write(true).open(live.cache.path(&key)).unwrap().set_modified(old).unwrap();
+            site.bodies.lock().unwrap().insert(what, body);
+        }
+        live.trade_data(Game::Poe1).unwrap();
+        assert_eq!(*site.asked.lock().unwrap(), ["stats", "items", "static"]);
+        live.trade_data(Game::Poe1).unwrap();
+        assert_eq!(site.asked.lock().unwrap().len(), 3, "fresh tables are kept");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_filter_list_that_failed_to_load_is_tried_again() {
+        let (live, site, dir) = live("filters", Config::default());
+        assert!(live.filters(Game::Poe1).is_none());
+        site.bodies.lock().unwrap().insert("filters", r#"{"result":[{"id":"type_filters","title":"Type Filters","filters":[{"id":"ilvl","text":"Item Level","minMax":true}]}]}"#.into());
+        assert!(live.filters(Game::Poe1).is_some());
+        let asked = site.asked.lock().unwrap().len();
+        assert!(live.filters(Game::Poe1).is_some());
+        assert_eq!(site.asked.lock().unwrap().len(), asked, "a loaded list is kept");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_league_that_was_looked_up_is_followed() {
+        let mut cfg = Config::default();
+        cfg.leagues.set(0, "Old League".into(), true);
+        cfg.leagues.set(1, "Hardcore".into(), false);
+        let (live, site, _) = live("league", cfg);
+        assert_eq!(live.league(Game::Poe2).unwrap(), "Hardcore", "a chosen league stays");
+        assert!(site.asked.lock().unwrap().is_empty());
+        assert_eq!(live.league(Game::Poe1).unwrap(), "Old League", "nothing newer was found");
+        // Twenty minutes later the site answers.
+        let expire = |live: &Live| {
+            let mut loaded = live.loaded();
+            let at = &mut loaded.leagues[0].as_mut().unwrap().1;
+            *at = at.checked_sub(super::super::LEAGUE_RECHECK).expect("a clock that has run for a while");
+        };
+        site.bodies.lock().unwrap().insert("leagues", read("api/trade_data_leagues.json"));
+        assert_eq!(live.league(Game::Poe1).unwrap(), "Old League", "not asked again at once");
+        expire(&live);
+        assert_eq!(live.league(Game::Poe1).unwrap(), "Covens");
+        site.bodies.lock().unwrap().clear();
+        expire(&live);
+        assert_eq!(live.league(Game::Poe1).unwrap(), "Covens", "a failed look keeps the last one");
     }
 
     #[test]

@@ -330,6 +330,12 @@ impl PanelState {
         }
     }
 
+    /// Whether the search for what is typed in the "add a stat" box is over and found nothing.
+    pub(super) fn no_stat_found(&self) -> bool {
+        let typed = self.stat_search.text.trim();
+        !typed.is_empty() && typed == self.stat_hits_for && self.stat_hits.is_empty()
+    }
+
     /// Enter in the "add a stat" box: the first stat found for what is typed, once it is known.
     pub(super) fn add_first_stat(&mut self) {
         if self.stat_search.text.trim() != self.stat_hits_for {

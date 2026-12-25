@@ -239,6 +239,13 @@ impl Book {
         push_capped(&mut self.chatter, FeedLine { time, text, tone, area: false });
     }
 
+    /// Whether the loaded guide follows its own character. After a login, until the log names
+    /// who is playing, the zones may be another character's: the guide follows them but is
+    /// kept under its character only once that character is known to be the one playing.
+    pub fn guide_is_played(&self, session: &SessionTracker) -> bool {
+        self.guide_character.is_empty() || session.character().is_some_and(|c| c.name == self.guide_character)
+    }
+
     /// The session log with the chat and server lines put back in, oldest first.
     pub fn feed_with_chatter(&self) -> Vec<&FeedLine> {
         let mut all: Vec<&FeedLine> = Vec::with_capacity(self.feed.len() + self.chatter.len());
@@ -1273,9 +1280,7 @@ impl Engine {
     /// Saves everything log-driven; called on exit.
     pub(super) fn save_logs(&mut self) {
         for game in Game::ALL {
-            let name = self.g(game).log.book.guide_character.clone();
-            let progress = self.g(game).campaign.clone();
-            self.logs.guides.save(&name, &progress);
+            self.store_played_guide(game);
             self.save_log_state(game);
         }
         self.save_guides();
@@ -1353,7 +1358,7 @@ impl Engine {
         if game == self.active || !self.focus_tracked {
             self.sync_guide(game);
         }
-        self.store_guide(game);
+        self.store_played_guide(game);
         self.save_log_state(game);
         self.report_log(game);
         self.push_log_facts();
@@ -1394,13 +1399,8 @@ impl Engine {
         let fed = trackers.feed(&ev);
         self.guide_new_character(game, &ev);
         self.sync_guide(game);
-        // After a login, until the log names who is playing, the zones may be another
-        // character's: the guide follows them but is kept under its character only once
-        // that character is known to be the one playing.
-        let ctx = self.g(game);
-        let loaded = ctx.log.book.guide_character.as_str();
-        if fed.stepped && (loaded.is_empty() || ctx.session.character().is_some_and(|c| c.name == loaded)) {
-            self.store_guide(game);
+        if fed.stepped {
+            self.store_played_guide(game);
         }
         // The Build tab and the tree viewer follow the character's level.
         if fed.levelled || matches!(ev.kind, EventKind::LevelUp { .. } | EventKind::Whois { .. }) {
@@ -2008,6 +2008,23 @@ mod tests {
         // Forgetting the session's own log keeps them.
         book.reset_session();
         assert_eq!(book.earlier.len(), EARLIER_SESSIONS);
+    }
+
+    #[test]
+    fn a_guide_is_not_its_characters_after_a_login_until_the_log_names_them() {
+        let mut set = Set::new(Game::Poe1);
+        assert!(set.book.guide_is_played(&set.session), "a guide without a name is anyone's");
+        let mut feed = |payload: &str| {
+            set.trackers().feed(&parse_line(&format!("2026/12/07 19:05:00 1 abc [INFO Client 1] {payload}"), Game::Poe1).unwrap());
+            set.book.guide_character = "Alva".into();
+            set.book.guide_is_played(&set.session)
+        };
+        assert!(feed(": Alva (Witch) is now level 12"));
+        assert!(!feed("Async connecting to fra.login.pathofexile.com:20481"));
+        assert!(!feed("Generating level 13 area \"1_2_1\" with seed 1"));
+        assert!(!feed(": Zana (Witch) is now level 14"));
+        assert!(!feed("Async connecting to fra.login.pathofexile.com:20481"));
+        assert!(feed(": Alva (Witch) is now level 13"));
     }
 
     #[test]

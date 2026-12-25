@@ -360,6 +360,8 @@ const POE2_STEAM_APP_IDS: &[&str] = &["2694490", "2315204395"];
 pub enum PlannerOrigin {
     /// A folder the user named.
     Chosen,
+    /// The user's own document folder (Windows).
+    Documents,
     /// A Proton prefix of a Steam library.
     Steam,
     /// A Lutris prefix.
@@ -377,6 +379,7 @@ impl PlannerOrigin {
     pub fn label(self) -> &'static str {
         match self {
             PlannerOrigin::Chosen => "Chosen folder",
+            PlannerOrigin::Documents => "Documents",
             PlannerOrigin::Steam => "Steam",
             PlannerOrigin::Lutris => "Lutris",
             PlannerOrigin::Bottles => "Bottles",
@@ -443,7 +446,7 @@ fn configured_prefixes(dir: &Path, key: &str) -> Vec<PathBuf> {
     out
 }
 
-fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf]) -> Vec<PlannerDir> {
+fn find_planner_dirs(home: &Path, chosen: &[PathBuf], documents: Option<&Path>, wine_prefixes: &[PathBuf]) -> Vec<PlannerDir> {
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut out: Vec<PlannerDir> = Vec::new();
     // `planner` is false for a folder to use as it is, true for the game's document folder.
@@ -474,6 +477,11 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
                 add_dir(documents, true, PlannerOrigin::Chosen);
             }
         }
+    }
+
+    // Windows: the game runs without a prefix and uses the user's own documents.
+    if let Some(dir) = documents.map(|d| d.join("My Games").join("Path of Exile 2")).filter(|d| d.is_dir()) {
+        add_dir(dir, true, PlannerOrigin::Documents);
     }
 
     // Steam: every installation, every library folder, every prefix.
@@ -564,15 +572,16 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
 /// (and `My Documents`) as `My Games/Path of Exile 2`; a prefix counts once that folder exists.
 /// Each real directory is reported once, however many links lead to it.
 pub fn find_build_planner_dirs(home: &Path, chosen: &[PathBuf]) -> Vec<PlannerDir> {
-    find_planner_dirs(home, chosen, &[])
+    find_planner_dirs(home, chosen, None, &[])
 }
 
-/// [`find_build_planner_dirs`] for the current user (`$HOME`), also looking in `$WINEPREFIX`.
-pub fn find_build_planner_dirs_for_user(chosen: &[PathBuf]) -> Vec<PlannerDir> {
+/// [`find_build_planner_dirs`] for the current user (`$HOME`), also looking in `$WINEPREFIX`
+/// and, on Windows, in `documents`, the user's own document folder.
+pub fn find_build_planner_dirs_for_user(chosen: &[PathBuf], documents: Option<&Path>) -> Vec<PlannerDir> {
     let wine: Vec<PathBuf> = std::env::var_os("WINEPREFIX").filter(|p| !p.is_empty()).map(PathBuf::from).into_iter().collect();
     match std::env::var_os("HOME") {
-        Some(home) if !home.is_empty() => find_planner_dirs(Path::new(&home), chosen, &wine),
-        _ => find_planner_dirs(Path::new("/nonexistent"), chosen, &wine),
+        Some(home) if !home.is_empty() => find_planner_dirs(Path::new(&home), chosen, documents, &wine),
+        _ => find_planner_dirs(Path::new("/nonexistent"), chosen, documents, &wine),
     }
 }
 
@@ -653,7 +662,7 @@ fn file_stem(name: &str) -> String {
 ///
 /// `earlier` is the file an earlier export of this build wrote, with the fingerprint of what it
 /// wrote there: that file is replaced too while it still holds exactly that, so a changed build
-/// goes back into its own file rather than a new one each time.
+/// goes back into its own file, whatever it is called now, rather than a new one each time.
 pub fn write_build_file_with(dir: &Path, build: &Build, tree: Option<&PassiveTree>, earlier: Option<(&Path, &str)>) -> Result<(PathBuf, BuildFileExport), String> {
     let export = to_build_file_with(build, tree).map_err(|e| e.to_string())?;
     if !dir.is_dir() {
@@ -663,18 +672,18 @@ pub fn write_build_file_with(dir: &Path, build: &Build, tree: Option<&PassiveTre
     // The build as it will read back from the file.
     let written = parse_build_file(&export.json).map_err(|e| e.to_string())?;
     let print = written.fingerprint();
-    let target = (1..=50)
-        .map(|n| dir.join(if n == 1 { format!("{stem}.build") } else { format!("{stem}-{n}.build") }))
-        .find(|path| match fs::symlink_metadata(path) {
-            Err(_) => true,
-            Ok(meta) => {
-                meta.is_file()
-                    && read_build_file(path).is_ok_and(|existing| {
-                        let held = existing.fingerprint();
-                        (existing.name == written.name && held == print) || earlier.is_some_and(|(at, was)| at == path.as_path() && held == was)
-                    })
-            }
-        })
+    let own = earlier.filter(|(at, was)| at.parent() == Some(dir) && fs::symlink_metadata(at).is_ok_and(|m| m.is_file()) && read_build_file(at).is_ok_and(|held| held.fingerprint() == *was));
+    let free = || {
+        (1..=50)
+            .map(|n| dir.join(if n == 1 { format!("{stem}.build") } else { format!("{stem}-{n}.build") }))
+            .find(|path| match fs::symlink_metadata(path) {
+                Err(_) => true,
+                Ok(meta) => meta.is_file() && read_build_file(path).is_ok_and(|existing| existing.name == written.name && existing.fingerprint() == print),
+            })
+    };
+    let target = own
+        .map(|(at, _)| at.to_path_buf())
+        .or_else(free)
         .ok_or_else(|| format!("too many other files named {stem}.build in {}", dir.display()))?;
     let tmp = dir.join(format!(".{stem}.{}.tmp", std::process::id()));
     fs::write(&tmp, export.json.as_bytes()).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
@@ -1087,6 +1096,37 @@ mod tests {
         assert_eq!(listed[2].1.as_ref().unwrap().name, "Titan: Warrior");
         // No temporary files are left behind.
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 5);
+    }
+
+    #[test]
+    fn a_changed_build_goes_back_into_its_own_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let titan = parse_build_file(TITAN).unwrap();
+        let mut other = titan.clone();
+        other.trees[0].nodes.pop();
+        let first = write_build_file(dir, &titan).unwrap();
+        let second = write_build_file(dir, &other).unwrap();
+        assert_eq!(second, dir.join("Titan_Warrior-2.build"));
+        let held = read_build_file(&second).unwrap().fingerprint();
+        // A lower number that has become free is not taken instead, nor is the new name's file.
+        fs::remove_file(first).unwrap();
+        other.trees[0].nodes.pop();
+        other.name = "Renamed".into();
+        assert_eq!(write_build_file_with(dir, &other, None, Some((&second, &held))).unwrap().0, second);
+        assert_eq!(read_build_file(&second).unwrap().name, "Renamed");
+        assert_eq!(list_build_files(dir).len(), 1);
+    }
+
+    #[test]
+    fn finds_the_planner_folder_in_the_users_own_documents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let documents = tmp.path().join("Documents");
+        let game = documents.join("My Games").join("Path of Exile 2");
+        let find = || find_planner_dirs(Path::new("/nonexistent"), &[], Some(&documents), &[]);
+        assert!(find().is_empty());
+        fs::create_dir_all(&game).unwrap();
+        assert_eq!(find(), [PlannerDir { path: game.join("BuildPlanner"), origin: PlannerOrigin::Documents, exists: false }]);
     }
 
     #[test]

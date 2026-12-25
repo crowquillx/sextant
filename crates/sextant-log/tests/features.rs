@@ -127,6 +127,20 @@ fn outgoing_requests_know_when_we_are_with_the_seller() {
 }
 
 #[test]
+fn of_hideouts_entered_equally_often_the_first_one_is_home() {
+    // Each tracker's map has an order of its own: one alone could be right by chance.
+    for _ in 0..20 {
+        let mut tr = TradeTracker::new();
+        for (minute, id) in ["HideoutLush", "HideoutBackstreet", "HideoutCelestial"].into_iter().cycle().take(6).enumerate() {
+            tr.feed(&p1(&format!("13:{minute:02}:00"), &generated(60, id, 1)));
+        }
+        assert_eq!(tr.home_hideout(), Some("HideoutLush"));
+        let back: TradeTracker = serde_json::from_str(&serde_json::to_string(&tr).unwrap()).unwrap();
+        assert_eq!(back.home_hideout(), Some("HideoutLush"));
+    }
+}
+
+#[test]
 fn ignore_list_auto_dismiss_away_state_and_follow_ups() {
     let mut tr = TradeTracker::new();
     tr.feed(&p1("12:00:00", &format!("@From <TAG> Spammer: {BUY}")));
@@ -162,6 +176,30 @@ fn ignore_list_auto_dismiss_away_state_and_follow_ups() {
     assert_eq!((tr.away().afk, tr.away().afk_reply.as_deref(), tr.away().dnd, tr.away().dnd_reply.as_deref()), (true, Some("brb"), true, Some("busy")));
     assert_eq!(tr.feed(&p1("12:20:00", "Connected to fra01.login.pathofexile.com in 16ms.")), Some(TradeChange::AwayChanged));
     assert!(!tr.away().afk && !tr.away().dnd && tr.away().afk_reply.is_none());
+}
+
+#[test]
+fn kills_of_a_map_visited_twice_add_up() {
+    let mut s = SessionTracker::new(Game::Poe1);
+    let killed = |n: u32| format!(": You have killed {n} monsters.");
+    let mut feed = |clock: &str, payload: &str| {
+        s.feed(&p1(clock, payload));
+        s.map_runs().iter().map(|r| r.kills).collect::<Vec<_>>()
+    };
+    feed("10:00:00", &generated(83, "MapWorldsBeach", 111));
+    feed("10:00:10", &killed(1000));
+    feed("10:05:00", &generated(60, "HideoutCelestial", 1));
+    assert_eq!(feed("10:05:10", &killed(1100)), [Some(100)]);
+    // Back through the portal, with another pair of replies around the rest of the map.
+    feed("10:06:00", &generated(83, "MapWorldsBeach", 111));
+    assert_eq!(feed("10:06:10", &killed(1100)), [Some(100)]);
+    assert_eq!(feed("10:07:00", &killed(1150)), [Some(150)]);
+    // Kills made in another map in between are not this one's.
+    feed("10:08:00", &generated(83, "MapWorldsDunes", 222));
+    feed("10:09:00", &generated(83, "MapWorldsBeach", 111));
+    feed("10:09:10", &killed(1400));
+    feed("10:10:00", &generated(60, "HideoutCelestial", 1));
+    assert_eq!(feed("10:10:10", &killed(1425)), [Some(175), None]);
 }
 
 #[test]

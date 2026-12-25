@@ -10,7 +10,7 @@ use xkbcommon::xkb;
 
 use crate::error::{Error, Result};
 use crate::hotkeys_common::ModRole;
-use crate::keys::{Key, Modifiers};
+use crate::keys::{Key, Modifiers, other_case};
 
 /// Where a keysym lives in a layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,16 +76,6 @@ pub struct Layout {
 
 fn context() -> xkb::Context {
     xkb::Context::new(xkb::CONTEXT_NO_FLAGS)
-}
-
-/// The other case of a letter, when it is one character that turns back into `c`: `ß`
-/// (upper case "SS") or a dotless `ı` (upper case `I`, which lowers to `i`) have none, so
-/// a hotkey on them is not quietly put on another key.
-fn other_case<I: Iterator<Item = char>>(c: char, change: impl Fn(char) -> I) -> Option<char> {
-    let mut it = change(c);
-    let (one, more) = (it.next()?, it.next());
-    let back: String = if one.is_lowercase() { one.to_uppercase().collect() } else { one.to_lowercase().collect() };
-    (more.is_none() && one != c && back == c.to_string()).then_some(one)
 }
 
 impl Layout {

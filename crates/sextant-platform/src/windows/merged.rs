@@ -11,11 +11,12 @@
 //! backoff).
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::error::Result;
 use crate::status::{BackendState, Backoff};
-use crate::windows::{Emitter, FocusBackend, FocusEvent, Running, WindowInfo, spawn_thread, wlr, x11};
+use crate::windows::{Emitter, FocusBackend, FocusEvent, Found, Running, WindowInfo, spawn_thread, wlr, x11};
 
 enum Message {
     Wayland(FocusEvent),
@@ -65,23 +66,29 @@ fn sender(tx: &Sender<Message>, wrap: fn(FocusEvent) -> Message) -> Emitter {
     .0
 }
 
+/// The state while X11 geometry is available, or is not for the reason in `missing`.
+fn found(missing: Option<String>) -> Found {
+    match missing {
+        None => Found {
+            state: BackendState::degraded(
+                "geometry is known for fullscreen windows and for X11 windows (through XWayland); \
+                 other windows have no known position or size",
+            ),
+            note: Some("X11 geometry through XWayland".to_string()),
+        },
+        Some(why) => Found {
+            state: FocusBackend::WlrForeignToplevel.inherent_state(),
+            note: Some(format!("no X11 geometry ({why})")),
+        },
+    }
+}
+
 pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
     let (tx, rx): (Sender<Message>, Receiver<Message>) = channel();
     let wayland = wlr::start(sender(&tx, Message::Wayland))?;
     let x11_first = x11::start(sender(&tx, Message::X11));
-    let (state, note) = match &x11_first {
-        Ok(_) => (
-            BackendState::degraded(
-                "geometry is known for fullscreen windows and for X11 windows (through XWayland); \
-                 other windows have no known position or size",
-            ),
-            "X11 geometry through XWayland".to_string(),
-        ),
-        Err(err) => (
-            FocusBackend::WlrForeignToplevel.inherent_state(),
-            format!("no X11 geometry ({err})"),
-        ),
-    };
+    let found = Arc::new(Mutex::new(found(x11_first.as_ref().err().map(ToString::to_string))));
+    let live = Arc::clone(&found);
     let stop_tx = tx.clone();
     let thread = spawn_thread("wlr+x11", move || {
         let mut x11_side = x11_first.ok();
@@ -98,6 +105,7 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
                 let _ = side.thread.join();
             }
         };
+        let report = |missing| *live.lock().unwrap_or_else(|p| p.into_inner()) = self::found(missing);
         loop {
             let message = match retry_at {
                 Some(at) => {
@@ -109,6 +117,7 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
                                 Ok(side) => {
                                     backoff.succeed();
                                     x11_side = Some(side);
+                                    report(None);
                                 }
                                 Err(_) => retry_at = Some(Instant::now() + backoff.fail()),
                             }
@@ -134,10 +143,11 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
                     return emitter.lost(reason);
                 }
                 Message::X11(FocusEvent::Changed(window)) => from_x11 = window,
-                Message::X11(FocusEvent::Lost(_)) => {
+                Message::X11(FocusEvent::Lost(reason)) => {
                     // XWayland went away (compositors restart it on demand).
                     finish(x11_side.take());
                     from_x11 = None;
+                    report(Some(reason));
                     retry_at = Some(Instant::now() + backoff.fail().max(Duration::from_secs(1)));
                 }
             }
@@ -154,8 +164,7 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
             let _ = stop_tx.send(Message::Stop);
         }),
     );
-    running.state = Some(state);
-    running.note = Some(note);
+    running.found = Some(found);
     Ok(running)
 }
 

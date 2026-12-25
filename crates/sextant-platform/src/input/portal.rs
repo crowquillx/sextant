@@ -157,10 +157,13 @@ fn request(
 }
 
 /// Runs the whole conversation on `conn`. Blocks while the dialog is open.
+///
+/// Once the desktop granted the session it is returned even when there is no EIS socket:
+/// the old restore token is spent by then, and the session holds the new one.
 pub(crate) fn negotiate(
     conn: &Connection,
     restore_token: Option<&str>,
-) -> Result<(Session, UnixStream)> {
+) -> Result<(Session, Result<UnixStream>)> {
     let properties = Proxy::new(conn, DEST, PATH, "org.freedesktop.DBus.Properties")
         .map_err(bus("connecting"))?;
     let version: OwnedValue = properties
@@ -225,14 +228,16 @@ pub(crate) fn negotiate(
     }
     session.restore_token = text(&results, "restore_token");
 
-    let portal = Proxy::new(conn, DEST, PATH, IFACE).map_err(bus("ConnectToEIS"))?;
-    let fd: zbus::zvariant::OwnedFd = portal
-        .call(
-            "ConnectToEIS",
-            &(&handle, HashMap::<&str, Value<'_>>::new()),
-        )
-        .map_err(bus("ConnectToEIS"))?;
-    Ok((session, UnixStream::from(std::os::fd::OwnedFd::from(fd))))
+    let stream = Proxy::new(conn, DEST, PATH, IFACE)
+        .and_then(|portal| {
+            portal.call::<_, _, zbus::zvariant::OwnedFd>(
+                "ConnectToEIS",
+                &(&handle, HashMap::<&str, Value<'_>>::new()),
+            )
+        })
+        .map(|fd| UnixStream::from(std::os::fd::OwnedFd::from(fd)))
+        .map_err(bus("ConnectToEIS"));
+    Ok((session, stream))
 }
 
 /// Opens a session on the session bus, giving the user `dialog_timeout` to
@@ -240,7 +245,7 @@ pub(crate) fn negotiate(
 pub(crate) fn open(
     restore_token: Option<String>,
     dialog_timeout: Duration,
-) -> Result<(Session, UnixStream)> {
+) -> Result<(Session, Result<UnixStream>)> {
     let conn = Connection::session().map_err(|err| {
         Error::unsupported(
             "RemoteDesktop portal",
@@ -255,7 +260,7 @@ pub(crate) fn open_on(
     conn: Connection,
     restore_token: Option<String>,
     dialog_timeout: Duration,
-) -> Result<(Session, UnixStream)> {
+) -> Result<(Session, Result<UnixStream>)> {
     let (tx, rx) = channel();
     let worker = conn.clone();
     std::thread::Builder::new()
@@ -581,6 +586,28 @@ mod tests {
         let closed = Arc::clone(&portal.record.lock().unwrap().closed);
         drop(sender);
         assert!(closed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_granted_session_without_a_keyboard_still_keeps_the_new_token() {
+        // The compositor never speaks EI; then the portal hands out no socket at all.
+        for socket in [true, false] {
+            let Some(portal) = portal(Behaviour::Grant) else {
+                return;
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("libei-token");
+            std::fs::write(&file, "token-from-last-time").unwrap();
+            let options = LibeiOptions { token_file: Some(file.clone()), ..LibeiOptions::default() };
+            let client = portal.bus.connect().build().unwrap();
+            if !socket {
+                negotiate(&client, None).unwrap().1.unwrap();
+            }
+            let (session, stream) = open_on(client, None, Duration::from_secs(5)).unwrap();
+            assert_eq!(stream.is_ok(), socket);
+            assert!(LibeiSender::with_session(session, stream, &options).is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "token-for-next-time");
+        }
     }
 
     #[test]

@@ -368,7 +368,9 @@ impl Words {
         }
         for key in KIND_KEYS {
             if let Some((local, en)) = plain(key) {
-                w.kinds.push((local, en));
+                // French opens the quote of the modifier's name in the text itself (`Préfixe : «`).
+                let word = local.strip_suffix('«').map_or(local.as_str(), |l| l.trim_end_matches(|c: char| c == ':' || c.is_whitespace()));
+                w.kinds.push((word.to_string(), en));
             }
         }
         w.kinds.sort_by_key(|(l, _)| std::cmp::Reverse(l.chars().count()));
@@ -381,7 +383,11 @@ impl Words {
         }
         w.map_tier = pattern("MAP_TIER").and_then(|(re, en)| Some((re, english_format(en)?)));
         w.unidentified = pattern("UNIDENTIFIED").map(|(re, _)| re);
-        w.modifier_line = pattern("MODIFIER_LINE").map(|(re, _)| re);
+        // The kind ends where the name starts; the French pattern lets it run on over `«`.
+        w.modifier_line = match lookup(game, "MODIFIER_LINE", lang) {
+            Some((true, local)) => js_regex(&local.replace(r#"(?<type>[^""#, r#"(?<type>[^"«"#)),
+            _ => None,
+        };
         w.increased = pattern("MODIFIER_INCREASED").and_then(|(re, en)| Some((re, english_format(en)?)));
         for (key, en) in [("EATER_IMPLICIT", "Eater of Worlds Implicit Modifier"), ("EXARCH_IMPLICIT", "Searing Exarch Implicit Modifier")] {
             if let Some((re, _)) = pattern(key) {
@@ -1496,6 +1502,9 @@ impl Translator<'_> {
                 english.push_str(&format!(" (Rank: {})", rank.as_str()));
             }
         }
+        if digits(&english) != digits(&strip_name(main)) {
+            return None;
+        }
         for part in parts.filter(|p| !p.is_empty()) {
             if let Some((re, format)) = &w.increased
                 && let Some(n) = re.captures(part).and_then(|c| c.get(1))
@@ -1503,7 +1512,7 @@ impl Translator<'_> {
                 english.push_str(&format!(" — {}", format.replace("{}", n.as_str().trim())));
             }
         }
-        (digits(&english) == digits(&strip_name(main))).then(|| format!("{{ {english} }}"))
+        Some(format!("{{ {english} }}"))
     }
 
     /// The kind of a modifier in English: every word of it must be known.
@@ -1739,6 +1748,27 @@ mod tests {
         assert!(t.text.contains("{ Prefix Modifier (Tier: 4) }\n+58(50-59) to maximum Life"), "{}", t.text);
         assert!(t.text.contains("{ Suffix Modifier (Tier: 6) }\n+31(31-35)% to Fire Resistance"), "{}", t.text);
         assert!(t.text.contains("{ Implicit Modifier }\n+20(20-30)% to Cold Resistance (implicit)"), "{}", t.text);
+    }
+
+    #[test]
+    fn a_modifier_raised_by_quality_keeps_its_header() {
+        let text = fixture("items/poe2/synthetic_locale_german_rare_ring_advanced.txt").replace("Feuer, Widerstand }", "Feuer, Widerstand — 22% erhöht }");
+        let t = translate(&text, &german2()).unwrap();
+        assert!(t.text.contains("{ Suffix Modifier (Tier: 6) — 22% Increased }\n+31(31-35)% to Fire Resistance"), "{}", t.text);
+    }
+
+    /// Put together from the client's strings: no French copy was at hand.
+    #[test]
+    fn french_modifier_names_stand_in_guillemets() {
+        for game in Game::ALL {
+            let mut table = german2();
+            (table.game, table.language) = (game, Language::French);
+            table.build_index();
+            let header = |line: &str| Translator { ix: table.index(), language: table.language, left_out: Vec::new(), unread: Vec::new() }.mod_header(line);
+            assert_eq!(header("{ Préfixe : «Sain» (Palier : 4) — Vie }").as_deref(), Some("{ Prefix Modifier (Tier: 4) }"));
+            assert_eq!(header("{ Suffixe : « du Four » (Palier : 6) — Feu — Augmentation : 22% }").as_deref(), Some("{ Suffix Modifier (Tier: 6) — 22% Increased }"));
+            assert_eq!(header("{ Modificateur Implicite — Vie }").as_deref(), Some("{ Implicit Modifier }"));
+        }
     }
 
     #[test]

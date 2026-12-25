@@ -110,15 +110,12 @@ pub fn send(line: &str) -> std::io::Result<String> {
     pipe::send(line)
 }
 
-/// Whether the game window is focused, as the engine last saw it. A trigger for an action that
+/// Whether actions that need the game may run, as the engine last saw it. A trigger for an action that
 /// needs the game is answered honestly instead of with an "ok" that did nothing.
 static GAME_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 pub fn set_game_focused(on: bool) {
     GAME_FOCUSED.store(on, std::sync::atomic::Ordering::Relaxed);
-    // Windows hotkey hooks keep the keys from the game only while the game has focus; elsewhere
-    // they observe, so Ctrl+wheel still zooms a browser.
-    crate::desktop::game_focused(on);
 }
 
 /// Copied item text is a few kilobytes; a file much larger than this is not one.

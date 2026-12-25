@@ -23,6 +23,8 @@
 //! Exercised against labwc's XWayland in `tests/labwc.rs`; not against
 //! Mutter, KWin or cosmic-comp, which this machine does not have.
 
+use std::sync::{Arc, Mutex};
+
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::Event;
 use x11rb::protocol::randr::{self, ConnectionExt as _};
@@ -33,7 +35,7 @@ use x11rb::protocol::xproto::{
 use crate::error::{Error, Result};
 use crate::status::BackendState;
 use crate::windows::outputs::{LogicalOutput, logical_outputs};
-use crate::windows::{Emitter, Rect, Running, WindowInfo, spawn_thread};
+use crate::windows::{Emitter, Found, Rect, Running, WindowInfo, spawn_thread};
 use crate::wl;
 use crate::x11::{self, X};
 
@@ -476,8 +478,7 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
             wake_write.wake();
         }),
     );
-    running.state = Some(state);
-    running.note = Some(note);
+    running.found = Some(Arc::new(Mutex::new(Found { state, note: Some(note) })));
     Ok(running)
 }
 

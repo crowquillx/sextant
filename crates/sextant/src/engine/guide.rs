@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use sextant_core::Game;
-use sextant_log::{Bandit, CampaignProgress, CampaignStep, EventKind, LogEvent, RouteOptions, StepRef};
+use sextant_log::{Bandit, CampaignProgress, CampaignStep, EventKind, GuideStore, LogEvent, RouteOptions, StepRef};
 
 use super::Engine;
 use super::guide_edit::{self, MergedStep, RowOp};
@@ -237,6 +237,15 @@ fn where_text(game: Game, state: &sextant_log::GuideState) -> String {
     }
 }
 
+/// Changes a saved guide where it stands, for when the loaded one may have followed another
+/// character since. Says whether there was one.
+fn change_saved(guides: &mut GuideStore, game: Game, name: &str, change: impl Fn(&mut CampaignProgress)) -> bool {
+    let Some(mut saved) = guides.load(game, name) else { return false };
+    change(&mut saved);
+    guides.save(name, &saved);
+    true
+}
+
 impl Engine {
     /// The route variant chosen in settings.
     pub(super) fn route_options(&self) -> RouteOptions {
@@ -263,8 +272,7 @@ impl Engine {
     fn set_guide_options(&mut self, options: RouteOptions) {
         for game in Game::ALL {
             if self.g(game).campaign.options() != options {
-                self.g_mut(game).campaign.set_options(options);
-                self.store_guide(game);
+                self.change_guide(game, |c| c.set_options(options));
             }
         }
     }
@@ -276,6 +284,26 @@ impl Engine {
         if self.logs.guides.get(game, &name) != Some(&progress.state()) {
             self.logs.guides.save(&name, &progress);
             self.logs.guides_dirty = true;
+        }
+    }
+
+    /// Remembers the loaded guide, unless what moved it may be another character's steps.
+    pub(super) fn store_played_guide(&mut self, game: Game) {
+        let ctx = self.g(game);
+        if ctx.log.book.guide_is_played(&ctx.session) {
+            self.store_guide(game);
+        }
+    }
+
+    /// Changes how the loaded guide runs, not where it stands.
+    fn change_guide(&mut self, game: Game, change: impl Fn(&mut CampaignProgress)) {
+        change(&mut self.g_mut(game).campaign);
+        let book = &self.g(game).log.book;
+        if book.guide_is_played(&self.g(game).session) {
+            self.store_guide(game);
+        } else {
+            let name = book.guide_character.clone();
+            self.logs.guides_dirty |= change_saved(&mut self.logs.guides, game, &name, change);
         }
     }
 
@@ -331,7 +359,7 @@ impl Engine {
         if !fresh.steps().first().is_some_and(|s| s.step.area_id.eq_ignore_ascii_case(&area)) {
             return;
         }
-        self.store_guide(game);
+        self.store_played_guide(game);
         let ctx = self.g_mut(game);
         ctx.campaign = fresh;
         ctx.campaign.feed(ev);
@@ -343,6 +371,10 @@ impl Engine {
 
     fn guide_changed(&mut self, game: Game) {
         self.store_guide(game);
+        self.show_guide(game);
+    }
+
+    fn show_guide(&mut self, game: Game) {
         self.g_mut(game).log.touch();
         self.refresh_hud();
         self.refresh_log_panel();
@@ -388,8 +420,8 @@ impl Engine {
 
     pub(super) fn guide_auto_resync(&mut self, on: bool) {
         let game = self.active;
-        self.g_mut(game).campaign.set_auto_resync(on);
-        self.guide_changed(game);
+        self.change_guide(game, |c| c.set_auto_resync(on));
+        self.show_guide(game);
     }
 
     /// The route variant was picked in the panel: it becomes the setting too.
@@ -405,7 +437,7 @@ impl Engine {
         self.logs.route = Some(options);
         // Both games' loaded guides follow, as they do when Settings changes the options.
         self.set_guide_options(options);
-        self.guide_changed(game);
+        self.show_guide(game);
     }
 
     pub(super) fn guide_forget(&mut self, name: String) {
@@ -819,7 +851,21 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sextant_log::{GuideStore, steps_for};
+    use sextant_log::steps_for;
+
+    #[test]
+    fn a_route_change_leaves_a_saved_guide_where_it_stands() {
+        let mut saved = CampaignProgress::new(Game::Poe1);
+        assert!(saved.set_act(3));
+        let mut store = GuideStore::default();
+        store.save("Alva", &saved);
+        let options = RouteOptions { league_start: !saved.options().league_start, ..saved.options() };
+        assert!(change_saved(&mut store, Game::Poe1, "Alva", |c| c.set_options(options)));
+        let state = store.get(Game::Poe1, "Alva").unwrap();
+        assert_eq!((state.act, state.options), (3, options));
+        assert!(!change_saved(&mut store, Game::Poe1, "Zana", |c| c.set_options(options)));
+        assert_eq!(store.characters.len(), 1);
+    }
 
     #[test]
     fn a_guide_survives_the_state_file_per_character() {

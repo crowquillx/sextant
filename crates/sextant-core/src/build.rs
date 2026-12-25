@@ -1209,6 +1209,12 @@ fn config_label(name: &str) -> String {
     if name.starts_with("multiplier") { format!("{label} (count)") } else { label }
 }
 
+/// The text of a setting without colours, and a constant (`EFFECTIVE`) in plain words.
+fn config_text(text: &str) -> String {
+    let text = strip_pob_colors(text);
+    if text.chars().all(|c| c.is_ascii_uppercase() || c == '_') { text.replace('_', " ").to_lowercase() } else { text }
+}
+
 fn pob_extras(root: roxmltree::Node<'_, '_>, build: Option<roxmltree::Node<'_, '_>>) -> BuildExtras {
     let mut x = BuildExtras::default();
     if let Some(b) = build {
@@ -1259,7 +1265,7 @@ fn pob_extras(root: roxmltree::Node<'_, '_>, build: Option<roxmltree::Node<'_, '
                     } else if let Some(n) = input.attribute("number").and_then(|n| n.trim().parse::<f64>().ok()) {
                         format_number(n)
                     } else if let Some(t) = input.attribute("string") {
-                        strip_pob_colors(t)
+                        config_text(t)
                     } else {
                         continue;
                     };
@@ -1289,8 +1295,7 @@ fn pob_extras(root: roxmltree::Node<'_, '_>, build: Option<roxmltree::Node<'_, '
             } else if let Some(n) = input.attribute("number").and_then(|n| n.trim().parse::<f64>().ok()) {
                 format_number(n)
             } else if let Some(t) = opt_text(input.attribute("string")) {
-                let t = strip_pob_colors(&t);
-                if t.chars().all(|c| c.is_ascii_uppercase() || c == '_') { t.replace('_', " ").to_lowercase() } else { t }
+                config_text(&t)
             } else {
                 continue;
             };
@@ -4421,6 +4426,11 @@ Forge Maul
         .config_sets;
         assert_eq!(sets.iter().map(|s| (s.title.as_str(), s.active, s.inputs.len(), s.placeholders.len())).collect::<Vec<_>>(), [("Mapping", false, 1, 0), ("Bossing", true, 1, 1)]);
         assert_eq!(sets[1].placeholders[0].1, "84");
+
+        // Constants read alike in the sets and in the configuration of the build.
+        let build = parse_pob_xml(r#"<PathOfBuilding><Build level="1" className="Witch"/><Config><Input name="misc_buffMode" string="EFFECTIVE"/></Config></PathOfBuilding>"#).unwrap();
+        assert_eq!(build.extras.config[0].1, "effective");
+        assert_eq!(build.extras.config_sets[0].inputs, build.extras.config);
     }
 
     /// GGG's own example file against the Path of Building 2 tree.
