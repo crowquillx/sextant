@@ -7,6 +7,9 @@
 //! sheets have been downloaded (see `engine::tree`); the shapes stay as the fallback.
 
 use std::collections::HashMap;
+/// PROTOTYPE switches (bench only): 1 strokes, 2 decimated arcs, 4 memoised drawing, 8 hover that changes nothing is live-only, 16 cached search.
+pub static PROTO: AtomicU32 = AtomicU32::new(0);
+fn proto(bit: u32) -> bool { PROTO.load(Ordering::Relaxed) & bit != 0 }
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -97,6 +100,17 @@ pub struct TreeState {
     art_seen: u32,
     /// A passive to centre on once the tree that has it is shown (it was still loading).
     pending: Option<u32>,
+    found_cache: std::cell::RefCell<FoundCache>,
+}
+
+#[derive(Default)]
+struct FoundCache { key: (usize, String), out: Vec<usize> }
+impl FoundCache {
+    fn get(&mut self, v: &Arc<TreeView>, needle: &str) -> Vec<usize> {
+        let at = Arc::as_ptr(v) as usize;
+        if self.key.0 != at || self.key.1 != needle { self.out = found(v, needle); self.key = (at, needle.to_owned()); }
+        self.out.clone()
+    }
 }
 
 impl TreeState {
@@ -116,6 +130,7 @@ impl TreeState {
             menu: Menu::None,
             hit: 0,
             pending: None,
+            found_cache: Default::default(),
             size: [AtomicU32::new(0), AtomicU32::new(0)],
             art_seen: 0,
         }
@@ -304,6 +319,7 @@ fn found(view: &TreeView, needle: &str) -> Vec<usize> {
     out
 }
 
+#[derive(Clone, Copy)]
 struct Paint {
     line: Color,
     taken: Color,
@@ -347,15 +363,30 @@ struct Marks<'a> {
     found: &'a [bool],
     hover: Option<usize>,
     selected: Option<u32>,
+    /// Only this node, over the cached drawing.
+    only: Option<usize>,
 }
 
 fn draw(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], marks: Marks<'_>, k: &Paint) -> Shape {
     let on_screen = |p: [f32; 2], slack: f32| p[0] > -slack && p[1] > -slack && p[0] < size[0] + slack && p[1] < size[1] + slack;
     let (mut idle, mut taken) = (Vec::new(), Vec::new());
     let (thin, thick) = ((4.0 * zoom).clamp(0.5, 1.2), (7.0 * zoom).clamp(1.0, 2.6));
-    for (points, on) in &view.edges {
-        let screen: Vec<[f32; 2]> = points.iter().map(|p| to_screen(*p, cam, zoom, size)).collect();
+    let mut strokes = Shape::with_capacity(view.edges.len() + view.nodes.len() + 4);
+    let mut lines_taken = Vec::new();
+    for (points, on) in if marks.only.is_some() { &[][..] } else { &view.edges[..] } {
+        let mut screen: Vec<[f32; 2]> = points.iter().map(|p| to_screen(*p, cam, zoom, size)).collect();
+        if proto(2) && screen.len() > 2 {
+            // An arc needs no more points than its length on screen can show.
+            let last = screen.len() - 1;
+            let step = if zoom < 0.07 { 5 } else if zoom < 0.14 { 3 } else if zoom < 0.25 { 2 } else { 1 };
+            let mut i = 0;
+            screen.retain(|_| { i += 1; (i - 1) % step == 0 || i - 1 == last });
+        }
         if !screen.iter().any(|p| on_screen(*p, 200.0)) {
+            continue;
+        }
+        if proto(1) {
+            if *on { lines_taken.push(screen); } else { strokes = strokes.stroke_with(screen, false, thin * 2.0, rune::LineCap::Butt, k.line); }
             continue;
         }
         for w in screen.windows(2) {
@@ -366,11 +397,13 @@ fn draw(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], marks: Marks<
             }
         }
     }
-    let mut shape = Shape::with_capacity(view.nodes.len() + 4).triangles(idle, [k.line]).triangles(taken, [k.taken]);
+    let mut shape = strokes;
+    for l in lines_taken { shape = shape.stroke_with(l, false, thick * 2.0, rune::LineCap::Butt, k.taken); }
+    shape = shape.triangles(idle, [k.line]).triangles(taken, [k.taken]);
     // Allocated passives are painted last so they sit on top of their neighbours.
     for pass in [false, true] {
         for (i, n) in view.nodes.iter().enumerate() {
-            if n.taken != pass {
+            if n.taken != pass || marks.only.is_some_and(|o| o != i) {
                 continue;
             }
             let c = to_screen(n.pos, cam, zoom, size);
@@ -774,7 +807,7 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
     let v = &s.view;
     let (cam, zoom) = camera(s, size);
     let needle = s.find.text.trim().to_lowercase();
-    let matches = found(v, &needle);
+    let matches = if proto(16) { s.found_cache.borrow_mut().get(v, &needle) } else { found(v, &needle) };
 
     // Header: what is shown, the stage, search, and the lists.
     let mut head = row().w_full().h(HEADER).px(14.0).gap(8.0).center_y().fill(p.surface).border_sides([0.0, 0.0, 1.0, 0.0], p.border)
@@ -844,9 +877,24 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
         found_mask[*i] = true;
     }
     let (snapshot, hover, selected) = (s.view.clone(), s.hover, s.selected);
-    let art_layer = icons(v, cam, zoom, size, &paint);
+    let cached = proto(4);
+    let art_layer = if cached { Vec::new() } else { icons(v, cam, zoom, size, &paint) };
+    let skin = [paint.taken.r.to_bits(), paint.taken.g.to_bits(), paint.bg.r.to_bits(), paint.line.r.to_bits(), paint.found.r.to_bits()];
+    let paint2 = Paint { ..paint };
+    let ver = (cam.map(f32::to_bits), zoom.to_bits(), size.map(f32::to_bits), selected, needle.clone(), Arc::as_ptr(&s.view) as usize, s.art_seen, skin);
     let mut stage = el().key("tree-canvas").size(size[0], size[1]).clip_rounded(0.0).cursor(rune::Cursor::Grab)
-        .child(canvas_with(move |_, _| draw(&snapshot, cam, zoom, size, Marks { found: &found_mask, hover, selected }, &paint)).size(size[0], size[1]).pin(Some(0.0), Some(0.0), None, None))
+        .child(if cached {
+            let snap = snapshot.clone();
+            let (found_mask, under) = (found_mask.clone(), snapshot.clone());
+            let mut layer = el().size(size[0], size[1]).pin(Some(0.0), Some(0.0), None, None).child(rune::memo::memo("tree-drawing", &ver, move || canvas_with(move |_, _| draw(&under, cam, zoom, size, Marks { found: &found_mask, hover: None, selected, only: None }, &paint)).size(size[0], size[1]).pin(Some(0.0), Some(0.0), None, None)));
+            if let Some(i) = hover {
+                let snap = snap.clone();
+                layer = layer.child(canvas_with(move |_, _| draw(&snap, cam, zoom, size, Marks { found: &[], hover: Some(i), selected, only: Some(i) }, &paint)).size(size[0], size[1]).pin(Some(0.0), Some(0.0), None, None));
+            }
+            layer.child(rune::memo::memo("tree-icons", &ver, move || { let mut l = el().size(size[0], size[1]).inert().pin(Some(0.0), Some(0.0), None, None); for i in icons(&snap, cam, zoom, size, &paint2) { l = l.child(i); } l }))
+        } else {
+            canvas_with(move |_, _| draw(&snapshot, cam, zoom, size, Marks { found: &found_mask, hover, selected, only: None }, &paint)).size(size[0], size[1]).pin(Some(0.0), Some(0.0), None, None)
+        })
         .on_drag(move |s: &mut TreeState, d, _| {
             let (cam, zoom) = camera(s, size);
             match d.phase {
@@ -866,13 +914,17 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
             zoom_about(s, size, [e.x, e.y], step);
             true
         })
-        .on_pointer_move_local(move |s: &mut TreeState, e, _| {
+        .on_pointer_move_local(move |s: &mut TreeState, e, tx| {
             if e.pressing {
                 return;
             }
             let (cam, zoom) = camera(s, size);
             s.pointer = [e.x, e.y];
+            let was = s.hover;
             s.hover = hit(&s.view, [e.x, e.y], cam, zoom, size);
+            if proto(8) && was.is_none() && s.hover.is_none() {
+                tx.live_only();
+            }
         })
         .on_hover_change(|s: &mut TreeState, inside, _| {
             if !inside {
@@ -952,6 +1004,15 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
     let frame = col().key("tree").size(outer[0], outer[1]).radius(theme::R + 1.0).fill(p.bg).border(1.0, p.border_strong).clip_rounded(theme::R + 1.0).shadow(0.0, 40.0, p.shadow).child(head).child(body);
     el().w_full().h_full().center().fill(Color::BLACK.alpha(0.55)).child(frame)
 }
+
+#[cfg(test)]
+pub fn bench_draw(s: &TreeState) -> Shape {
+    let size = [2204.0, 1332.0];
+    let c = Color::WHITE;
+    draw(&s.view, s.cam, s.zoom, size, Marks::default(), &Paint { line: c, taken: c, idle: c, idle_strong: c, bg: c, socket: c, found: c, hover: c, attrs: [c; 3], added: c, removed: c })
+}
+#[cfg(test)]
+pub fn bench_hit(s: &TreeState) -> Option<usize> { hit(&s.view, [700.0, 500.0], s.cam, s.zoom, [2204.0, 1332.0]) }
 
 #[cfg(test)]
 mod tests {

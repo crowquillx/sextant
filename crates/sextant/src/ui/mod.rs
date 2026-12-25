@@ -1,5 +1,7 @@
 //! Views. Each overlay has its own state type and a plain `fn view(&State, &mut Cx<State>) -> El`.
 
+#[cfg(test)]
+mod bench;
 pub mod grid;
 pub mod hud;
 pub mod model;

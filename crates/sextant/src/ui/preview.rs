@@ -1202,7 +1202,7 @@ fn real_cluster() -> Result<(sextant_core::build::Build, sextant_core::tree::Pas
     Ok((build, tree))
 }
 
-fn real_cluster_tree() -> TreeView {
+pub(super) fn real_cluster_tree() -> TreeView {
     match real_cluster() {
         Ok((build, tree)) => crate::engine::tree_view(&build, 0, &tree, "3.13.0"),
         Err(e) => TreeView { note: e, ..Default::default() },
