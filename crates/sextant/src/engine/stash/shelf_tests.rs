@@ -40,7 +40,7 @@ impl Player {
         let grown = &mut s.snap.items[self.at as usize / 600 % n];
         grown.count += (self.at % 7) as u32 + 1;
         grown.total_chaos += self.at as f64 / 7.0;
-        if self.at / 600 % 3 == 0 {
+        if (self.at / 600).is_multiple_of(3) {
             s.snap.items.remove(n - 1);
         }
         s.snap.total_chaos = s.snap.items.iter().map(|i| i.total_chaos).sum();
@@ -849,6 +849,24 @@ fn a_backup_of_the_older_file_after_the_limit_brings_nothing_back() {
     assert_eq!((back, lists, ours), (0, 29, 399), "(dropped readings back, our newest lists left, our readings left)");
 }
 
+/// A comparison reads a list from its copy of the history while a save removes that list.
+#[test]
+fn a_list_a_save_removed_meanwhile_is_not_reported() {
+    let d = dir("removed");
+    let (mut h, mut player) = saved(&d, DETAILED_PER_SERIES);
+    let mut before = h.clone();
+    let oldest = before.readings[0].clone();
+    h.push(Arc::new(player.next()));
+    assert!(h.save());
+    assert!(h.readings[0].trimmed);
+    let lost = before.try_whole(&oldest).unwrap_err();
+    assert!(!h.lose(&lost), "the history does not name it any more");
+    // One it does name is reported, once, and that reading keeps its totals.
+    assert!(before.lose(&lost));
+    assert!(before.readings[0].trimmed && before.readings[0].items_file.is_none());
+    assert!(!before.lose(&lost));
+}
+
 /// Both versions in turn, past the 400 limit, each with its own limits.
 #[test]
 fn long_life_past_the_limit() {
@@ -856,7 +874,7 @@ fn long_life_past_the_limit() {
     let (mut all, mut old): (Vec<Snapshot>, Vec<Snapshot>) = (Vec::new(), Vec::new());
     let mut t = 500_000u64;
     let mut n = 0u64;
-    let mut next = |all: &mut Vec<Snapshot>| { n += 1; t = if n % 37 == 0 { t - 3000 } else { t + (n % 3) * 60 }; let mut s = at(&b, t); s.snap.total_chaos = n as f64; s.snap.items[0].count = n as u32; all.push(s.clone()); s };
+    let mut next = |all: &mut Vec<Snapshot>| { n += 1; t = if n.is_multiple_of(37) { t - 3000 } else { t + (n % 3) * 60 }; let mut s = at(&b, t); s.snap.total_chaos = n as f64; s.snap.items[0].count = n as u32; all.push(s.clone()); s };
     for round in 0..8 {
         let k = [120, 90, 3, 200, 60, 410, 5, 40][round];
         for _ in 0..k { let s = next(&mut all); old.push(s); let l = old.len(); if l > 400 { old.remove(0); } let l = old.len(); if l > 30 { old[l - 31] = old[l - 31].without_items(None); } }

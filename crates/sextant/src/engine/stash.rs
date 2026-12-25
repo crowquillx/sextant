@@ -31,7 +31,7 @@ use super::{Engine, Msg};
 use crate::config::Config;
 use crate::ui::model::*;
 
-pub use shelf::History;
+pub use shelf::{History, LostItems};
 
 const TELEGRAM_KEY: &str = "telegram-bot-token";
 const DISCORD_KEY: &str = "discord-webhook";
@@ -1081,6 +1081,8 @@ pub struct Saved {
     history: History,
     /// The reading just added, with its item lists, and the tab layouts it brought.
     read: Option<(Arc<Snapshot>, Arc<TabBook>)>,
+    /// Whether all of it is on disk.
+    complete: bool,
 }
 
 /// The prices to value a reading with, unless the league or the account (`now`) is no longer the
@@ -1103,11 +1105,11 @@ fn keep_reading(mut history: History, league: &str, reading: &Reading, prices: &
         crate::status::ok("stash.read", "Stash tracker", format!("Read {} in {league}.", stash_view(&[&snap], &ViewQuery::default(), now()).coverage));
     }
     history.push(snap.clone());
-    history.save();
+    let complete = history.save();
     let mut book = TabBook::from_fetch(league, &reading.account, &reading.fetch, prices, now());
     book.merge_older(older, &reading.fetch.fetched);
     crate::store::save_reporting(&book_path(), "Stash tab layouts", &book, true);
-    Saved { history, read: Some((snap, Arc::new(book))) }
+    Saved { history, read: Some((snap, Arc::new(book))), complete }
 }
 
 /// What to do about a refused session.
@@ -1463,18 +1465,16 @@ impl Engine {
         self.stash.comparing = Some(pair.clone());
         let (history, bus) = (self.stash_history.clone(), self.bus.clone());
         spawn("stash-compare", move || {
-            let result = match history.whole(&older) {
-                Some(whole) => Ok(changes_between(&newer, &whole)),
-                None => Err(older.items_file.unwrap_or_default()),
-            };
+            let result = history.try_whole(&older).map(|whole| changes_between(&newer, &whole));
             bus.post(Msg::Done(Done::StashCompared { pair, result }));
         });
     }
 
-    /// The answer; `Err` is the number of an item list that could not be read.
-    pub(super) fn on_stash_compared(&mut self, pair: Compared, result: Result<Option<Vec<SnapshotChange>>, u64>) {
-        if let Err(id) = &result {
-            self.stash_history.forget_items(*id);
+    /// The answer; `Err` is an item list that could not be read. That is no problem when a save
+    /// removed it meanwhile.
+    pub(super) fn on_stash_compared(&mut self, pair: Compared, result: Result<Option<Vec<SnapshotChange>>, LostItems>) {
+        if let Err(lost) = &result {
+            self.stash_history.lose(lost);
         }
         // Another one was chosen meanwhile: its answer is the one to wait for.
         if self.stash.comparing.as_ref() != Some(&pair) {
@@ -1761,6 +1761,11 @@ impl Engine {
         self.stash_progress.clear();
         self.stash_history = saved.history;
         if let Some((snap, book)) = saved.read {
+            if saved.complete {
+                // Cleared here rather than by the worker: a comparison may have missed a list that
+                // this save removed, and said so before its history was known here.
+                crate::status::clear(shelf::ITEMS_READ);
+            }
             let id = self.stash_history.readings.iter().rev().find(|r| r.snap.taken_at == snap.snap.taken_at && r.snap.league == snap.snap.league && r.snap.account == snap.snap.account).and_then(|r| r.items_file);
             self.stash.newest = id.map(|id| (id, snap));
             self.stash.book = Some(book);
@@ -1780,8 +1785,8 @@ impl Engine {
         if self.stash_history.taking_over() {
             let mut history = self.stash_history.clone();
             self.stash_worker("Converting the stash history…", move || {
-                history.save();
-                Saved { history, read: None }
+                let complete = history.save();
+                Saved { history, read: None, complete }
             });
         }
     }
