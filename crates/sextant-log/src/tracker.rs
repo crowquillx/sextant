@@ -7,6 +7,7 @@ use crate::whisper::{TradeOffer, parse_trade_whisper};
 use serde::{Deserialize, Serialize};
 use sextant_core::csv::csv_field;
 use sextant_core::game::Game;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 /// Who started the trade.
@@ -228,6 +229,10 @@ pub struct TradeTracker {
     /// How often each hideout id was entered; the most frequent one is taken to be ours.
     #[serde(default)]
     hideout_visits: HashMap<String, u32>,
+    /// The ids in `hideout_visits` in the order they were first entered. State saved by older
+    /// versions has none: an id missing here was entered before those that are listed.
+    #[serde(default)]
+    hideout_order: Vec<String>,
     #[serde(default)]
     home_hideout: Option<String>,
     /// The request the player last opened a trade window for from its card
@@ -326,15 +331,17 @@ impl TradeTracker {
     }
 
     /// Tells the tracker which hideout id is ours (`HideoutCelestial`). Without it the most
-    /// often entered hideout is assumed. Entering any *other* hideout shortly after an
-    /// outgoing whisper counts as visiting that seller.
+    /// often entered hideout is assumed, of several the one entered first. Entering any *other*
+    /// hideout shortly after an outgoing whisper counts as visiting that seller.
     pub fn set_home_hideout(&mut self, area_id: Option<String>) {
         self.home_hideout = area_id;
     }
 
     /// The hideout taken to be ours.
     pub fn home_hideout(&self) -> Option<&str> {
-        self.home_hideout.as_deref().or_else(|| self.hideout_visits.iter().filter(|(_, n)| **n >= 2).max_by_key(|(_, n)| **n).map(|(id, _)| id.as_str()))
+        let entered = |id: &String| self.hideout_order.iter().position(|o| o == id);
+        let most = || self.hideout_visits.iter().filter(|(_, n)| **n >= 2).min_by_key(|(id, n)| (Reverse(**n), entered(id), *id));
+        self.home_hideout.as_deref().or_else(|| most().map(|(id, _)| id.as_str()))
     }
 
     /// Removes a request (user dismissed it).
@@ -470,7 +477,11 @@ impl TradeTracker {
         self.area_id = area.map(|(id, _)| id.to_string());
         let home = self.home_hideout().map(str::to_string);
         if let Some((id, AreaKind::Hideout)) = area {
-            *self.hideout_visits.entry(id.to_string()).or_default() += 1;
+            let visits = self.hideout_visits.entry(id.to_string()).or_default();
+            if *visits == 0 {
+                self.hideout_order.push(id.to_string());
+            }
+            *visits += 1;
         }
         // Arriving somewhere that can be a seller's place shortly after whispering them.
         let visiting = match area {

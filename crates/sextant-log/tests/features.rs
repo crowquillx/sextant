@@ -127,6 +127,20 @@ fn outgoing_requests_know_when_we_are_with_the_seller() {
 }
 
 #[test]
+fn of_hideouts_entered_equally_often_the_first_one_is_home() {
+    // Each tracker's map has an order of its own: one alone could be right by chance.
+    for _ in 0..20 {
+        let mut tr = TradeTracker::new();
+        for (minute, id) in ["HideoutLush", "HideoutBackstreet", "HideoutCelestial"].into_iter().cycle().take(6).enumerate() {
+            tr.feed(&p1(&format!("13:{minute:02}:00"), &generated(60, id, 1)));
+        }
+        assert_eq!(tr.home_hideout(), Some("HideoutLush"));
+        let back: TradeTracker = serde_json::from_str(&serde_json::to_string(&tr).unwrap()).unwrap();
+        assert_eq!(back.home_hideout(), Some("HideoutLush"));
+    }
+}
+
+#[test]
 fn ignore_list_auto_dismiss_away_state_and_follow_ups() {
     let mut tr = TradeTracker::new();
     tr.feed(&p1("12:00:00", &format!("@From <TAG> Spammer: {BUY}")));
