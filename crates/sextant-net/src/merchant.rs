@@ -590,6 +590,23 @@ impl MerchantClient {
     }
 }
 
+/// What [`SaleLog::merge_added`] changed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Merged {
+    /// The ids of the sales the log did not have (a sale it held without its item details is
+    /// not one of them when the details arrive).
+    pub added: Vec<String>,
+    /// A sale the log held got its item details.
+    pub filled_in: bool,
+}
+
+impl Merged {
+    /// Whether the log is any different now.
+    pub fn changed(&self) -> bool {
+        self.filled_in || !self.added.is_empty()
+    }
+}
+
 /// A local, mergeable sale history: newest first, without duplicates, capped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SaleLog {
@@ -687,14 +704,14 @@ impl SaleLog {
     /// with its item also fills in a pending one of the same time and price. Sales that
     /// fall off the end of the cap straight away are not counted either.
     pub fn merge(&mut self, new: Vec<Sale>) -> usize {
-        self.merge_added(new).len()
+        self.merge_added(new).added.len()
     }
 
-    /// [`merge`](Self::merge), returning the ids of the sales the log did not have (a sale it
-    /// held without its item details is not one of them when the details arrive).
-    pub fn merge_added(&mut self, new: Vec<Sale>) -> Vec<String> {
+    /// [`merge`](Self::merge), telling what changed.
+    pub fn merge_added(&mut self, new: Vec<Sale>) -> Merged {
         let mut index: HashMap<String, usize> = self.sales.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
         let mut added: Vec<String> = Vec::new();
+        let mut filled_in = false;
         for sale in new {
             if sale.id.is_empty() {
                 continue;
@@ -704,6 +721,7 @@ impl SaleLog {
                     if sale.has_item && !self.sales[i].has_item {
                         let then = self.sales[i].rates_then.take();
                         self.sales[i] = Sale { rates_then: then.or(sale.rates_then), ..sale };
+                        filled_in = true;
                     }
                 }
                 None => {
@@ -717,6 +735,7 @@ impl SaleLog {
                         Some(i) => {
                             let then = self.sales[i].rates_then.take();
                             let old = std::mem::replace(&mut self.sales[i], Sale { rates_then: then.or(sale.rates_then), ..sale });
+                            filled_in = true;
                             index.remove(&old.id);
                             index.insert(self.sales[i].id.clone(), i);
                             if let Some(a) = added.iter_mut().find(|a| **a == old.id) {
@@ -738,7 +757,7 @@ impl SaleLog {
             let kept: std::collections::HashSet<&str> = self.sales.iter().map(|s| s.id.as_str()).collect();
             added.retain(|id| kept.contains(id.as_str()));
         }
-        added
+        Merged { added, filled_in }
     }
 
     /// Keeps exchange rates read at `at` with every sale made within a day of it, unless the sale
@@ -1193,9 +1212,14 @@ mod tests {
     fn a_pending_sale_filled_in_under_a_new_id_is_not_new() {
         let sale = |id: &str, at: u64, amount: f64, item: bool| Sale { id: id.into(), sold_at: at, has_item: item, item_name: if item { "Orb".into() } else { String::new() }, price_amount: amount, price_currency: "divine".into(), ..Default::default() };
         let mut log = SaleLog::new();
-        assert_eq!(log.merge_added(vec![sale("anon-1", 100, 4.0, false)]), ["anon-1"]);
+        assert_eq!(log.merge_added(vec![sale("anon-1", 100, 4.0, false)]).added, ["anon-1"]);
         // The pending 4 div sale gets its item (and so a new id) along with a new 2 div sale.
-        assert_eq!(log.merge_added(vec![sale("item-1@100", 100, 4.0, true), sale("item-2@200", 200, 2.0, true)]), ["item-2@200"]);
+        assert!(!log.merge_added(vec![sale("anon-1", 100, 4.0, false)]).changed(), "the same answer again");
+        let merged = log.merge_added(vec![sale("item-1@100", 100, 4.0, true)]);
+        assert!(merged.changed() && merged.added.is_empty(), "{merged:?}");
+        let page = vec![sale("item-1@100", 100, 4.0, true), sale("item-2@200", 200, 2.0, true)];
+        assert_eq!(log.merge_added(page.clone()).added, ["item-2@200"]);
+        assert!(!log.merge_added(page).changed(), "the same answer again");
         assert_eq!(log.len(), 2);
     }
 

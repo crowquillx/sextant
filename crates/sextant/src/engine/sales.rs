@@ -33,6 +33,8 @@ struct Book {
     account: String,
     path: PathBuf,
     log: SaleLog,
+    /// Whether the log may hold something its file does not.
+    unsaved: bool,
     /// Something about the file the player should know (it belongs to another account…).
     note: String,
 }
@@ -117,12 +119,35 @@ fn open_book(game: Game, league: &str, account: &str) -> Book {
         }
         note = format!("The first sale log kept here for {league} belongs to the account {owner}; the sales of {account} are kept in a log of their own.");
     }
-    Book { game, league: league.to_owned(), account: account.to_owned(), path, log, note }
+    Book { game, league: league.to_owned(), account: account.to_owned(), path, log, unsaved: true, note }
 }
 
-fn store_book(book: &Book) -> Result<(), String> {
-    let json = book.log.to_json().map_err(|e| e.to_string())?;
-    crate::store::save_bytes(&book.path, json.as_bytes(), true).map_err(|e| e.to_string())
+impl Book {
+    /// Adds what the site answered; returns the ids of the sales that are new.
+    fn add(&mut self, sales: Vec<Sale>) -> Vec<String> {
+        let merged = self.log.merge_added(sales);
+        self.unsaved |= merged.changed();
+        merged.added
+    }
+
+    /// See [`SaleLog::keep_rates`]. Says whether any sale changed.
+    fn keep_rates(&mut self, rates: &Rates, at: u64, currency: &str) -> bool {
+        let changed = self.log.keep_rates(rates, at, currency) > 0;
+        self.unsaved |= changed;
+        changed
+    }
+
+    /// Writes the log, unless its file holds all of it already: the site is asked every few
+    /// minutes and mostly answers with the same sales, while the file grows to 26 MB.
+    fn store(&mut self) -> Result<(), String> {
+        if !self.unsaved && self.path.exists() {
+            return Ok(());
+        }
+        let json = self.log.to_json().map_err(|e| e.to_string())?;
+        crate::store::save_bytes(&self.path, json.as_bytes(), true).map_err(|e| e.to_string())?;
+        self.unsaved = false;
+        Ok(())
+    }
 }
 
 pub fn ago(secs: u64) -> String {
@@ -487,8 +512,8 @@ impl Engine {
         let (league, account, currency) = (self.league(game), self.sales_account(), self.sales_currency());
         let Some(prices) = self.g(game).prices.clone().filter(|p| p.league == league) else { return };
         let Some(book) = self.sales.books.iter_mut().find(|b| b.game == game && b.league == league && b.account == account) else { return };
-        if book.log.keep_rates(&prices.rates, prices.fetched_at, &currency) > 0
-            && let Err(e) = store_book(book)
+        if book.keep_rates(&prices.rates, prices.fetched_at, &currency)
+            && let Err(e) = book.store()
         {
             let (key, label) = sales_status(game);
             crate::status::warn(key, label, format!("The exchange rates of recent sales could not be saved: {e}"), "Check that Sextant's data folder is writable.");
@@ -565,13 +590,13 @@ impl Engine {
                 let first = book.log.is_empty() && !book.path.exists();
                 // Only sales the log did not have: one it held without its item details is not news
                 // when they arrive.
-                let added = book.log.merge_added(sales);
+                let added = book.add(sales);
                 if let Some(p) = prices {
-                    book.log.keep_rates(&p.rates, p.fetched_at, &currency);
+                    book.keep_rates(&p.rates, p.fetched_at, &currency);
                 }
                 let fresh: Vec<Sale> = book.log.sales().iter().filter(|s| added.contains(&s.id)).cloned().collect();
                 let new = added.len();
-                let saved = store_book(book);
+                let saved = book.store();
                 let total = book.log.len();
                 match saved {
                     Ok(()) => crate::status::ok(key, label, format!("{total} {} on file for {league}.", if total == 1 { "sale" } else { "sales" })),
@@ -897,6 +922,74 @@ mod tests {
         assert!(name.starts_with("sales-poe2-") && !name.contains('/') && !name.contains(".."), "{name}");
         // The name earlier versions used for PoE2 logs is still the one read.
         assert!(log_path(Game::Poe2, "Standard", None).ends_with("sales-poe2-standard.json"));
+    }
+
+    #[test]
+    fn the_log_is_written_only_when_the_site_had_something_new() {
+        let dir = std::env::temp_dir().join(format!("sextant-sale-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sales-poe2-standard.json");
+        let sales = |page: &str| sextant_net::merchant::parse_history(&fixture("merchant", page)).unwrap();
+        let mut book = Book { game: Game::Poe2, league: "Standard".into(), account: String::new(), path: path.clone(), log: SaleLog::new(), unsaved: true, note: String::new() };
+        let on_disk = || SaleLog::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        // Something else in the file shows whether it is written again.
+        let mark = || std::fs::write(&path, "untouched").unwrap();
+        let untouched = || std::fs::read_to_string(&path).unwrap() == "untouched";
+
+        // Nothing sold yet: written all the same, as the file's absence marks a first reading.
+        book.add(Vec::new());
+        book.store().unwrap();
+        assert!(on_disk().is_empty());
+
+        assert!(!book.add(sales("history_poe2_page1.json")).is_empty());
+        book.store().unwrap();
+        assert_eq!(on_disk(), book.log);
+
+        // The same answer again.
+        mark();
+        assert!(book.add(sales("history_poe2_page1.json")).is_empty());
+        book.store().unwrap();
+        assert!(untouched());
+
+        // Exchange rates kept with a sale, then the same ones again.
+        let at = newest(&book.log);
+        let priced = book.log.sales().iter().find(|s| s.sold_at == at).unwrap().price_currency.clone();
+        let rates = Rates { primary: "divine".into(), per_primary: [(priced, 2.0), ("divine".to_string(), 1.0)].into_iter().collect() };
+        assert!(book.keep_rates(&rates, at, "divine"));
+        book.store().unwrap();
+        assert_eq!(on_disk(), book.log);
+        mark();
+        assert!(!book.keep_rates(&rates, at, "divine"));
+        book.store().unwrap();
+        assert!(untouched());
+
+        // A sale whose item details arrive later is no new sale, and is written.
+        let mut pending = book.log.sales()[0].clone();
+        (pending.id, pending.item_id, pending.has_item, pending.sold_at) = ("late".into(), None, false, at + 60);
+        assert_eq!(book.add(vec![pending.clone()]).len(), 1);
+        book.store().unwrap();
+        pending.has_item = true;
+        assert!(book.add(vec![pending]).is_empty());
+        book.store().unwrap();
+        assert_eq!(on_disk(), book.log);
+        assert!(on_disk().sales().iter().any(|s| s.id == "late" && s.has_item));
+
+        // A file that went missing, or could not be written, is made up for by the next reading.
+        std::fs::remove_file(&path).unwrap();
+        book.store().unwrap();
+        assert_eq!(on_disk(), book.log);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "a file in the folder's place").unwrap();
+        assert!(!book.add(sales("history_poe2_page2.json")).is_empty());
+        assert!(book.store().is_err());
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "older").unwrap();
+        assert!(book.add(sales("history_poe2_page2.json")).is_empty());
+        book.store().unwrap();
+        assert_eq!(on_disk(), book.log);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
