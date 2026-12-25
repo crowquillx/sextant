@@ -12,8 +12,9 @@
 //! A log can also turn up late, go away and come back (a drive mounted late or dropping out).
 //! It is then read no further back than at start-up, and what it held already is reported as
 //! history ([`TailMessage::Backlog`]), not as the game writing now. One that is still being
-//! copied into place is waited for (`SETTLE`). A copy slower than that looks like the game
-//! writing: what comes after the first pause passes for new.
+//! copied into place is waited for (`SETTLE`), and handed on again when it goes on after a pause.
+//! A few seconds of old lines can still pass for new ones: whoever makes a noise about a line
+//! should look at its time first.
 
 use crate::event::{LogEvent, LogTime, line_time, parse_line};
 use sextant_core::game::Game;
@@ -48,24 +49,22 @@ const CHUNK: usize = 64 * 1024;
 /// How many of the bytes read last are kept, to know a file that went away again by: a line's
 /// worth, for the time and the tick count in it.
 const KEPT: usize = 256;
-/// How much older than our last look at the path a line or a file may seem and still be new: log
-/// lines are stamped in whole seconds, and FAT drives keep file times in steps of two.
+/// How much further apart than our looks at the file its lines may seem and still be new: they are
+/// stamped in whole seconds. FAT drives keep file times in steps of two.
 const CLOCK_SLACK: Duration = Duration::from_secs(3);
 /// An old file still being copied into place is read once it has grown by less than [`CHUNK`]
 /// in this long: more than the game writes in that time, less than a copy does.
 const SETTLE: Duration = Duration::from_secs(1);
-/// How long after its first line a file that turned up may still prove to be an old one that is
-/// being copied into place.
-const WATCHED: Duration = Duration::from_secs(60);
 
-/// A file that was not at the path before, while it is not settled whether the game has just
-/// started it or an old one is being copied there.
+/// Tells the lines of an old file copied to the path from those the game writes: the game cannot
+/// write lines further apart by their own clock than the time that has passed meanwhile. No other
+/// clock is asked: the log's may be another time zone's and a network drive's may be wrong.
 #[derive(Clone, Copy, Debug)]
 struct Arrival {
-    /// When the path was last seen without it, or it was last seen empty.
+    /// The last look before `first` was there.
     since: SystemTime,
-    /// The time of its first line, in seconds by the log's own clock, and when that was read.
-    first: Option<(i64, Instant)>,
+    /// The time of the first line since then, in seconds by the log's own clock.
+    first: Option<i64>,
 }
 
 /// Incremental reader of new complete lines. Synchronous and deterministic; the
@@ -89,8 +88,7 @@ pub struct TailReader {
     gone: bool,
     /// The bytes just before `pos`, at most [`KEPT`].
     kept: Vec<u8>,
-    /// When the path was last looked at with success: a file that was not there then and has
-    /// older lines was not started by the game since.
+    /// When the path was last looked at with success.
     looked: SystemTime,
     backlog: Option<usize>,
     arrival: Option<Arrival>,
@@ -187,37 +185,30 @@ impl TailReader {
         self.gone && found.id == self.id && !self.kept.is_empty() && ahead.is_some_and(|n| self.cap.is_none_or(|cap| n <= cap)) && same().unwrap_or(false)
     }
 
-    /// Decides what a file that turned up is, from the lines read from it by now: `lines[from..]`
-    /// are the new ones, `more` says it is longer than what is read back, `modified` when it was
-    /// last written (given at the first look only: later it says when the copying went on).
-    ///
-    /// It is old when it was last written before the path was seen without it, or when its lines
-    /// span more time than has passed since then. An empty file says nothing yet: a copy starts
-    /// as one, and so does the game's own log.
-    fn judge(&mut self, mut arrival: Arrival, lines: &mut Vec<String>, from: usize, more: bool, modified: Option<SystemTime>, len: u64) {
+    /// Decides whether a file that turned up is an old one, from the lines read from it by now
+    /// (see [`Arrival`]): `lines[from..]` are the new ones, `more` says it is longer than what is
+    /// read back, `at_rest` that nothing seems to be writing it, so that it need not be waited for.
+    fn judge(&mut self, mut arrival: Arrival, lines: &mut Vec<String>, from: usize, more: bool, at_rest: bool, len: u64) {
         let now = SystemTime::now();
-        if self.pos == 0 && !more {
-            arrival.since = now;
-            self.arrival = Some(arrival);
-            return;
-        }
-        let since = now.duration_since(arrival.since).unwrap_or_default() + CLOCK_SLACK;
         let mut times = lines[from..].iter().filter_map(|l| line_time(l)).map(|t| t.unix_secs());
         if arrival.first.is_none() {
-            arrival.first = lines[from..].iter().find_map(|l| line_time(l)).map(|t| (t.unix_secs(), Instant::now()));
+            arrival.first = times.next();
         }
-        let span = arrival.first.zip(times.next_back()).map_or(0, |((a, _), b)| (b - a).unsigned_abs());
-        let old = more || span > since.as_secs();
-        let untouched = modified.and_then(|m| now.duration_since(m).ok()).is_some_and(|age| age > since);
-        if lines.len() > from && (untouched || old && self.cap.is_none()) {
+        let span = arrival.first.zip(times.next_back()).map_or(0, |(a, b)| (b - a).unsigned_abs());
+        let old = more || span > (now.duration_since(arrival.since).unwrap_or_default() + CLOCK_SLACK).as_secs();
+        if arrival.first.is_none() && self.partial.is_empty() {
+            arrival.since = now;
+        }
+        if old && lines.len() > from && (at_rest || self.cap.is_none()) {
             self.backlog = Some(from);
+            self.arrival = Some(Arrival { since: now, first: None });
         } else if old && self.cap.is_some() {
             lines.truncate(from);
             self.file = None;
             self.pos = 0;
             self.kept.clear();
             self.copying = Some((Instant::now(), len));
-        } else if self.cap.is_some() && arrival.first.is_none_or(|(_, at)| at.elapsed() < WATCHED) {
+        } else {
             self.arrival = Some(arrival);
         }
     }
@@ -355,10 +346,14 @@ impl TailReader {
         }
         if settled {
             self.backlog = (!lines.is_empty()).then_some(0);
+            // The copy may only have paused.
+            self.arrival = Some(Arrival { since: SystemTime::now(), first: None });
         } else if read.is_ok()
             && let Some(arrival) = self.arrival.take()
         {
-            self.judge(arrival, &mut lines, turned_up.unwrap_or(0), more, turned_up.and(modified), len);
+            let written = modified.and_then(|m| SystemTime::now().duration_since(m).ok());
+            let at_rest = turned_up.is_some() && written.is_some_and(|ago| ago > CLOCK_SLACK);
+            self.judge(arrival, &mut lines, turned_up.unwrap_or(0), more, at_rest, len);
         }
         self.looked = SystemTime::now();
         // Lines read before a failing read are not lost: the position is past them already.
@@ -936,10 +931,11 @@ mod tests {
         let mut r = TailReader::new(&path, StartAt::LastBytes(1 << 20));
         r.read_new().unwrap();
         append(&path, b"last words\n");
-        append(&other, b"from last week\n");
+        append(&other, numbered(0, 2, 60).as_bytes());
         written(&other, 7 * 86_400);
         std::fs::rename(&other, &path).unwrap();
-        assert_eq!(r.read_new().unwrap(), vec!["last words", "from last week"]);
+        let lines = r.read_new().unwrap();
+        assert_eq!((lines[0].as_str(), lines.len()), ("last words", 3));
         assert_eq!(r.take_backlog(), Some(1));
     }
 
@@ -1013,9 +1009,9 @@ mod tests {
         std::fs::create_dir(dir.path().join("late")).unwrap();
         assert!(r.read_new().is_err() && !r.is_open());
         std::fs::remove_dir(dir.path().join("late")).unwrap();
-        append(&dir.path().join("late"), b"old\n");
+        append(&dir.path().join("late"), numbered(0, 2, 60).as_bytes());
         written(&dir.path().join("late"), 3600);
-        assert_eq!((r.read_new().unwrap(), r.take_backlog()), (vec!["old".to_owned()], Some(0)));
+        assert_eq!((r.read_new().unwrap().len(), r.take_backlog()), (2, Some(0)));
     }
 
     /// The same file number does not make it the same file, nor does more than is ever read
@@ -1096,12 +1092,37 @@ mod tests {
         append(&path, b"");
         for _ in 0..3 {
             assert!(r.read_new().unwrap().is_empty());
+            // Nor does the clock of the drive count, a network share's say.
+            written(&path, 7200);
         }
         // Whatever the clock of the log says: only how far its lines are apart counts.
         for i in 0..20 {
             append(&path, numbered(500, 1, 1).as_bytes());
+            written(&path, 7200);
             assert_eq!((r.read_new().unwrap().len(), r.take_backlog()), (1, None), "line {i}");
         }
+    }
+
+    /// A copy that pauses is handed on as far as it came, and again when it goes on: of the lines
+    /// after a pause only the first few, no further apart than the game's could be, pass for new.
+    #[test]
+    fn a_copy_that_pauses_stays_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        let mut r = TailReader::new(&path, StartAt::LastBytes(1 << 20));
+        assert!(r.read_new().unwrap().is_empty());
+        for part in 0..3 {
+            append(&path, numbered(part * 50, 1, 60).as_bytes());
+            assert_eq!((r.read_new().unwrap().len(), r.take_backlog()), (1, None));
+            append(&path, numbered(part * 50 + 1, 49, 60).as_bytes());
+            let (lines, backlog) = poll(&mut r);
+            assert_eq!((lines.len() as u32, backlog, r.take_rotated()), ((part + 1) * 50, Some(0), false));
+        }
+        // The game goes on writing the copy a day later: that is news.
+        append(&path, line(1, ": Trade accepted.").replace("/07", "/08").as_bytes());
+        assert_eq!((r.read_new().unwrap().len(), r.take_backlog()), (1, None));
+        append(&path, line(2, ": Trade accepted.").replace("/07", "/08").as_bytes());
+        assert_eq!((r.read_new().unwrap().len(), r.take_backlog()), (1, None));
     }
 
     /// A copy that goes away before it is done is not taken for the file when it is back.
@@ -1130,13 +1151,14 @@ mod tests {
         let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(next(), TailMessage::CaughtUp);
         append(&other, line(1, ": Trade accepted.").as_bytes());
+        append(&other, line(59, ": Trade accepted.").as_bytes());
         written(&other, 3600);
         std::fs::rename(&other, &path).unwrap();
         assert_eq!(next(), TailMessage::Backlog);
-        assert!(matches!(next(), TailMessage::Event(_)));
+        assert!(matches!((next(), next()), (TailMessage::Event(_), TailMessage::Event(_))));
         assert_eq!(next(), TailMessage::CaughtUp);
         let st = tailer.status();
-        assert_eq!((st.last_new_data, st.lines, st.events, st.rotations), (None, 1, 1, 0), "an old line is not the game writing now");
+        assert_eq!((st.last_new_data, st.lines, st.events, st.rotations), (None, 2, 2, 0), "an old line is not the game writing now");
         append(&path, line(2, ": Trade accepted.").as_bytes());
         assert!(matches!(next(), TailMessage::Event(_)));
         assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());

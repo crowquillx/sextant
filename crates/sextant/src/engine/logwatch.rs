@@ -817,6 +817,20 @@ struct Reread {
 /// The whole file is read at once; later, an older time is the clock going back.
 const REREAD_WINDOW: Duration = Duration::from_secs(60);
 
+/// A line is written, read and handled well within this many seconds.
+const PROMPT_SECS: i64 = 30;
+
+/// Whether a line is too old to make a noise about, by its own time and the time here (both
+/// local, in seconds): the last guard when old lines pass for new ones. The game may live in
+/// another time zone (a Wine without one runs on UTC), so a line that is late by whole quarters
+/// of an hour, as zones are apart, passes for a new one: a real one must never be held back.
+fn is_late(line: LogTime, now: i64) -> bool {
+    const ZONES: i64 = 26 * 3600;
+    let late = now - line.unix_secs();
+    let off = late.rem_euclid(900);
+    late > ZONES || late > -ZONES && off.min(900 - off) > PROMPT_SECS
+}
+
 impl LogState {
     pub fn touch(&mut self) {
         self.dirty = true;
@@ -1372,11 +1386,7 @@ impl Engine {
         }
         self.apply_trade_config();
         self.apply_character(game);
-        // Requests nobody is waiting on any more.
-        if let Some(now) = self.log_now(game) {
-            let limit = i64::from(self.cfg.trade.auto_dismiss_secs).max(STALE_REQUEST_SECS);
-            self.g_mut(game).tracker.expire(now, limit);
-        }
+        self.expire_requests(game);
         if game == self.active || !self.focus_tracked {
             self.sync_guide(game);
         }
@@ -1391,23 +1401,36 @@ impl Engine {
         }
     }
 
+    /// Closes the requests nobody is waiting on any more.
+    fn expire_requests(&mut self, game: Game) {
+        if let Some(now) = self.log_now(game) {
+            let limit = i64::from(self.cfg.trade.auto_dismiss_secs).max(STALE_REQUEST_SECS);
+            self.g_mut(game).tracker.expire(now, limit);
+        }
+    }
+
     /// One line of the game's Client.txt, as it is written.
     pub(super) fn on_log(&mut self, ev: LogEvent) {
         let game = ev.game;
         if !self.plays(game) {
             return;
         }
-        if !self.focus_tracked && self.cfg.general.game.follows_focus() && game != self.active {
+        // An old line that passed for a new one is counted, but it is no news.
+        let utc = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let now = utc + crate::os::local_utc_offset_at(utc).unwrap_or(0);
+        let late = is_late(ev.time, now);
+        if !late && !self.focus_tracked && self.cfg.general.game.follows_focus() && game != self.active {
             // Without focus tracking, the game that is writing its log is the one being played.
             self.set_active(game);
         }
         // `{last}` in chat commands (invite, reply) is never a player on the ignore list.
         if let EventKind::WhisperFrom { player, .. } = &ev.kind
+            && !late
             && !self.cfg.trade.ignored.iter().any(|p| p.eq_ignore_ascii_case(player))
         {
             self.last_whisper[game as usize] = Some(player.clone());
         }
-        if matches!(ev.kind, EventKind::AreaEntered { .. }) && game == Game::Poe1 && self.stash.shown.take().is_some() {
+        if !late && matches!(ev.kind, EventKind::AreaEntered { .. }) && game == Game::Poe1 && self.stash.shown.take().is_some() {
             // The stash was left behind.
             self.refresh_grid();
             self.refresh_stash_view();
@@ -1415,7 +1438,8 @@ impl Engine {
         let known_before = self.g(game).log.book.chars.len();
         let ctx = self.g_mut(game);
         ctx.last_log = Some(ev.time);
-        ctx.last_log_at = Some(Instant::now());
+        let age = if late { Duration::from_secs((now - ev.time.unix_secs()).max(0) as u64) } else { Duration::ZERO };
+        ctx.last_log_at = Some(Instant::now().checked_sub(age).unwrap_or_else(Instant::now));
         ctx.log.applied += 1;
         ctx.log.touch();
         let mut trackers = Trackers { session: &mut ctx.session, level: &mut ctx.level, splits: &mut ctx.splits, campaign: &mut ctx.campaign, trades: &mut ctx.tracker, book: &mut ctx.log.book };
@@ -1433,6 +1457,21 @@ impl Engine {
         // The Build tab and the tree viewer follow the character's level.
         if fed.levelled || matches!(ev.kind, EventKind::LevelUp { .. } | EventKind::Whois { .. }) {
             self.build_level_changed(game);
+        }
+        if late {
+            if fed.changes.iter().any(|c| matches!(c, TradeChange::Completed(..))) {
+                self.save_history(game);
+            }
+            self.expire_requests(game);
+            if self.g(game).log.book.chars.len() != known_before {
+                self.push_log_facts();
+            }
+            if game == self.active {
+                self.refresh_trades();
+                self.refresh_hud();
+                self.refresh_log_panel();
+            }
+            return;
         }
         match &ev.kind {
             EventKind::HideoutDiscoverable => self.toast("This map has a hideout to discover", Tone::Accent, 6),
@@ -1535,6 +1574,25 @@ mod tests {
         let mut fresh = LogState::default();
         fresh.replaced(now);
         assert!(!fresh.read_before(at(9, 30), now));
+    }
+
+    #[test]
+    fn an_old_line_makes_no_noise_whatever_the_time_zone() {
+        let line = LogTime::new(2026, 12, 15, 20, 0, 0);
+        let at = |secs: i64| is_late(line, line.unix_secs() + secs);
+        // Every zone there is, ahead and behind: a line written now is news.
+        for zone in (-14 * 4..=14 * 4).map(|q| q * 900) {
+            for delay in [-1, 0, 5, 30] {
+                assert!(!at(zone + delay), "{zone} {delay}");
+            }
+            assert!(at(zone + 60) && at(zone + 450));
+        }
+        // More than a day old: no zone explains that, whatever the minute.
+        for days in 2..400 {
+            assert!(at(days * 86_400));
+        }
+        // A clock that is far ahead says nothing.
+        assert!(!at(-400 * 86_400 - 100));
     }
 
     /// A directory of one test's own, removed with everything in it afterwards.

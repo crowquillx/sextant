@@ -394,7 +394,11 @@ impl TradeTracker {
             league: r.offer.league.clone(),
             duration_secs: now.secs_since(r.received).max(0),
         };
-        self.history.push(done.clone());
+        // Lines read a second time (a log copied or put back) complete the same trade again. No
+        // two trades with one player for one thing end in the same second.
+        if !self.history.iter().any(|h| h.time == done.time && h.game == done.game && h.player == done.player && h.item == done.item && h.direction == done.direction) {
+            self.history.push(done.clone());
+        }
         (done, r)
     }
 
@@ -674,6 +678,21 @@ mod tests {
         assert_eq!(t.history().len(), 1);
         // A later accept with nothing pending is ignored.
         assert_eq!(t.feed(&ev("12:02:00", ": Trade accepted.")), None);
+    }
+
+    #[test]
+    fn the_same_lines_read_twice_record_one_trade() {
+        let mut t = TradeTracker::new();
+        let sale = [
+            ev("19:00:00", "@From Buyer_One: Hi, I would like to buy your Tabula Rasa Simple Robe listed for 1 chaos in Standard"),
+            ev("19:00:10", ": Buyer_One has joined the area."),
+            ev("19:00:20", ": Trade accepted."),
+        ];
+        for _ in 0..2 {
+            let changes: Vec<_> = sale.iter().flat_map(|e| t.feed_all(e)).collect();
+            assert!(changes.iter().any(|c| matches!(c, TradeChange::Completed(..))));
+        }
+        assert_eq!((t.history().len(), t.requests().len()), (1, 0));
     }
 
     #[test]
