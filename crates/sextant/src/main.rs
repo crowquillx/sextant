@@ -375,6 +375,7 @@ fn run() -> i32 {
         HotkeyBackend::Evdev | HotkeyBackend::None => false,
     };
     rune::tooling::set_app_id(APP_ID);
+    if std::env::var_os("SX_WARM").is_some() { rune::warm_gpu(Default::default()); }
     let engine_bus = bus.clone();
     // A normal quit ends the process as soon as the windows are gone, without returning here:
     // the engine's last save happens in `last_save`.
@@ -409,41 +410,41 @@ fn run() -> i32 {
             OverlaySpec::new(shell::NS_PANEL, (panel::PANEL_WIDTH, 860.0), panel::view)
                 .options(OverlayOptions { keys: KeyPolicy::Exclusive, ..regions.clone() })
                 .on_key(panel::on_key)
-                .wayland_layer(WaylandLayer::Overlay),
+                .wayland_layer(WaylandLayer::Overlay).hunt(),
             panel::PanelState::new(bus.clone()),
         );
         let trades = app.overlay(
             OverlaySpec { edge: trade_edge, align: trade_align, margin: 10.0, inset: 12.0, ..OverlaySpec::new(shell::NS_TRADES, (trades::TRADES_WIDTH, 120.0), trades::view) }
                 .options(regions.clone())
                 .sizing(ContentSizing::Fit)
-                .wayland_layer(WaylandLayer::Overlay),
+                .wayland_layer(WaylandLayer::Overlay).hunt(),
             trades::TradesState::new(bus.clone()),
         );
         let hud = app.overlay(
             OverlaySpec { edge: hud_edge, align: hud_align, margin: 10.0, inset: 12.0, ..OverlaySpec::new(shell::NS_HUD, (hud::HUD_WIDTH, 120.0), hud::view) }
                 .options(regions)
                 .sizing(ContentSizing::Fit)
-                .wayland_layer(WaylandLayer::Overlay),
+                .wayland_layer(WaylandLayer::Overlay).hunt(),
             hud::HudState::new(bus.clone()),
         );
         let grid = app.overlay(
             OverlaySpec::new(shell::NS_GRID, (640.0, 480.0), grid::view)
                 .options(OverlayOptions { placement: Some(OverlayPlacement::FullScreen), ..passive.clone() })
-                .wayland_layer(WaylandLayer::Overlay),
+                .wayland_layer(WaylandLayer::Overlay).hunt(),
             grid::GridState::default(),
         );
         let tree = app.overlay(
             OverlaySpec::new(shell::NS_TREE, (1280.0, 800.0), ui::tree::view)
                 .options(OverlayOptions { placement: Some(OverlayPlacement::FullScreen), keys: KeyPolicy::Exclusive, ..OverlayOptions::default() })
                 .on_key(ui::tree::on_key)
-                .wayland_layer(WaylandLayer::Overlay),
+                .wayland_layer(WaylandLayer::Overlay).hunt(),
             ui::tree::TreeState::new(bus.clone()),
         );
         let toast = app.overlay(
             OverlaySpec { edge: ScreenEdge::Top, align: Align::Center, margin: 72.0, ..OverlaySpec::new(shell::NS_TOAST, (420.0, 56.0), hud::toast_view) }
                 .options(passive)
                 .sizing(ContentSizing::Fit)
-                .wayland_layer(WaylandLayer::Overlay),
+                .wayland_layer(WaylandLayer::Overlay).hunt(),
             hud::ToastState { text: String::new(), tone: ui::model::Tone::Neutral, busy: false },
         );
 
@@ -629,5 +630,16 @@ fn stop_engine(limit: std::time::Duration) {
         let _ = engine.join();
     } else {
         status::log("the engine did not stop in time; some state may not be saved");
+    }
+}
+
+trait Hunt { fn hunt(self) -> Self; }
+impl<S: 'static> Hunt for rune::ConfiguredOverlay<S> {
+    fn hunt(self) -> Self {
+        match std::env::var("SX_RELEASE").ok().and_then(|v| v.parse::<u64>().ok()) {
+            Some(0) => self.release_gpu_when_hidden(),
+            Some(n) => self.release_gpu_after(std::time::Duration::from_secs(n)),
+            None => self,
+        }
     }
 }

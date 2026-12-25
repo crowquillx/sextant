@@ -150,7 +150,10 @@ impl Ui {
     }
 
     pub fn update_trades(&self, f: impl FnOnce(&mut TradesState) + Send + 'static) {
-        self.trades.update(move |s, _| f(s));
+        self.trades.update(move |s, tx| {
+            f(s);
+            if std::env::var_os("SX_INSTANT").is_some() { tx.instant(); }
+        });
     }
 
     pub fn set_trades_visible(&mut self, on: bool) {
@@ -167,7 +170,13 @@ impl Ui {
     }
 
     pub fn update_hud(&self, f: impl FnOnce(&mut HudState) + Send + 'static) {
-        self.hud.update(move |s, _| f(s));
+        self.hud.update_if(move |s, tx| {
+            let on = |k: &str| std::env::var_os(k).is_some();
+            let before = s.view.clone();
+            f(s);
+            if on("SX_INSTANT") { tx.instant(); }
+            !on("SX_SAME") || before != s.view
+        });
     }
 
     pub fn hud_shown(&self) -> bool {
