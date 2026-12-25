@@ -377,6 +377,20 @@ fn vaal_fracture_and_the_rest() {
     assert!(bench_at("Rare", "Body Armours", "Vaal Regalia", 86, "", LIFE, "Corrupted").blocked(Craft::Chaos).unwrap().contains("Corrupted"));
 }
 
+/// The note on the odds agrees with the odds listed beside it.
+#[test]
+fn vaal_calls_only_four_outcomes_equally_likely() {
+    let likely = |base: &str| {
+        let mut jewel = bench_at("Rare", "Jewels", "Cobalt Jewel", 80, "", "+10 to Strength", "");
+        jewel.mods.base = base.to_owned();
+        let vaal = jewel.outcome(&Choice::new(Craft::Vaal));
+        assert!(!vaal.implicits.is_empty(), "{base}");
+        (vaal.results.len(), vaal.notes.iter().any(|n| n.contains("equally likely")))
+    };
+    assert_eq!(likely("Cobalt Jewel"), (4, true));
+    assert_eq!(likely("Prismatic Jewel"), (3, false));
+}
+
 #[test]
 fn hybrid_lines_and_kept_ways() {
     assert_eq!(subsets(&[1, 2, 3], 2), [vec![1, 2], vec![1, 3], vec![2, 3]]);
