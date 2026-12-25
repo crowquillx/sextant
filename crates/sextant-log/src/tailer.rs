@@ -130,7 +130,7 @@ impl TailReader {
                 let _ = r.open(start, found);
             }
             // Not there yet: whatever gets created later is new to us in its entirety.
-            Ok(None) => r.start = r.from_start(),
+            Ok(None) => r.start = r.restart_at(),
             Err(_) => {}
         }
         r
@@ -168,7 +168,7 @@ impl TailReader {
     /// Where to start in a file that turns up or replaces the one being read: its beginning, but
     /// no further back than was asked for at first. A log on a drive mounted late is as big as
     /// one that was there from the start.
-    fn from_start(&self) -> StartAt {
+    fn restart_at(&self) -> StartAt {
         self.cap.map_or(StartAt::Beginning, StartAt::LastBytes)
     }
 
@@ -274,7 +274,7 @@ impl TailReader {
                 let _ = self.read_from(&mut old, u64::MAX, &mut lines);
             }
             self.gone |= std::mem::take(&mut self.open);
-            self.start = self.from_start();
+            self.start = self.restart_at();
             self.looked = SystemTime::now();
             return Ok(lines);
         };
@@ -292,7 +292,7 @@ impl TailReader {
             let replaced = self.gone;
             self.open(self.start, on_disk.take())?;
             self.rotated |= replaced;
-            self.start = self.from_start();
+            self.start = self.restart_at();
             self.arrival = Some(arrival);
             turned_up = Some(0);
         } else if id != self.id {
@@ -300,7 +300,7 @@ impl TailReader {
             if let Some(mut old) = self.file.take() {
                 let _ = self.read_from(&mut old, u64::MAX, &mut lines);
             }
-            self.open(self.from_start(), on_disk.take())?;
+            self.open(self.restart_at(), on_disk.take())?;
             self.rotated = true;
             self.arrival = Some(arrival);
             turned_up = Some(lines.len());
@@ -313,7 +313,7 @@ impl TailReader {
                 self.copying = Some((Instant::now(), len));
                 return Ok(lines);
             }
-            self.open(self.from_start(), on_disk.take())?;
+            self.open(self.restart_at(), on_disk.take())?;
             turned_up = Some(0);
             settled = true;
         } else if len < self.pos {
@@ -683,6 +683,8 @@ impl Probe {
 fn probe(path: &Path) -> io::Result<Option<Probe>> {
     use std::os::unix::fs::MetadataExt;
     match std::fs::metadata(path) {
+        // An empty folder has size 0 on some file systems (btrfs), and so would never be read.
+        Ok(m) if m.is_dir() => Err(io::Error::from(io::ErrorKind::IsADirectory)),
         Ok(m) => Ok(Some(Probe { id: FileId(0, u128::from(m.ino())), len: m.len(), modified: m.modified().ok(), file: None })),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
