@@ -2096,4 +2096,38 @@ mod tests {
         assert_eq!(long_span(59), "0 minutes");
         assert_eq!(long_span(86_400 * 18 + 3600 * 22), "18 days 22 hours");
     }
+
+    /// Hunt benchmark: HUNT_LOG=<file> HUNT_DIR=<dir on disk>, run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn hunt_bench() {
+        fn run<T>(name: &str, n: usize, mut f: impl FnMut() -> T) {
+            let mut w: Vec<f64> = (0..n).map(|_| { let t = Instant::now(); std::hint::black_box(f()); t.elapsed().as_secs_f64() * 1e3 }).collect();
+            w.sort_by(f64::total_cmp);
+            println!("{name}: n={n} ms med {:.3} [{:.3}..{:.3}]", w[n / 2], w[0], w[n - 1]);
+        }
+        let dir = PathBuf::from(std::env::var("HUNT_DIR").unwrap());
+        for log in std::env::var("HUNT_LOG").unwrap().split(',') {
+            println!("== {log}");
+            let events = read_events(log, Game::Poe1, StartAt::LastBytes(BACKLOG_BYTES)).unwrap();
+            println!("events {}", events.len());
+            run("start_up fresh (replay)", 15, || { let mut s = Set::new(Game::Poe1); start_up(&mut s.trackers(), &events, false, false); });
+            let mut set = Set::new(Game::Poe1);
+            start_up(&mut set.trackers(), &events, false, false);
+            run("start_up restored, nothing new", 15, || start_up(&mut set.trackers(), &events, true, false).0);
+            run("feed 1000 events", 15, || { let mut s = Set::new(Game::Poe1); for ev in &events[..1000.min(events.len())] { s.trackers().feed(ev); } });
+            let done = CompletedTrade { time: LogTime::new(2026, 12, 20, 1, 2, 3), game: Game::Poe1, direction: sextant_log::TradeDirection::Incoming, player: "Some_Player_Name".into(), item: "Vaal Haste Something".into(), item_amount: None, price_amount: Some(15.0), price_currency: Some("chaos".into()), league: Some("Standard".into()), duration_secs: 90 };
+            for h in [0usize, 200, 2000, 10000] {
+                let trades = tracker_with_history(&set.trades, &vec![done.clone(); h]).unwrap();
+                run(&format!("Saved::of history={h}"), 15, || Saved::of(None, &set.session, &set.level, &set.splits, &trades, &set.book));
+                let saved = Saved::of(None, &set.session, &set.level, &set.splits, &trades, &set.book);
+                let bytes = serde_json::to_vec(&saved).unwrap();
+                if h == 0 {
+                    println!("state bytes {}", bytes.len());
+                    run("serialise", 15, || serde_json::to_vec(&saved).unwrap());
+                    run("store::save_bytes (fsync)", 25, || crate::store::save_bytes(&dir.join("state.json"), &bytes, false).unwrap());
+                }
+            }
+        }
+    }
 }
