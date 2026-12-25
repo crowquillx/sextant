@@ -66,7 +66,8 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
     let p = pal();
     let id = c.id;
     let accent = if c.incoming { p.good } else { p.info };
-    let mut head = row().w_full().gap(6.0).center_y()
+    // The age ticks: what it moves beside it lands at once instead of gliding part of a pixel.
+    let mut head = row().w_full().gap(6.0).center_y().instant_changes()
         .child(el().px(5.0).h(16.0).center().radius(theme::R).fill(accent.alpha(0.16)).child(text(if c.incoming { "SELL" } else { "BUY" }).font(theme::CAPTION).color(accent)))
         .child(text(c.player.clone()).font(theme::BODY_STRONG).color(p.text).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(c.player.clone()));
     if c.selected {
@@ -198,4 +199,19 @@ fn card(s: &TradesState, c: &TradeCard) -> El {
         .border_sides([1.0, 1.0, 1.0, 3.0], if c.joined { p.good } else if c.selected { p.accent } else { p.border })
         .padding(10.0)
         .child(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_growing_older_draws_once() {
+        let age = |s: &mut TradesState, i: i64| s.cards[0].age = crate::engine::listing::fmt_age(i);
+        let mut state = TradesState::new(Bus::dead());
+        state.cards = vec![TradeCard { id: 1, incoming: true, player: "ABuyerWithALongCharacterName".into(), item: "Tabula Rasa Simple Robe".into(), age: "0s".into(), ..TradeCard::default() }];
+        let mut rt = rune::Runtime::new(state, view, (TRADES_WIDTH, 300.0), rune::Env::new(true, 1.0));
+        let frames = crate::ui::hud::tests::frames_per_tick(&mut rt, 90, age);
+        assert!(frames <= 2, "{frames} frames for one tick");
+    }
 }
