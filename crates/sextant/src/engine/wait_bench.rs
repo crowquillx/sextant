@@ -409,3 +409,63 @@ fn j_exchange_hold() {
         println!("{pace} | {n} | {:.1} | {:.1}", hold.as_secs_f64(), bulk.as_secs_f64());
     }
 }
+
+/// A generator good enough to scatter a browser's requests.
+struct Dice(u64);
+impl Dice { fn below(&mut self, n: u64) -> u64 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; self.0 % n } }
+
+/// A player with the trade site open in a browser: `browse` hits over the 280 s before, at
+/// random times, then price checks every `pace` s for 5 minutes while the browser goes on at `later` hits a minute.
+/// Checks shown, s they were held in all, longest hold, refusals of our own requests.
+fn beside_browser(seed: u64, searches: usize, fetches: usize, pace: u64, later: u64) -> (usize, f64, f64, usize) {
+    let (clock, w) = wire(1, ms(250));
+    let c = trade(&clock, &w);
+    let mut dice = Dice(seed * 7919 + 1);
+    let mut plan: Vec<(Duration, &str)> = (0..searches + fetches).map(|i| (ms(dice.below(280_000)), if i < searches { "/search/" } else { "/fetch/" })).collect();
+    plan.extend((0..later * 10).map(|i| (ms(280_000 + dice.below(600_000)), if i % 4 == 0 { "/search/" } else { "/fetch/" })));
+    plan.sort();
+    let mut plan = plan.into_iter().peekable();
+    let mut browse = |until: Duration| while let Some((t, url)) = plan.next_if(|p| p.0 <= until) { w.books.lock().unwrap().count(url, t); };
+    clock.go(s(280));
+    browse(clock.now());
+    let mut refused = 0;
+    let ours = |e: &NetError| usize::from(matches!(e, NetError::RateLimited { local: false, .. }));
+    let (mut done, mut total, mut longest) = (0, 0.0f64, 0.0f64);
+    let end = clock.now() + s(300);
+    while clock.now() < end {
+        browse(clock.now());
+        let begin = clock.now();
+        loop {
+            let hold = c.limiter().wait_time("search").max(c.limiter().wait_time("fetch"));
+            clock.go(hold);
+            browse(clock.now());
+            match run_search(&c, "Standard", &query(), 20) {
+                Ok(Found { fetch_error: None, .. }) => break,
+                Ok(f) => refused += f.fetch_error.as_ref().map_or(0, ours),
+                Err(e) => refused += ours(&e),
+            }
+            if clock.now() > end + s(3600) { break }
+        }
+        let held = (clock.now() - begin).as_secs_f64() - 0.75;
+        (done, total, longest) = (done + 1, total + held.max(0.0), longest.max(held));
+        clock.go(s(pace));
+    }
+    (done, total, longest, refused)
+}
+
+#[test]
+#[ignore]
+fn k_reconcile() {
+    use sextant_net::ratelimit::RECONCILE;
+    println!("\n== price checks for 5 min beside a browser, 200 random runs each ==\nbrowser searches, listing pages before; hits/min after; s between checks | mode | checks done (mean) | held in all s (median, mean) | longest hold s (median, worst) | runs held > 30 s | site refusals");
+    for (searches, fetches, later, pace) in [(4, 40, 0, 10), (4, 20, 0, 10), (10, 10, 0, 6), (20, 20, 0, 10), (26, 10, 0, 10), (4, 30, 4, 10), (8, 45, 2, 5)] {
+        for on in [false, true] {
+            RECONCILE.store(on, Ordering::SeqCst);
+            let runs: Vec<_> = (1..=200).map(|seed| beside_browser(seed, searches, fetches, pace, later)).collect();
+            let sorted = |f: &dyn Fn(&(usize, f64, f64, usize)) -> f64| { let mut v: Vec<f64> = runs.iter().map(f).collect(); v.sort_by(f64::total_cmp); v };
+            let (t, l) = (sorted(&|r| r.1), sorted(&|r| r.2));
+            println!("{searches}, {fetches}; {later}; {pace} | {} | {:.1} | {:.1}, {:.1} | {:.1}, {:.1} | {} | {}", if on { "after " } else { "before" }, runs.iter().map(|r| r.0).sum::<usize>() as f64 / 200.0, t[100], t.iter().sum::<f64>() / 200.0, l[100], l[199], l.iter().filter(|x| **x > 30.0).count(), runs.iter().map(|r| r.3).sum::<usize>());
+        }
+    }
+    RECONCILE.store(true, Ordering::SeqCst);
+}

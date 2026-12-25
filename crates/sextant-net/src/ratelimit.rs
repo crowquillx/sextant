@@ -248,6 +248,10 @@ const FIRST_ANSWER_WAIT: Duration = Duration::from_secs(5);
 /// How often a request held back for the first answer looks again.
 const FIRST_ANSWER_POLL: Duration = Duration::from_millis(100);
 
+/// Research prototype: whether the server's counts also put right the hits known here.
+#[doc(hidden)]
+pub static RECONCILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 struct Window {
     rule: RateRule,
     /// Times of hits believed to be inside the server's window (ours plus
@@ -346,6 +350,33 @@ impl Policy {
             }
         }
         wait
+    }
+
+    /// Whether the answer being read was to the only request since it was sent: then the counts in
+    /// it cover every hit known here. Never with another process's hits about.
+    fn answers_for_all(&self) -> bool {
+        self.under_way == 0 && self.windows.iter().all(|w| w.foreign.is_empty() && w.hits.iter().rev().take_while(|t| **t >= self.sent_alone).count() == 1)
+    }
+
+    /// Hits of others are only known by the server's counts, and dated when first seen, which is
+    /// later than they were made. Its later counts tell more: hits it no longer counts have left the
+    /// window, and those a shorter window does not count are older than that window. The newest
+    /// hits here are never dated before the server's, so it is the oldest that are put right.
+    fn reconcile(&mut self, states: &[RuleState], now: Duration, margin: Duration) {
+        for w in &mut self.windows {
+            let of_rule = || states.iter().filter(|s| s.rule == w.rule.rule);
+            let Some(own) = of_rule().find(|s| s.period == w.rule.period) else { continue };
+            while w.hits.len() > own.hits as usize {
+                w.hits.pop_front();
+            }
+            for shorter in of_rule().filter(|s| s.period < w.rule.period) {
+                let latest = (now + margin).saturating_sub(shorter.period);
+                let older = w.hits.len().saturating_sub(shorter.hits as usize);
+                for t in w.hits.iter_mut().take(older) {
+                    *t = (*t).min(latest);
+                }
+            }
+        }
     }
 
     fn record(&mut self, now: Duration) {
@@ -929,6 +960,7 @@ impl RateLimiter {
         p.answered = true;
         p.prune(now, cfg.time_margin);
         let mut block = Duration::ZERO;
+        let exact = RECONCILE.load(std::sync::atomic::Ordering::Relaxed) && p.answers_for_all();
         for s in &h.states {
             if let Some(w) = p.windows.iter_mut().find(|w| w.rule.rule == s.rule && w.rule.period == s.period) {
                 // Hits we did not send (another tool or a browser on the same IP/account); more
@@ -940,6 +972,9 @@ impl RateLimiter {
                 }
             }
             block = block.max(s.restricted);
+        }
+        if exact && status != 429 {
+            p.reconcile(&h.states, now, cfg.time_margin);
         }
         if status == 429 {
             let fallback = p.windows.iter().map(|w| w.rule.penalty).filter(|d| !d.is_zero()).min().unwrap_or(Duration::from_secs(60));
@@ -1012,6 +1047,35 @@ mod tests {
         let clock = Arc::new(FakeClock::default());
         let cfg = LimiterConfig { mode, hit_margin: 1, time_margin: Duration::from_millis(500) };
         (clock.clone(), RateLimiter::with_clock(cfg, clock))
+    }
+
+    #[test]
+    fn later_counts_put_right_hits_of_others() {
+        let clock = Arc::new(FakeClock::default());
+        let l = RateLimiter::with_clock(LimiterConfig::default(), clock.clone());
+        l.seed_trade_defaults();
+        let ask = |state: &str| {
+            l.run("search", || Ok(())).unwrap();
+            l.update("search", &search_resp(state));
+        };
+        // A browser made 28 searches, all of them more than a minute ago: with ours the window is
+        // full, and they leave it 240 s from now at the latest, not 300.
+        ask("1:10:0,1:60:0,29:300:0");
+        assert_eq!(l.wait_time("search"), S(242));
+        clock.advance(S(242));
+        // The site counts only this one: nothing of the others is left.
+        ask("1:10:0,1:60:0,1:300:0");
+        let used = |l: &RateLimiter| l.snapshot().iter().find(|p| p.policy == "trade-search-request-limit").unwrap().windows.iter().map(|w| w.used).collect::<Vec<_>>();
+        assert_eq!(used(&l), [1, 1, 1]);
+        // An answer to one of two requests under way may not count the other: nothing is dropped.
+        l.run("search", || {
+            l.run("search", || Ok(())).unwrap();
+            l.update("search", &search_resp("1:10:0,1:60:0,1:300:0"));
+            Ok(())
+        })
+        .unwrap();
+        l.update("search", &search_resp("1:10:0,1:60:0,1:300:0"));
+        assert_eq!(used(&l), [3, 3, 3]);
     }
 
     #[test]
