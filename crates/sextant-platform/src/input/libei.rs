@@ -400,21 +400,24 @@ impl LibeiSender {
 
     pub(crate) fn with_session(
         session: portal::Session,
-        stream: UnixStream,
+        stream: Result<UnixStream>,
         options: &LibeiOptions,
     ) -> Result<LibeiSender> {
-        let mut sender = Self::from_stream(stream, &options.name)?;
-        sender.restore_token = session.restore_token.clone();
-        if let (Some(file), Some(token)) = (&options.token_file, &sender.restore_token) {
+        // Saved before anything can fail: the token this session was restored with is spent.
+        let mut token_error = None;
+        if let (Some(file), Some(token)) = (&options.token_file, &session.restore_token) {
             // Losing the token only costs the user another dialog; say so
             // in the state rather than fail a working connection.
             if let Err(err) = store_token(file, token) {
-                sender.token_error = Some(format!(
+                token_error = Some(format!(
                     "the permission token could not be saved to {} ({err}); the desktop will ask again next time",
                     file.display()
                 ));
             }
         }
+        let mut sender = Self::from_stream(stream?, &options.name)?;
+        sender.restore_token = session.restore_token.clone();
+        sender.token_error = token_error;
         sender.session = Some(session);
         Ok(sender)
     }
