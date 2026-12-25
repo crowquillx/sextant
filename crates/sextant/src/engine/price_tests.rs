@@ -101,6 +101,24 @@ fn old_prices_come_before_the_network_answers() {
     assert!(none_loaded(None, "Standard") && none_loaded(Some(&index), "Covens") && !none_loaded(Some(&index), "Standard"));
 }
 
+/// The league was changed while old prices of the one before were shown during a load.
+#[test]
+fn old_prices_do_not_outlive_a_change_of_league() {
+    let after = |old: bool, failed: bool, league: &str| {
+        let mut index = ninja_index();
+        index.stale = old;
+        index.refresh_error = failed.then(|| "no route".into());
+        let mut loaded = Some(Arc::new(index));
+        drop_other_league(&mut loaded, league);
+        loaded.is_some()
+    };
+    assert!(!after(true, false, "Covens"));
+    assert!(after(true, false, "Standard"), "still to go by until newer ones are there");
+    // Prices whose load has ended stay until the new league's replace them, as they always did.
+    assert!(after(false, false, "Covens") && after(true, true, "Covens"));
+    drop_other_league(&mut None, "Covens");
+}
+
 /// Opening a tab or searching the sales asks for prices each time: those held are kept unless a
 /// load could bring others.
 #[test]
@@ -1061,6 +1079,17 @@ fn recent_checks_keep_each_item_once_newest_first() {
     assert_eq!(list.view(Game::Poe1, None)[0].worth, "≈ 120 chaos");
     assert!(list.note_trade(Game::Poe1, 3, None));
     assert_eq!(list.view(Game::Poe1, None)[0].worth, "≈ 2 div");
+    // Newer poe.ninja prices correct what older ones said about that check only, and do not hide
+    // the trade estimate.
+    assert!(!list.note_ninja(Game::Poe1, 1, Some("≈ 3 div".into())), "that check was made again since");
+    assert!(!list.note_ninja(Game::Poe2, 3, Some("≈ 3 div".into())));
+    assert!(list.note_ninja(Game::Poe1, 3, Some("≈ 3 div".into())));
+    assert!(!list.note_ninja(Game::Poe1, 3, Some("≈ 3 div".into())));
+    assert_eq!(list.view(Game::Poe1, None).into_iter().map(|r| r.worth).collect::<Vec<_>>(), ["≈ 3 div", ""]);
+    assert!(list.note_trade(Game::Poe1, 3, Some("≈ 120 chaos".into())) && list.note_ninja(Game::Poe1, 3, None));
+    assert_eq!(list.view(Game::Poe1, None)[0].worth, "≈ 120 chaos");
+    assert!(list.note_trade(Game::Poe1, 3, None));
+    assert_eq!(list.view(Game::Poe1, None)[0].worth, "", "no longer listed anywhere");
     // The list stays short.
     for (i, name) in ["accessory_atziris_foible.txt", "accessory_honour_leash.txt", "accessory_kalandra_touch.txt"].iter().cycle().take(40).enumerate() {
         let mut it = item(&data, name);

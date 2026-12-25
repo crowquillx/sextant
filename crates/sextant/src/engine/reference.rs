@@ -54,6 +54,19 @@ pub struct ReferenceState {
     built: Option<(BuiltFrom, RegexResult)>,
 }
 
+impl ReferenceState {
+    /// Whether a table that is not there may be asked for now: not while it is on its way, nor
+    /// within [`REFERENCE_RETRY`] of a failed download.
+    fn due(&self, i: usize) -> bool {
+        !self.loading[i] && self.failed[i].as_ref().is_none_or(|(_, at)| at.elapsed() >= REFERENCE_RETRY)
+    }
+
+    /// Whether the last download failed and left nothing to show, with no other under way.
+    fn can_retry(&self, i: usize) -> bool {
+        !self.loading[i] && self.failed[i].is_some() && self.tables[i].is_none()
+    }
+}
+
 /// What a map search expression is built from.
 struct BuiltFrom {
     table: Arc<Reference>,
@@ -251,10 +264,17 @@ impl Engine {
             }
             return Some(r);
         }
-        if !self.reference.loading[i] && self.reference.failed[i].as_ref().is_none_or(|(_, at)| at.elapsed() >= REFERENCE_RETRY) {
+        if self.reference.due(i) {
             self.load_reference(game);
         }
         None
+    }
+
+    /// Tries a failed download again at once: the user opened the tab that needs the table.
+    pub(super) fn retry_reference(&mut self, game: Game) {
+        if self.reference.can_retry(game as usize) {
+            self.load_reference(game);
+        }
     }
 
     pub(super) fn reference_if_loaded(&self, game: Game) -> Option<&Reference> {
@@ -398,10 +418,9 @@ impl Engine {
         let game = self.active;
         let limit = search_limit(game);
         let Some(r) = self.reference(game) else {
-            // A failed download is retried the next time the tab is opened.
-            let note = self.reference_note(game);
-            self.reference.failed[game as usize] = None;
-            return RegexView { limit, note, ..RegexView::default() };
+            // The failure is left in place: this view is drawn again after every failed download,
+            // and forgetting it here would start the next one at once, over and over.
+            return RegexView { limit, note: self.reference_note(game), ..RegexView::default() };
         };
         let chosen = &self.reference.chosen[game as usize];
         let rules = self.danger_rules(game);
@@ -558,6 +577,27 @@ mod tests {
             .filter_map(|e| std::fs::read_to_string(e.path()).ok())
             .filter_map(|text| sextant_core::parse_item(&text, Game::Poe1, &data).ok())
             .collect()
+    }
+
+    /// A failed download is held for [`REFERENCE_RETRY`], whatever asks; opening the Tools tab
+    /// tries it again at once, but does not start a second one beside it.
+    #[test]
+    fn a_failed_download_is_not_repeated_at_once() {
+        let mut state = ReferenceState::default();
+        assert!(state.due(0) && !state.can_retry(0), "never asked for");
+        state.loading[0] = true;
+        assert!(!state.due(0) && !state.can_retry(0));
+        state.loading[0] = false;
+        state.failed[0] = Some(("no route".into(), Instant::now()));
+        assert!(!state.due(0) && state.can_retry(0));
+        assert!(state.due(1) && !state.can_retry(1), "the other game's is its own");
+        if let Some(before) = Instant::now().checked_sub(REFERENCE_RETRY) {
+            state.failed[0] = Some(("no route".into(), before));
+            assert!(state.due(0));
+        }
+        // With a table to show, an old one is renewed in its own time.
+        state.tables[0] = Some(Arc::new(Reference { table: table(), maps: Vec::new(), background: Vec::new(), stale_days: Some(9), loaded: Instant::now() }));
+        assert!(!state.can_retry(0));
     }
 
     #[test]

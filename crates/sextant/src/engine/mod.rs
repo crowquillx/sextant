@@ -1440,8 +1440,7 @@ impl Engine {
         }
         let Some(ninja) = self.ninja.clone() else { return };
         let ctx = self.g_mut(game);
-        // The league was changed during its first load: its old prices are not this one's.
-        ctx.prices.take_if(|p| p.is_refreshing() && p.league != league);
+        price::drop_other_league(&mut ctx.prices, &league);
         // Fresh prices already held would only be read from disk again, all their megabytes, and
         // every view drawn anew with the same numbers.
         if ctx.prices.as_deref().is_some_and(|p| price::still_fresh(p, &league)) {

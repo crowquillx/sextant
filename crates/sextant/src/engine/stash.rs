@@ -1085,6 +1085,23 @@ pub struct Saved {
     complete: bool,
 }
 
+impl Saved {
+    /// A new reading that is on disk whole ends the warning about a lost item list. Called when
+    /// the engine takes the history back, not by the worker: a comparison may have missed a list
+    /// that this save removed, and said so before its history was known here.
+    fn clear_lost_list(&self) {
+        if self.read.is_some() && self.complete {
+            crate::status::clear(shelf::ITEMS_READ);
+        }
+    }
+}
+
+/// Whether a reading that is kept can be valued with these prices: not with old ones that are
+/// only there to go by until newer ones have loaded.
+fn fit_to_keep(prices: Option<&PriceIndex>) -> bool {
+    prices.is_some_and(|p| !p.is_refreshing())
+}
+
 /// The prices to value a reading with, unless the league or the account (`now`) is no longer the
 /// one that was read (`then`): such a reading is dropped. So is one that ends while there are only
 /// old prices to go by for the moment, as after a change to another league and back.
@@ -1093,7 +1110,7 @@ fn usable_prices(prices: Option<&Arc<PriceIndex>>, then: (&str, &str), now: (&st
         return Err("The account changed while the stash was being read; refresh again.");
     }
     let prices = prices.filter(|p| then.0 == now.0 && p.league == then.0).ok_or("The league changed while the stash was being read; refresh again.")?;
-    if prices.is_refreshing() {
+    if !fit_to_keep(Some(prices)) {
         return Err("Prices from poe.ninja were still loading when the stash had been read; refresh again in a moment.");
     }
     Ok(prices.clone())
@@ -1671,8 +1688,7 @@ impl Engine {
             self.refresh_stash_view();
             return false;
         };
-        // Old prices to go by for the moment are no measure for a reading that is kept.
-        if self.g(Game::Poe1).prices.as_ref().is_none_or(|p| p.is_refreshing()) {
+        if !fit_to_keep(self.g(Game::Poe1).prices.as_deref()) {
             self.refresh_prices(Game::Poe1);
             let league = self.league(Game::Poe1);
             // poe.ninja has nothing for a private league: no amount of waiting brings prices.
@@ -1765,13 +1781,9 @@ impl Engine {
 
     pub(super) fn on_stash_saved(&mut self, saved: Saved) {
         self.stash_progress.clear();
+        saved.clear_lost_list();
         self.stash_history = saved.history;
         if let Some((snap, book)) = saved.read {
-            if saved.complete {
-                // Cleared here rather than by the worker: a comparison may have missed a list that
-                // this save removed, and said so before its history was known here.
-                crate::status::clear(shelf::ITEMS_READ);
-            }
             let id = self.stash_history.readings.iter().rev().find(|r| r.snap.taken_at == snap.snap.taken_at && r.snap.league == snap.snap.league && r.snap.account == snap.snap.account).and_then(|r| r.items_file);
             self.stash.newest = id.map(|id| (id, snap));
             self.stash.book = Some(book);
@@ -2077,15 +2089,36 @@ mod tests {
     #[test]
     fn a_reading_that_ends_while_prices_are_refreshing_is_dropped() {
         let usable = |p: PriceIndex| usable_prices(Some(&Arc::new(p)), ("Standard", ACCOUNT), ("Standard", ACCOUNT)).map(|_| ());
-        // The saved copy, to go by until the refresh has ended.
+        // The saved copy, to go by until the refresh has ended. None is started with it either.
         let mut kept = prices();
         kept.stale = true;
         assert!(kept.is_refreshing());
+        assert!(!fit_to_keep(None) && !fit_to_keep(Some(&kept)) && fit_to_keep(Some(&prices())));
         assert!(usable(kept.clone()).unwrap_err().contains("still loading"));
         // Once it has failed, the old prices are the best there are; new ones are used as ever.
         kept.refresh_error = Some("no answer".into());
+        assert!(fit_to_keep(Some(&kept)));
         assert_eq!(usable(kept), Ok(()));
         assert_eq!(usable(prices()), Ok(()));
+    }
+
+    #[test]
+    fn only_a_reading_saved_whole_ends_the_warning_about_a_lost_list() {
+        let site = Arc::new(Site::plain());
+        let (_, snap) = snap_of(&site, &[], false);
+        let saved = |read: bool, complete: bool| Saved { history: History::default(), read: read.then(|| (Arc::new(snap.clone()), Arc::default())), complete };
+        let listed = || crate::status::all().iter().any(|e| e.key == shelf::ITEMS_READ);
+        crate::status::warn(shelf::ITEMS_READ, "Stash history", "5.json cannot be read", "");
+        // Not all of it could be saved, or it was an older history that was converted.
+        for (read, complete) in [(true, false), (false, true), (false, false)] {
+            saved(read, complete).clear_lost_list();
+            assert!(listed(), "read: {read}, complete: {complete}");
+        }
+        // Other tests report lost lists at the same time, into the same status list.
+        assert!((0..500).any(|_| {
+            saved(true, true).clear_lost_list();
+            !listed()
+        }));
     }
 
     #[test]
