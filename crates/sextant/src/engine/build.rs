@@ -1449,6 +1449,7 @@ impl Engine {
     }
 
     pub(super) fn tools_open(&mut self) {
+        self.retry_reference(self.active);
         self.refresh_tools_view();
     }
 
