@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use crate::error::Result;
-use crate::keys::{Key, NamedKey};
+use crate::keys::{Key, NamedKey, other_case};
 use crate::vk;
 
 /// Where a character or key lives on a Windows keyboard.
@@ -170,8 +170,8 @@ impl Layout {
             Key::Named(n) => Some(named(n)).filter(|p| p.scancode != 0),
             Key::Char(c) => self
                 .find_char(c)
-                .or_else(|| c.to_lowercase().next().and_then(|l| self.find_char(l)))
-                .or_else(|| c.to_uppercase().next().and_then(|u| self.find_char(u))),
+                .or_else(|| other_case(c, char::to_lowercase).and_then(|l| self.find_char(l)))
+                .or_else(|| other_case(c, char::to_uppercase).and_then(|u| self.find_char(u))),
         }
     }
 
@@ -211,6 +211,9 @@ mod tests {
         assert_eq!((q.vk, q.scancode, q.shift), (0xBF, 0x35, true));
         assert_eq!(us.find_char('é'), None);
         assert_eq!(us.find_key(Key::Char('C')).unwrap().scancode, 0x2E);
+        for c in ['ß', 'ı', 'ﬁ', 'ſ', 'ǰ'] {
+            assert_eq!(us.find_key(Key::Char(c)), None, "{c}");
+        }
         let left = us.find_key("left".parse::<crate::Chord>().unwrap().key).unwrap();
         assert_eq!((left.scancode, left.evdev()), (0xE04B, 105));
     }
