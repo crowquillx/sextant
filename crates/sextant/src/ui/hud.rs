@@ -109,10 +109,11 @@ fn guide(s: &HudState) -> El {
 
 /// A ticking time beside a truncated title. Its box is sized by the number of characters, not by
 /// the glyphs, so the title's room stays put as the digits change: otherwise "Shoreline Hideout ·
-/// level 65" truncates and untruncates every few seconds.
+/// level 65" truncates and untruncates every few seconds. The digits land at once: a glide of a
+/// fraction of a pixel cannot be seen and draws the overlay some 25 times for every second shown.
 fn clock(time: &str, color: rune::Color) -> El {
     let width = time.chars().count() as f32 * 7.6;
-    row().w(width).justify_end().child(text(time.to_owned()).font(theme::NUM).color(color))
+    row().w(width).justify_end().instant_changes().child(text(time.to_owned()).font(theme::NUM).color(color))
 }
 
 fn session(s: &HudState) -> El {
@@ -161,7 +162,7 @@ fn session(s: &HudState) -> El {
     }
     if let Some((time, running)) = &v.timer {
         c = c.child(
-            row().w_full().gap(6.0).center_y()
+            row().w_full().gap(6.0).center_y().instant_changes()
                 .child(theme::caption("Stopwatch"))
                 .child(text(time.clone()).font(theme::NUM).color(if *running { p.accent } else { p.muted }))
                 .child(spacer())
@@ -170,10 +171,10 @@ fn session(s: &HudState) -> El {
         );
     }
     for (label, time) in &v.splits {
-        c = c.child(row().w_full().gap(6.0).center_y().child(theme::caption(label)).child(spacer()).child(text(time.clone()).font(theme::NUM).color(p.text)));
+        c = c.child(row().w_full().gap(6.0).center_y().instant_changes().child(theme::caption(label)).child(spacer()).child(text(time.clone()).font(theme::NUM).color(p.text)));
     }
     if !v.stats.is_empty() {
-        let mut grid = row().w_full().gap(12.0).flex_wrap();
+        let mut grid = row().w_full().gap(12.0).flex_wrap().instant_changes();
         for (k, val) in &v.stats {
             grid = grid.child(col().gap(1.0).child(theme::caption(k)).child(text(val.clone()).font(theme::NUM).color(p.text)));
         }
@@ -203,4 +204,51 @@ pub fn toast_view(s: &ToastState, cx: &mut Cx<ToastState>) -> El {
     pill = pill.child(el().size(7.0, 7.0).radius(3.5).fill(c));
     pill = pill.child(text(s.text.clone()).font(theme::BODY_STRONG).color(p.text).truncate().max_w(520.0));
     col().padding(10.0).child(pill)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use rune::Runtime;
+
+    use super::*;
+
+    /// The most frames any of `ticks` changes of a shown overlay needs until it rests again.
+    pub(in crate::ui) fn frames_per_tick<S: 'static>(rt: &mut Runtime<S>, ticks: i64, set: impl Fn(&mut S, i64)) -> usize {
+        let rest = |rt: &mut Runtime<S>| (1..=600).find(|_| !rt.frame(1.0 / 60.0)).expect("the overlay never rests");
+        rest(rt);
+        (1..=ticks)
+            .map(|i| {
+                rt.update(|s, _| set(s, i));
+                rest(rt)
+            })
+            .max()
+            .unwrap()
+    }
+
+    /// The clocks change every second for as long as the overlay is up. Gliding to the new
+    /// digits' width took some 25 frames for each of those seconds.
+    #[test]
+    fn a_clock_tick_draws_once() {
+        use crate::engine::listing::{fmt_clock, fmt_span};
+        let tick = |s: &mut HudState, i: i64| {
+            let secs = 3 * 60 + 50 + i;
+            s.view = HudView {
+                show_session: true,
+                area: "Shoreline Hideout of a rather long name · level 65".into(),
+                area_kind: "Map".into(),
+                area_time: fmt_clock(secs),
+                map: Some(("T16 Mesa".into(), fmt_clock(secs))),
+                level: "Level 93 Deadeye · Standard".into(),
+                timer: Some((fmt_clock(secs + 7), true)),
+                splits: vec![("Act 3".into(), fmt_clock(secs)), ("Campaign".into(), fmt_clock(secs + 3500))],
+                stats: [("Session", secs), ("Average map", secs / 2)].map(|(k, v)| (k.to_owned(), fmt_span(v))).to_vec(),
+                ..HudView::default()
+            };
+        };
+        let mut state = HudState::new(Bus::dead());
+        tick(&mut state, 0);
+        let mut rt = Runtime::new(state, view, (HUD_WIDTH, 400.0), rune::Env::new(true, 1.0));
+        let frames = frames_per_tick(&mut rt, 90, tick);
+        assert!(frames <= 2, "{frames} frames for one tick");
+    }
 }
