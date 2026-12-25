@@ -8,6 +8,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -765,8 +766,8 @@ pub fn unsupported_language<'a>(lines: impl IntoIterator<Item = &'a str>, game: 
 pub enum LogMsg {
     /// The installs found by the background search.
     Located(Vec<LogLocation>),
-    /// Everything that was in the log when its tailer started, and how long ago the file was
-    /// last written.
+    /// Everything that was in the log when its tailer started, or in an old log that turned up
+    /// later, and how long ago the file was last written.
     Backlog { game: Game, epoch: u64, events: Vec<LogEvent>, idle: Duration },
     Event { game: Game, epoch: u64, event: LogEvent },
     Error { game: Game, epoch: u64, text: String },
@@ -896,6 +897,34 @@ fn wall_clock(t: SystemTime) -> String {
         return String::new();
     }
     format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
+}
+
+/// Hands on what a tailer reports until it stops. What was in the file already goes in one
+/// piece, as history: only what is written from then on is news.
+fn relay(messages: &Receiver<TailMessage>, game: Game, epoch: u64, path: &Path, post: impl Fn(LogMsg)) {
+    // Until the tailer says it has caught up, events are history, not news.
+    let mut backlog = Some(Vec::new());
+    let mut started = false;
+    while let Ok(message) = messages.recv() {
+        match message {
+            TailMessage::Event(event) => match &mut backlog {
+                Some(list) => list.push(event),
+                None => post(LogMsg::Event { game, epoch, event }),
+            },
+            TailMessage::Backlog => backlog = Some(Vec::new()),
+            TailMessage::CaughtUp => {
+                let events = backlog.take().unwrap_or_default();
+                // An old log without a single event says nothing about the session being kept.
+                if std::mem::replace(&mut started, true) && events.is_empty() {
+                    continue;
+                }
+                let idle = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|m| SystemTime::now().duration_since(m).ok()).unwrap_or_default();
+                post(LogMsg::Backlog { game, epoch, events, idle });
+            }
+            TailMessage::Error(text) => post(LogMsg::Error { game, epoch, text }),
+            TailMessage::Rotated => post(LogMsg::Rotated { game, epoch }),
+        }
+    }
 }
 
 impl Engine {
@@ -1109,22 +1138,7 @@ impl Engine {
             Ok((tailer, messages)) => {
                 let (bus, path) = (self.bus.clone(), location.path.clone());
                 let spawned = std::thread::Builder::new().name(format!("sextant-tail-{}", game.short())).spawn(move || {
-                    // Until the tailer says it has caught up, events are history, not news.
-                    let mut backlog = Some(Vec::new());
-                    while let Ok(message) = messages.recv() {
-                        match message {
-                            TailMessage::Event(event) => match &mut backlog {
-                                Some(list) => list.push(event),
-                                None => bus.post(Msg::Logs(LogMsg::Event { game, epoch, event })),
-                            },
-                            TailMessage::CaughtUp => {
-                                let idle = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|m| SystemTime::now().duration_since(m).ok()).unwrap_or_default();
-                                bus.post(Msg::Logs(LogMsg::Backlog { game, epoch, events: backlog.take().unwrap_or_default(), idle }));
-                            }
-                            TailMessage::Error(text) => bus.post(Msg::Logs(LogMsg::Error { game, epoch, text })),
-                            TailMessage::Rotated => bus.post(Msg::Logs(LogMsg::Rotated { game, epoch })),
-                        }
-                    }
+                    relay(&messages, game, epoch, &path, |msg| bus.post(Msg::Logs(msg)));
                 });
                 if let Err(e) = spawned {
                     crate::status::error(&Self::log_key(game), &format!("{} log", game.label()), format!("Cannot start watching {}: {e}", location.path.display()), "Restart Sextant.");
@@ -1297,7 +1311,7 @@ impl Engine {
         }
     }
 
-    /// The tail of the log, read when its tailer started.
+    /// The tail of the log, read when its tailer started or when an old log turned up later.
     fn on_backlog(&mut self, game: Game, events: Vec<LogEvent>, idle: Duration) {
         let same_log = {
             let log = &self.g(game).log;
@@ -1341,6 +1355,8 @@ impl Engine {
         }
         let ctx = self.g_mut(game);
         ctx.log.caught_up = true;
+        // The saved marker has already told what is new in it.
+        ctx.log.reread = None;
         ctx.log.restored = true;
         ctx.log.restored_path = ctx.log.location.as_ref().map(|l| l.path.clone());
         ctx.log.touch();
@@ -1519,6 +1535,118 @@ mod tests {
         let mut fresh = LogState::default();
         fresh.replaced(now);
         assert!(!fresh.read_before(at(9, 30), now));
+    }
+
+    /// A directory of one test's own, removed with everything in it afterwards.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> TempDir {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let dir = std::env::temp_dir().join(format!("sextant-logwatch-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Follows `path` as the engine does while `act` changes the file, and applies what is news
+    /// to `set`: the kinds of the live events, and how many events came as history each time.
+    fn follow(path: &Path, set: &mut Set, act: impl FnOnce(&dyn Fn())) -> (Vec<EventKind>, Vec<usize>) {
+        let options = TailerOptions { start: StartAt::LastBytes(BACKLOG_BYTES), poll_interval: Duration::from_millis(10), use_notify: false };
+        let (tailer, messages) = LogTailer::spawn_with(path, Game::Poe1, options).unwrap();
+        // Until the tailer has read all there is, or has seen that the file is gone.
+        act(&|| {
+            let begun = Instant::now();
+            let caught_up = || {
+                let st = tailer.status();
+                st.caught_up && std::fs::metadata(path).map_or(!st.open, |m| st.open && st.position == m.len())
+            };
+            while !caught_up() {
+                assert!(begun.elapsed() < Duration::from_secs(60), "{:?}", tailer.status());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        drop(tailer);
+        let got = std::cell::RefCell::new(Vec::new());
+        relay(&messages, Game::Poe1, 1, path, |msg| got.borrow_mut().push(msg));
+        let (mut log, mut news, mut history) = (LogState::default(), Vec::new(), Vec::new());
+        for msg in got.into_inner() {
+            log.book.marker = set.book.marker;
+            match msg {
+                LogMsg::Backlog { events, .. } => {
+                    start_up(&mut set.trackers(), &events, true, false);
+                    history.push(events.len());
+                }
+                LogMsg::Rotated { .. } => log.replaced(Instant::now()),
+                LogMsg::Event { event, .. } if !log.read_before(event.time, Instant::now()) => {
+                    set.trackers().feed(&event);
+                    news.push(event.kind);
+                }
+                _ => {}
+            }
+        }
+        (news, history)
+    }
+
+    /// A log on a drive that is mounted after Sextant started is as old as one that was there
+    /// from the start: its whispers make no sound and its trades are not recorded again.
+    #[test]
+    fn a_log_that_turns_up_late_is_history() {
+        let dir = TempDir::new();
+        let path = dir.0.join("Client.txt");
+        let events = read_events(SAMPLE, Game::Poe1, StartAt::Beginning).unwrap();
+        let mut set = Set::new(Game::Poe1);
+        start_up(&mut set.trackers(), &events, false, false);
+        let done = set.trades.history().len();
+        assert!(done > 0, "the sample completes a trade");
+        let (news, history) = follow(&path, &mut set, |wait| {
+            wait();
+            // As a copy does it when a poll comes in between: empty first.
+            std::fs::write(&path, "").unwrap();
+            wait();
+            std::fs::copy(SAMPLE, &path).unwrap();
+            wait();
+            let mut log = std::fs::File::options().append(true).open(&path).unwrap();
+            std::io::Write::write_all(&mut log, b"2036/12/07 19:05:00 301000 cff945b9 [INFO Client 4242] : Trade accepted.\r\n").unwrap();
+            wait();
+        });
+        assert_eq!((news.len(), history, set.trades.history().len()), (1, vec![0, events.len()], done), "live events, events as history, trades recorded");
+        assert_eq!(news, [EventKind::TradeAccepted], "what is written afterwards is news");
+    }
+
+    /// A drive that drops out while the log is followed changes nothing, and a copy of the log in
+    /// its place (another file, the same lines and one more) is continued from the last event.
+    #[test]
+    fn a_log_that_comes_back_or_is_copied_is_continued() {
+        let dir = TempDir::new();
+        let (path, away) = (dir.0.join("Client.txt"), dir.0.join("away"));
+        let extra = b"2036/12/07 19:05:00 301000 cff945b9 [INFO Client 4242] : Trade accepted.\r\n";
+        std::fs::copy(SAMPLE, &path).unwrap();
+        let mut set = Set::new(Game::Poe1);
+        let (news, history) = follow(&path, &mut set, |wait| {
+            wait();
+            for _ in 0..3 {
+                std::fs::rename(&path, &away).unwrap();
+                wait();
+                std::fs::rename(&away, &path).unwrap();
+                wait();
+            }
+            std::fs::copy(&path, &away).unwrap();
+            std::io::Write::write_all(&mut std::fs::File::options().append(true).open(&away).unwrap(), extra).unwrap();
+            std::fs::rename(&away, &path).unwrap();
+            wait();
+        });
+        let events = read_events(&path, Game::Poe1, StartAt::Beginning).unwrap();
+        assert_eq!((news, history), (Vec::new(), vec![events.len() - 1, events.len()]));
+        let mut once = Set::new(Game::Poe1);
+        start_up(&mut once.trackers(), &events, false, false);
+        assert_eq!(set.json(), once.json());
     }
 
     const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/log/sample_poe1_client.txt");
