@@ -653,7 +653,7 @@ fn file_stem(name: &str) -> String {
 ///
 /// `earlier` is the file an earlier export of this build wrote, with the fingerprint of what it
 /// wrote there: that file is replaced too while it still holds exactly that, so a changed build
-/// goes back into its own file rather than a new one each time.
+/// goes back into its own file, whatever it is called now, rather than a new one each time.
 pub fn write_build_file_with(dir: &Path, build: &Build, tree: Option<&PassiveTree>, earlier: Option<(&Path, &str)>) -> Result<(PathBuf, BuildFileExport), String> {
     let export = to_build_file_with(build, tree).map_err(|e| e.to_string())?;
     if !dir.is_dir() {
@@ -663,18 +663,18 @@ pub fn write_build_file_with(dir: &Path, build: &Build, tree: Option<&PassiveTre
     // The build as it will read back from the file.
     let written = parse_build_file(&export.json).map_err(|e| e.to_string())?;
     let print = written.fingerprint();
-    let target = (1..=50)
-        .map(|n| dir.join(if n == 1 { format!("{stem}.build") } else { format!("{stem}-{n}.build") }))
-        .find(|path| match fs::symlink_metadata(path) {
-            Err(_) => true,
-            Ok(meta) => {
-                meta.is_file()
-                    && read_build_file(path).is_ok_and(|existing| {
-                        let held = existing.fingerprint();
-                        (existing.name == written.name && held == print) || earlier.is_some_and(|(at, was)| at == path.as_path() && held == was)
-                    })
-            }
-        })
+    let own = earlier.filter(|(at, was)| at.parent() == Some(dir) && fs::symlink_metadata(at).is_ok_and(|m| m.is_file()) && read_build_file(at).is_ok_and(|held| held.fingerprint() == *was));
+    let free = || {
+        (1..=50)
+            .map(|n| dir.join(if n == 1 { format!("{stem}.build") } else { format!("{stem}-{n}.build") }))
+            .find(|path| match fs::symlink_metadata(path) {
+                Err(_) => true,
+                Ok(meta) => meta.is_file() && read_build_file(path).is_ok_and(|existing| existing.name == written.name && existing.fingerprint() == print),
+            })
+    };
+    let target = own
+        .map(|(at, _)| at.to_path_buf())
+        .or_else(free)
         .ok_or_else(|| format!("too many other files named {stem}.build in {}", dir.display()))?;
     let tmp = dir.join(format!(".{stem}.{}.tmp", std::process::id()));
     fs::write(&tmp, export.json.as_bytes()).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
@@ -1087,6 +1087,26 @@ mod tests {
         assert_eq!(listed[2].1.as_ref().unwrap().name, "Titan: Warrior");
         // No temporary files are left behind.
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 5);
+    }
+
+    #[test]
+    fn a_changed_build_goes_back_into_its_own_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let titan = parse_build_file(TITAN).unwrap();
+        let mut other = titan.clone();
+        other.trees[0].nodes.pop();
+        let first = write_build_file(dir, &titan).unwrap();
+        let second = write_build_file(dir, &other).unwrap();
+        assert_eq!(second, dir.join("Titan_Warrior-2.build"));
+        let held = read_build_file(&second).unwrap().fingerprint();
+        // A lower number that has become free is not taken instead, nor is the new name's file.
+        fs::remove_file(first).unwrap();
+        other.trees[0].nodes.pop();
+        other.name = "Renamed".into();
+        assert_eq!(write_build_file_with(dir, &other, None, Some((&second, &held))).unwrap().0, second);
+        assert_eq!(read_build_file(&second).unwrap().name, "Renamed");
+        assert_eq!(list_build_files(dir).len(), 1);
     }
 
     #[test]
