@@ -495,6 +495,7 @@ fn price_check(src: &dyn Sources, a: &Args) -> ToolResult {
                         body: sent,
                         summary: None,
                         more_pending: false,
+                        origin: None,
                         search: found.search,
                     };
                     let (rows, summary) = results_view(&mut r, prices.as_ref().map(|p| &p.rates), false);
@@ -1452,7 +1453,7 @@ mod tests {
     #[test]
     fn as_many_listings_are_loaded_as_were_asked_for() {
         let text = read("items/poe1/bodyarmour_carcass_jack.txt");
-        for (listings, loaded) in [(5, 20), (40, 40)] {
+        for (listings, loaded) in [(5, 10), (40, 40)] {
             let (_, src) = call(Fixtures::new(), "price_check", json!({ "item_text": text, "game": "poe1", "listings": listings }));
             assert_eq!(*src.counts.lock().unwrap(), [loaded]);
         }

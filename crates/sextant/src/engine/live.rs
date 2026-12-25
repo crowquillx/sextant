@@ -465,6 +465,7 @@ impl Engine {
             body: Some(w.body.clone()),
             summary: None,
             more_pending: false,
+            origin: None,
         };
         let title = format!("{} · newest first", w.name);
         self.market_last = Some((w.name.clone(), Body::Search(w.body.clone())));

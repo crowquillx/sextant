@@ -250,6 +250,7 @@ fn results(listings: Vec<Listing>, search: SearchResult, fetched: usize) -> Resu
         body: None,
         summary: None,
         more_pending: false,
+        origin: None,
     }
 }
 
@@ -710,6 +711,65 @@ fn ninja_prices_or_the_reason_there_is_none() {
         }
     }
 
+}
+
+/// Which items a check leaves the trade site alone for.
+#[test]
+fn a_reliable_ninja_price_needs_no_search() {
+    let data = data(Game::Poe1);
+    let mut index = ninja_index();
+    let settled = |i: &ParsedItem, index: &PriceIndex| ninja_settles(i, index, "Standard");
+    let orb = item(&data, "currency_exalted_orb.txt");
+    assert!(settled(&orb, &index));
+    assert!(!ninja_settles(&orb, &index, "Covens"), "prices of another league");
+    // Rares have no price, and what a rolled unique is worth is in its rolls.
+    for file in ["helmet_havoc_ward.txt", "bodyarmour_carcass_jack.txt", "helmet_starkonjas_head.txt", "accessory_ventor_gamble.txt", "accessory_atziris_foible.txt"] {
+        assert!(!settled(&item(&data, file), &index), "{file}");
+    }
+    index.stale = true;
+    assert!(!settled(&orb, &index), "old prices");
+
+    // A gem counts at the level, quality and corruption poe.ninja lists, not near them.
+    let mut gems = PriceIndex::new(Game::Poe1, "Standard");
+    gems.add_item_overview("SkillGem", &read("testdata/net/ninja_poe1_item_skillgem_transfigured.json")).unwrap();
+    let support = |level: u32, quality: u32| parse_item(&format!("Item Class: Support Gems\nRarity: Gem\nMelee Physical Damage Support\n--------\nPhysical, Attack, Melee, Support\nLevel: {level}\nCost & Reservation Multiplier: 140%\nQuality: +{quality}% (augmented)\n--------\nCorrupted"), Game::Poe1, &data).unwrap();
+    let exact = support(20, 20);
+    let sure = gems.price_item(&priced_item(&exact)).unwrap().entry.confidence != Confidence::Low;
+    assert_eq!(settled(&exact, &gems), sure);
+    assert!(!settled(&support(17, 20), &gems) && !settled(&support(20, 13), &gems));
+}
+
+#[test]
+fn an_identical_search_is_answered_with_what_was_found() {
+    let at = Instant::now();
+    let later = |secs: u64| at + Duration::from_secs(secs);
+    let body = serde_json::json!({"query": "a"});
+    let found = |secs: u64, fetched: usize| {
+        let mut r = results(Vec::new(), search(), fetched);
+        r.origin = Some(Origin { body: body.clone(), at: later(secs), similar: None });
+        r.more_pending = true;
+        r
+    };
+    let shelf = |r: Results| {
+        let mut s = Shelf::default();
+        s.keep(Some(r), at);
+        s
+    };
+    let take = |s: &mut Shelf, count: usize, secs: u64| s.take(Game::Poe1, "Standard", &body, count, later(secs));
+    assert!(take(&mut shelf(found(0, 10)), 10, 119).is_some_and(|r| !r.more_pending));
+    assert!(take(&mut shelf(found(0, 10)), 10, 120).is_none(), "too old");
+    assert!(take(&mut shelf(found(0, 10)), 20, 1).is_none(), "the player wants more listings now");
+    let mut s = shelf(found(0, 10));
+    assert!(s.take(Game::Poe2, "Standard", &body, 10, at).is_none() && s.take(Game::Poe1, "Covens", &body, 10, at).is_none());
+    assert!(s.take(Game::Poe1, "Standard", &serde_json::json!({"query": "b"}), 10, at).is_none());
+    // The later of two answers counts, whichever is put away last.
+    s.keep(Some(found(5, 20)), later(6));
+    s.keep(Some(found(0, 10)), later(6));
+    assert_eq!(take(&mut s, 10, 7).map(|r| r.fetched), Some(20));
+    assert!(take(&mut s, 10, 7).is_none());
+    // One without an origin (the Market tab's, another session's) is not kept.
+    s.keep(Some(results(Vec::new(), search(), 10)), at);
+    assert!(s.0.is_empty());
 }
 
 /// The same name is several things to poe.ninja: the gem it is made from, its Foulborn version,

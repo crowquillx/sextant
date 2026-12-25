@@ -986,6 +986,7 @@ fn actions(s: &PanelState) -> El {
     let loading = s.search.status == SearchStatus::Loading;
     let status = match &s.search.status {
         SearchStatus::Idle | SearchStatus::Loading => String::new(),
+        SearchStatus::Skipped => "Priced by poe.ninja. Press Search for listings.".into(),
         SearchStatus::Done => match s.search.total {
             0 => "No listings match".into(),
             1 => "1 listing".into(),
@@ -1159,7 +1160,7 @@ fn market_tab(s: &PanelState) -> El {
         .child(col().w_full().gap(6.0).child(theme::caption("Bulk exchange")).child(exchange).child(exchange_options));
     body = body.child(super::panel_extra::saved_searches(s));
     match &s.market.status {
-        SearchStatus::Idle => {
+        SearchStatus::Idle | SearchStatus::Skipped => {
             body = body.child(empty_hint(&["Search the trade site without leaving the game", "Names are matched against the game's item list; currency uses the bulk exchange. A search link copied from the trade site works too."]));
         }
         SearchStatus::Loading => body = body.child(text("Searching…").font(theme::SMALL).color(p.muted)),

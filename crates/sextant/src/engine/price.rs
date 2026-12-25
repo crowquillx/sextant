@@ -148,6 +148,12 @@ pub enum Body {
 }
 
 impl Body {
+    fn json(&self) -> &Value {
+        match self {
+            Body::Search(b) | Body::Exchange(b) => b,
+        }
+    }
+
     /// How many the buyer asked for, for a bulk exchange body that says so.
     fn wanted(&self) -> Option<u32> {
         match self {
@@ -197,6 +203,68 @@ pub struct Results {
     pub summary: Option<Summary>,
     /// A "Load more" page is on its way: another press would fetch the same page again.
     pub more_pending: bool,
+    /// What it takes to show these again instead of asking the site twice (price checks only).
+    pub origin: Option<Origin>,
+}
+
+/// The search a result set answers.
+pub struct Origin {
+    pub body: Value,
+    pub at: Instant,
+    /// What looking for similar items came to, once it is known (see [`Check::similar`]).
+    pub similar: Option<Option<(Money, u64)>>,
+}
+
+/// How long the results of a price check are shown again for the very same search. Pressing
+/// Search always asks the site.
+const REUSE_FOR: Duration = Duration::from_secs(2 * 60);
+
+/// Result sets kept for that.
+const REUSE_MAX: usize = 12;
+
+impl Results {
+    fn fresh(&self, now: Instant) -> bool {
+        self.origin.as_ref().is_some_and(|o| now.saturating_duration_since(o.at) < REUSE_FOR)
+    }
+
+    fn answers(&self, game: Game, league: &str, body: &Value) -> bool {
+        self.game == game && self.league == league && self.origin.as_ref().is_some_and(|o| o.body == *body)
+    }
+
+    /// Whether this is recent and has the `count` listings a search would load now.
+    fn can_stand_in(&self, game: Game, league: &str, body: &Value, count: usize, now: Instant) -> bool {
+        self.fresh(now) && self.answers(game, league, body) && (self.bulk || self.fetched >= count.min(self.search.result.len()))
+    }
+}
+
+/// Results of the price checks before this one, newest last.
+#[derive(Default)]
+pub(super) struct Shelf(Vec<Results>);
+
+impl Shelf {
+    pub(super) fn keep(&mut self, results: Option<Results>, now: Instant) {
+        self.0.retain(|r| r.fresh(now));
+        let Some(mut r) = results.filter(|r| r.fresh(now)) else { return };
+        // A page or a confirmation that was awaited goes to the check that asked for it.
+        (r.more_pending, r.confirm) = (false, None);
+        if let Some(o) = &r.origin {
+            // Of two answers to one search, the later one counts.
+            let same = |k: &Results| k.answers(r.game, &r.league, &o.body);
+            if self.0.iter().any(|k| same(k) && k.origin.as_ref().is_some_and(|k| k.at > o.at)) {
+                return;
+            }
+            self.0.retain(|k| !same(k));
+        }
+        self.0.push(r);
+        if self.0.len() > REUSE_MAX {
+            self.0.remove(0);
+        }
+    }
+
+    pub(super) fn take(&mut self, game: Game, league: &str, body: &Value, count: usize, now: Instant) -> Option<Results> {
+        let i = self.0.iter().position(|r| r.can_stand_in(game, league, body, count, now))?;
+        Some(self.0.remove(i))
+    }
 }
 
 /// The item currently in the price panel.
@@ -249,6 +317,8 @@ pub struct PriceState {
     recent: RecentList,
     /// poeprices.info answered with a web page: it is not asked again until restart.
     poeprices_gone: bool,
+    /// Results that an identical search is answered with.
+    shelf: Shelf,
 }
 
 /// Items kept in the Recent list, per game.
@@ -341,6 +411,7 @@ impl PriceState {
             footer_tick: 0,
             recent: RecentList::default(),
             poeprices_gone: false,
+            shelf: Shelf::default(),
         }
     }
 }
@@ -680,6 +751,38 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
     })
 }
 
+/// Whether poe.ninja's price says all there is to say about what the item costs in `league`, so
+/// that a check need not search the trade site by itself. Not for anything whose worth is in its
+/// own modifiers or rolls, nor where the price is old, thin or a guess.
+pub(super) fn ninja_settles(item: &ParsedItem, prices: &PriceIndex, league: &str) -> bool {
+    if prices.league != league || prices.stale || item.flags.unidentified {
+        return false;
+    }
+    let priced = priced_item(item);
+    let Ok(found) = prices.price_item(&priced) else { return false };
+    let entry = found.entry;
+    if found.ambiguous || entry.mods_vary || entry.confidence == Confidence::Low || ninja_price(entry, item.game).is_none() {
+        return false;
+    }
+    match item.rarity {
+        Rarity::DivinationCard => true,
+        // Traded in bulk: one is like the next.
+        Rarity::Currency | Rarity::Normal => entry.trade_id.is_some(),
+        // The closest entry is found for a gem; only its own level and quality will do.
+        Rarity::Gem => {
+            let hints = &priced.hints;
+            item.gem.as_ref().is_some_and(|g| !g.imbued) && entry.gem_level == hints.gem_level && entry.gem_quality.unwrap_or(0) == hints.gem_quality.unwrap_or(0) && entry.corrupted == item.flags.corrupted
+        }
+        // Ranges are only known from the advanced copy: without its annotation a modifier may
+        // have rolled anything (and what was socketed or added since never has one).
+        Rarity::Unique => {
+            let fixed = |m: &sextant_core::Modifier| m.info.is_some() && m.ranges.iter().flatten().all(|r| r.min == r.max);
+            !item.flags.corrupted && entry.links == priced.hints.links && item.modifiers.iter().all(fixed)
+        }
+        _ => false,
+    }
+}
+
 /// The poeprices.info prediction as an estimate card, with what the service says about it.
 pub fn poeprices_estimate(e: &PriceEstimate) -> Option<Estimate> {
     if e.max <= 0.0 {
@@ -952,6 +1055,11 @@ impl Engine {
             crate::status::clear("trade.session");
         }
         self.px.session_applied = want;
+        // What was found before lacks the travel links of the new session, or has the old one's.
+        self.px.shelf = Shelf::default();
+        for r in [&mut self.check, &mut self.parked.check].into_iter().flatten().filter_map(|c| c.results.as_mut()) {
+            r.origin = None;
+        }
         self.live_follow_session();
         // With a session the league list also names the account's private leagues.
         self.load_leagues();
@@ -1113,9 +1221,7 @@ impl Engine {
                     s.league = name;
                 }
             });
-            if self.cfg.price_check.auto_search {
-                self.run_check_search();
-            }
+            self.auto_search();
         }
     }
 
@@ -1297,7 +1403,7 @@ impl Engine {
     /// Shows a one-line message in the panel instead of an item.
     fn notice(&mut self, text: String, tone: Tone) {
         self.generation += 1;
-        self.check = None;
+        self.shelve_check();
         let generation = self.generation;
         self.ui.update_panel(move |s| {
             s.set_notice(generation, text, tone);
@@ -1408,14 +1514,31 @@ impl Engine {
             });
         }
         self.px.recent.remember(&item, generation, worth);
+        self.shelve_check();
         self.check = Some(Check { generation, game, league, item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None, serial: 0 });
         self.push_recent();
         self.push_value();
         self.refresh_modref();
         self.refresh_compare();
         self.show_panel(false);
-        if self.cfg.price_check.auto_search {
-            self.run_check_search();
+        self.auto_search();
+    }
+
+    /// Closes the open check. Its results stay at hand for the same search.
+    fn shelve_check(&mut self) {
+        let results = self.check.take().and_then(|c| c.results);
+        self.px.shelf.keep(results, Instant::now());
+    }
+
+    /// The search a check starts with by itself, if it is turned on and could tell more than
+    /// poe.ninja's price does.
+    fn auto_search(&mut self) {
+        let Some(c) = self.check.as_ref().filter(|_| self.cfg.price_check.auto_search) else { return };
+        let settled = self.cfg.price_check.ninja && self.g(c.game).prices.as_ref().is_some_and(|p| ninja_settles(&c.item, p, &c.league));
+        if settled {
+            self.set_status(false, c.generation, SearchStatus::Skipped);
+        } else {
+            self.run_check_search(false);
         }
     }
 
@@ -1467,7 +1590,9 @@ impl Engine {
         });
     }
 
-    pub(super) fn run_check_search(&mut self) {
+    /// Searches for the open check. Unless the user asked for it (`ask`), the results of the same
+    /// search a moment ago do.
+    pub(super) fn run_check_search(&mut self, ask: bool) {
         let league = self.check.as_ref().map(|c| self.league(c.game)).filter(|l| !l.trim().is_empty());
         let Some(c) = self.check.as_mut() else { return };
         // The league changed since the item was checked (in Settings, or a new league followed):
@@ -1490,8 +1615,53 @@ impl Engine {
         let body = if c.query.is_exchange() { c.query.to_exchange_json().map(Body::Exchange) } else { Some(Body::Search(c.query.to_trade_json())) };
         let (generation, game, league) = (c.generation, c.game, c.league.clone());
         match body {
-            Some(body) => self.start_search(false, generation, game, league, body),
+            Some(body) => {
+                // Another session makes what was found before useless.
+                self.sync_trade_session();
+                if ask || !self.reuse_results(game, &league, body.json()) {
+                    self.start_search(false, generation, game, league, body);
+                }
+            }
             None => self.set_status(false, generation, SearchStatus::Error("This item cannot be searched on the trade site.".into())),
+        }
+    }
+
+    /// Shows what the same search found a moment ago, on this check or an earlier one. Costs no
+    /// request, so it works during a wait for the trade site's limits too.
+    fn reuse_results(&mut self, game: Game, league: &str, body: &Value) -> bool {
+        let (now, count) = (Instant::now(), self.fetch_count());
+        let Some(c) = self.check.as_mut() else { return false };
+        let shown = c.results.take_if(|r| r.can_stand_in(game, league, body, count, now));
+        let Some(r) = shown.or_else(|| self.px.shelf.take(game, league, body, count, now)) else { return false };
+        // An answer still on its way is to another search.
+        c.serial += 1;
+        self.pending[0] = None;
+        self.show_found(r, None);
+        true
+    }
+
+    /// Puts the results of a search on the open check.
+    fn show_found(&mut self, results: Results, wait: Option<Duration>) {
+        let Some(c) = self.check.as_mut() else { return };
+        let generation = c.generation;
+        let similar = results.origin.as_ref().and_then(|o| o.similar.clone());
+        let before = c.results.replace(results);
+        self.px.shelf.keep(before, Instant::now());
+        // The row that was open is another listing now, whoever started the search (a
+        // profile switch, the market test, the league arriving).
+        self.ui.update_panel(move |s| {
+            if s.generation == generation {
+                s.clear_open_row(false);
+            }
+        });
+        self.push_results(false, generation, wait);
+        match similar {
+            Some(Some(found)) => self.show_similar(found),
+            Some(None) => {}
+            None => self.look_for_similar(),
+        }
+        if self.check.as_ref().is_some_and(|c| c.test_pending) {
+            self.start_test();
         }
     }
 
@@ -1507,7 +1677,7 @@ impl Engine {
 
     pub(super) fn search(&mut self, generation: u64, edits: QueryEdits) {
         match self.apply_check_edits(generation, &edits) {
-            Ok(()) => self.run_check_search(),
+            Ok(()) => self.run_check_search(true),
             Err(e) if e.is_empty() => {}
             Err(e) => self.set_status(false, generation, SearchStatus::Error(e)),
         }
@@ -1583,7 +1753,7 @@ impl Engine {
         c.test = Default::default();
         self.rebuild_check_view(game, false);
         if self.cfg.price_check.auto_search {
-            self.run_check_search();
+            self.run_check_search(false);
         }
     }
 
@@ -1663,7 +1833,7 @@ impl Engine {
                 return self.set_status(market, generation, status);
             }
         };
-        self.pending[usize::from(market)] = None;
+        let origin = self.pending[usize::from(market)].take().filter(|_| !market).map(|p| Origin { body: p.body.json().clone(), at: Instant::now(), similar: None });
         let (game, league) = match (&self.check, market) {
             (Some(c), false) => (c.game, c.league.clone()),
             // A change of game or league makes the Market tab's search another generation.
@@ -1691,25 +1861,13 @@ impl Engine {
             body: if market { None } else { self.check.as_ref().and_then(|c| c.searched.clone()) },
             summary: None,
             more_pending: false,
+            origin,
         };
         if market {
             self.market = Some(results);
-        } else if let Some(c) = self.check.as_mut() {
-            c.results = Some(results);
-            // The row that was open is another listing now, whoever started the search (a
-            // profile switch, the market test, the league arriving).
-            self.ui.update_panel(move |s| {
-                if s.generation == generation {
-                    s.clear_open_row(false);
-                }
-            });
-        }
-        self.push_results(market, generation, wait);
-        if !market {
-            self.look_for_similar();
-            if self.check.as_ref().is_some_and(|c| c.test_pending) {
-                self.start_test();
-            }
+            self.push_results(true, generation, wait);
+        } else {
+            self.show_found(results, wait);
         }
     }
 
@@ -1861,8 +2019,8 @@ impl Engine {
         });
         if active && check_cleared.is_some() {
             self.push_value();
-            if self.cfg.price_check.auto_search && self.ui.panel_shown() {
-                self.run_check_search();
+            if self.ui.panel_shown() {
+                self.auto_search();
             }
         }
     }
