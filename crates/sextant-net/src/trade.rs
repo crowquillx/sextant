@@ -135,25 +135,6 @@ pub struct League {
     pub text: String,
 }
 
-impl League {
-    /// Whether this is a private league (`Name (PL12345)`). poe.ninja has no prices for
-    /// those, and the trade API only lists them for a logged-in member.
-    pub fn is_private(&self) -> bool {
-        is_private_league(&self.id)
-    }
-
-    /// Whether the league is one of the permanent ones (Standard, Hardcore and their
-    /// Ruthless / SSF variants) rather than a challenge league or event.
-    pub fn is_permanent(&self) -> bool {
-        is_permanent_league(&self.id)
-    }
-
-    /// Whether the name marks a hardcore, Ruthless or solo-self-found variant.
-    pub fn is_variant(&self) -> bool {
-        is_variant_league(&self.id)
-    }
-}
-
 /// Whether a league name has the private-league suffix `(PL<digits>)`.
 pub fn is_private_league(name: &str) -> bool {
     name.trim_end()
@@ -190,80 +171,9 @@ pub fn pick_challenge_league<'a>(leagues: &'a [League], realm: Option<&str>) -> 
     let mut candidates = leagues.iter().filter(in_realm);
     candidates
         .clone()
-        .find(|l| !l.is_permanent() && !l.is_variant() && !l.is_private())
+        .find(|l| !is_permanent_league(&l.id) && !is_variant_league(&l.id) && !is_private_league(&l.id))
         .or_else(|| candidates.clone().find(|l| l.id == "Standard"))
         .or_else(|| candidates.next())
-}
-
-/// One league of the public `GET /api/leagues` list (Path of Exile 1 only: the endpoint
-/// ignores `realm=poe2` and answers the PoE1 PC leagues; checked December 2026).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LeagueInfo {
-    /// League id (the name used everywhere else).
-    pub id: String,
-    /// Realm.
-    #[serde(default)]
-    pub realm: Option<String>,
-    /// Ladder URL.
-    #[serde(default)]
-    pub url: Option<String>,
-    /// Start time (RFC 3339).
-    #[serde(default, rename = "startAt")]
-    pub start_at: Option<String>,
-    /// End time (RFC 3339); `None` for permanent leagues and while the end is not announced.
-    #[serde(default, rename = "endAt")]
-    pub end_at: Option<String>,
-    /// Description shown on the site.
-    #[serde(default)]
-    pub description: Option<String>,
-    /// Id of the league family (`Standard`, `Coven`).
-    #[serde(default)]
-    pub category: Option<String>,
-    /// `true` for the leagues of the current challenge league family.
-    #[serde(default)]
-    pub current: bool,
-    /// Rule ids (`Hardcore`, `NoParties` = SSF, `HardMode` = Ruthless).
-    #[serde(default)]
-    pub rules: Vec<String>,
-    /// Whether the league is a timed event.
-    #[serde(default)]
-    pub event: bool,
-}
-
-impl LeagueInfo {
-    /// Whether trading with other players is possible (not solo self-found).
-    pub fn is_trade(&self) -> bool {
-        !self.rules.iter().any(|r| r == "NoParties")
-    }
-}
-
-/// Parses the body of `GET /api/leagues`. Unknown fields are ignored.
-pub fn parse_league_list(json: &str) -> Result<Vec<LeagueInfo>, NetError> {
-    let v: Value = serde_json::from_str(json)?;
-    let arr = v.as_array().ok_or_else(|| NetError::Decode("leagues: expected a list".into()))?;
-    Ok(arr
-        .iter()
-        .filter_map(|l| {
-            Some(LeagueInfo {
-                id: l.get("id")?.as_str()?.to_string(),
-                realm: str_of(l, "realm"),
-                url: str_of(l, "url"),
-                start_at: str_of(l, "startAt"),
-                end_at: str_of(l, "endAt"),
-                description: str_of(l, "description"),
-                category: l.get("category").and_then(|c| c.get("id")).and_then(Value::as_str).map(str::to_string),
-                current: l.get("category").and_then(|c| c.get("current")).and_then(Value::as_bool).unwrap_or(false),
-                rules: l.get("rules").and_then(Value::as_array).map(|r| r.iter().filter_map(|x| str_of(x, "id")).collect()).unwrap_or_default(),
-                event: bool_of(l, "event") || bool_of(l, "timedEvent"),
-            })
-        })
-        .collect())
-}
-
-/// The current softcore trade challenge league of a `GET /api/leagues` list: the league
-/// flagged `current` with no rules at all. `None` between leagues.
-pub fn current_challenge_league(leagues: &[LeagueInfo]) -> Option<&LeagueInfo> {
-    leagues.iter().find(|l| l.current && l.rules.is_empty())
 }
 
 /// Generic `{ "result": [...] }` envelope of the data documents.
@@ -273,116 +183,9 @@ pub struct DataDocument<T> {
     pub result: Vec<T>,
 }
 
-/// A group of stats (`Pseudo`, `Explicit`, …).
-#[derive(Clone, Debug, Deserialize)]
-pub struct StatGroup {
-    /// Group id.
-    pub id: String,
-    /// Display label.
-    #[serde(default)]
-    pub label: String,
-    /// Stats in the group.
-    #[serde(default)]
-    pub entries: Vec<StatEntry>,
-}
-
-/// One searchable stat.
-#[derive(Clone, Debug, Deserialize)]
-pub struct StatEntry {
-    /// Id such as `explicit.stat_3299347043`.
-    pub id: String,
-    /// Template text with `#` placeholders.
-    #[serde(default)]
-    pub text: String,
-    /// Stat type (`explicit`, `implicit`, `pseudo`, …).
-    #[serde(default, rename = "type")]
-    pub kind: String,
-    /// Raw option list for enumerated stats.
-    #[serde(default)]
-    pub option: Option<Value>,
-}
-
-/// A group of items (`Accessories`, `Armour`, …).
-#[derive(Clone, Debug, Deserialize)]
-pub struct ItemGroup {
-    /// Group id.
-    pub id: String,
-    /// Display label.
-    #[serde(default)]
-    pub label: String,
-    /// Items in the group.
-    #[serde(default)]
-    pub entries: Vec<ItemEntry>,
-}
-
-/// One searchable item: a base type, or a unique (`name` + `type`).
-#[derive(Clone, Debug, Deserialize)]
-pub struct ItemEntry {
-    /// Base type.
-    #[serde(default, rename = "type")]
-    pub base_type: String,
-    /// Unique name.
-    #[serde(default)]
-    pub name: Option<String>,
-    /// Display text.
-    #[serde(default)]
-    pub text: Option<String>,
-    /// Discriminator for variants (`legacy`, …).
-    #[serde(default)]
-    pub disc: Option<String>,
-    /// Raw flags (`{"unique": true}`).
-    #[serde(default)]
-    pub flags: Option<Value>,
-}
-
-impl ItemEntry {
-    /// Whether this entry is a unique item.
-    pub fn is_unique(&self) -> bool {
-        self.flags.as_ref().and_then(|f| f.get("unique")).and_then(Value::as_bool).unwrap_or(false)
-    }
-}
-
-/// A group of static entries (`Currency`, `Fragments`, …).
-#[derive(Clone, Debug, Deserialize)]
-pub struct StaticGroup {
-    /// Group id.
-    pub id: String,
-    /// Display label (may be null for separators).
-    #[serde(default)]
-    pub label: Option<String>,
-    /// Entries in the group.
-    #[serde(default)]
-    pub entries: Vec<StaticEntry>,
-}
-
-/// A currency-like entry usable in bulk exchange queries.
-#[derive(Clone, Debug, Deserialize)]
-pub struct StaticEntry {
-    /// Exchange id (`chaos`, `divine`, …).
-    pub id: String,
-    /// Full item name.
-    #[serde(default)]
-    pub text: String,
-    /// Icon path relative to the CDN.
-    #[serde(default)]
-    pub image: Option<String>,
-}
-
 /// Parses the leagues document.
 pub fn parse_leagues(json: &str) -> Result<Vec<League>, NetError> {
     Ok(serde_json::from_str::<DataDocument<League>>(json)?.result)
-}
-/// Parses the stats document.
-pub fn parse_stats(json: &str) -> Result<Vec<StatGroup>, NetError> {
-    Ok(serde_json::from_str::<DataDocument<StatGroup>>(json)?.result)
-}
-/// Parses the items document.
-pub fn parse_items(json: &str) -> Result<Vec<ItemGroup>, NetError> {
-    Ok(serde_json::from_str::<DataDocument<ItemGroup>>(json)?.result)
-}
-/// Parses the static document.
-pub fn parse_static(json: &str) -> Result<Vec<StaticGroup>, NetError> {
-    Ok(serde_json::from_str::<DataDocument<StaticGroup>>(json)?.result)
 }
 
 /// Result of a search: the query id and matching listing ids (fetch them in batches).
@@ -436,13 +239,6 @@ pub struct FetchMany {
     pub error: Option<NetError>,
 }
 
-impl FetchMany {
-    /// Whether every requested id was fetched.
-    pub fn is_complete(&self) -> bool {
-        self.error.is_none() && self.remaining.is_empty()
-    }
-}
-
 /// Online state of the seller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OnlineStatus {
@@ -488,11 +284,6 @@ impl ItemProperty {
     /// First value, when there is one.
     pub fn value(&self) -> Option<&str> {
         self.values.first().map(|v| v.0.as_str())
-    }
-
-    /// Whether any value is shown as augmented (modified by quality or mods).
-    pub fn augmented(&self) -> bool {
-        self.values.iter().any(|v| v.1 == 1)
     }
 
     /// First number in the first value (`"+20%"` → 20, `"368-680"` → 368, `"1.51"` → 1.51).
@@ -663,22 +454,6 @@ pub struct ModTier {
     pub level: Option<u32>,
     /// Roll ranges, one per number in the mod text.
     pub magnitudes: Vec<ModMagnitude>,
-}
-
-impl ModTier {
-    /// `Some(true)` for a prefix, `Some(false)` for a suffix, `None` when the tier label does not say.
-    pub fn is_prefix(&self) -> Option<bool> {
-        match self.tier.chars().next() {
-            Some('P') => Some(true),
-            Some('S') => Some(false),
-            _ => None,
-        }
-    }
-
-    /// Tier number (`P2` → 2).
-    pub fn tier_number(&self) -> Option<u32> {
-        self.tier.trim_start_matches(|c: char| c.is_ascii_alphabetic()).parse().ok()
-    }
 }
 
 /// One mod line of a listed item with everything the API says about it.
@@ -890,11 +665,6 @@ impl ListedItem {
         if self.name.is_empty() { self.type_line.clone() } else { format!("{} {}", self.name, self.type_line) }
     }
 
-    /// Property with this exact name.
-    pub fn property(&self, name: &str) -> Option<&ItemProperty> {
-        self.properties.iter().find(|p| p.name == name)
-    }
-
     /// Quality in percent.
     pub fn quality(&self) -> Option<u32> {
         self.properties.iter().find(|p| p.kind == Some(6) || p.name == "Quality").and_then(ItemProperty::number).map(|n| n as u32)
@@ -913,11 +683,6 @@ impl ListedItem {
             .and_then(ItemProperty::number)
             .map(|n| n as u32)
             .or_else(|| tier_in_name(&self.type_line))
-    }
-
-    /// Required character level.
-    pub fn required_level(&self) -> Option<u32> {
-        self.requirements.iter().find(|p| p.kind == Some(62) || p.name == "Level").and_then(ItemProperty::number).map(|n| n as u32)
     }
 
     /// Size of the largest group of linked sockets.
@@ -1041,11 +806,6 @@ pub struct Listing {
 }
 
 impl Listing {
-    /// Whether a direct-whisper token is available.
-    pub fn has_whisper_token(&self) -> bool {
-        self.whisper_token.is_some()
-    }
-
     /// The best thing a user can do with this listing. Never empty: when there is
     /// neither a token nor a whisper the answer is [`ListingAction::OpenOnSite`].
     pub fn action(&self) -> ListingAction<'_> {
@@ -1107,7 +867,7 @@ fn str_of(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-fn u32_of(v: &Value, key: &str) -> Option<u32> {
+pub(crate) fn u32_of(v: &Value, key: &str) -> Option<u32> {
     v.get(key).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
 }
 
@@ -1801,12 +1561,6 @@ impl TradeClient {
         Ok(self)
     }
 
-    /// Replaces the session cookie from a plain string. An empty or malformed value
-    /// clears the session. Prefer [`TradeClient::set_session`], which reports the problem.
-    pub fn set_poesessid(&mut self, id: Option<String>) {
-        self.session = id.map(|s| s.trim().to_string()).filter(|s| valid_poesessid(s)).map(Secret::new);
-    }
-
     /// Whether a session is configured (and will be sent: the base URL is the official site).
     pub fn has_session(&self) -> bool {
         self.session.is_some() && self.is_official()
@@ -1844,17 +1598,6 @@ impl TradeClient {
     pub fn site_url(&self, league: &str, query_id: &str) -> String {
         format!(
             "{}/{}/search/{}/{}",
-            self.cfg.base_url.trim_end_matches('/'),
-            self.game.trade_site_segment(),
-            self.league_path(league),
-            url_encode(query_id)
-        )
-    }
-
-    /// URL of the trade-site page of a bulk-exchange query id.
-    pub fn exchange_site_url(&self, league: &str, query_id: &str) -> String {
-        format!(
-            "{}/{}/exchange/{}/{}",
             self.cfg.base_url.trim_end_matches('/'),
             self.game.trade_site_segment(),
             self.league_path(league),
@@ -1912,7 +1655,7 @@ impl TradeClient {
     }
 
     /// Trade leagues of this game. With a session the list also contains the private
-    /// leagues the account is a member of ([`League::is_private`]).
+    /// leagues the account is a member of ([`is_private_league`]).
     pub fn leagues(&self) -> Result<Vec<League>, NetError> {
         parse_leagues(&self.data_raw(DataKind::Leagues)?)
     }
@@ -1922,38 +1665,6 @@ impl TradeClient {
     pub fn default_league(&self) -> Result<Option<League>, NetError> {
         let leagues = self.leagues()?;
         Ok(pick_challenge_league(&leagues, Some(self.league_realm())).cloned())
-    }
-
-    /// The public `GET /api/leagues?type=main&realm=…` list with start/end dates and
-    /// rules. Path of Exile 1 only (see [`LeagueInfo`]); for PoE2 this fails with
-    /// [`NetError::InvalidInput`] — use [`TradeClient::default_league`] there.
-    pub fn league_list(&self) -> Result<Vec<LeagueInfo>, NetError> {
-        if self.game != Game::Poe1 {
-            return Err(NetError::InvalidInput("the public league list only covers Path of Exile 1".into()));
-        }
-        let url = format!("{}/api/leagues?type=main&realm={}", self.cfg.base_url.trim_end_matches('/'), url_encode(self.league_realm()));
-        parse_league_list(&self.send("leagues", HttpRequest::get(url))?.body)
-    }
-
-    /// Stats document: raw JSON plus parsed groups.
-    pub fn data_stats(&self) -> Result<(String, Vec<StatGroup>), NetError> {
-        let raw = self.data_raw(DataKind::Stats)?;
-        let parsed = parse_stats(&raw)?;
-        Ok((raw, parsed))
-    }
-
-    /// Items document: raw JSON plus parsed groups.
-    pub fn data_items(&self) -> Result<(String, Vec<ItemGroup>), NetError> {
-        let raw = self.data_raw(DataKind::Items)?;
-        let parsed = parse_items(&raw)?;
-        Ok((raw, parsed))
-    }
-
-    /// Static document: raw JSON plus parsed groups.
-    pub fn data_static(&self) -> Result<(String, Vec<StaticGroup>), NetError> {
-        let raw = self.data_raw(DataKind::Static)?;
-        let parsed = parse_static(&raw)?;
-        Ok((raw, parsed))
     }
 
     /// Runs an item search. `body` is the trade-site query object (`{"query": …, "sort": …}`).
@@ -2086,7 +1797,6 @@ fn api_error(v: &Value) -> Option<NetError> {
     })
 }
 
-/// Builds a [`NetError::Http`] from a non-2xx response, using the API's error message when present.
 /// What an answer that is not a success says about the session cookie sent with the request.
 ///
 /// 401 and a redirect to the login page are a refusal. So is a plain 403 on most of the site, which
@@ -2103,6 +1813,7 @@ pub(crate) fn session_error(resp: &HttpResponse) -> NetError {
     }
 }
 
+/// Builds a [`NetError::Http`] from a non-2xx response, using the API's error message when present.
 pub(crate) fn http_error(resp: &HttpResponse) -> NetError {
     let message = serde_json::from_str::<Value>(&resp.body)
         .ok()
@@ -2125,26 +1836,6 @@ pub fn simple_search_body(name: Option<&str>, base_type: Option<&str>, online_on
         query["type"] = Value::String(t.to_string());
     }
     serde_json::json!({ "query": query, "sort": { "price": "asc" } })
-}
-
-/// Convenience builder for a bulk exchange body.
-pub fn exchange_body(have: &[&str], want: &[&str], online_only: bool) -> Value {
-    exchange_body_with(have, want, if online_only { "online" } else { "any" }, None)
-}
-
-/// Bulk exchange body with every knob the trade site offers: `status` is the status
-/// option id (`online`, `onlineleague`, `any`; PoE2 also `securable`), and `minimum`
-/// the smallest stock a seller must have of the wanted item ("I want at least N").
-pub fn exchange_body_with(have: &[&str], want: &[&str], status: &str, minimum: Option<u64>) -> Value {
-    let mut query = serde_json::json!({
-        "status": { "option": status },
-        "have": have,
-        "want": want,
-    });
-    if let Some(min) = minimum.filter(|m| *m > 0) {
-        query["minimum"] = Value::from(min);
-    }
-    serde_json::json!({ "query": query, "sort": { "have": "asc" }, "engine": "new" })
 }
 
 #[cfg(test)]
@@ -2178,20 +1869,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_reference_documents_of_both_games() {
+    fn parses_the_leagues_document_of_both_games() {
         for prefix in ["trade", "trade2"] {
-            let read = |k: &str| {
-                std::fs::read_to_string(format!("{}/../../testdata/api/{prefix}_data_{k}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()
-            };
-            let leagues = parse_leagues(&read("leagues")).unwrap();
+            let json = std::fs::read_to_string(format!("{}/../../testdata/api/{prefix}_data_leagues.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let leagues = parse_leagues(&json).unwrap();
             assert!(leagues.iter().any(|l| l.id == "Standard"));
-            let stats = parse_stats(&read("stats")).unwrap();
-            assert!(stats.iter().map(|g| g.entries.len()).sum::<usize>() > 1000);
-            assert!(stats.iter().any(|g| g.entries.iter().any(|e| e.kind == "explicit")));
-            let items = parse_items(&read("items")).unwrap();
-            assert!(items.iter().any(|g| g.entries.iter().any(|e| e.is_unique() && e.name.is_some())));
-            let stat = parse_static(&read("static")).unwrap();
-            assert!(stat.iter().any(|g| g.entries.iter().any(|e| e.id == "chaos" && e.text == "Chaos Orb")));
         }
     }
 
@@ -2221,7 +1903,7 @@ mod tests {
         assert_eq!(l.stash_pos, Some((4, 0)));
         assert!(l.whisper.as_deref().unwrap().contains("Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos"));
         assert!(l.character.is_some() && l.account.contains('#'));
-        assert!(!l.has_whisper_token() && !l.instant_buyout && l.gold_fee.is_none());
+        assert!(l.whisper_token.is_none() && !l.instant_buyout && l.gold_fee.is_none());
         assert_eq!(l.indexed.as_deref(), Some("2026-10-30T17:41:42Z"));
         // Second listing is corrupted with an implicit delivered as an object.
         assert!(listings[1].item.corrupted);
@@ -2254,6 +1936,8 @@ mod tests {
         assert_eq!(l.gold_fee, Some(8179));
         assert_eq!(l.price.as_ref().unwrap().kind, "~b/o");
         assert!(l.whisper.is_none());
+        // Without a session an instant-buyout listing can only be opened on the site.
+        assert_eq!(l.action(), ListingAction::OpenOnSite);
         assert_eq!(l.item.implicit_mods, vec!["+27% to Cold Resistance"]);
         assert_eq!(l.item.explicit_mods[0], "27% increased Cold Damage");
         assert_eq!(l.item.explicit_mods.len(), 3);
@@ -2308,7 +1992,7 @@ mod tests {
     fn exchange_url_has_realm_for_poe2() {
         let (t, c) = client(Game::Poe2, None);
         t.push(200, &[], POE2_EXCHANGE);
-        c.exchange("Standard", &exchange_body(&["exalted"], &["chaos"], false)).unwrap();
+        c.exchange("Standard", &serde_json::json!({ "query": { "have": ["exalted"], "want": ["chaos"] } })).unwrap();
         let sent = t.sent();
         assert_eq!(sent[0].url, "https://www.pathofexile.com/api/trade2/exchange/poe2/Standard");
         let body: Value = serde_json::from_str(sent[0].body.as_ref().unwrap()).unwrap();
@@ -2411,12 +2095,9 @@ mod tests {
         assert_eq!(strip_markup("odd [bracket"), "odd [bracket");
     }
 
-    // ---- Tests added with the audit fixes -------------------------------------------------
-
     const POE1_FETCH_CRAFTED: &str = include_str!("../../../testdata/net/poe1_fetch_crafted.json");
     const POE1_FETCH_CLUSTER: &str = include_str!("../../../testdata/net/poe1_fetch_cluster.json");
     const POE2_FETCH_RUNES: &str = include_str!("../../../testdata/net/poe2_fetch_runes.json");
-    const LEAGUES_PC: &str = include_str!("../../../testdata/api/leagues_pc.json");
 
     // Not a real session id.
     const SESSION: &str = "00112233445566778899aabbccddeeff";
@@ -2487,7 +2168,7 @@ mod tests {
         let staff = &listings[0].item;
         assert_eq!(staff.full_name(), "Eagle Spell Foul Staff");
         assert_eq!(staff.quality(), Some(20));
-        assert_eq!(staff.required_level(), Some(60));
+        assert_eq!((staff.requirements[0].kind, staff.requirements[0].number()), (Some(62), Some(60.0)));
         assert_eq!(staff.socket_string(), "B-R-R-R-B-B");
         assert_eq!(staff.links(), Some(6));
         assert!(staff.flags.fractured);
@@ -2505,7 +2186,6 @@ mod tests {
         assert_eq!(frac.stat_id.as_deref(), Some("fractured.stat_1940865751"));
         let tier = &frac.tiers[0];
         assert_eq!((tier.name.as_str(), tier.tier.as_str(), tier.level), ("Tempered", "P2", Some(65)));
-        assert_eq!((tier.is_prefix(), tier.tier_number()), (Some(true), Some(2)));
         assert_eq!(tier.magnitudes.iter().map(|m| (m.min, m.max)).collect::<Vec<_>>(), vec![(Some(30.0), Some(40.0)), (Some(63.0), Some(73.0))]);
         // A hybrid line lists both affixes that feed it.
         let phys = staff.mods.iter().find(|m| m.text == "192% increased Physical Damage").unwrap();
@@ -2513,8 +2193,8 @@ mod tests {
         // Properties print the way the site shows them.
         let shown: Vec<String> = staff.properties.iter().map(ItemProperty::display).collect();
         assert_eq!(shown, vec!["Warstaff", "Quality: +20%", "Physical Damage: 368-680", "Critical Strike Chance: 7.50%", "Attacks per Second: 1.51", "Weapon Range: 1.3 metres"]);
-        assert!(staff.property("Physical Damage").unwrap().augmented());
-        assert_eq!(staff.property("Attacks per Second").unwrap().number(), Some(1.51));
+        assert_eq!(staff.properties[2].values, vec![("368-680".to_string(), 1)]);
+        assert_eq!(staff.properties[4].number(), Some(1.51));
         // Augmented markers of the derived numbers.
         let saw = &listings[5].item;
         assert_eq!(saw.extended.augmented, vec!["dps".to_string(), "pdps".to_string()]);
@@ -2538,7 +2218,7 @@ mod tests {
         assert!(j.descr_text.is_some());
         assert_eq!(listings[2].account_language.as_deref(), Some("de_DE"));
         // Cluster jewels with notables list them in `notableProperties`.
-        assert!(listings.iter().any(|l| !l.item.notable_properties.is_empty()) || listings.iter().all(|l| l.item.notable_properties.is_empty()));
+        assert!(!listings[2].item.notable_properties.is_empty());
     }
 
     #[test]
@@ -2560,14 +2240,8 @@ mod tests {
         assert_eq!(rune.mod_lines(&ModKind::Explicit)[2], "Armour: +14% to Cold Resistance");
         assert_eq!(rune.mod_lines(&ModKind::Bonded).len(), 6);
         assert_eq!(rune.properties[1].name, "Rune");
-        assert_eq!(rune.required_level(), Some(15));
         // PoE2 reports `online` as a plain boolean.
-        assert!(listings.iter().any(|l| l.status == OnlineStatus::Online) || listings.iter().all(|l| l.status == OnlineStatus::Offline));
-        // Without a session an instant-buyout listing can only be opened on the site.
-        let instant = listings.iter().find(|l| l.gold_fee.is_some() && l.whisper.is_none());
-        if let Some(i) = instant {
-            assert_eq!(i.action(), ListingAction::OpenOnSite);
-        }
+        assert!(listings.iter().all(|l| l.status == OnlineStatus::Offline));
     }
 
     #[test]
@@ -2603,7 +2277,7 @@ mod tests {
         assert_eq!(life.stat_id.as_deref(), Some("explicit.stat_3299347043"));
         assert_eq!((life.tiers[0].name.as_str(), life.tiers[0].magnitudes[0].max), ("Rapturous", Some(99.0)));
         let fire = it.mods.iter().find(|m| m.text.contains("Fire Resistance") && m.kind == ModKind::Explicit).unwrap();
-        assert_eq!(fire.tiers[0].is_prefix(), Some(false));
+        assert_eq!(fire.tiers[0].tier, "S3");
         let craft = it.mods.iter().find(|m| m.kind == ModKind::Crafted).unwrap();
         assert_eq!((craft.stat_id.as_deref(), craft.tiers[0].tier.as_str()), (Some("crafted.stat_4080418644"), "R3"));
         assert_eq!(it.crafted_mods, vec!["+30 to Strength"]);
@@ -2723,10 +2397,6 @@ mod tests {
         let err = c.set_session(Some(Secret::new("abc\r\nX-Evil: 1"))).unwrap_err();
         assert!(matches!(&err, NetError::InvalidInput(m) if !m.contains("Evil")));
         assert!(c.has_session(), "the previous session is kept");
-        c.set_poesessid(Some("short".into()));
-        assert!(!c.has_session());
-        c.set_session(Some(Secret::new(SESSION))).unwrap();
-        assert!(c.has_session());
         c.set_session(None).unwrap();
         assert!(!c.has_session());
         // A search with a session that the site refuses is a session error, not a generic one.
@@ -2764,7 +2434,7 @@ mod tests {
             t.push(200, &[], POE1_FETCH);
         }
         let all = c.fetch_many(&ids, "q");
-        assert!(all.is_complete());
+        assert!(all.error.is_none() && all.remaining.is_empty());
         assert_eq!(all.listings.len(), 15);
         let sent = t.sent();
         assert_eq!(sent.len(), 3);
@@ -2778,8 +2448,8 @@ mod tests {
         assert_eq!(part.listings.len(), 5);
         assert_eq!(part.remaining, ids[10..].to_vec());
         assert!(part.error.as_ref().unwrap().retry_after().is_some());
-        assert!(!part.is_complete());
-        assert!(c.fetch_many(&[], "q").is_complete());
+        let none = c.fetch_many(&[], "q");
+        assert!(none.error.is_none() && none.remaining.is_empty());
     }
 
     #[test]
@@ -2819,14 +2489,6 @@ mod tests {
         assert_eq!(l.best_offer(None), Some(1));
         assert_eq!(l.best_offer(Some("chaos")), Some(0));
         assert_eq!(l.best_offer(Some("mirror")), None);
-
-        let body = exchange_body_with(&["chaos", "divine"], &["fusing"], "onlineleague", Some(40));
-        assert_eq!(body["query"]["minimum"], 40);
-        assert_eq!(body["query"]["status"]["option"], "onlineleague");
-        assert_eq!(body["query"]["have"].as_array().unwrap().len(), 2);
-        assert!(exchange_body(&["chaos"], &["divine"], true)["query"].get("minimum").is_none());
-        let (_, c) = client(Game::Poe2, None);
-        assert_eq!(c.exchange_site_url("Standard", "abc"), "https://www.pathofexile.com/trade2/exchange/poe2/Standard/abc");
     }
 
     #[test]
@@ -2848,7 +2510,7 @@ mod tests {
         // Private leagues are never picked and are recognisable.
         let mut with_private = vec![League { id: "My Friends (PL12345)".into(), realm: Some("pc".into()), text: String::new() }];
         with_private.extend(poe1.clone());
-        assert!(with_private[0].is_private());
+        assert!(is_private_league(&with_private[0].id));
         assert_eq!(pick_challenge_league(&with_private, Some("pc")).unwrap().id, "Covens");
         assert!(is_private_league("THC IV Forbidden Rites (PL86433)") && !is_private_league("Standard") && !is_private_league("Odd (PLx)"));
         for (name, permanent, variant) in [
@@ -2865,23 +2527,8 @@ mod tests {
             assert_eq!((is_permanent_league(name), is_variant_league(name)), (permanent, variant), "{name}");
         }
 
-        // The public league list (PoE1) flags the current family and carries the rules.
-        let list = parse_league_list(LEAGUES_PC).unwrap();
-        assert_eq!(list.len(), 16);
-        let cur = current_challenge_league(&list).unwrap();
-        assert_eq!((cur.id.as_str(), cur.category.as_deref(), cur.is_trade()), ("Covens", Some("Coven"), true));
-        let hc_ssf = list.iter().find(|l| l.id == "HC SSF Covens").unwrap();
-        assert_eq!(hc_ssf.rules, vec!["Hardcore".to_string(), "NoParties".to_string()]);
-        assert!(!hc_ssf.is_trade() && hc_ssf.current);
-        assert!(list[0].start_at.is_some() && list[0].end_at.is_none());
-
         let (t, c) = client(Game::Poe1, None);
         t.push(200, &[], &read("trade_data_leagues.json"));
         assert_eq!(c.default_league().unwrap().unwrap().id, "Covens");
-        t.push(200, &[], LEAGUES_PC);
-        assert_eq!(c.league_list().unwrap().len(), 16);
-        assert_eq!(t.sent()[1].url, "https://www.pathofexile.com/api/leagues?type=main&realm=pc");
-        let (_, c2) = client(Game::Poe2, None);
-        assert!(matches!(c2.league_list(), Err(NetError::InvalidInput(_))));
     }
 }

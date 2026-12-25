@@ -7,11 +7,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use sextant_core::{DangerRule, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, Rarity, TradeLinkError, parse_trade_link};
+use sextant_core::item::ParseError;
 use sextant_core::query::{ExchangeQuery, RangeFilter};
 use sextant_core::{FilterSchema, resolve_exchange_paying};
 use sextant_net::ninja::Unpriced;
 use sextant_net::secrets::Secret;
-use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, Listing, LoadedData, LookupHints, NetError, OnlineStatus, PriceEntry, PriceEstimate, PriceIndex, PricedItem, Rates, SearchResult, TradeClient, TravelOutcome, is_private_league};
+use sextant_net::{Confidence, DataCache, DataKind, ExchangeListing, FetchMany, Listing, LoadedData, LookupHints, NetError, NinjaClient, OnlineStatus, PriceEntry, PriceEstimate, PriceIndex, PricedItem, Rates, SearchResult, TradeClient, TravelOutcome, is_private_league};
 use sextant_platform::Modifiers;
 
 use super::listing::{RowOpts, Summary, exchange_rows, fmt_span, listing_rows, row_action, summarize, summarize_asks};
@@ -378,6 +379,17 @@ pub fn scrub_secret(text: String, secret: Option<&str>) -> String {
 const SIGN_IN_HINT: &str = "Sign in under Settings → General";
 const SIGN_IN_AGAIN_HINT: &str = "Sign in again under Settings → General";
 
+/// The league to default to: the trade site's answer, else poe.ninja's.
+pub(super) fn current_league(client: &TradeClient, ninja: Option<&NinjaClient>, game: Game) -> Result<String, String> {
+    let from_trade = client.default_league().map_err(|e| error_text(&e)).and_then(|l| l.map(|l| l.id).ok_or_else(|| "the trade site lists no leagues".to_owned()));
+    from_trade.or_else(|trade_error| match ninja.map(|n| n.default_league(game)) {
+        Some(Ok(Some(l))) => Ok(l.name),
+        Some(Ok(None)) => Err(format!("{trade_error}; poe.ninja lists no leagues either")),
+        Some(Err(e)) => Err(format!("{trade_error}; poe.ninja: {e}")),
+        None => Err(trade_error),
+    })
+}
+
 pub(super) fn error_text(e: &NetError) -> String {
     match e {
         NetError::Offline(_) => "The trade site is unreachable. Check your connection.".into(),
@@ -453,11 +465,6 @@ pub(super) fn results_view(r: &mut Results, rates: Option<&Rates>, direct_whispe
 
 /// The estimate card of the trade search.
 const TRADE: &str = "Trade";
-
-/// The headline of the first estimate, for the Recent list.
-fn estimates_value(estimates: &[Estimate]) -> String {
-    estimates.first().map(|e| e.value.clone()).unwrap_or_default()
-}
 
 /// The stash price note that asks `m`: buyout, in the trade site's currency id.
 pub(super) fn price_note(m: &Money) -> String {
@@ -1043,13 +1050,7 @@ impl Engine {
         self.px.league_pick[i] = true;
         let (client, ninja, bus) = (self.g(game).client.clone(), self.ninja.clone(), self.bus.clone());
         spawn("league", move || {
-            let from_trade = client.default_league().map_err(|e| error_text(&e)).and_then(|l| l.map(|l| l.id).ok_or_else(|| "the trade site lists no leagues".to_owned()));
-            let result = from_trade.or_else(|trade_error| match ninja.as_ref().map(|n| n.default_league(game)) {
-                Some(Ok(Some(l))) => Ok(l.name),
-                Some(Ok(None)) => Err(format!("{trade_error}; poe.ninja lists no leagues either")),
-                Some(Err(e)) => Err(format!("{trade_error}; poe.ninja: {e}")),
-                None => Err(trade_error),
-            });
+            let result = current_league(&client, ninja.as_deref(), game);
             bus.post(Msg::Done(Done::DefaultLeague { game, result }));
         });
     }
@@ -1238,7 +1239,6 @@ impl Engine {
         translate::query_view(item, query, &ViewCtx { schema: schema.as_deref(), data: data.as_deref(), pinned })
     }
 
-    /// Rebuilds the open check's filter list (the site's filter list arrived, or its shape changed).
     /// Derives the open search's view again. `same_search` says the query itself did not
     /// change (only the lists it is shown with), so edits not yet sent are kept in the panel.
     pub(super) fn rebuild_check_view(&mut self, game: Game, same_search: bool) {
@@ -1270,13 +1270,26 @@ impl Engine {
     pub(super) fn recheck(&mut self, id: u64) {
         let game = self.active;
         let Some(text) = self.px.recent.text(game, id).map(str::to_owned) else { return };
-        let Some(data) = self.g(game).data.clone() else {
+        self.check_item_text(&text, |e| format!("That item can no longer be read ({e})."));
+    }
+
+    /// The game's trade data, or a toast that it is still loading.
+    fn data_or_toast(&mut self, game: Game) -> Option<Arc<GameData>> {
+        let data = self.g(game).data.clone();
+        if data.is_none() {
             self.ensure_data(game);
-            return self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
-        };
-        match self.read_item(&text, game, &data) {
+            self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
+        }
+        data
+    }
+
+    /// Opens a price check of item text; `unreadable` words the notice when it does not parse.
+    fn check_item_text(&mut self, text: &str, unreadable: impl FnOnce(ParseError) -> String) {
+        let game = self.active;
+        let Some(data) = self.data_or_toast(game) else { return };
+        match self.read_item(text, game, &data) {
             Ok(item) => self.open_check(item, Tab::Price),
-            Err(ItemError::Parse(e)) => self.notice(format!("That item can no longer be read ({e})."), Tone::Warn),
+            Err(ItemError::Parse(e)) => self.notice(unreadable(e), Tone::Warn),
             Err(ItemError::Language(why)) => self.notice(why, Tone::Warn),
         }
     }
@@ -1298,11 +1311,7 @@ impl Engine {
     pub(super) fn item_action(&mut self, action: Action, held: Modifiers) {
         let game = self.active;
         let panel = matches!(action, Action::PriceCheck | Action::Inspect);
-        let Some(data) = self.g(game).data.clone() else {
-            self.ensure_data(game);
-            self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
-            return;
-        };
+        let Some(data) = self.data_or_toast(game) else { return };
         let item = self.copy_item(held).and_then(|text| {
             self.read_item(&text, game, &data).map_err(|e| match e {
                 ItemError::Parse(e) => format!("That does not look like an item ({e}). Hover over an item and try again."),
@@ -1327,16 +1336,7 @@ impl Engine {
 
     /// `sextant check`: item text supplied from outside instead of copied from the game.
     pub(super) fn check_text(&mut self, text: String) {
-        let game = self.active;
-        let Some(data) = self.g(game).data.clone() else {
-            self.ensure_data(game);
-            return self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
-        };
-        match self.read_item(&text, game, &data) {
-            Ok(item) => self.open_check(item, Tab::Price),
-            Err(ItemError::Parse(e)) => self.notice(format!("That does not look like an item ({e})."), Tone::Warn),
-            Err(ItemError::Language(why)) => self.notice(why, Tone::Warn),
-        }
+        self.check_item_text(&text, |e| format!("That does not look like an item ({e})."));
     }
 
     /// Puts a parsed item into the panel and, if configured, searches for it right away.
@@ -1379,7 +1379,7 @@ impl Engine {
         // A map with deadly mods is what Inspect is for; open there even on a price check.
         let tab = if tab == Tab::Price && item.map.is_some() && item_view.warnings.iter().any(|w| w.tone == Tone::Bad) { Tab::Inspect } else { tab };
         self.inspecting = tab == Tab::Inspect;
-        let estimates_for_recent: Vec<Estimate> = estimates.clone();
+        let worth = estimates.first().map(|e| e.value.clone()).unwrap_or_default();
         {
             let (view, league) = (view.clone(), league.clone());
             self.ui.update_panel(move |s| {
@@ -1407,7 +1407,7 @@ impl Engine {
                 bus.post(Msg::Done(Done::Estimate { generation, result }));
             });
         }
-        self.px.recent.remember(&item, generation, estimates_value(&estimates_for_recent));
+        self.px.recent.remember(&item, generation, worth);
         self.check = Some(Check { generation, game, league, item, query, view, results: None, pinned: Vec::new(), searched: None, test: Default::default(), test_pending: false, similar: None, serial: 0 });
         self.push_recent();
         self.push_value();

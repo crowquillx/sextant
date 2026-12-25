@@ -5,7 +5,6 @@ use rune::{App, AppSpec, Cx, El, col};
 
 use super::model::*;
 use super::panel::{self, PanelState, Tab};
-use super::theme::pal;
 use super::settings::SettingsState;
 use super::{grid, hud, trades, tree};
 use crate::bus::Bus;
@@ -111,7 +110,6 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                 ..AppSpec::new("Sextant panel preview", (panel::PANEL_WIDTH + 48.0, 900.0), mock_panel_rare, panel_host)
             };
             App::new(spec).args(argv).run();
-            Ok(())
         }
         "trades" => {
             let spec = AppSpec {
@@ -126,7 +124,6 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                 ..AppSpec::new("Sextant trades preview", (trades::TRADES_WIDTH + 48.0, 520.0), mock_trades, |s, cx| backdrop().child(trades::view(s, cx)))
             };
             App::new(spec).args(argv).run();
-            Ok(())
         }
         "settings" => {
             let spec = AppSpec {
@@ -143,7 +140,6 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                 ..AppSpec::new("Sextant settings preview", (900.0, 700.0), || SettingsState::new(Bus::dead(), crate::config::Config::default()), super::settings::view)
             };
             App::new(spec).args(argv).run();
-            Ok(())
         }
         "hud" => {
             let spec = AppSpec {
@@ -170,7 +166,6 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                 ..AppSpec::new("Sextant HUD preview", (hud::HUD_WIDTH + 48.0, 520.0), mock_hud, |s, cx| backdrop().child(hud::view(s, cx)))
             };
             App::new(spec).args(argv).run();
-            Ok(())
         }
         "grid" => {
             let spec = AppSpec {
@@ -188,7 +183,6 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                 ..AppSpec::new("Sextant grid preview", (960.0, 540.0), mock_grid, |s, cx| backdrop().padding(0.0).child(grid::view(s, cx)))
             };
             App::new(spec).args(argv).run();
-            Ok(())
         }
         "tree" => {
             let spec = AppSpec {
@@ -210,15 +204,14 @@ pub fn run(view: &str, args: Vec<String>) -> Result<(), String> {
                 ..AppSpec::new("Sextant tree preview", (1280.0, 800.0), mock_tree, tree::view)
             };
             App::new(spec).args(argv).run();
-            Ok(())
         }
         "toast" => {
-            let spec = AppSpec::new("Sextant toast preview", (560.0, 80.0), || hud::ToastState { text: "Rate limited by the trade site · retry in 12s".into(), tone: Tone::Warn, busy: false }, |s, cx| backdrop().child(hud::toast_view(s, cx)));
+            let spec = AppSpec::new("Sextant toast preview", (560.0, 80.0), || hud::ToastState { text: "Rate limited by the trade site · retry in 12s".into(), tone: Tone::Warn }, |s, cx| backdrop().child(hud::toast_view(s, cx)));
             App::new(spec).args(argv).run();
-            Ok(())
         }
-        other => Err(format!("unknown preview “{other}” (try: panel, trades, settings, hud, grid, tree, toast)")),
+        other => return Err(format!("unknown preview “{other}” (try: panel, trades, settings, hud, grid, tree, toast)")),
     }
+    Ok(())
 }
 
 /// Stand-in for the game behind the overlay, so translucency and shadows are judged honestly.
@@ -227,7 +220,6 @@ fn backdrop() -> El {
 }
 
 fn panel_host(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
-    let _ = pal();
     backdrop().child(panel::view(s, cx))
 }
 
@@ -291,7 +283,6 @@ pub fn mock_panel_rare() -> PanelState {
         enabled,
         min,
         max: None,
-        value: Some(value),
         searchable,
         have: fmt_amount(value),
         reason: if searchable { String::new() } else { "The trade site has no stat for this modifier yet.".into() },
@@ -402,9 +393,9 @@ pub fn mock_panel_unique() -> PanelState {
     let query = QueryView {
         profiles: vec!["Quick".into(), "Exact".into(), "Broad".into()],
         stats: vec![
-            StatRow { text: "+# to maximum Life".into(), kind: "explicit".into(), enabled: false, min: Some(54.0), value: Some(60.0), searchable: true, ..Default::default() },
-            StatRow { text: "+# to Strength".into(), kind: "explicit".into(), enabled: false, min: Some(40.0), value: Some(45.0), searchable: true, ..Default::default() },
-            StatRow { text: "#% increased Damage with Hits against Rare monsters".into(), kind: "explicit".into(), enabled: false, min: Some(20.0), value: Some(22.0), searchable: true, ..Default::default() },
+            StatRow { text: "+# to maximum Life".into(), kind: "explicit".into(), enabled: false, min: Some(54.0), searchable: true, ..Default::default() },
+            StatRow { text: "+# to Strength".into(), kind: "explicit".into(), enabled: false, min: Some(40.0), searchable: true, ..Default::default() },
+            StatRow { text: "#% increased Damage with Hits against Rare monsters".into(), kind: "explicit".into(), enabled: false, min: Some(20.0), searchable: true, ..Default::default() },
         ],
         toggles: vec![Toggle { id: "corrupted".into(), label: "Corrupted".into(), state: Some(true) }],
         choices: vec![Choice { id: "status".into(), label: "Sellers".into(), options: vec!["online".into(), "any".into()], selected: 0 }],
@@ -749,7 +740,6 @@ pub fn mock_tools() -> ToolsView {
                 ("Guff".into(), vec!["Timed crafting bench".into(), "Timed essences".into(), "Timed fossils".into(), "Timed chaos".into()]),
             ],
             category: "League mechanics".into(),
-            attribution: "Exile UI (MIT)".into(),
             source_url: "https://github.com/Lailloken/Exile-UI".into(),
             marks: vec![(1, "best".into()), (0, String::new()), (2, "skip".into())],
             highlight: None,
@@ -1212,7 +1202,7 @@ fn real_cluster_tree() -> TreeView {
 fn real_cluster_build() -> BuildView {
     match real_cluster() {
         Ok((build, tree)) => {
-            let mut v = crate::engine::build_view(&build, None);
+            let mut v = crate::engine::build_view(&build);
             let t = crate::engine::tree_view(&build, 0, &tree, "3.13.0");
             v.tree_lists = t.lists;
             v.tree_notes = t.notes;
@@ -1261,7 +1251,7 @@ fn real_tree(game: sextant_core::Game) -> TreeView {
 fn real_build() -> BuildView {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/builds/pob_real_occultist_vortex_3_13.xml");
     match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|x| sextant_core::build::parse_pob_xml(&x).map_err(|e| e.to_string())) {
-        Ok(b) => crate::engine::build_view(&b, None),
+        Ok(b) => crate::engine::build_view(&b),
         Err(e) => BuildView { error: e, ..Default::default() },
     }
 }
@@ -1282,7 +1272,7 @@ fn mock_marks(s: &mut grid::GridState, cells: u32) {
 pub fn mock_grid() -> grid::GridState {
     let game = [0.0, 0.0, 960.0, 540.0];
     grid::GridState {
-        view: GridView { game, grid: grid::stash_rect(960.0, 540.0, false), poe2: false, cells: 12, cell: Some([3, 5, 2, 3]), label: "Havoc Shell → ExileOfWraeclast".into(), show_grid: true, slot: None, note: String::new(), marks: Vec::new() },
+        view: GridView { game, grid: grid::stash_rect(540.0, false), poe2: false, cells: 12, cell: Some([3, 5, 2, 3]), label: "Havoc Shell → ExileOfWraeclast".into(), show_grid: true, slot: None, note: String::new(), marks: Vec::new() },
         ..Default::default()
     }
 }
@@ -1397,7 +1387,6 @@ pub fn mock_exchange() -> SearchView {
         receive: get * f64::from(lots),
         pay: pay * f64::from(lots),
         pay_currency: "chaos".into(),
-        get_currency: "divine".into(),
         covers: get * f64::from(lots) >= 40.0,
     };
     let seller = |who: &str, offers: Vec<OfferRow>, presence: Presence| ListingRow {

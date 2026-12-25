@@ -60,6 +60,8 @@ use crate::wake::{self, WakerRead, WakerWrite};
 
 /// Upper bound on how much clipboard text is read.
 const MAX_TEXT: usize = 4 * 1024 * 1024;
+/// MIME types that count as text, best first.
+const TEXT_MIMES: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
 /// Upper bounds on what [`Clipboard::save`] keeps: formats, bytes in all, and the time it takes.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const MAX_FORMATS: usize = 32;
@@ -191,8 +193,7 @@ impl ClipboardData {
     /// The same, with `text` added in the usual text formats if it holds none: a save cut short
     /// by a slow or large format may have left the text out.
     fn with_text(mut self, text: &str) -> ClipboardData {
-        const TEXT: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
-        if !self.formats.iter().any(|f| TEXT.contains(&f.name.as_str())) {
+        if !self.formats.iter().any(|f| TEXT_MIMES.contains(&f.name.as_str())) {
             let bytes: Arc<[u8]> = text.as_bytes().into();
             // STRING is Latin-1 on X11, so it is left out; TEXT says which encoding it is in.
             let added = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT"].map(|name| Format {

@@ -253,16 +253,9 @@ pub fn merge(step: &CampaignStep, edit: Option<&AreaEdit>) -> MergedStep {
         let t = &step.tasks[i];
         MergedTask { id: TaskId::Builtin(i), text: t.text.to_owned(), optional: t.optional, hints: t.hints.iter().map(|h| (*h).to_owned()).collect(), hidden }
     };
-    let Some(edit) = edit else {
-        return MergedStep { tasks: (0..step.tasks.len()).map(|i| builtin(i, false)).collect(), ..MergedStep::default() };
-    };
-    let mut out = MergedStep { note: edit.note.trim().to_owned(), edited: !edit.is_empty(), ..MergedStep::default() };
-    let Some(rows) = &edit.rows else {
-        out.tasks = (0..step.tasks.len()).map(|i| builtin(i, false)).collect();
-        return out;
-    };
+    let mut out = edit.map_or_else(MergedStep::default, |e| MergedStep { note: e.note.trim().to_owned(), edited: !e.is_empty(), ..MergedStep::default() });
     let mut used = vec![false; step.tasks.len()];
-    for row in rows {
+    for row in edit.and_then(|e| e.rows.as_ref()).into_iter().flatten() {
         match row {
             Row::Builtin { text, nth, hidden } => {
                 let found = step.tasks.iter().enumerate().filter(|(_, t)| t.text == text).map(|(i, _)| i).nth(*nth).filter(|i| !used[*i]);
@@ -345,7 +338,6 @@ pub fn edit_rows(step: &CampaignStep, edit: Option<&AreaEdit>, op: &RowOp) -> Op
         }
         _ => {}
     }
-    rows.retain(|r| !matches!(r, Row::Custom { text, .. } if text.trim().is_empty()));
     let pristine = rows.len() == step.tasks.len() && rows.iter().enumerate().all(|(i, r)| matches!(r, Row::Builtin { text, hidden: false, .. } if *text == step.tasks[i].text));
     let note = edit.map(|e| e.note.clone()).unwrap_or_default();
     let out = AreaEdit { note, rows: (!pristine).then_some(rows) };

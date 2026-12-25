@@ -256,6 +256,11 @@ impl Engine {
             // Start-up: the loaded guides carry their own options.
             return;
         }
+        self.set_guide_options(options);
+    }
+
+    /// Moves every loaded guide to these route options.
+    fn set_guide_options(&mut self, options: RouteOptions) {
         for game in Game::ALL {
             if self.g(game).campaign.options() != options {
                 self.g_mut(game).campaign.set_options(options);
@@ -395,22 +400,11 @@ impl Engine {
             self.cfg.hud.bandit = BANDIT_IDS[bandit.min(BANDIT_IDS.len() - 1)].to_owned();
         }
         self.cfg.hud.league_start = league_start;
-        if let Err(e) = self.cfg.save() {
-            self.toast(format!("Cannot save settings: {e}"), Tone::Bad, 5);
-        }
-        let cfg = self.cfg.clone();
-        self.ui.update_settings(move |s| s.set_config(cfg));
+        self.save_settings();
         let options = self.route_options();
         self.logs.route = Some(options);
         // Both games' loaded guides follow, as they do when Settings changes the options.
-        for g in Game::ALL {
-            if self.g(g).campaign.options() != options {
-                self.g_mut(g).campaign.set_options(options);
-                if g != game {
-                    self.store_guide(g);
-                }
-            }
-        }
+        self.set_guide_options(options);
         self.guide_changed(game);
     }
 
@@ -584,11 +578,7 @@ impl Engine {
         if !shown {
             hidden.push(kind);
         }
-        if let Err(e) = self.cfg.save() {
-            self.toast(format!("Cannot save settings: {e}"), Tone::Bad, 5);
-        }
-        let cfg = self.cfg.clone();
-        self.ui.update_settings(move |s| s.set_config(cfg));
+        self.save_settings();
         self.refresh_hud();
         self.refresh_log_panel();
     }
@@ -800,7 +790,6 @@ impl Engine {
         }
         if let Some(cur) = current {
             view.zone = cur.step.zone.to_owned();
-            view.objective = cur.step.objective.to_owned();
             (view.level, view.level_tone) = step_level(cur.step, level);
             view.tags = step_tags(cur.step);
             if cur.step.optional {
@@ -950,7 +939,7 @@ mod tests {
     #[test]
     fn layout_pictures_come_only_from_the_users_folder() {
         // An area the route names pictures for.
-        let (area, names) = sextant_log::route(Game::Poe1).iter().flat_map(|a| a.steps.iter()).map(|s| (s.area_id, s.layout_images(Game::Poe1))).find(|(_, n)| n.len() >= 2).expect("an area with layout pictures");
+        let (area, names) = sextant_log::route(Game::Poe1).iter().flat_map(|a| a.steps.iter()).map(|s| (s.area_id, sextant_log::layout_images(Game::Poe1, s.area_id))).find(|(_, n)| n.len() >= 2).expect("an area with layout pictures");
         let dir = std::env::temp_dir().join(format!("sextant-layouts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("zones")).unwrap();

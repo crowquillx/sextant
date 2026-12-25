@@ -221,17 +221,12 @@ pub struct Conversion {
 }
 
 impl Conversion {
-    /// Number of prices left out.
-    pub fn skipped_count(&self) -> usize {
-        self.skipped.iter().map(|s| s.1).sum()
-    }
-
     /// One-line note for the user (`3 listings in mirror, exalted left out: no exchange rate`), or `None`.
     pub fn note(&self) -> Option<String> {
         if self.skipped.is_empty() {
             return None;
         }
-        let n = self.skipped_count();
+        let n: usize = self.skipped.iter().map(|s| s.1).sum();
         let names: Vec<&str> = self.skipped.iter().map(|s| s.0.as_str()).collect();
         Some(format!("{n} listing{} in {} left out: no exchange rate", if n == 1 { "" } else { "s" }, names.join(", ")))
     }
@@ -297,21 +292,6 @@ impl Rates {
     /// Chaos → Divine.
     pub fn chaos_to_divine(&self, chaos: f64) -> Option<f64> {
         self.convert(chaos, "chaos", "divine")
-    }
-
-    /// Divine → Chaos.
-    pub fn divine_to_chaos(&self, divine: f64) -> Option<f64> {
-        self.convert(divine, "divine", "chaos")
-    }
-
-    /// Exalted → Divine.
-    pub fn exalted_to_divine(&self, exalted: f64) -> Option<f64> {
-        self.convert(exalted, "exalted", "divine")
-    }
-
-    /// Divine → Exalted.
-    pub fn divine_to_exalted(&self, divine: f64) -> Option<f64> {
-        self.convert(divine, "divine", "exalted")
     }
 }
 
@@ -612,11 +592,6 @@ impl PriceIndex {
             return Duration::MAX;
         }
         Duration::from_secs(now_unix.saturating_sub(self.fetched_at))
-    }
-
-    /// Whether the prices are older than `max_age` (use [`DEFAULT_PRICE_MAX_AGE`]).
-    pub fn is_older_than(&self, max_age: Duration) -> bool {
-        self.age() > max_age
     }
 
     /// Whether this is an old copy to go by until the refresh now running has ended.
@@ -1102,6 +1077,10 @@ impl PriceIndex {
             let candidates: Vec<&PriceEntry> = self.lookup_all(&name).into_iter().filter(|e| e.category.contains("Gem")).collect();
             return Self::pick(candidates, None, hints).map(|m| PriceMatch { ambiguous: false, ..m }).ok_or(Unpriced::UnknownGem);
         }
+        // From here on modifier lines and links do not choose between entries.
+        let mut h = hints.clone();
+        h.mod_lines.clear();
+        h.links = None;
         if base.ends_with("Cluster Jewel") {
             const GRANT: &str = "Added Small Passive Skills grant: ";
             let lines: Vec<&str> = hints.mod_lines.iter().flat_map(|l| l.split('\n')).map(str::trim).collect();
@@ -1110,9 +1089,6 @@ impl PriceIndex {
             if grants.is_empty() {
                 return Err(Unpriced::UnknownClusterJewel);
             }
-            let mut h = hints.clone();
-            h.mod_lines.clear();
-            h.links = None;
             if h.variant.is_none() {
                 h.variant = passives.map(|n| format!("{n} passives"));
             }
@@ -1142,10 +1118,7 @@ impl PriceIndex {
                 let l = l.trim();
                 l.strip_prefix("Map contains ").and_then(|r| Some(r.split_once("'s Citadel")?.0)).or_else(|| l.strip_prefix("Map is occupied by "))
             });
-            let mut h = hints.clone();
             h.map_tier = tier;
-            h.mod_lines.clear();
-            h.links = None;
             let lower = format!("{} {}", item.type_line, base).to_lowercase();
             let t = tier.unwrap_or(0);
             let generic = if lower.contains("blight-ravaged") {
@@ -1190,9 +1163,6 @@ impl PriceIndex {
                 // modifiers, and poe.ninja's line for those is the price of the worst.
                 .filter(|e| e.category != "PrecursorTablets" || (item.frame_type == 0 && e.variant.as_deref() == Some("Normal")))
                 .collect();
-            let mut h = hints.clone();
-            h.mod_lines.clear();
-            h.links = None;
             if let Some(m) = Self::pick(candidates, None, &h) {
                 return Ok(m);
             }
@@ -1435,9 +1405,6 @@ pub struct NinjaLeague {
     /// League as the `league=` parameter and the trade API call it.
     #[serde(rename = "id")]
     pub name: String,
-    /// Name to show.
-    #[serde(default, rename = "name")]
-    pub display_name: String,
 }
 
 /// Blocking client of the price service.
@@ -1627,7 +1594,6 @@ mod tests {
         let cpd = idx.rates.chaos_per_divine().unwrap();
         assert!(close(cpd, 1.0 / 0.001193), "{cpd}");
         assert!(close(idx.rates.chaos_to_divine(cpd).unwrap(), 1.0));
-        assert!(close(idx.rates.divine_to_chaos(2.0).unwrap(), 2.0 * cpd));
         assert_eq!(idx.rates.convert(5.0, "chaos", "chaos"), Some(5.0));
         assert_eq!(idx.rates.convert(5.0, "chaos", "no-such-currency"), None);
 
@@ -1703,8 +1669,6 @@ mod tests {
         assert_eq!(idx.add_exchange_overview("Currency", POE2_CURRENCY).unwrap(), 41);
         assert_eq!(idx.rates.primary, "divine");
         assert_eq!(idx.rates.exalted_per_divine(), Some(305.7));
-        assert!(close(idx.rates.exalted_to_divine(305.7).unwrap(), 1.0));
-        assert!(close(idx.rates.divine_to_exalted(2.0).unwrap(), 611.4));
         assert!(close(idx.rates.convert(2.36, "chaos", "exalted").unwrap(), 305.7));
         let annul = idx.lookup("Orb of Annulment", None, &LookupHints::default()).unwrap();
         assert_eq!(annul.value.divine, Some(0.3783));
@@ -1941,7 +1905,6 @@ mod tests {
         t.push(200, &[], POE1_LEAGUES);
         let leagues = c.leagues(Game::Poe1).unwrap();
         assert_eq!(leagues.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Covens", "Hardcore Covens", "Standard", "Hardcore"]);
-        assert_eq!(leagues[1].display_name, "Hardcore Covens");
         assert_eq!(t.sent()[0].url, format!("{PRICE_SERVICE}/v1/poe1/leagues"));
         // The current challenge league comes first.
         t.push(200, &[], POE1_LEAGUES);
@@ -2040,7 +2003,6 @@ mod tests {
         assert_eq!(c.values.len(), 3);
         assert!(close(c.values[0], 2.0 / 0.004814) && c.values[1] == 50.0 && c.values[2] > 200_000.0);
         assert_eq!(c.skipped, vec![("no-such-coin".to_string(), 2), ("other-unknown".to_string(), 1)]);
-        assert_eq!(c.skipped_count(), 3);
         assert_eq!(c.note().as_deref(), Some("3 listings in no-such-coin, other-unknown left out: no exchange rate"));
         let all = idx.rates.convert_all([(1.0, "chaos")], "divine");
         assert!(all.skipped.is_empty() && all.note().is_none());
@@ -2048,7 +2010,8 @@ mod tests {
         assert!(!idx.rates.is_empty() && Rates::default().is_empty());
         // Without rates everything is reported, nothing is silently dropped.
         let none = Rates::default().convert_all([(1.0, "chaos"), (1.0, "divine")], "exalted");
-        assert_eq!((none.values.len(), none.skipped_count()), (0, 2));
+        assert!(none.values.is_empty());
+        assert_eq!(none.skipped, vec![("chaos".to_string(), 1), ("divine".to_string(), 1)]);
     }
 
     #[test]
@@ -2264,9 +2227,7 @@ mod tests {
         // Saved by a clock far ahead of this one: old, not fresh for hours.
         assert_eq!(idx.age_at(1_000_000 - FUTURE_TOLERANCE_SECS - 1), Duration::MAX);
         assert_eq!(idx.age_at(1_000_000 - FUTURE_TOLERANCE_SECS), Duration::ZERO);
-        assert!(idx.is_older_than(DEFAULT_PRICE_MAX_AGE));
         idx.fetched_at = unix_now();
-        assert!(!idx.is_older_than(DEFAULT_PRICE_MAX_AGE));
         assert!(idx.age() < Duration::from_secs(5));
         // The age and the new fields survive the disk format; the transient flags do not.
         idx.fetched_at = 1_000_000;

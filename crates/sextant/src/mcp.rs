@@ -149,7 +149,7 @@ pub fn serve<R: BufRead + Send + 'static, W: Write>(mut input: R, out: W, handle
             })
             .expect("a thread");
     }
-    let mut server = Server { out, handler, tx, running: HashSet::new(), cancelled: HashSet::new(), legacy: None };
+    let mut server = Server { out, handler, tx, running: HashSet::new(), cancelled: HashSet::new() };
     let mut closed: Option<Instant> = None;
     loop {
         let event = match closed {
@@ -182,8 +182,6 @@ struct Server<W: Write> {
     /// Tool calls being worked on, and those of them the client cancelled, by id.
     running: HashSet<String>,
     cancelled: HashSet<String>,
-    /// The version an `initialize` agreed on.
-    legacy: Option<String>,
 }
 
 fn error(id: Value, code: i64, message: &str, data: Option<Value>) -> Value {
@@ -291,11 +289,18 @@ impl<W: Write> Server<W> {
         };
         let wrap = |r: Value| if era.is_some() { modern(r) } else { r };
         let answer = |result: Value| json!({ "jsonrpc": "2.0", "id": id.clone(), "result": result });
+        let list = |key: &str, items: Vec<Value>| {
+            let mut result = json!({ key: items });
+            if era.is_some() {
+                result["ttlMs"] = json!(LIST_TTL_MS);
+                result["cacheScope"] = json!("public");
+            }
+            answer(wrap(result))
+        };
         match method {
             "initialize" => {
                 let wanted = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
                 let version = LEGACY.iter().find(|v| **v == wanted).copied().unwrap_or(LEGACY[0]);
-                self.legacy = Some(version.to_owned());
                 self.write(&answer(json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false }, "prompts": { "listChanged": false } },
@@ -312,22 +317,8 @@ impl<W: Write> Server<W> {
                 "ttlMs": LIST_TTL_MS,
                 "cacheScope": "public",
             })))),
-            "tools/list" => {
-                let mut result = json!({ "tools": self.handler.definitions() });
-                if era.is_some() {
-                    result["ttlMs"] = json!(LIST_TTL_MS);
-                    result["cacheScope"] = json!("public");
-                }
-                self.write(&answer(wrap(result)))
-            }
-            "prompts/list" => {
-                let mut result = json!({ "prompts": mcp_review::prompts() });
-                if era.is_some() {
-                    result["ttlMs"] = json!(LIST_TTL_MS);
-                    result["cacheScope"] = json!("public");
-                }
-                self.write(&answer(wrap(result)))
-            }
+            "tools/list" => self.write(&list("tools", self.handler.definitions())),
+            "prompts/list" => self.write(&list("prompts", mcp_review::prompts())),
             "prompts/get" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
                 let none = Map::new();

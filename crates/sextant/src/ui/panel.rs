@@ -1,6 +1,6 @@
 //! The main panel: price check, item inspection and market search.
 
-use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, spacer, text, text_input};
+use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, spacer, text};
 use rune_kit::glyphs;
 
 use super::model::*;
@@ -452,7 +452,6 @@ impl PanelState {
     pub fn set_notice(&mut self, generation: u64, text: impl Into<String>, tone: Tone) {
         self.generation = generation;
         self.item = None;
-        self.query = QueryView::default();
         self.set_query(QueryView::default());
         self.search = SearchView::default();
         self.estimates.clear();
@@ -575,25 +574,15 @@ fn view_in(s: &PanelState, cx: &mut Cx<PanelState>) -> El {
     card = card.child(super::panel_extra::game_bar(s).key("panel-games"));
     card = card.child(header(s).key("panel-head"));
     card = card.child(tabs(s).key("panel-tabs"));
-    let body = match s.tab {
-        Tab::Price => price_tab(s),
-        Tab::Inspect => inspect_tab(s),
-        Tab::Market => market_tab(s),
-        Tab::Trends => super::panel_extra::trends_tab(s),
-        Tab::Stash => super::panel_stash::stash_tab(s),
-        Tab::Build => super::panel_tools::build_tab(s),
-        Tab::Tools => super::panel_tools::tools_tab(s),
-        Tab::Sales => super::panel_tools::sales_tab(s),
-    };
-    let body_key = match s.tab {
-        Tab::Price => "panel-body-price",
-        Tab::Inspect => "panel-body-inspect",
-        Tab::Market => "panel-body-market",
-        Tab::Trends => "panel-body-trends",
-        Tab::Stash => "panel-body-stash",
-        Tab::Build => "panel-body-build",
-        Tab::Tools => "panel-body-tools",
-        Tab::Sales => "panel-body-sales",
+    let (body_key, body) = match s.tab {
+        Tab::Price => ("panel-body-price", price_tab(s)),
+        Tab::Inspect => ("panel-body-inspect", inspect_tab(s)),
+        Tab::Market => ("panel-body-market", market_tab(s)),
+        Tab::Trends => ("panel-body-trends", super::panel_extra::trends_tab(s)),
+        Tab::Stash => ("panel-body-stash", super::panel_stash::stash_tab(s)),
+        Tab::Build => ("panel-body-build", super::panel_tools::build_tab(s)),
+        Tab::Tools => ("panel-body-tools", super::panel_tools::tools_tab(s)),
+        Tab::Sales => ("panel-body-sales", super::panel_tools::sales_tab(s)),
     };
     // The cut-off row fades out, so the body reads as "more below" rather than as clipped.
     card = card.child(body.key(body_key).w_full().shrink().min_h(0.0).scroll(ScrollSpec::default()).scroll_edge_fade(28.0));
@@ -610,26 +599,17 @@ fn header(s: &PanelState) -> El {
                 titles = titles.child(text(item.base.clone()).key("panel-title-base").font(theme::SMALL).color(p.muted).truncate());
             }
         }
-        (_, Tab::Market) => {
-            titles = titles.child(text("Market").key("panel-title").font(theme::TITLE).color(p.text));
-        }
-        (_, Tab::Trends) => {
-            titles = titles.child(text("Market history").key("panel-title").font(theme::TITLE).color(p.text));
-        }
-        (_, Tab::Stash) => {
-            titles = titles.child(text("Stash").key("panel-title").font(theme::TITLE).color(p.text));
-        }
-        (_, Tab::Build) => {
-            titles = titles.child(text("Build").key("panel-title").font(theme::TITLE).color(p.text));
-        }
-        (_, Tab::Tools) => {
-            titles = titles.child(text("Tools").key("panel-title").font(theme::TITLE).color(p.text));
-        }
-        (_, Tab::Sales) => {
-            titles = titles.child(text("Merchant sales").key("panel-title").font(theme::TITLE).color(p.text));
-        }
         _ => {
-            titles = titles.child(text("Sextant").key("panel-title").font(theme::TITLE).color(p.text));
+            let label = match s.tab {
+                Tab::Price | Tab::Inspect => "Sextant",
+                Tab::Market => "Market",
+                Tab::Trends => "Market history",
+                Tab::Stash => "Stash",
+                Tab::Build => "Build",
+                Tab::Tools => "Tools",
+                Tab::Sales => "Merchant sales",
+            };
+            titles = titles.child(text(label).key("panel-title").font(theme::TITLE).color(p.text));
         }
     }
     let mut buttons = row().gap(2.0);
@@ -1150,35 +1130,18 @@ fn mod_row(m: &ModView) -> El {
 
 // --------------------------------------------------------------- market tab
 
-fn market_field(edit: &TextEdit, key: &'static str, placeholder: &'static str, access: impl for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit + 'static, submit: fn(&mut PanelState)) -> El {
-    let p = pal();
-    el().grow(1.0)
-        .shrink()
-        .h(28.0)
-        .px(9.0)
-        .well()
-        .center_y()
-        .child(text_input(edit, theme::BODY).key(key).label(placeholder).single_line().w_full().color(p.text).placeholder(placeholder, p.faint).on_edit(access)
-            .on_focus_change(|s: &mut PanelState, on, _| {
-                if on {
-                    s.take_keys();
-                }
-            })
-            .on_submit(move |s: &mut PanelState, _| submit(s)))
-}
-
 fn market_tab(s: &PanelState) -> El {
     let p = pal();
     let mut body = col().padding(14.0).gap(12.0).child(market_views(s));
     let search = row().w_full().gap(8.0)
         .child(
-            market_field(&s.market_query, "market-query", "Item name, base type or trade site link", |s: &mut PanelState| &mut s.market_query, market_search),
+            super::panel_tools::field(&s.market_query, "market-query", "Item name, base type or trade site link", |s| &mut s.market_query, market_search, None),
         )
         .child(theme::button("Search", Btn::Primary).key("market-search").on_press(market_search));
     let exchange = row().w_full().gap(8.0).center_y()
-        .child(market_field(&s.exchange_have, "exchange-have", "I have (e.g. chaos)", |s: &mut PanelState| &mut s.exchange_have, market_exchange))
+        .child(super::panel_tools::field(&s.exchange_have, "exchange-have", "I have (e.g. chaos)", |s| &mut s.exchange_have, market_exchange, None))
         .child(icon(&theme::ICON_SWAP, 14.0).color(p.faint))
-        .child(market_field(&s.exchange_want, "exchange-want", "I want (e.g. divine)", |s: &mut PanelState| &mut s.exchange_want, market_exchange))
+        .child(super::panel_tools::field(&s.exchange_want, "exchange-want", "I want (e.g. divine)", |s| &mut s.exchange_want, market_exchange, None))
         .child(theme::button("Rates", Btn::Normal).key("exchange-search").help("Search bulk exchange rates").on_press(market_exchange));
     let exchange_options = row().w_full().gap(5.0).center_y().flex_wrap()
         .child(text("Quantity").font(theme::SMALL).color(p.muted))

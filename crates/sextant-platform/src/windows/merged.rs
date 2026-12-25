@@ -84,7 +84,6 @@ pub(crate) fn start(mut emitter: Emitter) -> Result<Running> {
     };
     let stop_tx = tx.clone();
     let thread = spawn_thread("wlr+x11", move || {
-        let wayland = wayland;
         let mut x11_side = x11_first.ok();
         let mut backoff = Backoff::default();
         // XWayland may not be up yet (labwc and river start it on demand): a failed first

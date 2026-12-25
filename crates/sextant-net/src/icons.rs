@@ -6,13 +6,13 @@
 //! `assets.poe.ninja`. Those are WebP images and are stored as PNG, the one format the
 //! overlay draws. No cookie or session is ever sent with these requests.
 
+use crate::cache::write_atomic;
 use crate::error::NetError;
 use crate::http::{DEFAULT_USER_AGENT, HttpRequest, Transport, UreqTransport};
 use crate::trade::ClientConfig;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Origin of the game's image CDN.
@@ -153,7 +153,7 @@ impl IconCache {
         match &result {
             Ok(bytes) => {
                 // A failed write must not hide a successful download.
-                let _ = self.store(&path, bytes);
+                let _ = write_atomic(&path, bytes);
             }
             // Remembered: a final answer (not found, not an image). Not: being offline, a rate
             // limit (429) or a server error, which pass.
@@ -182,20 +182,6 @@ impl IconCache {
             return Err(NetError::Decode("icon is not a PNG image".into()));
         }
         Ok(resp.body)
-    }
-
-    /// Atomic store: write to a unique temp file, then rename.
-    fn store(&self, path: &std::path::Path, bytes: &[u8]) -> Result<(), NetError> {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        fs::create_dir_all(&self.dir)?;
-        let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-        name.push(format!(".tmp{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
-        let tmp = path.with_file_name(name);
-        if let Err(e) = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, path)) {
-            let _ = fs::remove_file(&tmp);
-            return Err(e.into());
-        }
-        Ok(())
     }
 }
 

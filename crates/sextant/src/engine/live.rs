@@ -289,7 +289,6 @@ impl Engine {
         let w = self.live.watches.iter().find(|w| w.saved == saved)?;
         let (status, tone) = match &w.state {
             LiveState::Connecting => ("Connecting…".to_owned(), Tone::Neutral),
-            LiveState::Live if w.hits.is_empty() => ("Watching for new listings".to_owned(), Tone::Good),
             LiveState::Live => (match w.last_hit {
                 Some(t) => format!("Watching · newest {} ago", super::listing::fmt_age(t.elapsed().as_secs() as i64)),
                 None => "Watching for new listings".to_owned(),

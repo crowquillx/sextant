@@ -3,10 +3,6 @@ use common::*;
 use serde_json::{Value, json};
 use sextant_core::*;
 
-fn suggest(game: Game, name: &str, profile: Profile) -> PriceQuery {
-    PriceQuery::suggest(&item(game, name), profile, &QueryDefaults::default())
-}
-
 fn enabled(q: &PriceQuery) -> Vec<&StatFilter> {
     q.stats.iter().filter(|s| s.enabled).collect()
 }

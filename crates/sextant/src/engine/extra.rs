@@ -163,12 +163,7 @@ fn star_of(e: &PriceEntry, stars: &[String]) -> String {
 /// searched for (the player should not have to know which list poe.ninja files a thing under)
 /// or only starred entries are wanted.
 pub fn trends_view(game: Game, index: &PriceIndex, query: &TrendsQuery, stars: &[String], age_mins: u64) -> (TrendsView, Vec<String>) {
-    let mut ids: Vec<&str> = Vec::new();
-    for e in &index.entries {
-        if !ids.contains(&e.category.as_str()) {
-            ids.push(&e.category);
-        }
-    }
+    let ids = index.categories();
     let category = query.category.min(ids.len().saturating_sub(1));
     let needle = query.filter.to_lowercase();
     let movers = query.sort != TrendSort::Worth;
@@ -644,14 +639,7 @@ impl Engine {
         let league = self.league(game);
         let base = if s.exchange { sextant_core::trade_exchange_url(game, &league, "") } else { sextant_core::trade_site_url(game, &league, "") };
         let query = serde_json::to_string(&s.body).unwrap_or_default();
-        let mut url = base.trim_end_matches('/').to_owned();
-        url.push_str("?q=");
-        for b in query.bytes() {
-            match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => url.push(b as char),
-                _ => url.push_str(&format!("%{b:02X}")),
-            }
-        }
+        let url = format!("{}?q={}", base.trim_end_matches('/'), sextant_net::http::url_encode(&query));
         self.ui.open_url(url);
     }
 
@@ -767,21 +755,12 @@ mod tests {
         let mut index = PriceIndex::new(Game::Poe1, "Standard");
         let mk = |name: &str, chaos: f64, cat: &str| PriceEntry {
             name: name.into(),
-            base_type: None,
             category: cat.into(),
-            variant: None,
-            links: None,
-            gem_level: None,
-            gem_quality: None,
-            corrupted: false,
-            trade_id: None,
             value: sextant_net::ninja::PriceValue { chaos: Some(chaos), divine: Some(chaos / 200.0), exalted: None },
             change_7d: Some(4.0),
             sparkline: vec![Some(0.0), None, Some(4.0)],
             trend_currency: "chaos".into(),
-            listing_count: None,
             confidence: sextant_net::ninja::Confidence::High,
-            icon: None,
             ..PriceEntry::default()
         };
         index.entries = vec![mk("Cheap Orb", 1.0, "Currency"), mk("Dear Orb", 400.0, "Currency"), mk("Some Card", 9.0, "DivinationCard")];

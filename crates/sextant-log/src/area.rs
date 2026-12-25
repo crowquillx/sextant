@@ -59,11 +59,6 @@ impl AreaKind {
         !matches!(self, AreaKind::Town | AreaKind::Hideout)
     }
 
-    /// Endgame content other than a plain map.
-    pub fn is_endgame_side_content(self) -> bool {
-        matches!(self, AreaKind::SideArea | AreaKind::Heist | AreaKind::Delve | AreaKind::Sanctum | AreaKind::Boss | AreaKind::League)
-    }
-
     /// Short English label.
     pub fn label(self) -> &'static str {
         match self {
@@ -248,26 +243,14 @@ pub struct AreaInfo {
     pub name: &'static str,
     /// Act number of the game data (endgame areas are 10 in PoE2 and 11 in PoE1).
     pub act: u8,
-    /// Base monster level (maps and scaled content are generated at other levels).
-    pub level: u8,
     /// A town.
     pub town: bool,
-    /// Has a waypoint.
-    pub waypoint: bool,
-    /// Flagged as a map area by the game data (PoE1 table only).
-    pub map: bool,
-    /// Flagged as a unique map area (PoE1 table only).
-    pub unique_map: bool,
     /// Flagged as a hideout (PoE1 table only).
     pub hideout: bool,
     /// Flagged as a Vaal side area (PoE1 table only).
     pub vaal: bool,
     /// Flagged as part of the Labyrinth (PoE1 table only).
     pub labyrinth: bool,
-    /// Has a boss (PoE2 table; Labyrinth boss rooms in the PoE1 table).
-    pub boss: bool,
-    /// Ids of connected areas.
-    pub connections: Vec<&'static str>,
 }
 
 fn parse_table(text: &'static str) -> HashMap<String, AreaInfo> {
@@ -276,13 +259,12 @@ fn parse_table(text: &'static str) -> HashMap<String, AreaInfo> {
         let mut cols = line.split('\t');
         let (Some(id), Some(name)) = (cols.next(), cols.next()) else { continue };
         let act = cols.next().and_then(|c| c.parse().ok()).unwrap_or(0);
-        let level = cols.next().and_then(|c| c.parse::<u32>().ok()).unwrap_or(0).min(255) as u8;
-        let flags = cols.next().unwrap_or("");
-        let connections = cols.next().unwrap_or("").split(',').filter(|c| !c.is_empty()).collect();
+        // The level column before the flags is not kept.
+        let flags = cols.nth(1).unwrap_or("");
         let f = |c: char| flags.contains(c);
         out.insert(
             id.to_ascii_lowercase(),
-            AreaInfo { id, name, act, level, town: f('t'), waypoint: f('w'), map: f('m'), unique_map: f('u'), hideout: f('h'), vaal: f('v'), labyrinth: f('l'), boss: f('b'), connections },
+            AreaInfo { id, name, act, town: f('t'), hideout: f('h'), vaal: f('v'), labyrinth: f('l') },
         );
     }
     out
@@ -392,13 +374,6 @@ pub struct AreaVisit {
     pub entered: LogTime,
 }
 
-impl AreaVisit {
-    /// Same instance: same id and seed.
-    pub fn same_instance(&self, area_id: &str, seed: u64) -> bool {
-        self.seed == Some(seed) && self.area_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(area_id))
-    }
-}
-
 /// What an event did to the current area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AreaUpdate {
@@ -436,11 +411,6 @@ impl AreaTracker {
     /// New tracker with no current area.
     pub fn new(game: Game) -> Self {
         Self { game, current: None, awaiting_name: false }
-    }
-
-    /// Game being followed.
-    pub fn game(&self) -> Game {
-        self.game
     }
 
     /// The area the player is in.
@@ -647,8 +617,7 @@ mod tests {
         assert!(area_name(Game::Poe2, "MapSinkhole").1);
         assert_eq!(area_name(Game::Poe2, "MapBrandNewPlace_NoBoss"), ("Brand New Place".into(), false));
         assert_eq!(area_name(Game::Poe1, "HideoutSomethingNew"), ("Something New Hideout".into(), false));
-        let info = area_info(Game::Poe1, "1_1_2").unwrap();
-        assert!(info.waypoint && !info.town && info.connections.contains(&"1_1_town"));
+        assert!(!area_info(Game::Poe1, "1_1_2").unwrap().town);
         assert!(area_info(Game::Poe2, "G1_town").unwrap().town);
         assert_eq!(normalize_area_id("C_G3_16_"), "C_G3_16");
         assert_eq!(normalize_area_id("1_SideArea1_4_"), "1_SideArea1_4_");
@@ -676,7 +645,7 @@ mod tests {
         assert_eq!(t.current().unwrap().kind, AreaKind::Hideout);
         assert_eq!(t.feed(&ev(Game::Poe1, "10:00:01", ": <<set:N>><<set:S>><<set:NS>>Ihr habt 'Synthesis-Versteck' betreten.")), AreaUpdate::Named);
         assert_eq!(t.current().unwrap().name, "Synthesis-Versteck");
-        assert!(t.current().unwrap().same_instance("hideoutsynthesishub", 1));
+        assert_eq!((t.current().unwrap().area_id.as_deref(), t.current().unwrap().seed), (Some("HideoutSynthesisHub"), Some(1)));
         // A name line without a generation line is still an area change.
         assert_eq!(t.feed(&ev(Game::Poe1, "10:05:00", ": You have entered The Coast.")), AreaUpdate::Entered);
         assert_eq!((t.current().unwrap().kind, t.current().unwrap().area_id.clone()), (AreaKind::Unknown, None));

@@ -8,11 +8,9 @@ use super::panel::{PanelState, empty_hint};
 use super::theme::{self, Framed, pal};
 use crate::bus::Cmd;
 
-pub use super::theme::game_color;
-
 /// A small `PoE 1` / `PoE 2` label in the game's colour.
 pub fn game_badge(poe2: bool) -> El {
-    let c = game_color(poe2);
+    let c = theme::game_color(poe2);
     el().h(16.0).px(5.0).center().radius(theme::R).fill(c.alpha(0.16)).child(text(if poe2 { "PoE 2" } else { "PoE 1" }).font(theme::SMALL_STRONG).color(c))
 }
 
@@ -22,7 +20,7 @@ pub fn game_bar(s: &PanelState) -> El {
     let p = pal();
     let side = |this: bool| {
         let on = this == s.poe2;
-        let c = game_color(this);
+        let c = theme::game_color(this);
         let name = if this { "Path of Exile 2" } else { "Path of Exile" };
         let league = s.leagues[usize::from(this)].clone();
         let ink = if on { theme::lettering() } else { p.muted };

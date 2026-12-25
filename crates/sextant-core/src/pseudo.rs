@@ -90,29 +90,10 @@ const ATTRIBUTES: &[(&str, &[&str])] = &[
 const DAMAGE_TYPES: [&str; 5] = ["physical", "fire", "cold", "lightning", "chaos"];
 const ELEMENTS: [&str; 3] = ["fire", "cold", "lightning"];
 
-/// Gem tags with a `+# total to Level of Socketed <Tag> Gems` pseudo: `(id part, text part)`.
-const GEM_LEVEL_TAGS: &[(&str, &str)] = &[
-    ("elemental", "elemental"),
-    ("fire", "fire"),
-    ("cold", "cold"),
-    ("lightning", "lightning"),
-    ("chaos", "chaos"),
-    ("spell", "spell"),
-    ("projectile", "projectile"),
-    ("bow", "bow"),
-    ("melee", "melee"),
-    ("minion", "minion"),
-    ("strength", "strength"),
-    ("dexterity", "dexterity"),
-    ("intelligence", "intelligence"),
-    ("aura", "aura"),
-    ("movement", "movement"),
-    ("curse", "curse"),
-    ("vaal", "vaal"),
-    ("support", "support"),
-    ("skill", "skill"),
-    ("warcry", "warcry"),
-    ("golem", "golem"),
+/// Gem tags with a `+# total to Level of Socketed <Tag> Gems` pseudo.
+const GEM_LEVEL_TAGS: &[&str] = &[
+    "elemental", "fire", "cold", "lightning", "chaos", "spell", "projectile", "bow", "melee", "minion", "strength",
+    "dexterity", "intelligence", "aura", "movement", "curse", "vaal", "support", "skill", "warcry", "golem",
 ];
 
 fn leak(s: String) -> &'static str {
@@ -233,13 +214,13 @@ fn build_rules(game: Game) -> Vec<Rule> {
     }
 
     // Socketed gem levels: the specific stat plus everything broader that also applies to such gems.
-    for (id_part, tag) in GEM_LEVEL_TAGS {
+    for tag in GEM_LEVEL_TAGS {
         let own = leak(format!("# to level of socketed {tag} gems"));
         let mut extra = vec!["# to level of socketed gems"];
         if ELEMENTS.contains(tag) {
             extra.push("# to level of socketed elemental gems");
         }
-        r.push(rule_req(leak(format!("pseudo.pseudo_total_additional_{id_part}_gem_levels")), own, &extra));
+        r.push(rule_req(leak(format!("pseudo.pseudo_total_additional_{tag}_gem_levels")), own, &extra));
     }
     r
 }
@@ -255,56 +236,6 @@ pub fn supported_pseudo_ids() -> impl Iterator<Item = &'static str> {
         }
     }
     ids.into_iter()
-}
-
-/// Every pseudo stat id of the stats documents this crate can produce for some item, whether by
-/// summing modifiers, counting them, or from item properties. Ids not listed here can still be
-/// searched by adding the stat to a query by hand.
-pub fn is_supported_pseudo(id: &str) -> bool {
-    const OTHER: &[&str] = &[
-        "pseudo.pseudo_count_resistances",
-        "pseudo.pseudo_count_elemental_resistances",
-        "pseudo.pseudo_number_of_enchant_mods",
-        "pseudo.pseudo_number_of_implicit_mods",
-        "pseudo.pseudo_number_of_prefix_mods",
-        "pseudo.pseudo_number_of_suffix_mods",
-        "pseudo.pseudo_number_of_affix_mods",
-        "pseudo.pseudo_number_of_crafted_prefix_mods",
-        "pseudo.pseudo_number_of_crafted_suffix_mods",
-        "pseudo.pseudo_number_of_crafted_mods",
-        "pseudo.pseudo_number_of_desecrated_prefix_mods",
-        "pseudo.pseudo_number_of_desecrated_suffix_mods",
-        "pseudo.pseudo_number_of_desecrated_mods",
-        "pseudo.pseudo_number_of_unrevealed_prefix_mods",
-        "pseudo.pseudo_number_of_unrevealed_suffix_mods",
-        "pseudo.pseudo_number_of_unrevealed_mods",
-        "pseudo.pseudo_number_of_empty_prefix_mods",
-        "pseudo.pseudo_number_of_empty_suffix_mods",
-        "pseudo.pseudo_number_of_empty_affix_mods",
-        "pseudo.pseudo_number_of_fractured_mods",
-        "pseudo.pseudo_number_of_notable_passive_skills",
-        "pseudo.pseudo_number_of_uses_remaining",
-        "pseudo.pseudo_has_influence_count",
-        "pseudo.pseudo_searing_implicit_tier",
-        "pseudo.pseudo_tangled_implicit_tier",
-        // Offered by the query builder straight from `ParsedItem::influences`.
-        "pseudo.pseudo_has_shaper_influence",
-        "pseudo.pseudo_has_elder_influence",
-        "pseudo.pseudo_has_crusader_influence",
-        "pseudo.pseudo_has_redeemer_influence",
-        "pseudo.pseudo_has_hunter_influence",
-        "pseudo.pseudo_has_warlord_influence",
-    ];
-    // Matched by text from properties, rooms, logbook areas or the item's own lines.
-    const PREFIXES: &[&str] = &[
-        "pseudo.pseudo_temple_",
-        "pseudo.pseudo_logbook_",
-        "pseudo.pseudo_jewellery_",
-        "pseudo.pseudo_map_",
-        "pseudo.pseudo_ritual_",
-        "pseudo.lake_",
-    ];
-    OTHER.contains(&id) || PREFIXES.iter().any(|p| id.starts_with(p)) || supported_pseudo_ids().any(|s| s == id)
 }
 
 fn round2(v: f64) -> f64 {

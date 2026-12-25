@@ -91,12 +91,6 @@ impl Drop for Session {
     }
 }
 
-/// What to ask the portal for.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Ask {
-    pub(crate) restore_token: Option<String>,
-}
-
 fn text(results: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
     results
         .get(key)
@@ -163,7 +157,10 @@ fn request(
 }
 
 /// Runs the whole conversation on `conn`. Blocks while the dialog is open.
-pub(crate) fn negotiate(conn: &Connection, ask: &Ask) -> Result<(Session, UnixStream)> {
+pub(crate) fn negotiate(
+    conn: &Connection,
+    restore_token: Option<&str>,
+) -> Result<(Session, UnixStream)> {
     let properties = Proxy::new(conn, DEST, PATH, "org.freedesktop.DBus.Properties")
         .map_err(bus("connecting"))?;
     let version: OwnedValue = properties
@@ -204,8 +201,8 @@ pub(crate) fn negotiate(conn: &Connection, ask: &Ask) -> Result<(Session, UnixSt
             ("types", Value::from(KEYBOARD)),
             ("persist_mode", Value::from(PERSIST_UNTIL_REVOKED)),
         ]);
-        if let Some(token) = &ask.restore_token {
-            options.insert("restore_token", Value::from(token.as_str()));
+        if let Some(token) = restore_token {
+            options.insert("restore_token", Value::from(token));
         }
         portal.call("SelectDevices", &(&handle, options))
     })?;
@@ -240,20 +237,23 @@ pub(crate) fn negotiate(conn: &Connection, ask: &Ask) -> Result<(Session, UnixSt
 
 /// Opens a session on the session bus, giving the user `dialog_timeout` to
 /// answer the permission dialog.
-pub(crate) fn open(ask: Ask, dialog_timeout: Duration) -> Result<(Session, UnixStream)> {
+pub(crate) fn open(
+    restore_token: Option<String>,
+    dialog_timeout: Duration,
+) -> Result<(Session, UnixStream)> {
     let conn = Connection::session().map_err(|err| {
         Error::unsupported(
             "RemoteDesktop portal",
             format!("no D-Bus session bus ({err}); {PORTAL_HINT}"),
         )
     })?;
-    open_on(conn, ask, dialog_timeout)
+    open_on(conn, restore_token, dialog_timeout)
 }
 
 /// [`open`] on a given bus connection (which is closed on timeout).
 pub(crate) fn open_on(
     conn: Connection,
-    ask: Ask,
+    restore_token: Option<String>,
     dialog_timeout: Duration,
 ) -> Result<(Session, UnixStream)> {
     let (tx, rx) = channel();
@@ -261,7 +261,7 @@ pub(crate) fn open_on(
     std::thread::Builder::new()
         .name("sextant-portal".into())
         .spawn(move || {
-            let _ = tx.send(negotiate(&worker, &ask));
+            let _ = tx.send(negotiate(&worker, restore_token.as_deref()));
         })?;
     match rx.recv_timeout(dialog_timeout + BUS_SLACK) {
         Ok(result) => result,
@@ -553,11 +553,9 @@ mod tests {
             token_file: Some(dir.path().join("state").join("libei-token")),
             ..LibeiOptions::default()
         };
-        let ask = Ask {
-            restore_token: Some("token-from-last-time".into()),
-        };
+        let restore_token = Some("token-from-last-time".into());
         let client = portal.bus.connect().build().unwrap();
-        let (session, stream) = open_on(client, ask, Duration::from_secs(5)).unwrap();
+        let (session, stream) = open_on(client, restore_token, Duration::from_secs(5)).unwrap();
         let mut sender = LibeiSender::with_session(session, stream, &options).unwrap();
         {
             let record = portal.record.lock().unwrap();
@@ -591,7 +589,7 @@ mod tests {
             return;
         };
         let client = portal.bus.connect().build().unwrap();
-        let err = open_on(client, Ask::default(), Duration::from_secs(5))
+        let err = open_on(client, None, Duration::from_secs(5))
             .map(|_| ())
             .unwrap_err();
         let Error::PermissionDenied { hint, .. } = &err else {
@@ -609,7 +607,7 @@ mod tests {
         };
         let client = portal.bus.connect().build().unwrap();
         let started = std::time::Instant::now();
-        let err = open_on(client, Ask::default(), Duration::from_millis(300))
+        let err = open_on(client, None, Duration::from_millis(300))
             .map(|_| ())
             .unwrap_err();
         assert!(matches!(err, Error::Timeout(_)), "{err:?}");
@@ -622,7 +620,7 @@ mod tests {
             return;
         };
         let client = portal.bus.connect().build().unwrap();
-        let err = negotiate(&client, &Ask::default()).map(|_| ()).unwrap_err();
+        let err = negotiate(&client, None).map(|_| ()).unwrap_err();
         let Error::Unsupported { hint, .. } = &err else {
             panic!("expected unsupported, got {err:?}")
         };
@@ -631,7 +629,7 @@ mod tests {
         // No portal service on the bus at all.
         let Some(bus) = Bus::start() else { return };
         let client = bus.connect().build().unwrap();
-        let err = negotiate(&client, &Ask::default()).map(|_| ()).unwrap_err();
+        let err = negotiate(&client, None).map(|_| ()).unwrap_err();
         assert!(matches!(err, Error::Unsupported { .. }), "{err:?}");
     }
 

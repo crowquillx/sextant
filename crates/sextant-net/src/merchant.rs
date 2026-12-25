@@ -29,8 +29,8 @@
 //! * XileHUD's `src/main/network/poeSession.ts` sends `Accept`, a `Referer` of
 //!   `https://www.pathofexile.com/{trade|trade2}` and `X-Requested-With: XMLHttpRequest`;
 //!   the same headers are sent here. Its `isAuthenticatedProbe` uses this very
-//!   endpoint to decide whether a session is valid, which is what
-//!   [`MerchantClient::validate_session`] does: it works for an account that only
+//!   endpoint to decide whether a session is valid, and a call
+//!   of [`MerchantClient::history`] tells the same: it works for an account that only
 //!   plays Path of Exile 2, where the PoE1 stash endpoints say nothing useful.
 //! * Entry fields this module has no name for are kept in [`Sale::extra`], and the
 //!   whole item (modifiers, corruption, sockets, quality) in [`Sale::item`], read by
@@ -44,9 +44,11 @@ use crate::http::{HttpRequest, HttpResponse, Transport, UreqTransport, url_encod
 use crate::ratelimit::{LimitMode, LimiterConfig, RateLimiter, RateRule};
 use crate::secrets::{Secret, valid_poesessid};
 use crate::ninja::Rates;
+use crate::stash::is_official_url;
 use crate::trade::{ClientConfig, ListedItem, session_error, parse_listed_item, strip_markup};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sextant_core::csv::csv_field;
 use sextant_core::game::Game;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -231,11 +233,9 @@ pub struct DayIncome {
     pub income: ConvertedIncome,
 }
 
-/// `YYYY-MM-DD` and `hh:mm:ss` of a Unix time (UTC).
-pub(crate) fn civil(secs: u64) -> (String, String) {
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    // Inverse of `days_from_civil` (Howard Hinnant's algorithm).
+/// The civil date (year, month, day) `days` after 1970-01-01: the inverse of `days_from_civil`
+/// (Howard Hinnant's algorithm).
+pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -245,16 +245,14 @@ pub(crate) fn civil(secs: u64) -> (String, String) {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    (format!("{year:04}-{month:02}-{day:02}"), format!("{:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60))
+    (year, month, day)
 }
 
-/// One CSV field: quoted when it holds a comma, a quote or a line break, and with text a
-/// spreadsheet would run as a formula made plain.
-pub fn csv_field(s: &str) -> String {
-    // Leading =, +, -, @, a tab or a carriage return would be run as a formula by spreadsheet programs.
-    let risky = s.starts_with(['=', '+', '-', '@', '\t', '\r']) && s.parse::<f64>().is_err();
-    let s = if risky { format!("'{s}") } else { s.to_string() };
-    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+/// `YYYY-MM-DD` and `hh:mm:ss` of a Unix time (UTC).
+pub fn civil(secs: u64) -> (String, String) {
+    let (year, month, day) = civil_from_days((secs / 86_400) as i64);
+    let rem = secs % 86_400;
+    (format!("{year:04}-{month:02}-{day:02}"), format!("{:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60))
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -456,13 +454,6 @@ fn sort_newest_first(sales: &mut [Sale]) {
     sales.sort_by(|a, b| b.sold_at.cmp(&a.sold_at).then_with(|| a.id.cmp(&b.id)));
 }
 
-/// Whether `url` is an HTTPS URL on exactly the official website host.
-fn is_official_url(url: &str) -> bool {
-    url.strip_prefix("https://")
-        .map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default())
-        .is_some_and(|host| host == &MERCHANT_ORIGIN["https://".len()..])
-}
-
 /// Blocking client for the logged-in user's merchant sale history.
 #[derive(Clone)]
 pub struct MerchantClient {
@@ -521,16 +512,6 @@ impl MerchantClient {
         self
     }
 
-    /// Game whose history is read.
-    pub fn game(&self) -> Game {
-        self.game
-    }
-
-    /// The limiter in use (for status display via [`RateLimiter::snapshot`]).
-    pub fn limiter(&self) -> &Arc<RateLimiter> {
-        &self.limiter
-    }
-
     /// Sends an authenticated `GET` for `path` on [`MERCHANT_ORIGIN`].
     fn send(&self, path: &str) -> Result<HttpResponse, NetError> {
         let url = format!("{MERCHANT_ORIGIN}{path}");
@@ -575,18 +556,6 @@ impl MerchantClient {
             s.game = Some(self.game);
         }
         Ok(sales)
-    }
-
-    /// Checks that the site accepts the session for this client's game, by asking for
-    /// the history of `league` (a current league of that game). This is the check to
-    /// use for an account that only plays Path of Exile 2.
-    ///
-    /// `Ok(())` when the request is answered; [`NetError::SessionExpired`] when the
-    /// cookie is refused. Other errors mean the check could not be made (offline,
-    /// rate limited, status 410 for a league that has ended) and say nothing about
-    /// the session. It costs one request of the history budget.
-    pub fn validate_session(&self, league: &str) -> Result<(), NetError> {
-        self.history(league).map(|_| ())
     }
 }
 
@@ -773,11 +742,6 @@ impl SaleLog {
             e.1 += 1;
         }
         sums.into_iter().map(|(c, (amount, count))| (c.to_string(), amount, count)).collect()
-    }
-
-    /// Income per currency over the `window` that ends at `now` (Unix seconds).
-    pub fn totals_in_last(&self, window: Duration, now: u64) -> Vec<(String, f64, usize)> {
-        self.totals_between(now.saturating_sub(window.as_secs()), now)
     }
 
     /// Income per currency over the whole log.
@@ -1027,7 +991,6 @@ mod tests {
         assert_eq!(sent[0].headers.len(), 5);
         assert!(!format!("{:?}", sent[0]).contains(SESSION));
         assert!(!format!("{c:?}").contains(SESSION));
-        assert_eq!(c.game(), Game::Poe2);
 
         assert!(matches!(c.history("  "), Err(NetError::InvalidInput(_))));
         // A league name cannot escape the path.
@@ -1059,9 +1022,6 @@ mod tests {
             assert!(matches!(&err, NetError::InvalidInput(m) if !m.contains("x=y")), "{bad:?}");
         }
         assert!(mock.sent().is_empty());
-        assert!(is_official_url("https://www.pathofexile.com/api/trade2/history/Standard"));
-        assert!(!is_official_url("https://www.pathofexile.com.evil.example/"));
-        assert!(!is_official_url("https://user@www.pathofexile.com/"));
     }
 
     #[test]
@@ -1222,7 +1182,7 @@ mod tests {
         assert!((totals[0].1 - 4.0).abs() < 1e-9 && (totals[1].1 - 58.5).abs() < 1e-9);
         // The day up to the newest sale leaves out the two oldest.
         let newest = log.sales()[0].sold_at;
-        let day = log.totals_in_last(Duration::from_secs(86_400), newest);
+        let day = log.totals_between(newest - 86_400, newest);
         assert_eq!(day.iter().map(|(c, a, n)| (c.as_str(), *a, *n)).collect::<Vec<_>>(), vec![("divine", 1.0, 1), ("exalted", 53.5, 3)]);
         assert_eq!(log.between(newest, newest).count(), 1);
         assert!(log.totals_between(0, 10).is_empty());
@@ -1416,21 +1376,5 @@ mod tests {
         assert_eq!(SaleLog::new().to_csv().matches("\r\n").count(), 1);
         assert_eq!(civil(0), ("1970-01-01".to_string(), "00:00:00".to_string()));
         assert_eq!(civil(parse_iso8601("2028-02-29T23:59:59Z").unwrap()), ("2028-02-29".to_string(), "23:59:59".to_string()));
-    }
-
-    #[test]
-    fn session_check_works_per_game() {
-        let mock = Arc::new(MockTransport::default());
-        let c = client(&mock, limiter(&[]).0);
-        mock.push(200, &[], r#"{"result":[]}"#);
-        assert!(c.validate_session("Runes of Aldur").is_ok());
-        assert_eq!(mock.sent()[0].url, "https://www.pathofexile.com/api/trade2/history/Runes%20of%20Aldur");
-        mock.push(401, &[], r#"{"error":{"code":8,"message":"Unauthorized"}}"#);
-        assert!(matches!(c.validate_session("Runes of Aldur"), Err(NetError::SessionExpired)));
-        // "League has ended" is not a verdict on the session.
-        mock.push(410, &[], "");
-        assert!(matches!(c.validate_session("Dawn of the Hunt"), Err(NetError::Http { status: 410, .. })));
-        mock.push_err(NetError::Offline("down".into()));
-        assert!(c.validate_session("Runes of Aldur").unwrap_err().is_offline());
     }
 }

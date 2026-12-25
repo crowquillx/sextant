@@ -225,7 +225,6 @@ impl Engine {
                 for name in &t.ignored {
                     tracker.ignore(name);
                 }
-                tracker.set_ignored(t.ignored.clone());
             }
             tracker.set_auto_dismiss_on_leave(t.auto_dismiss_on_leave);
             tracker.set_home_hideout(home);
@@ -415,12 +414,12 @@ impl Engine {
             self.g_mut(game).tracker.unignore(&player);
         }
         self.cfg.trade.ignored.retain(|p| !p.eq_ignore_ascii_case(&player));
-        self.save_trade_settings();
+        self.save_settings();
         self.toast(format!("{player} is no longer ignored"), Tone::Neutral, 3);
         self.refresh_log_panel();
     }
 
-    fn save_trade_settings(&mut self) {
+    pub(super) fn save_settings(&mut self) {
         if let Err(e) = self.cfg.save() {
             self.toast(format!("Cannot save settings: {e}"), Tone::Bad, 5);
         }
@@ -614,7 +613,7 @@ impl Engine {
                 }
                 if !self.cfg.trade.ignored.iter().any(|p| p.eq_ignore_ascii_case(&r.player)) {
                     self.cfg.trade.ignored.push(r.player.clone());
-                    self.save_trade_settings();
+                    self.save_settings();
                 }
                 self.toast(format!("Ignoring trade whispers from {}. Undo in Tools → Trades or Settings → Trade.", r.player), Tone::Neutral, 5);
                 self.refresh_log_panel();
@@ -665,7 +664,7 @@ impl Engine {
                 let rect = self.game_rect().unwrap_or([0.0; 4]);
                 GridView {
                     game: rect,
-                    grid: stash_rect(rect[2], rect[3], game == Game::Poe2),
+                    grid: stash_rect(rect[3], game == Game::Poe2),
                     poe2: game == Game::Poe2,
                     cells: known.as_ref().map(|k| k.cells).unwrap_or(if quad { 24 } else { 12 }),
                     cell: match &known {
@@ -696,17 +695,8 @@ mod tests {
     use sextant_log::{EventKind, LogEvent, LogTime, TradeChange, TradeTracker};
 
     fn request() -> TradeRequest {
-        let mut t = TradeTracker::new();
-        t.feed(&LogEvent {
-            time: LogTime::new(2026, 12, 7, 10, 0, 0),
-            game: Game::Poe1,
-            kind: EventKind::WhisperFrom {
-                player: "Buyer".into(),
-                guild: None,
-                text: "Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in Standard (stash tab \"Sell\"; position: left 3, top 5)".into(),
-            },
-        });
-        t.requests()[0].clone()
+        let text = "Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in Standard (stash tab \"Sell\"; position: left 3, top 5)";
+        TradeRequest { player: "Buyer".into(), ..offer(text, false) }
     }
 
     #[test]
@@ -766,7 +756,7 @@ mod tests {
         assert!(!seller.takes(&Action::TradeKick), "the party is the seller's");
         // Everything else is for a trade still to come.
         for action in [Action::TradeInvite, Action::TradeStart, Action::TradeSold, Action::TradeBusy, Action::TradeStillInterested, Action::TradeHideout] {
-            assert!(!buyer.takes(&action), "{action}");
+            assert!(!buyer.takes(&action), "{action:?}");
         }
     }
 

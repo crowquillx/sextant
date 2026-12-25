@@ -285,17 +285,7 @@ impl ChordMatcher {
                 }
             }
             RawInput::Key { code, value: 0 } => {
-                let bindings = &self.bindings;
-                self.active.retain(|index, (dev, key)| {
-                    if *dev == device && *key == code {
-                        events.push(HotkeyEvent::Released {
-                            id: bindings[*index].0.clone(),
-                        });
-                        false
-                    } else {
-                        true
-                    }
-                });
+                events = self.release_where(|dev, key| dev == device && key == code);
             }
             RawInput::Key { .. } => {}
             RawInput::Wheel { delta } if delta != 0 && !self.level3_held() => {
@@ -336,27 +326,22 @@ impl ChordMatcher {
     pub fn resync_device(&mut self, device: u32, keys_down: impl IntoIterator<Item = u16>) -> Vec<HotkeyEvent> {
         let down: HashSet<u16> = keys_down.into_iter().map(normalise_code).collect();
         self.sync_modifiers(device, down.iter().copied());
-        let mut events = Vec::new();
-        let bindings = &self.bindings;
-        self.active.retain(|index, (dev, key)| {
-            if *dev == device && !down.contains(key) {
-                events.push(HotkeyEvent::Released { id: bindings[*index].0.clone() });
-                false
-            } else {
-                true
-            }
-        });
-        events
+        self.release_where(|dev, key| dev == device && !down.contains(&key))
     }
 
     /// Forgets a device: its modifiers are released and its pressed hotkeys
     /// report [`HotkeyEvent::Released`].
     pub fn remove_device(&mut self, device: u32) -> Vec<HotkeyEvent> {
         self.modifiers_down.remove(&device);
+        self.release_where(|dev, _| dev == device)
+    }
+
+    /// Releases the held hotkeys whose (device, key code) matches `gone`.
+    fn release_where(&mut self, gone: impl Fn(u32, u16) -> bool) -> Vec<HotkeyEvent> {
         let mut events = Vec::new();
         let bindings = &self.bindings;
-        self.active.retain(|index, (dev, _)| {
-            if *dev == device {
+        self.active.retain(|index, (dev, key)| {
+            if gone(*dev, *key) {
                 events.push(HotkeyEvent::Released {
                     id: bindings[*index].0.clone(),
                 });

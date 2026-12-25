@@ -119,27 +119,6 @@ pub fn images() -> Vec<(u32, Vec<u8>)> {
     SIZES.iter().map(|&s| (s, dib(s, &render(s)))).collect()
 }
 
-/// The images as an `.ico` file (for a shortcut or anything that wants a file).
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn ico(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0, 0, 1, 0]);
-    out.extend_from_slice(&(images.len() as u16).to_le_bytes());
-    let mut offset = 6 + 16 * images.len() as u32;
-    for (size, data) in images {
-        out.extend_from_slice(&[(*size % 256) as u8, (*size % 256) as u8, 0, 0]);
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&32u16.to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&offset.to_le_bytes());
-        offset += data.len() as u32;
-    }
-    for (_, data) in images {
-        out.extend_from_slice(data);
-    }
-    out
-}
-
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
 /// `MOVEABLE | PURE | DISCARDABLE`, what `rc.exe` writes for icons.
@@ -238,22 +217,6 @@ mod tests {
         assert_eq!(data[40 + 16 * 16 * 4] & 0x80, 0x80);
         // 20 pixels need 3 mask bytes, padded to 4.
         assert_eq!(dib(20, &render(20)).len(), 40 + 20 * 20 * 4 + 20 * 4);
-    }
-
-    #[test]
-    fn ico_directory() {
-        let imgs = images();
-        let file = ico(&imgs);
-        assert_eq!(&file[..6], &[0, 0, 1, 0, SIZES.len() as u8, 0]);
-        let mut expected = 6 + 16 * SIZES.len() as u32;
-        for (i, (size, data)) in imgs.iter().enumerate() {
-            let e = 6 + 16 * i;
-            assert_eq!(file[e], (*size % 256) as u8, "256 is written as 0");
-            assert_eq!(u32_at(&file, e + 8), data.len() as u32);
-            assert_eq!(u32_at(&file, e + 12), expected);
-            expected += data.len() as u32;
-        }
-        assert_eq!(file.len() as u32, expected);
     }
 
     #[test]

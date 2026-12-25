@@ -519,7 +519,7 @@ find_key_or_us_position}` and `KeyPosition::evdev`.
   `LibeiSender`.
 - `env::{classify_compositor, WaylandGlobals, wayland_globals,
   uinput_access}`. `env::Facts` has the Linux fields `globals`,
-  `portal_global_shortcuts`, `uinput`, `evdev_readable`, `input_access`,
+  `portal_global_shortcuts`, `uinput`, `input_access`,
   `xwayland`, `portal_remote_desktop` and `umbriel_socket`.
 - `layout::ModMasks`, plus these `Layout` methods:
   - `from_keymap_string(&str) -> Result<Layout>`

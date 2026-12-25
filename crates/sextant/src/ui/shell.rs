@@ -195,11 +195,10 @@ impl Ui {
         toggle(&self.grid, &mut self.shown.grid, on);
     }
 
-    pub fn show_toast(&mut self, text: String, tone: Tone, busy: bool) {
+    pub fn show_toast(&mut self, text: String, tone: Tone) {
         self.toast.update(move |s, _| {
             s.text = text;
             s.tone = tone;
-            s.busy = busy;
         });
         toggle(&self.toast, &mut self.shown.toast, true);
     }

@@ -25,7 +25,7 @@ use super::build::{Library, Shown, build_view_with, tree_spec};
 use super::craft::CraftOp;
 use super::listing::fmt_span;
 use super::mcp_review::{self, PobDesk};
-use super::price::{Body, Found, Results, error_text, ninja_estimate, query_defaults, results_view, run_search, start_profile, suggest_query, trade_estimate, unique_candidates};
+use super::price::{Body, Found, Results, current_league, error_text, ninja_estimate, query_defaults, results_view, run_search, start_profile, suggest_query, trade_estimate, unique_candidates};
 use super::reference::modref_view;
 use super::tools::{ToolsState, build_rules, check_item};
 use super::translate::{self, ViewCtx};
@@ -100,14 +100,10 @@ impl Tools {
             "saved_builds" => mcp_review::saved_builds(s, &a),
             "compare_builds" => mcp_review::compare_builds(s, &a),
             "simulate_item" => mcp_review::simulate_item(s, &a),
-            "reference_sheet" => reference_sheet(&a, self.default_game()),
-            "campaign_step" => campaign_step(&a, self.default_game()),
+            "reference_sheet" => reference_sheet(&a, default_game(s)),
+            "campaign_step" => campaign_step(&a, default_game(s)),
             _ => return None,
         })
-    }
-
-    fn default_game(&self) -> Game {
-        default_game(&*self.src)
     }
 }
 
@@ -311,12 +307,13 @@ impl Args<'_> {
         }
     }
 
+    fn asked_game(&self) -> Result<Option<Game>, String> {
+        self.text("game")?.map(|g| parse_game(g).ok_or_else(|| format!("“game” is poe1 or poe2, not “{g}”."))).transpose()
+    }
+
     /// The game asked for, or the one Sextant would use.
     pub(super) fn game(&self, src: &dyn Sources) -> Result<Game, String> {
-        match self.text("game")? {
-            None => Ok(default_game(src)),
-            Some(g) => parse_game(g).ok_or_else(|| format!("“game” is poe1 or poe2, not “{g}”.")),
-        }
+        Ok(self.asked_game()?.unwrap_or_else(|| default_game(src)))
     }
 }
 
@@ -335,10 +332,6 @@ fn default_game(src: &dyn Sources) -> Game {
         GameChoice::Poe2 => Game::Poe2,
         GameChoice::Auto | GameChoice::Both => src.last_game().unwrap_or(Game::Poe1),
     }
-}
-
-pub(super) fn game_id(game: Game) -> &'static str {
-    game.short()
 }
 
 /// Reads item text of `game`.
@@ -535,7 +528,7 @@ fn price_check(src: &dyn Sources, a: &Args) -> ToolResult {
         }
     }
     Ok(json!({
-        "game": game_id(game),
+        "game": game.short(),
         "league": league,
         "item": header(&item),
         "estimates": estimates,
@@ -594,7 +587,7 @@ fn inspect_item(src: &dyn Sources, a: &Args) -> ToolResult {
         })
         .collect();
     let mut out = json!({
-        "game": game_id(game),
+        "game": game.short(),
         "item": header(&item),
         "tags": view.tags.iter().map(|t| t.text.clone()).collect::<Vec<_>>(),
         "properties": view.props.iter().map(|(k, v)| json!({ "name": k, "value": v })).collect::<Vec<_>>(),
@@ -728,7 +721,7 @@ fn craft_odds(src: &dyn Sources, a: &Args) -> ToolResult {
     }
     let usable = |v: &CraftView| v.orbs.iter().map(|o| if o.blocked.is_empty() { json!({ "currency": o.label }) } else { json!({ "currency": o.label, "cannot": o.blocked }) }).collect::<Vec<_>>();
     let Some(currency) = a.text("currency")? else {
-        return Ok(json!({ "game": game_id(game), "item": header(&item), "currencies": usable(&bare), "note": "Pass one of these as “currency” for its odds." }));
+        return Ok(json!({ "game": game.short(), "item": header(&item), "currencies": usable(&bare), "note": "Pass one of these as “currency” for its odds." }));
     };
     let mut view = bench.pick(currency)?;
     for name in &extras {
@@ -736,7 +729,7 @@ fn craft_odds(src: &dyn Sources, a: &Args) -> ToolResult {
     }
     let chosen = view.chosen.ok_or("No currency is picked.")?;
     let mut out = json!({
-        "game": game_id(game),
+        "game": game.short(),
         "item": header(&item),
         "currency": chosen.name,
     });
@@ -849,7 +842,7 @@ fn map_warnings(src: &dyn Sources, a: &Args) -> ToolResult {
     if let Some(p) = &profile {
         view.broken_rules.extend(p.validate(game).iter().map(|e| format!("Map profile: {e}")));
     }
-    let mut out = json!({ "game": game_id(game), "item": header(&item) });
+    let mut out = json!({ "game": game.short(), "item": header(&item) });
     out["check"] = map_view(&view);
     if !cfg.map_check.enabled {
         out["note"] = json!("The map check is switched off in Sextant's settings, so the overlay does not show this; these are the rules it would use.");
@@ -880,16 +873,16 @@ pub(super) fn which_build(src: &dyn Sources, a: &Args) -> Result<(Build, String)
 pub(super) fn named_build(src: &dyn Sources, a: &Args, input: &str) -> Result<(Build, String), String> {
     let game = a.game(src)?;
     let library = src.library();
-            let explicit = a.text("game")?.is_some();
-            let saved = saved_build(&library, game, input).or_else(|| (!explicit).then(|| Game::ALL.iter().find_map(|g| saved_build(&library, *g, input))).flatten());
-            match saved {
-                Some(s) => Ok((s.build.clone(), s.name())),
-                None => {
-                    let b = src.fetch_build(input)?;
-                    let name = if b.name.trim().is_empty() { String::new() } else { b.name.trim().to_owned() };
-                    Ok((b, name))
-                }
-            }
+    let explicit = a.text("game")?.is_some();
+    let saved = saved_build(&library, game, input).or_else(|| (!explicit).then(|| Game::ALL.iter().find_map(|g| saved_build(&library, *g, input))).flatten());
+    match saved {
+        Some(s) => Ok((s.build.clone(), s.name())),
+        None => {
+            let b = src.fetch_build(input)?;
+            let name = b.name.trim().to_owned();
+            Ok((b, name))
+        }
+    }
 }
 
 fn build_summary(src: &dyn Sources, a: &Args) -> ToolResult {
@@ -902,7 +895,7 @@ fn build_summary(src: &dyn Sources, a: &Args) -> ToolResult {
     }
     let pairs = |list: &[(String, String)]| list.iter().map(|(k, v)| json!({ "name": k, "value": v })).collect::<Vec<_>>();
     Ok(json!({
-        "game": game_id(build.game),
+        "game": build.game.short(),
         "name": if name.is_empty() { v.subtitle.split(" · ").next().unwrap_or_default().to_owned() } else { name },
         "summary": v.subtitle,
         "author": v.author,
@@ -955,7 +948,7 @@ fn passive_plan(src: &dyn Sources, a: &Args) -> ToolResult {
     let (tree, label) = src.tree(build.game, &version).map_err(|e| format!("The passive tree could not be loaded: {e}"))?;
     let view = tree_view_with(&build, &TreeShown { spec, compare: None, level, art: false }, &tree, &label);
     let mut out = json!({
-        "game": game_id(build.game),
+        "game": build.game.short(),
         "build": name,
         "stages": titles,
         "stage": titles[spec],
@@ -972,10 +965,7 @@ fn passive_plan(src: &dyn Sources, a: &Args) -> ToolResult {
 // ---- sheets and the campaign -------------------------------------------------------------------
 
 fn reference_sheet(a: &Args, fallback: Game) -> ToolResult {
-    let game = match a.text("game")? {
-        Some(g) => Some(parse_game(g).ok_or_else(|| format!("“game” is poe1 or poe2, not “{g}”."))?),
-        None => None,
-    };
+    let game = a.asked_game()?;
     if let Some(id) = a.text("id")? {
         let found = match game {
             Some(g) => sextant_core::sheet(g, id.trim()),
@@ -990,7 +980,7 @@ fn reference_sheet(a: &Args, fallback: Game) -> ToolResult {
             v
         }).collect();
         let mut out = json!({
-            "game": game_id(s.game),
+            "game": s.game.short(),
             "id": s.id,
             "title": s.title,
             "category": s.category,
@@ -1016,22 +1006,19 @@ fn reference_sheet(a: &Args, fallback: Game) -> ToolResult {
             "query": q,
             "hits": hits.iter().map(|h| {
                 let column = sextant_core::sheet(h.game, &h.sheet_id).and_then(|s| s.columns.get(h.column)).cloned().unwrap_or_default();
-                json!({ "game": game_id(h.game), "sheet_id": h.sheet_id, "sheet": h.sheet_title, "row": h.label, "column": column, "text": h.snippet })
+                json!({ "game": h.game.short(), "sheet_id": h.sheet_id, "sheet": h.sheet_title, "row": h.label, "column": column, "text": h.snippet })
             }).collect::<Vec<_>>(),
         }));
     }
     let g = game.unwrap_or(fallback);
     Ok(json!({
-        "game": game_id(g),
+        "game": g.short(),
         "sheets": sextant_core::sheets(g).iter().map(|s| json!({ "id": s.id, "title": s.title, "category": s.category })).collect::<Vec<_>>(),
     }))
 }
 
 fn campaign_step(a: &Args, fallback: Game) -> ToolResult {
-    let game = match a.text("game")? {
-        Some(g) => parse_game(g).ok_or_else(|| format!("“game” is poe1 or poe2, not “{g}”."))?,
-        None => fallback,
-    };
+    let game = a.asked_game()?.unwrap_or(fallback);
     let zone = a.required("zone")?;
     let bandit = match a.text("bandit")?.map(|b| b.trim().to_ascii_lowercase()) {
         None => Bandit::KillAll,
@@ -1099,7 +1086,7 @@ fn campaign_step(a: &Args, fallback: Game) -> ToolResult {
             v
         })
         .collect();
-    Ok(json!({ "game": game_id(game), "route": if options.league_start { "league start" } else { "rerun" }, "visits": visits }))
+    Ok(json!({ "game": game.short(), "route": if options.league_start { "league start" } else { "rerun" }, "visits": visits }))
 }
 
 // ---- the live sources --------------------------------------------------------------------------
@@ -1213,13 +1200,7 @@ impl Sources for Live {
         if let Some(found) = &l.leagues[game as usize] {
             return Ok(found.clone());
         }
-        let from_trade = self.clients[game as usize].default_league().map_err(|e| error_text(&e)).and_then(|l| l.map(|l| l.id).ok_or_else(|| "the trade site lists no leagues".to_owned()));
-        let found = from_trade.or_else(|trade_error| match self.ninja.as_ref().map(|n| n.default_league(game)) {
-            Some(Ok(Some(l))) => Ok(l.name),
-            Some(Ok(None)) => Err(format!("{trade_error}; poe.ninja lists no leagues either")),
-            Some(Err(e)) => Err(format!("{trade_error}; poe.ninja: {e}")),
-            None => Err(trade_error),
-        })?;
+        let found = current_league(&self.clients[game as usize], self.ninja.as_ref(), game)?;
         l.leagues[game as usize] = Some(found.clone());
         Ok(found)
     }

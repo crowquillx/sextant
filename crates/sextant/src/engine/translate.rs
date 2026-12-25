@@ -382,26 +382,16 @@ pub fn typed_filter(game: Game, group: &str, id: &str) -> Option<Typed> {
         ("trade_filters", "indexed" | "price" | "account" | "sale_type") => Fixed,
         ("trade_filters", "collapse") => Toggle("collapse"),
         ("trade_filters", "fee") => Range("fee"),
-        ("weapon_filters", "dps") if poe1 => Range("dps"),
-        ("weapon_filters", "pdps") if poe1 => Range("pdps"),
-        ("weapon_filters", "edps") if poe1 => Range("edps"),
-        ("weapon_filters", "aps") if poe1 => Range("aps"),
-        ("weapon_filters", "crit") if poe1 => Range("crit"),
-        ("armour_filters", "ar") if poe1 => Range("armour"),
-        ("armour_filters", "ev") if poe1 => Range("evasion"),
-        ("armour_filters", "es") if poe1 => Range("es"),
-        ("armour_filters", "ward") if poe1 => Range("ward"),
-        ("armour_filters", "block") if poe1 => Range("block"),
-        ("equipment_filters", "dps") if !poe1 => Range("dps"),
-        ("equipment_filters", "pdps") if !poe1 => Range("pdps"),
-        ("equipment_filters", "edps") if !poe1 => Range("edps"),
-        ("equipment_filters", "aps") if !poe1 => Range("aps"),
-        ("equipment_filters", "crit") if !poe1 => Range("crit"),
-        ("equipment_filters", "ar") if !poe1 => Range("armour"),
-        ("equipment_filters", "ev") if !poe1 => Range("evasion"),
-        ("equipment_filters", "es") if !poe1 => Range("es"),
-        ("equipment_filters", "ward") if !poe1 => Range("ward"),
-        ("equipment_filters", "block") if !poe1 => Range("block"),
+        ("weapon_filters" | "equipment_filters", "dps") => Range("dps"),
+        ("weapon_filters" | "equipment_filters", "pdps") => Range("pdps"),
+        ("weapon_filters" | "equipment_filters", "edps") => Range("edps"),
+        ("weapon_filters" | "equipment_filters", "aps") => Range("aps"),
+        ("weapon_filters" | "equipment_filters", "crit") => Range("crit"),
+        ("armour_filters" | "equipment_filters", "ar") => Range("armour"),
+        ("armour_filters" | "equipment_filters", "ev") => Range("evasion"),
+        ("armour_filters" | "equipment_filters", "es") => Range("es"),
+        ("armour_filters" | "equipment_filters", "ward") => Range("ward"),
+        ("armour_filters" | "equipment_filters", "block") => Range("block"),
         ("equipment_filters", "spirit") if !poe1 => Range("spirit"),
         ("equipment_filters", "rune_sockets") if !poe1 => Range("rune_sockets"),
         ("type_filters", "ilvl") if !poe1 => Range("ilvl"),
@@ -491,16 +481,8 @@ fn sale_choices(ctx: &ViewCtx) -> Vec<(String, String)> {
     out
 }
 
-fn category_choices(ctx: &ViewCtx, current: Option<&str>) -> Vec<(String, String)> {
-    let mut out = schema_options(ctx, "type_filters", "category", &[("", "Any")]);
-    if let Some(c) = current.filter(|c| !out.iter().any(|(id, _)| id == c)) {
-        out.push((c.to_owned(), c.to_owned()));
-    }
-    out
-}
-
-fn rarity_choices(ctx: &ViewCtx, current: Option<&str>) -> Vec<(String, String)> {
-    let mut out = schema_options(ctx, "type_filters", "rarity", RARITIES);
+fn type_choices(ctx: &ViewCtx, id: &str, fallback: &[(&str, &str)], current: Option<&str>) -> Vec<(String, String)> {
+    let mut out = schema_options(ctx, "type_filters", id, fallback);
     if let Some(c) = current.filter(|c| !out.iter().any(|(id, _)| id == c)) {
         out.push((c.to_owned(), c.to_owned()));
     }
@@ -537,7 +519,6 @@ fn stat_row(item: Option<&ParsedItem>, s: &StatFilter) -> StatRow {
         enabled: s.enabled,
         min: s.min,
         max: s.max,
-        value: s.value,
         searchable: s.searchable,
         reason: if s.searchable { String::new() } else { "The trade site has no filter for this modifier, so it is not part of the search.".into() },
         have,
@@ -635,8 +616,8 @@ pub fn query_view(item: Option<&ParsedItem>, q: &PriceQuery, ctx: &ViewCtx) -> Q
         choice("listed", "Listed", &listed, f.listed_within.map(|w| w.option()).unwrap_or("")),
         choice("currency", "Price in", &currency_choices(q.game, ctx), f.price.currency.as_deref().unwrap_or("")),
         choice("sale", "Sale type", &sale_choices(ctx), f.sale_type.as_deref().unwrap_or("")),
-        choice("rarity", "Rarity", &rarity_choices(ctx, f.rarity.as_deref()), f.rarity.as_deref().unwrap_or("")),
-        choice("category", "Category", &category_choices(ctx, f.category.as_deref()), category.unwrap_or("")),
+        choice("rarity", "Rarity", &type_choices(ctx, "rarity", RARITIES, f.rarity.as_deref()), f.rarity.as_deref().unwrap_or("")),
+        choice("category", "Category", &type_choices(ctx, "category", &[("", "Any")], f.category.as_deref()), category.unwrap_or("")),
     ];
 
     let groups = q
@@ -742,9 +723,9 @@ pub fn apply_edits(q: &mut PriceQuery, view: &QueryView, edits: &QueryEdits, ctx
             "listed" => q.filters.listed_within = selected.checked_sub(1).and_then(|i| ListedWithin::ALL.get(i)).copied(),
             "currency" => q.filters.price.currency = pick(&currency_choices(q.game, ctx), *selected),
             "sale" => q.filters.sale_type = pick(&sale_choices(ctx), *selected),
-            "rarity" => q.filters.rarity = pick(&rarity_choices(ctx, q.filters.rarity.as_deref()), *selected),
+            "rarity" => q.filters.rarity = pick(&type_choices(ctx, "rarity", RARITIES, q.filters.rarity.as_deref()), *selected),
             "category" => {
-                let chosen = pick(&category_choices(ctx, q.filters.category.as_deref()), *selected);
+                let chosen = pick(&type_choices(ctx, "category", &[("", "Any")], q.filters.category.as_deref()), *selected);
                 q.filters.use_category = chosen.is_some();
                 if chosen.is_some() {
                     q.filters.category = chosen;

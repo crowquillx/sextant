@@ -1412,11 +1412,6 @@ impl PassiveTree {
         &self.skills_per_orbit
     }
 
-    /// Name of the tree variant as the data states it (`Default`, `Ruthless`, `Alternate`).
-    pub fn name(&self) -> Option<&str> {
-        self.name.as_deref()
-    }
-
     /// Passive and ascendancy points a finished character has, when the data says (PoE1 from 3.19).
     pub fn points(&self) -> Option<TreePoints> {
         self.points
@@ -1428,57 +1423,9 @@ impl PassiveTree {
         &self.jewel_slots
     }
 
-    /// Extent of the tree as the data states it: `[min_x, min_y, max_x, max_y]`.
-    pub fn stated_bounds(&self) -> Option<[f32; 4]> {
-        self.bounds
-    }
-
-    /// Every entry of `constants` other than the orbit tables, as the data has it
-    /// (`classes`, `characterAttributes`, `PSSCentreInnerRadius`).
-    pub fn constants(&self) -> &BTreeMap<String, Value> {
-        &self.constants
-    }
-
-    /// `constants.characterAttributes`: attribute name to the game's number for it.
-    pub fn character_attributes(&self) -> Vec<(String, u32)> {
-        let map = self.constants.get("characterAttributes").and_then(Value::as_object);
-        let mut out: Vec<(String, u32)> = map.into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), num_u32(v)?))).collect();
-        out.sort_by_key(|(_, n)| *n);
-        out
-    }
-
-    /// `constants.classes`: attribute archetype (`StrDexClass`) to class number.
-    pub fn class_archetypes(&self) -> Vec<(String, u32)> {
-        let map = self.constants.get("classes").and_then(Value::as_object);
-        let mut out: Vec<(String, u32)> = map.into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), num_u32(v)?))).collect();
-        out.sort_by_key(|(_, n)| *n);
-        out
-    }
-
-    /// Radius of the empty disc at the centre of the tree (`constants.PSSCentreInnerRadius`).
-    pub fn centre_inner_radius(&self) -> Option<f32> {
-        self.constants.get("PSSCentreInnerRadius").and_then(num_f64).map(|v| v as f32)
-    }
-
-    /// Passives without a place on the tree (cluster-jewel notables and keystones,
-    /// anointment-only notables), sorted by id.
-    pub fn loose_nodes(&self) -> &[LooseNode] {
-        &self.loose
-    }
-
     /// The placeless passive called `name` (any case).
     pub fn loose_node(&self, name: &str) -> Option<&LooseNode> {
         self.loose.iter().find(|n| n.name.eq_ignore_ascii_case(name.trim()))
-    }
-
-    /// Class illustrations placed on the tree (`extraImages`).
-    pub fn extra_images(&self) -> &[TreeImage] {
-        &self.extra_images
-    }
-
-    /// Scales the sprite sheets come in (`imageZoomLevels`).
-    pub fn zoom_levels(&self) -> &[f32] {
-        &self.zoom_levels
     }
 
     /// Adds the sprite sheets of one atlas of GGG's PoE2 export: `json` is its index
@@ -1552,12 +1499,6 @@ impl PassiveTree {
         self.sprite(category, icon).or_else(|| (kind == NodeKind::Mastery).then(|| self.sprite("mastery", icon)).flatten())
     }
 
-    /// Named frame and line art with one file per zoom level (`assets`): `(zoom or index, file)`.
-    /// Present in PoE1 trees before 3.20 and in Path of Building 2's file.
-    pub fn assets(&self) -> &BTreeMap<String, Vec<(String, String)>> {
-        &self.assets
-    }
-
     /// PoE2: the texture arrays of Path of Building 2's file (`ddsCoords`).
     pub fn texture_arrays(&self) -> &[TextureArray] {
         &self.textures
@@ -1572,32 +1513,12 @@ impl PassiveTree {
             .find_map(|t| Some((t, *t.layers.get(name)?)))
     }
 
-    /// PoE2: default frame art per node type (`Normal`, `Notable`, `Keystone`, `Socket`).
-    pub fn node_overlays(&self) -> &BTreeMap<String, NodeOverlay> {
-        &self.node_overlays
-    }
-
-    /// PoE2: connection art set per kind of tree (`default`, `ascendancy`).
-    pub fn connection_art(&self) -> &BTreeMap<String, String> {
-        &self.connection_art
-    }
-
-    /// PoE1 before 3.10: path prefix of the images (`imageRoot`).
-    pub fn image_root(&self) -> Option<&str> {
-        self.image_root.as_deref()
-    }
-
     /// Node id for what a build lists as an allocated passive: a number (Path of Building) or a
     /// PoE2 `PassiveSkills` id such as `strength89` (Build Planner `.build` files), in any case.
     /// A number is returned even when the tree has no such node (cluster-jewel passives are made at run time).
     pub fn resolve_node(&self, raw: &str) -> Option<u32> {
         let raw = raw.trim();
         raw.parse::<u32>().ok().or_else(|| self.string_index.get(&raw.to_ascii_lowercase()).copied())
-    }
-
-    /// The node with the given PoE2 `PassiveSkills` id.
-    pub fn node_by_string_id(&self, string_id: &str) -> Option<&TreeNode> {
-        self.string_index.get(&string_id.trim().to_ascii_lowercase()).and_then(|id| self.node(*id))
     }
 
     /// The ascendancy record for an id, display name or PoE2 internal id (`Warrior1`); see
@@ -1697,9 +1618,6 @@ pub struct Allocation {
     /// The cluster-jewel passive ids in `nodes` use Path of Building's numbering from before
     /// `clusterHashFormatVersion="2"` and are translated the way Path of Building does on load.
     pub legacy_cluster_ids: bool,
-    /// Allocated cluster-jewel passives as the game's character API describes them
-    /// (`jewel_data[..].subgraph`), which numbers them differently from Path of Building.
-    pub imported_cluster: Vec<ImportedClusterNode>,
 }
 
 /// Passive points spent in the main tree.
@@ -1758,17 +1676,6 @@ pub struct SocketedJewel {
     /// `Cluster Jewel Skill: …` / `Cluster Jewel Node Count: …` lines. Trailing ` (crafted)` and
     /// ` (enchant)` marks are ignored.
     pub lines: Vec<String>,
-}
-
-/// One allocated cluster-jewel passive from the character API.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ImportedClusterNode {
-    /// `proxy` of the subgraph group the passive is in.
-    pub proxy: u32,
-    /// Its `orbitIndex`.
-    pub orbit_index: u32,
-    /// Whether it is a keystone (a jewel that adds a keystone has only that node).
-    pub keystone: bool,
 }
 
 impl Allocation {
@@ -1977,21 +1884,6 @@ impl Bounds {
         }
         bounds
     }
-
-    /// Width of the box.
-    pub fn width(&self) -> f32 {
-        self.max[0] - self.min[0]
-    }
-
-    /// Height of the box.
-    pub fn height(&self) -> f32 {
-        self.max[1] - self.min[1]
-    }
-
-    /// Centre of the box.
-    pub fn centre(&self) -> [f32; 2] {
-        [(self.min[0] + self.max[0]) / 2.0, (self.min[1] + self.max[1]) / 2.0]
-    }
 }
 
 /// Everything needed to draw one build's passive tree.
@@ -2033,20 +1925,9 @@ pub struct TreeLayout {
     /// PoE1: ascendancy points spent in a bloodline. They come out of the same eight as
     /// [`TreeLayout::ascendancy_points`], which does not count them.
     pub bloodline_points: u32,
-    /// Names of the allocated keystones, sorted.
-    pub keystones: Vec<String>,
-    /// Names of the allocated main-tree notables, sorted.
-    pub notables: Vec<String>,
-    /// Names of the allocated ascendancy notables, sorted.
-    pub ascendancy_notables: Vec<String>,
     /// Allocated ids that are neither in the tree nor a cluster-jewel passive built from a
-    /// socketed jewel: ids from another tree version, or unparsable text.
-    pub unknown_allocated: u32,
-    /// Those ids as the build wrote them.
+    /// socketed jewel, as the build wrote them: ids from another tree version, or unparsable text.
     pub unknown_ids: Vec<String>,
-    /// Allocated node ids in the order the build lists them, each once. This is the levelling
-    /// order when [`Allocation::ordered`] is set; see [`PassiveTree::levelling_order`].
-    pub order: Vec<u32>,
     /// The allocated passives by kind, with ids and positions.
     pub summary: TreeSummary,
     /// Points a finished character has, when the tree data says.
@@ -2224,7 +2105,7 @@ impl ClusterSpec {
     }
 }
 
-fn first_number(s: &str) -> Option<u32> {
+pub(crate) fn first_number(s: &str) -> Option<u32> {
     s.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty())?.parse().ok()
 }
 
@@ -2382,8 +2263,6 @@ struct GeneratedNode {
     y: f32,
     reminder: Vec<String>,
     flavour: Option<String>,
-    /// Allocated according to the character API's description of the subgraph.
-    imported: bool,
 }
 
 /// `(from, to, Some((centre, radius)))` for a connection along the ring.
@@ -2507,10 +2386,10 @@ impl PassiveTree {
         }
         let mut reverse: HashMap<u32, u32> = HashMap::new();
         let mut used: HashSet<u32> = HashSet::new();
-        // (socket id, its expansion data, its position, id accumulated so far)
-        let mut pending: Vec<(u32, ExpansionJewel, [f32; 2], u32)> =
-            self.nodes.iter().rev().filter(|n| !n.proxy).filter_map(|n| Some((n.id, n.expansion.filter(|e| e.size == 2)?, [n.x, n.y], 0x10000))).collect();
-        while let Some((socket_id, exp, socket_pos, base)) = pending.pop() {
+        // (socket id, its expansion data, id accumulated so far)
+        let mut pending: Vec<(u32, ExpansionJewel, u32)> =
+            self.nodes.iter().rev().filter(|n| !n.proxy).filter_map(|n| Some((n.id, n.expansion.filter(|e| e.size == 2)?, 0x10000))).collect();
+        while let Some((socket_id, exp, base)) = pending.pop() {
             let legacy_id = reverse.get(&socket_id).copied();
             let Some((jewel, spec)) = specs.iter().find(|(j, _)| j.socket == socket_id || Some(j.socket) == legacy_id) else { continue };
             used.insert(jewel.socket);
@@ -2543,7 +2422,6 @@ impl PassiveTree {
             }
             let node_id = id + (u32::from(size.size_index) << 4);
             let centre = [group.x, group.y];
-            let imported = |keystone: bool, orbit_index: u32| alloc.imported_cluster.iter().any(|i| i.proxy == exp.proxy && if keystone { i.keystone } else { !i.keystone && i.orbit_index == orbit_index });
 
             if let Some(keystone) = &spec.keystone {
                 let base_node = self.loose_node(keystone);
@@ -2557,11 +2435,9 @@ impl PassiveTree {
                     y: centre[1],
                     reminder: base_node.map(|n| n.reminder.clone()).unwrap_or_default(),
                     flavour: base_node.and_then(|n| n.flavour.clone()),
-                    imported: imported(true, 0),
                 });
                 out.edges.push((node_id, socket_id, None));
                 graph.nodes.push(node_id);
-                let _ = socket_pos;
                 out.graphs.push(graph);
                 continue;
             }
@@ -2582,7 +2458,7 @@ impl PassiveTree {
             // Position on the ring (0 to total - 1, before rotation) to the node placed there.
             let mut ring: BTreeMap<u8, GeneratedNode> = BTreeMap::new();
             let mut nested: Vec<(u32, ExpansionJewel)> = Vec::new();
-            let blank = |id: u32, name: String, kind: NodeKind| GeneratedNode { id, name, stats: Vec::new(), kind, icon: None, x: 0.0, y: 0.0, reminder: Vec::new(), flavour: None, imported: false };
+            let blank = |id: u32, name: String, kind: NodeKind| GeneratedNode { id, name, stats: Vec::new(), kind, icon: None, x: 0.0, y: 0.0, reminder: Vec::new(), flavour: None };
             if let Some(icon) = spec.skill.and_then(|s| s.mastery_icon.clone()) {
                 let mut mastery = blank(node_id + 12, small_name.clone(), NodeKind::Mastery);
                 mastery.icon = Some(icon);
@@ -2675,7 +2551,6 @@ impl PassiveTree {
             for (place, node) in ring.iter_mut() {
                 let orbit_index = translate_orbit_index((u32::from(*place) + start) % size.total, size.total, per_orbit);
                 [node.x, node.y] = self.orbit_position(&group, orbit, orbit_index);
-                node.imported = imported(false, orbit_index);
                 if alloc.legacy_cluster_ids {
                     let legacy_index = translate_orbit_index((u32::from(*place) + legacy_start) % size.total, size.total, legacy_per_orbit);
                     legacy_at.insert(legacy_index, node.id);
@@ -2703,11 +2578,7 @@ impl PassiveTree {
             graph.nodes.extend(ids);
             out.nodes.extend(ring.into_values());
             out.graphs.push(graph);
-            for (nested_id, nested_exp) in nested.into_iter().rev() {
-                if let Some(node) = out.nodes.iter().find(|n| n.id == nested_id) {
-                    pending.push((nested_id, nested_exp, [node.x, node.y], id));
-                }
-            }
+            pending.extend(nested.into_iter().rev().map(|(socket, exp)| (socket, exp, id)));
         }
         // Cluster jewels that sit in no socket this build can reach.
         for (jewel, spec) in specs.iter().filter(|(j, _)| !used.contains(&j.socket)) {
@@ -2749,14 +2620,11 @@ impl PassiveTree {
         let generated: HashMap<u32, GeneratedNode> = cluster.nodes.into_iter().map(|n| (n.id, n)).collect();
         let mut seen = HashSet::new();
         // Old Path of Building numbering of cluster passives is translated first.
-        let mut ids: Vec<u32> = resolved
+        let ids: Vec<u32> = resolved
             .into_iter()
             .map(|id| cluster.legacy.get(&id).copied().filter(|to| generated.contains_key(to)).unwrap_or(id))
             .filter(|id| (self.node(*id).is_some() || generated.contains_key(id)) && seen.insert(*id))
             .collect();
-        let mut imported: Vec<u32> = generated.values().filter(|n| n.imported && !seen.contains(&n.id)).map(|n| n.id).collect();
-        imported.sort_unstable();
-        ids.extend(imported);
         Held { ids, generated, links, grown: self.grown_passives(alloc), effects: self.chosen_effects(alloc), attributes: alloc.attributes.iter().cloned().collect() }
     }
 
@@ -3052,20 +2920,6 @@ impl PassiveTree {
         order.extend(unreachable);
         order
     }
-
-    /// The PoE2 `PassiveSkills` ids of a build's passives, in the build's order, for writing a
-    /// Build Planner file. Ids without a string id in this tree are returned in the second list.
-    pub fn string_ids(&self, alloc: &Allocation) -> (Vec<(u32, String)>, Vec<u32>) {
-        let mut found = Vec::new();
-        let mut missing = Vec::new();
-        for id in self.allocated_ids(alloc) {
-            match self.node(id).and_then(|n| n.string_id.clone()) {
-                Some(s) => found.push((id, s)),
-                None => missing.push(id),
-            }
-        }
-        (found, missing)
-    }
 }
 
 /// Difference between two stages of a build; see [`PassiveTree::diff`].
@@ -3122,27 +2976,18 @@ impl TreeLayout {
         let grown = tree.grown_passives(alloc);
         let mut unknown_ids: Vec<String> = Vec::new();
         let mut allocated: HashSet<u32> = HashSet::new();
-        let mut order: Vec<u32> = Vec::new();
         for (raw, id) in &resolved {
             // Old Path of Building numbering of cluster passives is translated first.
             let id = id.map(|id| cluster.legacy.get(&id).copied().filter(|to| generated.contains_key(to)).unwrap_or(id));
             match id.filter(|id| tree.node(*id).is_some() || generated.contains_key(id)) {
                 Some(id) => {
-                    if allocated.insert(id) {
-                        order.push(id);
-                    }
+                    allocated.insert(id);
                 }
                 // A choice, not a passive.
                 None if id.is_some_and(|id| tree.variant_parent(id).is_some()) => {}
                 None => unknown_ids.push((*raw).clone()),
             }
         }
-        for node in cluster.nodes.iter().filter(|n| n.imported) {
-            if allocated.insert(node.id) {
-                order.push(node.id);
-            }
-        }
-        let unknown_allocated = unknown_ids.len() as u32;
 
         // Ascendancies to draw, lower-cased ids: the named ones plus any with an allocated node.
         let class = alloc.class.as_deref().map(str::trim).filter(|c| !c.is_empty());
@@ -3218,6 +3063,7 @@ impl TreeLayout {
         let (mut main_points, mut ascendancy_points, mut bloodline_points) = (PointsSpent::default(), 0u32, 0u32);
         let mut summary = TreeSummary::default();
         let entry = |n: &DrawNode| SummaryEntry { id: n.id, name: n.name.clone(), stats: n.stats.clone(), kind: n.kind, x: n.x, y: n.y };
+        let jewel_entry = |n: &DrawNode, j: &SocketedJewel| SummaryEntry { name: j.name.clone(), stats: j.lines.clone(), ..entry(n) };
         // Those replace placeholders in the same spots (Master at Arms: "Select a Warband to reveal…").
         let revealed: Vec<[f32; 2]> = tree.nodes().iter().filter(|n| choices_of(n).len() > 0 && visible(n)).map(|n| [n.x, n.y]).collect();
         let replaced = |n: &TreeNode| revealed.iter().any(|p| (p[0] - n.x).abs() < 1.0 && (p[1] - n.y).abs() < 1.0) && choices_of(n).len() == 0 && !allocated.contains(&n.id);
@@ -3327,10 +3173,7 @@ impl TreeLayout {
                     }
                     NodeKind::JewelSocket => {
                         if let Some(j) = jewel {
-                            let mut e = entry(&node);
-                            e.name = j.name.clone();
-                            e.stats = j.lines.clone();
-                            summary.jewels.push(e);
+                            summary.jewels.push(jewel_entry(&node, j));
                         }
                     }
                     _ => {}
@@ -3375,10 +3218,7 @@ impl TreeLayout {
                     NodeKind::Notable => summary.cluster_notables.push(entry(&node)),
                     NodeKind::JewelSocket => {
                         if let Some(j) = jewel {
-                            let mut e = entry(&node);
-                            e.name = j.name.clone();
-                            e.stats = j.lines.clone();
-                            summary.jewels.push(e);
+                            summary.jewels.push(jewel_entry(&node, j));
                         }
                     }
                     _ => {}
@@ -3399,8 +3239,6 @@ impl TreeLayout {
         ] {
             list.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
         }
-        let names = |list: &[SummaryEntry]| list.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
-        let (keystones, notables, ascendancy_notables) = (names(&summary.keystones), names(&summary.notables), names(&summary.ascendancy_notables));
 
         let mut edges: Vec<DrawEdge> = Vec::new();
         let mut seen: HashSet<(u32, u32)> = HashSet::new();
@@ -3447,23 +3285,11 @@ impl TreeLayout {
             main_points,
             ascendancy_points,
             bloodline_points,
-            keystones,
-            notables,
-            ascendancy_notables,
-            unknown_allocated,
             unknown_ids,
-            order,
             summary,
             total_points: tree.points(),
             clusters: cluster.graphs,
         }
-    }
-
-    /// The visible node closest to `(x, y)` within `max_dist` tree units of its centre,
-    /// for hover hit-testing. A linear scan: a few thousand nodes at most.
-    pub fn nearest(&self, x: f32, y: f32, max_dist: f32) -> Option<&DrawNode> {
-        let dist2 = |n: &DrawNode| (n.x - x) * (n.x - x) + (n.y - y) * (n.y - y);
-        self.nodes.iter().map(|n| (dist2(n), n)).filter(|(d, _)| *d <= max_dist * max_dist).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, n)| n)
     }
 
     /// Drawn node with the given id.
@@ -3899,6 +3725,10 @@ mod tests {
         PassiveTree::from_json(Game::Poe2, POE2).unwrap()
     }
 
+    fn names_of(list: &[SummaryEntry]) -> Vec<&str> {
+        list.iter().map(|e| e.name.as_str()).collect()
+    }
+
     fn close(node: &TreeNode, x: f32, y: f32, tolerance: f32) {
         assert!((node.x - x).abs() <= tolerance && (node.y - y).abs() <= tolerance, "{} {:?} at ({}, {}), expected ({x}, {y})", node.id, node.name, node.x, node.y);
     }
@@ -4125,7 +3955,7 @@ mod tests {
         assert_eq!(node(21218).requires_ascendancy.as_deref(), Some("Oracle"));
         assert_eq!((node(23710).kind, node(23710).name.as_str()), (NodeKind::AscendancyStart, "Lich"));
         assert!(node(9988).free, "Smith's Masterwork");
-        assert_eq!(tree.node_by_string_id("marauder594").unwrap().id, 47175);
+        assert_eq!(tree.resolve_node("marauder594"), Some(47175));
         // Attribute passives offer their three choices; the Witch reads some passives differently.
         assert!(node(20874).attribute);
         assert_eq!(node(20874).choices.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["Strength", "Dexterity", "Intelligence"]);
@@ -4172,7 +4002,7 @@ mod tests {
         for alloc in [by_effect, by_id] {
             let layout = TreeLayout::new(&tree, &alloc);
             assert_eq!(layout.node(60287).unwrap().stats, ["+2 to Level of all Skills with a Dexterity requirement"]);
-            assert_eq!((layout.unknown_allocated, layout.ascendancy_points), (0, 1));
+            assert_eq!((layout.unknown_ids.len(), layout.ascendancy_points), (0, 1));
         }
         // Master at Arms: the passives of a warband lie on top of those of the others, so only the chosen one's are drawn.
         let arms = || Allocation::default().class("Duelist").ascendancy("Master at Arms");
@@ -4237,7 +4067,7 @@ mod tests {
         let now = grown(&alloc);
         assert_eq!(now.each_ref().map(|n| n.name.as_str()), names);
         assert_eq!((now[0].stats.as_slice(), now[0].changed_by.as_deref()), (["30% increased Cold Damage".to_string(), "Damage Penetrates 6% Cold Resistance".to_string()].as_slice(), Some("Putrid Seed")));
-        assert_eq!(TreeLayout::new(&tree, &alloc).notables, ["Barbarism", "Corruption", "Dervish", "Heart of Ice"]);
+        assert_eq!(names_of(&TreeLayout::new(&tree, &alloc).summary.notables), ["Barbarism", "Corruption", "Dervish", "Heart of Ice"]);
         let steps = tree.levelling_order(None, &alloc);
         assert!(names.iter().all(|name| steps.iter().any(|s| s.name == *name)), "{steps:?}");
         // What it grew is drawn with its lines, taken or not, as in Path of Building.
@@ -4383,14 +4213,14 @@ mod tests {
     #[test]
     fn layout_counts_and_summary() {
         let layout = TreeLayout::new(&poe1(), &poe1_build());
-        assert_eq!(layout.unknown_allocated, 2);
+        assert_eq!(layout.unknown_ids.len(), 2);
         assert_eq!(layout.main_points.total(), 4, "31628, 33988, 58449 and the mastery; not the class start");
         assert_eq!(layout.ascendancy_points, 2, "not the ascendancy start");
-        assert_eq!(layout.notables, ["Born to Fight"]);
-        assert_eq!(layout.ascendancy_notables, ["Unflinching"]);
-        assert!(layout.keystones.is_empty());
+        assert_eq!(names_of(&layout.summary.notables), ["Born to Fight"]);
+        assert_eq!(names_of(&layout.summary.ascendancy_notables), ["Unflinching"]);
+        assert!(layout.summary.keystones.is_empty());
         let keystone = TreeLayout::new(&poe1(), &Allocation::new(["31961"]));
-        assert_eq!(keystone.keystones, ["Resolute Technique"]);
+        assert_eq!(names_of(&keystone.summary.keystones), ["Resolute Technique"]);
         // Multiple-choice options are free; their parent costs a point.
         let choice = TreeLayout::new(&poe1(), &Allocation::new(["35754", "15435", "30919"]).class("Scion").ascendancy("Ascendant"));
         assert_eq!((choice.ascendancy_points, choice.main_points.total()), (1, 0));
@@ -4475,8 +4305,8 @@ mod tests {
         assert!(!has(23710) && !has(59), "Lich");
         assert!(!has(47175) && !has(54447), "other class starts");
         assert!(!has(479) && !has(483), "Oracle-only nodes");
-        assert_eq!((layout.main_points.total(), layout.ascendancy_points, layout.unknown_allocated), (3, 2, 1));
-        assert_eq!(layout.ascendancy_notables, ["Gathering Winds"]);
+        assert_eq!((layout.main_points.total(), layout.ascendancy_points, layout.unknown_ids.len()), (3, 2, 1));
+        assert_eq!(names_of(&layout.summary.ascendancy_notables), ["Gathering Winds"]);
         assert_eq!(layout.node(61419).unwrap().radius_class, RadiusClass::Socket);
 
         let edge = |a: u32, b: u32| layout.edges.iter().find(|e| (e.from_id, e.to_id) == (a, b) || (e.from_id, e.to_id) == (b, a)).copied();
@@ -4572,7 +4402,7 @@ mod tests {
     }
 
     #[test]
-    fn bounds_and_hit_testing() {
+    fn bounds_enclose_the_nodes() {
         let tree = poe1();
         let layout = TreeLayout::new(&tree, &poe1_build());
         let all = layout.bounds;
@@ -4581,18 +4411,7 @@ mod tests {
         let main = layout.allocated_main_bounds.unwrap();
         // The Juggernaut subtree sits far to the left of the Marauder start.
         assert!(allocated.min[0] < -10800.0 && main.min[0] > -8500.0);
-        assert!(main.width() < allocated.width() && main.height() > 0.0);
         assert!(all.min[0] <= allocated.min[0] && all.max[0] >= allocated.max[0]);
-        let centre = main.centre();
-        assert!(centre[0] > main.min[0] && centre[0] < main.max[0]);
-
-        assert_eq!(layout.nearest(-2824.0, 1642.0, 30.0).unwrap().id, 47175);
-        assert_eq!(layout.nearest(-3150.0, 1650.0, 30.0).unwrap().id, 31628);
-        assert!(layout.nearest(-3000.0, 1500.0, 30.0).is_none());
-        // Hidden nodes cannot be hit: the Ranger start is not part of this layout.
-        assert!(layout.nearest(2844.17, 1642.43, 50.0).is_none());
-        // An unlimited search still returns the closest node.
-        assert_eq!(layout.nearest(-2800.0, 1600.0, 1.0e6).unwrap().id, 47175);
     }
 
     const POE1_3_13: &str = include_str!("../../../testdata/tree/poe1_3.13.0_clusters_trimmed.json");
@@ -4627,8 +4446,8 @@ mod tests {
         assert!(points.total > 100 && points.ascendancy >= 8, "{points:?}");
         assert_eq!(TreeLayout::new(&tree, &Allocation::default()).total_points, Some(points));
         assert_eq!(tree.jewel_slots().len(), 3);
-        assert!(tree.constants().contains_key("classes") || tree.constants().contains_key("characterAttributes") || !tree.constants().is_empty());
-        assert!(tree.stated_bounds().is_some());
+        assert!(!tree.constants.is_empty());
+        assert!(tree.bounds.is_some());
         assert!(tree.nodes().iter().any(|n| !n.reminder.is_empty()), "no reminder text");
         let class = tree.classes().iter().find(|c| c.name == "Marauder").unwrap();
         assert!(class.base_attributes.is_some());
@@ -4647,7 +4466,7 @@ mod tests {
 
         // Path of Building 2: string ids, attribute passives, class numbers, texture arrays.
         let p2 = PassiveTree::from_json(Game::Poe2, POE2_TITAN).unwrap();
-        assert_eq!(p2.node_by_string_id("Melee17").map(|n| n.id), Some(3936));
+        assert_eq!(p2.resolve_node("Melee17"), Some(3936));
         assert!(p2.node(38323).unwrap().attribute);
         assert_eq!(p2.node(38323).unwrap().choices.iter().map(|c| c.key.as_str()).collect::<Vec<_>>().len(), 3);
         let warrior = p2.classes().iter().find(|c| c.name == "Warrior").unwrap();

@@ -1,8 +1,5 @@
 //! Fetches the seat's current keymap over a short-lived Wayland connection.
 
-use std::fs::File;
-use std::os::unix::fs::FileExt;
-
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_keyboard, wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
@@ -61,15 +58,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
             if format != WEnum::Value(wl_keyboard::KeymapFormat::XkbV1) {
                 return;
             }
-            let mut buf = vec![0u8; size as usize];
-            // The compositor may hand out a sealed, read-only shm file; a
-            // positional read works on those without mapping it.
-            if File::from(fd).read_exact_at(&mut buf, 0).is_ok() {
-                while buf.last() == Some(&0) {
-                    buf.pop();
-                }
-                state.keymap = String::from_utf8(buf).ok();
-            }
+            state.keymap = wl::keymap_text(fd, size);
         }
     }
 }

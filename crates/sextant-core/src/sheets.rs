@@ -34,7 +34,7 @@ mod search;
 pub use search::{SheetHit, search_all_sheets, search_sheets};
 
 /// How a row should be emphasised.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SheetTone {
     /// A plain gain.
@@ -46,22 +46,20 @@ pub enum SheetTone {
 }
 
 /// One row of a sheet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct SheetRow {
     /// Content of the first column.
     pub label: String,
     /// Content of the remaining columns, one per entry of [`Sheet::columns`] after the first.
     pub cells: Vec<String>,
     /// Optional emphasis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<SheetTone>,
     /// Optional short marker to show beside the row (`choice, can be changed`, …).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
 }
 
 /// A reference table.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Sheet {
     /// Stable identifier, unique within a game (`betrayal`, `bandits`, …).
     pub id: String,
@@ -278,9 +276,6 @@ impl LabDifficulty {
     }
 }
 
-/// Front page of poelab.com, which publishes the daily Labyrinth layouts.
-pub const LAB_HOME_URL: &str = "https://www.poelab.com/";
-
 /// The poelab.com page showing today's layout of a Labyrinth difficulty, to be opened
 /// in a browser. Nothing is downloaded from that site by Sextant.
 ///
@@ -288,7 +283,7 @@ pub const LAB_HOME_URL: &str = "https://www.poelab.com/";
 /// [exile-leveling](https://github.com/HeartofPhos/exile-leveling) project uses
 /// (`web/src/components/FragmentStep/Fragment/index.tsx`, commit `d6951db0`). The site
 /// refuses automated requests, so they could not be re-checked from here; if one stops
-/// working, [`LAB_HOME_URL`] links to all four.
+/// working, <https://www.poelab.com/> links to all four.
 pub fn lab_url(difficulty: LabDifficulty) -> &'static str {
     match difficulty {
         LabDifficulty::Normal => "https://www.poelab.com/gtgax",
@@ -745,17 +740,10 @@ mod tests {
     }
 
     #[test]
-    fn sheets_serialise() {
-        let s = sheet(Game::Poe1, "betrayal").unwrap();
-        let back: Sheet = serde_json::from_str(&serde_json::to_string(s).unwrap()).unwrap();
-        assert_eq!(&back, s);
-    }
-
-    #[test]
     fn lab_links() {
         let urls: HashSet<&str> = LabDifficulty::ALL.iter().map(|d| lab_url(*d)).collect();
         assert_eq!(urls.len(), 4);
-        assert!(urls.iter().all(|u| u.starts_with(LAB_HOME_URL) && u.len() > LAB_HOME_URL.len()));
+        assert!(urls.iter().all(|u| u.strip_prefix("https://www.poelab.com/").is_some_and(|page| !page.is_empty())));
         assert_eq!(lab_url(LabDifficulty::Eternal), "https://www.poelab.com/wfbra");
         assert_eq!(LabDifficulty::Normal.label(), "Normal Labyrinth");
     }

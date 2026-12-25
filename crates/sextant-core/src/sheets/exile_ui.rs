@@ -79,9 +79,8 @@ fn dated(doc: &Map<String, Value>) -> String {
 
 /// `"1, 10, 10"` → `Clear + Black + Black`. `None` when a number is not in `names`.
 fn recipe(text: &str, names: &[&str]) -> Option<String> {
-    let parts: Option<Vec<&str>> = text.split(',').map(|n| n.trim().parse::<usize>().ok().and_then(|n| names.get(n.checked_sub(1)?).copied())).collect();
-    let parts = parts?;
-    if parts.is_empty() { None } else { Some(parts.join(" + ")) }
+    let parts = text.split(',').map(|n| n.trim().parse::<usize>().ok().and_then(|n| names.get(n.checked_sub(1)?).copied())).collect::<Option<Vec<&str>>>()?;
+    Some(parts.join(" + "))
 }
 
 /// PoE1 ring anoints: two oils → Blight tower enchantment.

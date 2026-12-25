@@ -96,13 +96,6 @@ impl Language {
     }
 }
 
-/// The languages whose copied items [`translate`] can read for a game. Path of Exile 1 has RePoE's
-/// export for all of them; Path of Exile 2 has Exiled Exchange 2's.
-pub fn languages(game: Game) -> &'static [Language] {
-    let _ = game;
-    &Language::ALL
-}
-
 // ---------------------------------------------------------------------------------------------
 // The words of the item text, shipped with Sextant.
 
@@ -882,7 +875,7 @@ impl LocaleTableBuilder {
             return Err(LocaleError("item_classes or base_items: not an object".into()));
         };
         let mut seen: HashMap<String, String> = HashMap::new();
-        for base in released_first(bases) {
+        for (_, base) in released_first_with_ids(bases) {
             let (Some(name), Some(class)) = (text(base, "name"), text(base, "item_class")) else { continue };
             let Some(class_name) = classes.get(&class).and_then(|c| text(c, "name")) else { continue };
             seen.entry(name).or_insert(class_name);
@@ -1067,10 +1060,6 @@ fn bounds(variant: &Value) -> Vec<Bounds> {
 
 fn released(base: &Value) -> bool {
     base.get("release_state").and_then(Value::as_str).is_none_or(|s| s == "released" || s == "legacy")
-}
-
-fn released_first(map: &serde_json::Map<String, Value>) -> impl Iterator<Item = &Value> {
-    released_first_with_ids(map).into_iter().map(|(_, v)| v)
 }
 
 fn released_first_with_ids(map: &serde_json::Map<String, Value>) -> Vec<(&String, &Value)> {
@@ -1414,12 +1403,9 @@ impl Translator<'_> {
         }
         if let Some(c) = w.requires.as_ref().and_then(|re| re.captures(line)) {
             let mut parts = Vec::new();
-            for (group, word) in [("level", "Level "), ("str", ""), ("dex", ""), ("int", "")] {
+            for (group, before, after) in [("level", "Level ", ""), ("str", "", " Str"), ("dex", "", " Dex"), ("int", "", " Int")] {
                 if let Some(n) = c.name(group) {
-                    parts.push(match group {
-                        "level" => format!("{word}{}", n.as_str()),
-                        _ => format!("{} {}", n.as_str(), match group { "str" => "Str", "dex" => "Dex", _ => "Int" }),
-                    });
+                    parts.push(format!("{before}{}{after}", n.as_str()));
                 }
             }
             if !parts.is_empty() && digits(line) == digits(&parts.join(" ")) {
@@ -1629,8 +1615,8 @@ mod tests {
     #[test]
     fn the_words_of_every_language_are_there() {
         for game in Game::ALL {
-            for lang in languages(game) {
-                let w = Words::new(game, *lang);
+            for lang in Language::ALL {
+                let w = Words::new(game, lang);
                 assert!(w.item_class.is_some() && w.rarity.is_some(), "{game:?} {lang:?}");
                 assert!(w.rarities.len() >= 6, "{game:?} {lang:?}: {:?}", w.rarities);
                 assert!(w.prefixes.len() >= 15, "{game:?} {lang:?}: {}", w.prefixes.len());

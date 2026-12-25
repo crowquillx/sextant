@@ -7,16 +7,17 @@
 //! plays a sound.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use sextant_core::Game;
-use sextant_net::merchant::{MERCHANT_MIN_POLL, MerchantClient, Sale, SaleLog};
+use sextant_net::merchant::{MERCHANT_MIN_POLL, MerchantClient, Sale, SaleLog, civil};
 use sextant_net::{NetError, Rates};
 
 use super::price::{Done, spawn};
 use super::stash::{net_text, scrub};
 use super::{Engine, Msg};
 use crate::config::Config;
+use crate::recover::unix_now;
 use crate::ui::model::*;
 use crate::ui::settings::Sound;
 
@@ -77,10 +78,6 @@ pub struct SalesError {
     pub wait: Option<Duration>,
 }
 
-fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
 pub(super) fn slug(text: &str) -> String {
     text.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect()
 }
@@ -88,7 +85,7 @@ pub(super) fn slug(text: &str) -> String {
 /// The log's file. The first account seen in a league uses the plain name (which is also the
 /// name earlier versions used); another account gets a file of its own.
 fn log_path(game: Game, league: &str, account: Option<&str>) -> PathBuf {
-    let game = if game == Game::Poe2 { "poe2" } else { "poe1" };
+    let game = game.short();
     let name = match account {
         Some(a) => format!("sales-{game}-{}-{}.json", slug(league), slug(a)),
         None => format!("sales-{game}-{}.json", slug(league)),
@@ -137,19 +134,8 @@ pub fn ago(secs: u64) -> String {
 
 /// `2026-03-09 14:05` of a Unix time shifted by `offset` seconds.
 pub fn stamp(secs: u64, offset: i64) -> String {
-    let t = (secs as i64 + offset).max(0);
-    let (days, rest) = (t.div_euclid(86_400), t.rem_euclid(86_400));
-    // Days since 1970-01-01 to a civil date (proleptic Gregorian).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", rest / 3600, (rest % 3600) / 60)
+    let (date, time) = civil((secs as i64 + offset).max(0) as u64);
+    format!("{date} {}", &time[..5])
 }
 
 /// The offset from UTC sales are shown in: the one set in the settings, or this computer's time
@@ -390,13 +376,9 @@ fn sale_toast(new: &[&Sale]) -> String {
 }
 
 impl Engine {
-    fn sales_account(&self) -> String {
-        sextant_net::stash::normalize_account_name(self.cfg.general.account.as_deref().unwrap_or_default())
-    }
-
     /// The open log of `game`'s current league for the signed-in account.
     fn book(&mut self, game: Game) -> &mut Book {
-        let (league, account) = (self.league(game), self.sales_account());
+        let (league, account) = (self.league(game), self.account_name());
         let at = match self.sales.books.iter().position(|b| b.game == game && b.league == league && b.account == account) {
             Some(i) => i,
             None => {
@@ -458,7 +440,7 @@ impl Engine {
             let (league, currency, offset) = (self.league(game), self.sales_currency(), self.sales_offset());
             let prices = self.g(game).prices.clone().filter(|p| p.league == league);
             let book = self.book(game);
-            let mut v = sales_view(&book.log, &SalesQuery { game, league: &league, window, filter: &filter, now: now_secs(), rates: prices.as_ref().map(|p| &p.rates), currency: &currency, utc_offset: offset });
+            let mut v = sales_view(&book.log, &SalesQuery { game, league: &league, window, filter: &filter, now: unix_now(), rates: prices.as_ref().map(|p| &p.rates), currency: &currency, utc_offset: offset });
             let full = (book.log.len() >= book.log.cap() && WINDOWS.get(window).is_some_and(|w| w.1.is_none()))
                 .then(|| format!("Only the newest {} sales are kept, so older ones are no longer counted here.", book.log.cap()));
             for note in [Some(book.note.clone()).filter(|n| !n.is_empty()), full].into_iter().flatten() {
@@ -473,7 +455,7 @@ impl Engine {
         view.expired = self.stash.expired;
         view.progress = if per.loading { "Refreshing your sales…".into() } else { String::new() };
         view.error = per.error.clone();
-        view.updated = per.read_at.map(|t| format!("Updated {}", ago(now_secs().saturating_sub(t)))).unwrap_or_default();
+        view.updated = per.read_at.map(|t| format!("Updated {}", ago(unix_now().saturating_sub(t)))).unwrap_or_default();
         view.poll = self.poll_line(game);
         (view.export_note, view.export_failed) = self.sales.export.clone();
         let urls: Vec<(String, String)> = view.rows.iter().filter(|r| !r.icon.is_empty()).map(|r| (r.icon.clone(), r.icon.clone())).collect();
@@ -484,7 +466,7 @@ impl Engine {
     /// Keeps the exchange rates just loaded with the sales made around now, so what those came
     /// to does not change as currencies rise and fall.
     pub(super) fn keep_sale_rates(&mut self, game: Game) {
-        let (league, account, currency) = (self.league(game), self.sales_account(), self.sales_currency());
+        let (league, account, currency) = (self.league(game), self.account_name(), self.sales_currency());
         let Some(prices) = self.g(game).prices.clone().filter(|p| p.league == league) else { return };
         let Some(book) = self.sales.books.iter_mut().find(|b| b.game == game && b.league == league && b.account == account) else { return };
         if book.log.keep_rates(&prices.rates, prices.fetched_at, &currency) > 0
@@ -542,10 +524,10 @@ impl Engine {
         per.error.clear();
         per.asked = Some(Instant::now());
         show(self);
-        let (cfg, league, account, bus) = (self.net_config(), self.league(game), self.sales_account(), self.bus.clone());
+        let (cfg, league, account, bus) = (self.net_config(), self.league(game), self.account_name(), self.bus.clone());
         spawn("sales", move || {
             // Asking for the history is also the check that the site accepts the session for
-            // this game (`MerchantClient::validate_session` is this very request).
+            // this game.
             let result = MerchantClient::new_for(game, &cfg, session).and_then(|c| c.history(&league)).map_err(|e| sales_error(&e));
             bus.post(Msg::Done(Done::Sales { game, league, account, manual, result }));
         });
@@ -555,9 +537,9 @@ impl Engine {
         let (key, label) = sales_status(game);
         self.sales.per[game as usize].loading = false;
         match result {
-            Ok(sales) if league == self.league(game) && account == self.sales_account() => {
+            Ok(sales) if league == self.league(game) && account == self.account_name() => {
                 let per = &mut self.sales.per[game as usize];
-                per.read_at = Some(now_secs());
+                per.read_at = Some(unix_now());
                 per.not_before = None;
                 per.ended = None;
                 let (notify, sound) = (self.cfg.sales.notify, self.cfg.sales.sound);
@@ -634,7 +616,7 @@ impl Engine {
             return;
         }
         let league = self.league(game);
-        let fallback = format!("sales-{}-{}-{}", if game == Game::Poe2 { "poe2" } else { "poe1" }, slug(&league), &stamp(now_secs(), self.sales_offset().at(now_secs()))[..10]);
+        let fallback = format!("sales-{}-{}-{}", game.short(), slug(&league), &stamp(unix_now(), self.sales_offset().at(unix_now()))[..10]);
         let path = Config::state_dir().join("exports").join(export_name(&name, &fallback));
         let book = self.book(game);
         let (count, csv) = (book.log.len(), book.log.to_csv());

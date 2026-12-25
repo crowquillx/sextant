@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 pub use config::{ConfigRequest, FallbackKeybind, ShortcutOverride, generate_config};
 
@@ -541,32 +541,6 @@ impl UmbrielClient {
         )?)
     }
 
-    /// Runs a compositor action with typed fields, e.g.
-    /// `action("window-focus", [("window", json!(id))])`.
-    pub fn action<'a>(
-        &self,
-        action: &str,
-        fields: impl IntoIterator<Item = (&'a str, Value)>,
-    ) -> Result<()> {
-        let mut request = Map::new();
-        request.insert("cmd".into(), json!("action"));
-        request.insert("action".into(), json!(action));
-        for (key, value) in fields {
-            request.insert(key.to_string(), value);
-        }
-        self.request(&Value::Object(request)).map(|_| ())
-    }
-
-    /// Runs a shell command through Umbriel's `spawn` action.
-    pub fn spawn(&self, command: &str) -> Result<()> {
-        self.action("spawn", [("command", json!(command))])
-    }
-
-    /// Focuses a window by id.
-    pub fn focus_window(&self, id: &str) -> Result<()> {
-        self.action("window-focus", [("window", json!(id))])
-    }
-
     /// Opens an event stream for the given families. The current state of
     /// each family arrives first.
     pub fn subscribe(&self, families: &[EventFamily]) -> Result<Subscription> {
@@ -622,11 +596,6 @@ pub(crate) mod testing {
             "layers" => json!({ "ok": fixture(LAYERS) }),
             "global-shortcuts" => json!({ "ok": fixture(SHORTCUTS) }),
             "focused-window" => json!({ "ok": fixture(WINDOWS)[0] }),
-            "focused-window-none" => json!({ "err": "no focused window" }),
-            "action" => match request["action"].as_str() {
-                Some("spawn") | Some("window-focus") => json!({ "ok": null }),
-                other => json!({ "err": format!("unknown action: {}", other.unwrap_or("")) }),
-            },
             _ => json!({ "err": "unknown command" }),
         }
     }
@@ -782,22 +751,12 @@ mod tests {
     fn requests_use_the_documented_wire_format() {
         let fake = FakeUmbriel::start();
         let client = fake.client();
-        client.spawn("sextant trigger price-check").unwrap();
-        client.focus_window("abc").unwrap();
         client
             .command("global-shortcuts-revoke", &["dev.sextant.Sextant"])
             .unwrap_err();
         let requests = fake.requests.lock().unwrap().clone();
         assert_eq!(
             requests[0],
-            json!({"cmd": "action", "action": "spawn", "command": "sextant trigger price-check"})
-        );
-        assert_eq!(
-            requests[1],
-            json!({"cmd": "action", "action": "window-focus", "window": "abc"})
-        );
-        assert_eq!(
-            requests[2],
             json!({"cmd": "global-shortcuts-revoke", "args": ["dev.sextant.Sextant"]})
         );
     }
@@ -807,14 +766,8 @@ mod tests {
         let fake = FakeUmbriel::start();
         let client = fake.client();
         assert!(
-            matches!(client.action("no-such-action", []), Err(Error::Ipc(m)) if m.contains("unknown action"))
+            matches!(client.command("no-such-command", &[]), Err(Error::Ipc(m)) if m.contains("unknown command"))
         );
-        // "no focused window" is an answer, not a failure.
-        let none = match client.command("focused-window-none", &[]) {
-            Err(Error::Ipc(message)) => message.contains("no focused window"),
-            _ => false,
-        };
-        assert!(none);
         let missing = UmbrielClient::with_socket("/nonexistent/umbriel.sock");
         assert!(matches!(missing.windows(), Err(Error::Unsupported { .. })));
     }

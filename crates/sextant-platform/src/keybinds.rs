@@ -34,7 +34,6 @@ use serde_json::Value;
 
 use crate::error::Result;
 use crate::keys::Chord;
-use crate::status::BackendState;
 #[cfg(target_os = "linux")]
 use crate::windows::hyprland;
 
@@ -67,12 +66,6 @@ pub struct HyprlandBind {
     pub dispatcher: String,
     /// The dispatcher's argument (`appid:name` for `global`).
     pub arg: String,
-    /// The bound key, as written in the configuration (may be empty for `code:` binds).
-    pub key: String,
-    /// Modifier bit mask in Hyprland's numbering.
-    pub modmask: u32,
-    /// The submap the bind lives in (empty for the default one).
-    pub submap: String,
 }
 
 /// Parses Hyprland's `j/binds` reply. Entries without a dispatcher are skipped.
@@ -92,12 +85,6 @@ pub fn parse_hyprland_binds(reply: &Value) -> Vec<HyprlandBind> {
         .map(|entry| HyprlandBind {
             dispatcher: text(entry, "dispatcher"),
             arg: text(entry, "arg"),
-            key: text(entry, "key"),
-            modmask: entry
-                .get("modmask")
-                .and_then(Value::as_u64)
-                .unwrap_or_default() as u32,
-            submap: text(entry, "submap"),
         })
         .collect()
 }
@@ -438,30 +425,6 @@ impl ShortcutWatchdog {
             || (self.confirmed.is_empty()
                 && matches!(self.health(), PortalHealth::NotDelivering { .. }))
     }
-
-    /// Forgets everything (after re-registering shortcuts or changing binds).
-    pub fn reset(&mut self) {
-        *self = ShortcutWatchdog::new(self.grace);
-    }
-
-    /// The health as a settings line. `remedy` is what to tell the user when
-    /// shortcuts are not delivered (a bind snippet hint on Hyprland, "check
-    /// the shortcut in your desktop's settings" elsewhere).
-    pub fn state(&self, remedy: &str) -> BackendState {
-        match self.health() {
-            PortalHealth::Healthy => BackendState::Working,
-            PortalHealth::Unconfirmed => BackendState::degraded_with(
-                "shortcuts are registered with the portal, but none has fired yet",
-                remedy,
-            ),
-            PortalHealth::NotDelivering { id, misses } => BackendState::unavailable(
-                format!(
-                    "the keys for `{id}` were pressed {misses} times and the portal did not deliver them"
-                ),
-                remedy,
-            ),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -486,7 +449,6 @@ mod watchdog_tests {
         w.physical("a", t + ms(2010));
         assert_eq!(w.poll(t + ms(3000)), PortalHealth::Healthy);
         assert!(!w.should_fall_back("a"));
-        assert!(w.state("x").is_working());
     }
 
     #[test]
@@ -507,9 +469,6 @@ mod watchdog_tests {
         assert!(w.should_fall_back("a"));
         // Nothing ever fired, so the other shortcuts are suspect too.
         assert!(w.should_fall_back("b"));
-        let state = w.state("add the binds from Settings → Hotkeys");
-        assert_eq!(state.label(), "unavailable");
-        assert_eq!(state.remedy(), Some("add the binds from Settings → Hotkeys"));
         // An activation clears the verdict for that shortcut.
         w.fired("a", t + ms(2000));
         assert_eq!(w.poll(t + ms(2100)), PortalHealth::Healthy);
@@ -533,7 +492,7 @@ mod watchdog_tests {
         assert!(w.should_fall_back("unbound"));
         assert!(!w.should_fall_back("works"));
         // A held key reported twice before the poll is one press.
-        w.reset();
+        let mut w = ShortcutWatchdog::new(ms(400));
         w.physical("a", t);
         w.physical("a", t + ms(100));
         w.poll(t + ms(1000));
@@ -630,9 +589,6 @@ mod tests {
             HyprlandBind {
                 dispatcher: "global".into(),
                 arg: "dev.sextant.Sextant:price-check".into(),
-                key: "D".into(),
-                modmask: 8,
-                submap: String::new(),
             }
         );
         let registered = parse_hyprland_global_shortcuts(&json!([

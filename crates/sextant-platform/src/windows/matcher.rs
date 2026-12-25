@@ -114,25 +114,9 @@ pub struct GameMatcher {
 
 impl GameMatcher {
     /// A matcher with the given user rules (earlier rules win). Rules that
-    /// would match every window are ignored by [`classify`](Self::classify);
-    /// [`invalid_rules`](Self::invalid_rules) lists them.
+    /// would match every window are ignored by [`classify`](Self::classify).
     pub fn new(rules: Vec<WindowRule>) -> GameMatcher {
         GameMatcher { rules }
-    }
-
-    /// The user rules.
-    pub fn rules(&self) -> &[WindowRule] {
-        &self.rules
-    }
-
-    /// Indices of rules that match everything and are therefore ignored.
-    pub fn invalid_rules(&self) -> Vec<usize> {
-        self.rules
-            .iter()
-            .enumerate()
-            .filter(|(_, rule)| rule.validate().is_err())
-            .map(|(index, _)| index)
-            .collect()
     }
 
     /// Which game a window belongs to: the first matching user rule, else
@@ -197,7 +181,6 @@ mod tests {
         let matcher: GameMatcher =
             serde_json::from_str(r#"[{"game":"poe1","class":"*"},{"game":"poe2","title":"My PoE2"}]"#)
                 .unwrap();
-        assert_eq!(matcher.invalid_rules(), vec![0]);
         assert_eq!(matcher.classify("firefox", "news"), None);
         assert_eq!(matcher.classify("anything", "my poe2"), Some(Game::Poe2));
         assert_eq!(

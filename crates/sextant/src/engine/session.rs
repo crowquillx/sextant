@@ -4,12 +4,13 @@
 use std::time::SystemTime;
 
 use sextant_core::Game;
-use sextant_log::{AreaKind, EventKind, LogEvent, LogTime, MapRun, SessionTracker, Splits};
+use sextant_log::{AreaKind, EventKind, LogEvent, LogTime, MapRun, Splits};
 
 use super::Engine;
 use super::guide::act_label;
 use super::listing::{fmt_clock, fmt_span};
 use super::logwatch::{clock, day_clock, long_span};
+use crate::pob::thousands;
 use crate::ui::model::*;
 use crate::ui::panel::Tab;
 
@@ -123,7 +124,7 @@ impl Engine {
         let game = self.active;
         let show_game = self.cfg.general.game == crate::config::GameChoice::Both;
         let show_guide = hud.guide && self.guide_in_area(game);
-        let mut view = HudView { poe2: self.g(game).game == Game::Poe2, show_game, show_guide, show_session: hud.session, ..HudView::default() };
+        let mut view = HudView { poe2: game == Game::Poe2, show_game, show_guide, show_session: hud.session, ..HudView::default() };
         if show_guide {
             self.hud_guide(&mut view);
         }
@@ -313,10 +314,10 @@ impl Engine {
             put("/age", long_span(v));
         }
         if let Some(v) = sum.total_deaths {
-            put("/deaths", grouped(u64::from(v)));
+            put("/deaths", thousands(f64::from(v)));
         }
         if let Some(v) = sum.total_kills {
-            put("/kills", grouped(v));
+            put("/kills", thousands(v as f64));
         }
         let x = &book.extras;
         if x.passives_allocated + x.passives_refunded > 0 {
@@ -454,7 +455,7 @@ impl Engine {
     }
 
     /// The panel opened one of the three sections: fill it now rather than at the next tick.
-    pub(super) fn log_panel(&mut self, _open: bool) {
+    pub(super) fn log_panel(&mut self) {
         self.logs.panel = None;
         self.refresh_log_panel();
     }
@@ -483,7 +484,7 @@ impl Engine {
             ctx.log.book.say(now, "Session paused", Tone::Neutral);
         } else {
             // The clock starts again with the next event; this one changes nothing else.
-            resume(&mut ctx.session, now);
+            ctx.session.resume(now);
             ctx.last_log = Some(now);
             ctx.last_log_at = Some(std::time::Instant::now());
             ctx.log.book.say(now, "Session resumed", Tone::Neutral);
@@ -563,30 +564,13 @@ impl Engine {
             Game::Poe1 => self.cfg.general.poe1_character = name,
             Game::Poe2 => self.cfg.general.poe2_character = name,
         }
-        if let Err(e) = self.cfg.save() {
-            self.toast(format!("Cannot save settings: {e}"), Tone::Bad, 5);
-        }
-        let cfg = self.cfg.clone();
-        self.ui.update_settings(move |s| s.set_config(cfg));
+        self.save_settings();
         self.apply_character(game);
         self.sync_guide(game);
         self.build_level_changed(game);
         self.refresh_hud();
         self.refresh_log_panel();
     }
-}
-
-/// `n` with a comma between each three digits: 1,204,311.
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// The session on one line, to paste into a chat: time played, maps and their pace, deaths,
@@ -634,15 +618,10 @@ pub fn earlier_rows(earlier: &[super::logwatch::PastSession]) -> Vec<(String, St
         .collect()
 }
 
-/// Starts a paused session clock at `now`, counting nothing of the pause.
-pub fn resume(session: &mut SessionTracker, now: LogTime) {
-    session.resume(now);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sextant_log::parse_line;
+    use sextant_log::{SessionTracker, parse_line};
 
     fn line(clock: &str, payload: &str) -> LogEvent {
         parse_line(&format!("2026/12/07 {clock} 1 abc [INFO Client 1] {payload}"), Game::Poe1).unwrap_or_else(|| panic!("unparsed: {payload}"))
@@ -672,7 +651,7 @@ mod tests {
         let paused = s.summary(Some(t(10, 30, 0)));
         assert!(paused.paused);
         assert_eq!(paused.secs_in_maps, 180, "nothing is counted while paused");
-        resume(&mut s, t(10, 30, 0));
+        s.resume(t(10, 30, 0));
         let after = s.summary(Some(t(10, 31, 0)));
         assert!(!after.paused);
         assert_eq!(after.secs_in_maps, 240, "the break is not counted, the minute after it is");
@@ -688,7 +667,7 @@ mod tests {
         // Quiet since 10:03; the live clock stopped at the stale limit (10:13).
         let shown = s.summary(Some(t(10, 40, 0))).secs_in_maps;
         assert_eq!(shown, 120 + 600);
-        resume(&mut s, t(10, 40, 0));
+        s.resume(t(10, 40, 0));
         assert_eq!(s.summary(Some(t(10, 40, 0))).secs_in_maps, shown, "resuming neither adds the break nor takes back what was shown");
         assert_eq!(s.summary(Some(t(10, 41, 0))).secs_in_maps, shown + 60);
     }
@@ -718,7 +697,7 @@ mod tests {
         let sum = s.summary(Some(LogTime::new(2026, 12, 7, 10, 4, 0)));
         assert_eq!(summary_line(&sum), "Session 4m 0s · 1 map (15.0 an hour, 3m 0s each) · 1 death · Me");
         assert_eq!(summary_line(&SessionTracker::new(Game::Poe1).summary(None)), "", "nothing played, nothing to share");
-        assert_eq!((grouped(0), grouped(999), grouped(1000), grouped(1_204_311)), ("0".into(), "999".into(), "1,000".into(), "1,204,311".into()));
+        assert_eq!((thousands(0.0), thousands(999.0), thousands(1000.0), thousands(1_204_311.0)), ("0".into(), "999".into(), "1,000".into(), "1,204,311".into()));
     }
 
     #[test]

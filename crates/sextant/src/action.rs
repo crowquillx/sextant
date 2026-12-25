@@ -1,7 +1,5 @@
 //! Everything a hotkey, the CLI, the tray or a compositor keybind can ask the app to do.
 
-use std::fmt;
-
 /// A user-triggerable action. `id()` is the stable name used in the config file, on the CLI
 /// (`sextant trigger <id>`) and as the portal shortcut id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -266,12 +264,6 @@ impl Action {
                 | Action::TradeHideout
                 | Action::Command(_)
         )
-    }
-}
-
-impl fmt::Display for Action {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.id())
     }
 }
 

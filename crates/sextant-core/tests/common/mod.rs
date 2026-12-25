@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use sextant_core::locale::{Language, LocaleTable, LocaleTableBuilder, detect, translate};
-use sextant_core::{Game, GameData, ParsedItem, parse_item};
+use sextant_core::{Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, parse_item};
 
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -34,6 +34,10 @@ pub fn fixture(game: Game, name: &str) -> String {
 
 pub fn item(game: Game, name: &str) -> ParsedItem {
     parse_item(&fixture(game, name), game, data(game)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+pub fn suggest(game: Game, name: &str, profile: Profile) -> PriceQuery {
+    PriceQuery::suggest(&item(game, name), profile, &QueryDefaults::default())
 }
 
 pub fn all_fixtures(game: Game) -> Vec<(String, String)> {

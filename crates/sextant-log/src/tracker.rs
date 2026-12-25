@@ -3,8 +3,9 @@
 
 use crate::area::{AreaKind, classify_area, normalize_area_id};
 use crate::event::{EventKind, LogEvent, LogTime, ServerKind};
-use crate::whisper::{OfferKind, TradeOffer, parse_trade_whisper};
+use crate::whisper::{TradeOffer, parse_trade_whisper};
 use serde::{Deserialize, Serialize};
+use sextant_core::csv::csv_field;
 use sextant_core::game::Game;
 use std::collections::HashMap;
 
@@ -90,11 +91,6 @@ impl TradeRequest {
         (!self.whisper.is_empty()).then(|| format!("@{} {}", self.player, self.whisper))
     }
 
-    /// The most recent follow-up message.
-    pub fn last_message(&self) -> Option<&TradeMessage> {
-        self.chat.last()
-    }
-
     /// Seconds since the request was first received.
     pub fn age_secs(&self, now: LogTime) -> i64 {
         now.secs_since(self.received).max(0)
@@ -124,14 +120,6 @@ pub struct CompletedTrade {
     pub league: Option<String>,
     /// Seconds between the first whisper and the completed trade.
     pub duration_secs: i64,
-}
-
-fn csv_field(s: &str) -> String {
-    // Names and items come from other players' whispers. A field starting with =, +, -, @, a
-    // tab or a carriage return would be run as a formula by spreadsheet programs.
-    let risky = s.starts_with(['=', '+', '-', '@', '\t', '\r']) && s.parse::<f64>().is_err();
-    let s = if risky { format!("'{s}") } else { s.to_string() };
-    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
 }
 
 fn csv_num(n: Option<f64>) -> String {
@@ -614,11 +602,6 @@ impl TradeTracker {
         }
         out
     }
-
-    /// `true` when the offer is a bulk exchange (helper for UI icons).
-    pub fn is_bulk(request: &TradeRequest) -> bool {
-        request.offer.kind == OfferKind::Bulk
-    }
 }
 
 #[cfg(test)]
@@ -702,7 +685,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(t.requests().len(), 1);
-        assert!(TradeTracker::is_bulk(&t.requests()[0]));
+        assert_eq!(t.requests()[0].offer.kind, crate::whisper::OfferKind::Bulk);
         // Nobody present and no outgoing request: an accept cannot be attributed.
         assert_eq!(t.feed(&ev("12:00:40", ": Trade accepted.")), Some(TradeChange::Unattributed { accepted: true }));
         assert_eq!(t.requests().len(), 1);

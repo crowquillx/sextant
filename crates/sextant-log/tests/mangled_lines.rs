@@ -16,9 +16,7 @@ fn real_lines() -> Vec<(Game, String)> {
         for row in std::fs::read_to_string(root().join(table)).unwrap().lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
             let cells: Vec<&str> = row.split('\t').collect();
             let game = if cells[0] == "poe2" { Game::Poe2 } else { Game::Poe1 };
-            if let Some(line) = cells.last() {
-                out.push((game, (*line).to_owned()));
-            }
+            out.push((game, cells[cells.len() - 1].to_owned()));
         }
     }
     out

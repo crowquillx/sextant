@@ -379,7 +379,11 @@ fn inner_clipboard_round_trip() {
 }
 
 fn wl_copy(args: &[&str], data: &[u8]) {
-    let mut copy = Command::new("wl-copy")
+    pipe_into("wl-copy", args, data);
+}
+
+fn pipe_into(program: &str, args: &[&str], data: &[u8]) {
+    let mut copy = Command::new(program)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -453,28 +457,14 @@ fn inner_clipboard_puts_back_more_than_text() {
 #[test]
 #[ignore = "runs inside labwc_suite"]
 fn inner_xwayland_client_clipboard_and_keys() {
-    if !inside() {
-        return;
-    }
-    if !["Xwayland", "xev", "xclip"]
-        .iter()
-        .all(|program| installed(program))
-    {
-        eprintln!("skipping: Xwayland, xev and xclip are needed");
+    if !inside() || !x11_tools() {
         return;
     }
     let watcher = FocusWatcher::spawn().unwrap();
     let log_path = scratch("xev.log");
     let log = std::fs::File::create(&log_path).unwrap();
     // xev stands in for the game: an X11 window that has keyboard focus.
-    let xev = Helper(
-        Command::new("xev")
-            .args(["-name", "Path of Exile"])
-            .stdout(log)
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
+    let xev = spawn_xev("Path of Exile", log.into());
     let window = wait_focus(&watcher, "xev focused", |w| {
         w.is_some_and(|w| w.title == "Path of Exile")
     })
@@ -490,18 +480,7 @@ fn inner_xwayland_client_clipboard_and_keys() {
     // X11 -> Wayland: what the game does on Ctrl+C. wlroots only bridges an
     // X11 selection while an X11 window is focused, as the game would be.
     let mark = clipboard.mark();
-    let mut xclip = Command::new("xclip")
-        .args(["-selection", "clipboard", "-i"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    std::io::Write::write_all(
-        xclip.stdin.as_mut().unwrap(),
-        "Item Class: Rings\nRarity: Unique".as_bytes(),
-    )
-    .unwrap();
-    drop(xclip.stdin.take());
-    assert!(xclip.wait().unwrap().success());
+    xclip_copy(&[], b"Item Class: Rings\nRarity: Unique");
     let seen = clipboard.wait_for_change_since(mark, Duration::from_secs(5), |text| {
         text.contains("Rarity:")
     });
@@ -594,17 +573,8 @@ fn spawn_xev(title: &str, log: Stdio) -> Helper {
 }
 
 fn xclip_copy(args: &[&str], data: &[u8]) {
-    let mut xclip = Command::new("xclip")
-        .args(["-selection", "clipboard", "-i"])
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    std::io::Write::write_all(xclip.stdin.as_mut().unwrap(), data).unwrap();
-    drop(xclip.stdin.take());
-    assert!(xclip.wait().unwrap().success());
+    let args = [&["-selection", "clipboard", "-i"][..], args].concat();
+    pipe_into("xclip", &args, data);
 }
 
 /// The X11 CLIPBOARD backend (the GNOME path), with xclip as the other client.

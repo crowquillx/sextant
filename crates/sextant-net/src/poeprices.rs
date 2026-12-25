@@ -145,9 +145,6 @@ pub const SERVICE_GONE: &str = "poeprices.info is not answering as a price servi
 pub struct PoePricesClient {
     transport: Arc<dyn Transport>,
     user_agent: String,
-    base_url: String,
-    /// Value of the `s=` (source) parameter that tells the service which tool is asking.
-    pub source: String,
 }
 
 impl PoePricesClient {
@@ -160,18 +157,15 @@ impl PoePricesClient {
     /// Client on a custom transport.
     pub fn with_transport(transport: Arc<dyn Transport>, user_agent: &str) -> Self {
         let user_agent = if user_agent.is_empty() { DEFAULT_USER_AGENT } else { user_agent };
-        Self { transport, user_agent: user_agent.to_string(), base_url: "https://www.poeprices.info".into(), source: "sextant".into() }
+        Self { transport, user_agent: user_agent.to_string() }
     }
 
-    /// Request URL for an item: `…/api?l={league}&i={base64 item text}&s={source}`.
+    /// Request URL for an item: `…/api?l={league}&i={base64 item text}&s=sextant`; `s` tells the
+    /// service which tool is asking.
     /// The text is sent as given; [`PoePricesClient::estimate`] cleans it first.
     pub fn url(&self, league: &str, item_text: &str) -> String {
         let encoded = base64::engine::general_purpose::STANDARD.encode(item_text.as_bytes());
-        let mut url = format!("{}/api?l={}&i={}", self.base_url, url_encode(league), url_encode(&encoded));
-        if !self.source.is_empty() {
-            url.push_str(&format!("&s={}", url_encode(&self.source)));
-        }
-        url
+        format!("https://www.poeprices.info/api?l={}&i={}&s=sextant", url_encode(league), url_encode(&encoded))
     }
 
     /// Asks for an estimate. `item_text` is the in-game copy of a PoE1 rare item,
@@ -322,9 +316,5 @@ mod tests {
         assert!(matches!(c.estimate("Covens", "  "), Err(NetError::InvalidInput(_))));
         assert!(matches!(c.estimate("Mine (PL1234)", "x"), Err(NetError::InvalidInput(_))));
         assert_eq!(t.sent().len(), 3);
-        // No source configured: the parameter is left out.
-        let mut bare = PoePricesClient::with_transport(t.clone(), "");
-        bare.source.clear();
-        assert!(!bare.url("Covens", "x").contains("&s="));
     }
 }

@@ -45,12 +45,6 @@ pub const VERSION_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Shortest whole-request timeout used for these multi-megabyte documents.
 const MIN_TIMEOUT: Duration = Duration::from_secs(90);
 
-impl From<ModRefError> for NetError {
-    fn from(e: ModRefError) -> Self {
-        NetError::Decode(e.to_string())
-    }
-}
-
 /// Paths, relative to [`REPOE_ORIGIN`], of the documents one game's table is built from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoeFiles {
@@ -107,24 +101,12 @@ pub struct CachedModTable {
     pub from_cache: bool,
 }
 
-/// Serialises a table into the compact form stored in the cache.
-pub fn to_compact_json(table: &ModTable) -> String {
-    table.to_compact_json()
-}
-
-/// Restores a table from its compact form; [`NetError::Decode`] when the text is not one
-/// or was written by an unknown version of the format.
-pub fn from_compact_json(json: &str) -> Result<ModTable, NetError> {
-    Ok(ModTable::from_compact_json(json)?)
-}
-
 /// Client for the RePoE exports of one game.
 #[derive(Clone)]
 pub struct RepoeClient {
     game: Game,
     transport: Arc<dyn Transport>,
     user_agent: String,
-    base_url: String,
     max_age: Duration,
 }
 
@@ -139,13 +121,7 @@ impl RepoeClient {
     /// Client on a custom transport.
     pub fn with_transport(game: Game, transport: Arc<dyn Transport>, user_agent: &str) -> Self {
         let user_agent = if user_agent.is_empty() { DEFAULT_USER_AGENT } else { user_agent };
-        Self { game, transport, user_agent: user_agent.to_string(), base_url: REPOE_ORIGIN.to_string(), max_age: DEFAULT_REPOE_MAX_AGE }
-    }
-
-    /// Same client against another origin (tests, mirrors).
-    pub fn with_base_url(mut self, base_url: &str) -> Self {
-        self.base_url = base_url.trim_end_matches('/').to_string();
-        self
+        Self { game, transport, user_agent: user_agent.to_string(), max_age: DEFAULT_REPOE_MAX_AGE }
     }
 
     /// Same client with another maximum age for the cached table.
@@ -154,14 +130,9 @@ impl RepoeClient {
         self
     }
 
-    /// Game served by this client.
-    pub fn game(&self) -> Game {
-        self.game
-    }
-
     /// Absolute URL of a document path.
     pub fn url(&self, path: &str) -> String {
-        format!("{}/{}", self.base_url, path.trim_start_matches('/'))
+        format!("{REPOE_ORIGIN}/{}", path.trim_start_matches('/'))
     }
 
     /// Cache key of the reduced table.
@@ -242,7 +213,7 @@ impl RepoeClient {
         let cache = cache.clone().with_max_age(self.max_age);
         let key = self.table_key();
         // A copy in an older form is rebuilt too, but still serves while that fails.
-        let existing = cache.read(&key).and_then(|c| from_compact_json(&c.body).ok().filter(|t| t.game() == self.game).map(|t| (c.stale || t.is_outdated(), t, c.age)));
+        let existing = cache.read(&key).and_then(|c| ModTable::from_compact_json(&c.body).ok().filter(|t| t.game() == self.game).map(|t| (c.stale || t.is_outdated(), t, c.age)));
         if let Some((false, table, age)) = existing {
             return Ok(CachedModTable { table, age, stale: false, from_cache: true });
         }
@@ -274,7 +245,7 @@ impl RepoeClient {
         let version = self.game_version(cache);
         let table = self.build_table(cache)?.of_version(version);
         // A failed write must not hide a successful build.
-        if cache.write(&self.table_key(), &to_compact_json(&table)).is_ok() {
+        if cache.write(&self.table_key(), &table.to_compact_json()).is_ok() {
             self.forget_documents(cache);
         }
         Ok(CachedModTable { table, age: Duration::ZERO, stale: false, from_cache: false })
@@ -361,7 +332,7 @@ mod tests {
         assert_eq!(mock.sent().len(), 6);
         let recipes = first.table.recipes();
         assert!(!recipes.bench.is_empty() && !recipes.essences.is_empty() && !recipes.fossils.is_empty());
-        assert_eq!(from_compact_json(&to_compact_json(&first.table)).unwrap(), first.table);
+        assert_eq!(ModTable::from_compact_json(&first.table.to_compact_json()).unwrap(), first.table);
     }
 
     #[test]
@@ -418,7 +389,7 @@ mod tests {
         let err = client.mod_table(&cache).unwrap_err();
         assert!(matches!(&err, NetError::Decode(m) if m.contains("base_items.min.json")), "{err}");
         assert!(cache.read("poe1_repoe_base_items").is_none());
-        assert!(from_compact_json("{}").is_err());
+        assert!(ModTable::from_compact_json("{}").is_err());
     }
 
     #[test]
@@ -512,7 +483,7 @@ mod tests {
         let (client, mock) = client(Game::Poe1);
         push_game(&mock, Game::Poe1);
         let table = client.mod_table(&cache).unwrap().table;
-        let mut old: serde_json::Value = serde_json::from_str(&to_compact_json(&table)).unwrap();
+        let mut old: serde_json::Value = serde_json::from_str(&table.to_compact_json()).unwrap();
         old["version"] = 2.into();
         old.as_object_mut().unwrap().remove("recipes");
         cache.write("poe1_modref", &old.to_string()).unwrap();
@@ -531,10 +502,7 @@ mod tests {
     #[test]
     fn urls_and_file_lists() {
         let (client, _) = client(Game::Poe2);
-        assert_eq!(client.game(), Game::Poe2);
         assert_eq!(client.url("/poe2/mods.min.json"), "https://repoe-fork.github.io/poe2/mods.min.json");
-        let mirrored = client.clone().with_base_url("http://localhost:1/x/");
-        assert_eq!(mirrored.url("mods.min.json"), "http://localhost:1/x/mods.min.json");
         assert_eq!(
             RepoeFiles::for_game(Game::Poe1).all(),
             ["base_items.min.json", "crafting_bench_options.min.json", "essences.min.json", "fossils.min.json", "mods.min.json", "stat_translations.min.json"]

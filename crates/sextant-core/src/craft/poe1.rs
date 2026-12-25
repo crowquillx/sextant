@@ -522,8 +522,7 @@ impl<'a> Bench<'a> {
         let mut out = Vec::new();
         for p in &prefixes {
             for s in &suffixes {
-                let mut set: Vec<usize> = (0..self.current.len()).filter(|i| self.current[*i].fractured || p.contains(i) || s.contains(i)).collect();
-                set.sort_unstable();
+                let set: Vec<usize> = (0..self.current.len()).filter(|i| self.current[*i].fractured || p.contains(i) || s.contains(i)).collect();
                 out.push((each, set));
             }
         }
@@ -712,7 +711,7 @@ impl<'a> Bench<'a> {
     }
 
     /// A reforge of the whole item that keeps what it must.
-    fn reforge(&self, limits: [u32; 2], factor: impl Fn(&ModFamily, &ModTier) -> f64, first: Option<&dyn Fn(&ModFamily) -> bool>) -> Option<Vec<Added>> {
+    fn reforge(&self, limits: [u32; 2], totals: &[(f64, u32)], factor: impl Fn(&ModFamily, &ModTier) -> f64, first: Option<&dyn Fn(&ModFamily) -> bool>) -> Option<Vec<Added>> {
         let kept = self.kept(true);
         let starts: Vec<Start> = kept.iter().map(|(p, set)| self.start(*p, limits, set)).collect();
         // Only a full lock or a fracture makes it certain which tags stay.
@@ -721,7 +720,7 @@ impl<'a> Bench<'a> {
         // Harvest's type-guaranteed reforges respect "Cannot roll Attack/Caster" (3.27); plain
         // Chaos/Alteration reforges wipe that suffix first unless suffixes cannot be changed.
         let no_roll = if first.is_some() { [self.no_attack || self.implicit_no_attack, self.no_caster || self.implicit_no_caster] } else { self.kept_no_roll(&sure) };
-        self.roll(&self.candidates_with(&mods, no_roll, factor), &starts, &self.totals(limits), first)
+        self.roll(&self.candidates_with(&mods, no_roll, factor), &starts, totals, first)
     }
 
     /// The modifiers one of which may be removed, with the chance of each.
@@ -755,8 +754,7 @@ impl<'a> Bench<'a> {
                 Some("Works on equipment and jewels only.".into())
             }
             Craft::Implicit | Craft::Eldritch | Craft::Dominance if !self.takes_eldritch() => Some("Works on body armours, boots, gloves and helmets only.".into()),
-            Craft::Transmutation if !normal => needs("Normal"),
-            Craft::Alchemy if !normal => needs("Normal"),
+            Craft::Transmutation | Craft::Alchemy if !normal => needs("Normal"),
             Craft::Alteration | Craft::Augmentation | Craft::Regal if !magic => needs("Magic"),
             Craft::Chaos | Craft::Exalted | Craft::Influence | Craft::Reforge | Craft::Swap | Craft::Beast | Craft::Fracturing if !rare => needs("Rare"),
             Craft::Annulment | Craft::Scouring | Craft::Dominance if normal => needs("Magic or Rare"),
@@ -803,11 +801,11 @@ impl<'a> Bench<'a> {
         let mut reforged = None;
         match choice.craft {
             Craft::Transmutation | Craft::Alteration => {
-                out.adds = self.reforge(self.magic_limits, plain, None).unwrap_or_default();
+                out.adds = self.reforge(self.magic_limits, &self.totals(self.magic_limits), plain, None).unwrap_or_default();
                 reforged = Some(self.magic_limits);
             }
             Craft::Alchemy | Craft::Chaos => {
-                out.adds = self.reforge(self.rare_limits, plain, None).unwrap_or_default();
+                out.adds = self.reforge(self.rare_limits, &self.totals(self.rare_limits), plain, None).unwrap_or_default();
                 reforged = Some(self.rare_limits);
             }
             Craft::Augmentation | Craft::Exalted | Craft::Regal => {
@@ -866,7 +864,7 @@ impl<'a> Bench<'a> {
                 match HARVEST.get(grade) {
                     Some(h) => {
                         let guaranteed = |f: &ModFamily| has(&f.tags, h.tag);
-                        match self.reforge(self.rare_limits, plain, Some(&guaranteed)) {
+                        match self.reforge(self.rare_limits, &self.totals(self.rare_limits), plain, Some(&guaranteed)) {
                             Some(adds) => out.adds = adds,
                             None => return blocked(format!("No {} modifier can roll on this item.", h.label)),
                         }
@@ -1029,16 +1027,12 @@ impl<'a> Bench<'a> {
         let like = |f: &ModFamily| self.current.iter().any(|c| overlap(&c.groups, &f.groups));
         let least = if self.is_jewel() { 3 } else { 4 };
         let total = (self.current.len() as u32).max(least).min(self.rare_limits[0] + self.rare_limits[1]);
-        let kept = self.kept(true);
-        let starts: Vec<Start> = kept.iter().map(|(p, set)| self.start(*p, self.rare_limits, set)).collect();
-        let sure: Vec<usize> = self.everything().into_iter().filter(|i| kept.iter().all(|(_, set)| set.contains(i))).collect();
-        let mods = self.pool(&sure, &[]);
-        let pool = self.candidates_with(&mods, self.kept_no_roll(&sure), |f, _| match (like(f), more) {
+        let factor = |f: &ModFamily, _: &ModTier| match (like(f), more) {
             (false, _) => 1.0,
             (true, true) => 10.0,
             (true, false) => 0.1,
-        });
-        self.roll(&pool, &starts, &[(1.0, total)], None).unwrap_or_default()
+        };
+        self.reforge(self.rare_limits, &[(1.0, total)], factor, None).unwrap_or_default()
     }
 
     fn fossils(&self, choice: &Choice, out: &mut Outcome) -> Result<(), String> {
@@ -1247,23 +1241,22 @@ impl<'a> Bench<'a> {
 
     fn eldritch(&self, side: Affix, grade: usize, out: &mut Outcome) -> Result<(), String> {
         let on = |i: usize| self.current[i].affix == Some(side);
-        let limits = if self.rarity == Rarity::Rare { self.rare_limits } else { self.magic_limits };
         let what = if side == Affix::Prefix { "prefixes" } else { "suffixes" };
         match grade {
             0 | 1 if self.rarity != Rarity::Rare => return Err("Needs a Rare item.".into()),
             0 => {
                 let stays: Vec<usize> = self.everything().into_iter().filter(|&i| !on(i) || self.current[i].fractured).collect();
-                let mut start = self.start(1.0, limits, &stays);
+                let mut start = self.start(1.0, self.rare_limits, &stays);
                 start.free[1 - side_index(side)] = 0;
                 let mods = self.pool(&stays, &[]);
-                out.adds = self.roll(&self.candidates(&mods, |_, _| 1.0), &[start], &self.totals(limits), None).unwrap_or_default();
+                out.adds = self.roll(&self.candidates(&mods, |_, _| 1.0), &[start], &self.totals(self.rare_limits), None).unwrap_or_default();
                 out.notes.push(format!("Only the {what} are reforged. How many come is not published; these chances take the usual 4, 5 or 6 for the whole item, as Craft of Exile does."));
             }
             1 => {
-                if self.free(limits, &self.everything())[side_index(side)] == 0 {
+                if self.free(self.rare_limits, &self.everything())[side_index(side)] == 0 {
                     return Err(format!("There is no free {} slot.", side_name(side)));
                 }
-                out.adds = self.add_one(limits, Some(side), &[], |_| true);
+                out.adds = self.add_one(self.rare_limits, Some(side), &[], |_| true);
             }
             _ => {
                 if self.rarity == Rarity::Normal {

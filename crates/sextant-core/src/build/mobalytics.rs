@@ -221,19 +221,15 @@ impl MobalyticsDocument {
         }
     }
 
-    /// `build`, read from the attached Path of Building code, with what the page says laid over
-    /// it: the guide's title, its author, its patch and the page as its link.
+    /// `build`, read from the attached Path of Building code or from the guide's stages, with
+    /// what the page says laid over it: the guide's title, its author, its patch and the page as
+    /// its link.
     pub fn with_pob(&self, mut build: Build) -> Build {
         if !self.name.is_empty() {
             build.name.clone_from(&self.name);
         }
         build.author = self.author.clone().or(build.author);
         build.link = Some(self.page_url.clone());
-        self.lay_over(&mut build);
-        build
-    }
-
-    fn lay_over(&self, build: &mut Build) {
         if build.class.is_empty()
             && let Some(class) = &self.class
         {
@@ -245,6 +241,7 @@ impl MobalyticsDocument {
         if let Some(patch) = &self.patch {
             super::set_summary(&mut build.summary, "Patch", patch.clone());
         }
+        build
     }
 
     /// The body of the second request for a Path of Exile 2 guide: the Build Planner file of
@@ -286,14 +283,7 @@ impl MobalyticsDocument {
             return Err(BuildError::Page(format!("the guide at {} has neither a Path of Building code nor a build file", self.page_url)));
         }
         let raw = json!({ "stages": stages }).to_string();
-        let mut build = parse_mobalytics_stages(&raw)?;
-        if !self.name.is_empty() {
-            build.name.clone_from(&self.name);
-        }
-        build.author.clone_from(&self.author);
-        build.link = Some(self.page_url.clone());
-        self.lay_over(&mut build);
-        Ok(build)
+        Ok(self.with_pob(parse_mobalytics_stages(&raw)?))
     }
 
     /// Why the guide gave no build when it has no code and no stages to read.

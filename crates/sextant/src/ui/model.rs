@@ -120,8 +120,6 @@ pub struct StatRow {
     pub enabled: bool,
     pub min: Option<f64>,
     pub max: Option<f64>,
-    /// The item's own value, shown as a hint beside the inputs.
-    pub value: Option<f64>,
     /// False when no trade stat matched; the row is shown greyed out and cannot be enabled.
     pub searchable: bool,
     /// Why the row cannot be searched, when it cannot.
@@ -422,9 +420,8 @@ pub struct OfferRow {
     pub lots: u32,
     pub receive: f64,
     pub pay: f64,
-    /// Currency paid and item received, as trade ids.
+    /// Currency paid, as a trade id.
     pub pay_currency: String,
-    pub get_currency: String,
     /// False when the seller's stock is short of the wanted quantity.
     pub covers: bool,
 }
@@ -1366,14 +1363,13 @@ pub struct RegexNumber {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SheetView {
     pub title: String,
+    /// Source and licence, shown at the foot of the sheet.
     pub source: String,
     pub columns: Vec<String>,
     /// Row label, cells.
     pub rows: Vec<(String, Vec<String>)>,
     pub notes: Vec<String>,
     pub category: String,
-    /// Source and licence, shown at the foot of the sheet.
-    pub attribution: String,
     pub source_url: String,
     /// Per row: emphasis (0 none, 1 good, 2 caution) and a short tag; empty when no row has any.
     pub marks: Vec<(u8, String)>,
@@ -1741,21 +1737,12 @@ pub fn fmt_edit(v: f64) -> String {
 /// Short label for a trade currency id.
 pub fn currency_short(id: &str) -> &str {
     match id {
-        "chaos" => "chaos",
         "divine" => "div",
         "exalted" => "ex",
-        "mirror" => "mirror",
-        "alch" => "alch",
-        "alt" => "alt",
-        "vaal" => "vaal",
-        "regal" => "regal",
         "gcp" => "GCP",
-        "chance" => "chance",
         "fusing" => "fuse",
         "jewellers" => "jewel",
         "chrome" => "chrom",
-        "annul" => "annul",
-        "aug" => "aug",
         "transmute" => "transm",
         other => other,
     }

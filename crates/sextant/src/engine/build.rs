@@ -12,6 +12,7 @@ use sextant_core::modref::ModTable;
 use sextant_core::tree::PassiveTree;
 use sextant_net::NetError;
 use sextant_net::builds::{BuildFetcher, CharacterImporter, PlannerBuildFile, PlannerDir, find_build_planner_dirs_for_user, planner_build_files, write_build_file_with};
+use sextant_net::http::percent_decode;
 use sextant_net::secrets::Secret;
 use sextant_net::treedata::TreeClient;
 
@@ -20,14 +21,11 @@ use super::reference::Reference;
 use super::{Engine, Msg};
 use crate::bus::{BuildCmd, DuplicateChoice};
 use crate::config::Config;
+use crate::recover::unix_now;
 use crate::ui::model::*;
 
 /// Removed builds kept for "undo", newest last.
 const TRASH_MAX: usize = 10;
-
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Stored {
@@ -141,15 +139,15 @@ impl Library {
     }
 
     /// The saved build an import equals: the same content ([`Build::fingerprint`]), or the
-    /// same link or character imported again. The flag says the content is the same.
-    pub fn matching(&self, build: &Build, origin: &str) -> Option<(u64, bool)> {
+    /// same link or character imported again.
+    pub fn matching(&self, build: &Build, origin: &str) -> Option<u64> {
         let print = build.fingerprint();
         let game = build.game;
         if let Some(b) = self.builds.iter().find(|b| b.build.game == game && b.build.fingerprint() == print) {
-            return Some((b.id, true));
+            return Some(b.id);
         }
         let same_place = |b: &&Stored| b.build.game == game && ((!origin.is_empty() && b.origin == origin) || (build.link.is_some() && b.build.link == build.link));
-        self.builds.iter().find(same_place).map(|b| (b.id, false))
+        self.builds.iter().find(same_place).map(|b| b.id)
     }
 
     /// Adds a build at the top of the list and makes it its game's active one. Nothing is
@@ -158,7 +156,7 @@ impl Library {
         let game = build.game;
         let id = self.next_id();
         self.last_id = id;
-        self.builds.insert(0, Stored { id, build, origin, title: None, folder: String::new(), added: now(), exported: None, reader: READER });
+        self.builds.insert(0, Stored { id, build, origin, title: None, folder: String::new(), added: unix_now(), exported: None, reader: READER });
         self.active[game as usize] = Some(id);
         id
     }
@@ -170,7 +168,7 @@ impl Library {
             b.origin = origin;
         }
         b.build = build;
-        b.added = now();
+        b.added = unix_now();
         b.reader = READER;
         true
     }
@@ -364,8 +362,8 @@ fn range(r: Option<(u32, u32)>) -> Option<String> {
     Some(if a == b { format!("level {a}") } else if b == 0 || b >= 100 { format!("from level {a}") } else { format!("levels {a}–{b}") })
 }
 
-fn pairs(prefix: &str, other: &[(String, String)]) -> Vec<String> {
-    other.iter().map(|(k, v)| format!("{prefix}{k}: {v}")).collect()
+fn pairs(other: &[(String, String)]) -> Vec<String> {
+    other.iter().map(|(k, v)| format!("{k}: {v}")).collect()
 }
 
 fn item_view(slot: &str, item: &BuildItem) -> BuildItemView {
@@ -410,7 +408,7 @@ fn item_view(slot: &str, item: &BuildItem) -> BuildItemView {
     if let (Some(x), y) = (item.slot_x, item.slot_y.unwrap_or(0)) {
         details.push(format!("Inventory column {x}, row {y}"));
     }
-    details.extend(pairs("", &item.other));
+    details.extend(pairs(&item.other));
     // A unique is found by its name; a rare's name says nothing to the market.
     let market = if rarity(item) == Rarity::Unique && !item.name.trim().is_empty() { item.name.clone() } else { String::new() };
     BuildItemView {
@@ -572,7 +570,7 @@ fn gem_view(x: &Gem, data: Option<&ModTable>) -> ((String, String, bool), Vec<St
     if let Some(id) = &x.id {
         details.push(format!("Gem ID: {id}"));
     }
-    details.extend(pairs("", &x.other));
+    details.extend(pairs(&x.other));
     ((name, d, x.support), details)
 }
 
@@ -620,7 +618,7 @@ fn group_view(g: &SkillGroup, third_set: bool, data: Option<&ModTable>) -> Build
     if let Some(set) = &g.set {
         details.push(format!("Skill set: {set}"));
     }
-    details.extend(pairs("", &g.other));
+    details.extend(pairs(&g.other));
     let (gems, gem_details): (Vec<_>, Vec<_>) = g.gems.iter().map(|x| gem_view(x, data)).unzip();
     BuildSkillView {
         label,
@@ -648,8 +646,8 @@ pub(super) fn shown_groups(b: &Build, set: usize) -> Vec<&SkillGroup> {
 }
 
 /// The Build tab's picture of one build, showing what its author left active.
-pub fn build_view(b: &Build, set: Option<usize>) -> BuildView {
-    build_view_with(b, &Shown { set, ..Shown::default() }, None)
+pub fn build_view(b: &Build) -> BuildView {
+    build_view_with(b, &Shown::default(), None)
 }
 
 /// The Build tab's picture of one build. `data` is the game's own, once it is downloaded.
@@ -1039,7 +1037,8 @@ impl Engine {
             }
             s.build = view;
         });
-        self.refresh_build_gems();
+        // The guide shows the build's next gems, so a new build redraws it.
+        self.refresh_hud();
         // Another build, or another of its gear sets, changes what the inspected item meets.
         self.refresh_compare();
     }
@@ -1173,7 +1172,7 @@ impl Engine {
                 match self.builds.library.matching(&build, &origin) {
                     // The same link or character with other content, or the very same build:
                     // the user says whether the saved one is replaced.
-                    Some((existing, _)) => {
+                    Some(existing) => {
                         self.builds.pending = Some(Pending { build, origin, existing });
                         if game == self.active {
                             self.ui.update_panel(|s| s.build_section = crate::ui::panel_tools::BUILD_LIBRARY);
@@ -1457,11 +1456,6 @@ impl Engine {
         let view = self.tools_view();
         self.ui.update_panel(move |s| s.adopt_tools(view));
     }
-
-    /// The guide shows the build's next gems, so a new build redraws it.
-    pub(super) fn refresh_build_gems(&mut self) {
-        self.refresh_hud();
-    }
 }
 
 /// Path of Exile's passive points from quests, as `(level, all points by then)`: the levels an
@@ -1492,23 +1486,7 @@ pub fn points_at(game: Game, level: u32, bandit: Option<&str>) -> u32 {
 /// and the like decoded, `localhost` dropped, and on Windows the `/` before a drive letter.
 fn file_url_path(rest: &str, windows: bool) -> String {
     let rest = rest.strip_prefix("localhost").filter(|r| r.starts_with('/')).unwrap_or(rest);
-    let bytes = rest.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
-            (b'%', Some(hi), Some(lo)) => {
-                out.push((hi * 16 + lo) as u8);
-                i += 3;
-            }
-            (b, _, _) => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    let path = String::from_utf8_lossy(&out).into_owned();
+    let path = percent_decode(rest);
     let drive = |p: &str| p.len() >= 3 && p.as_bytes()[1].is_ascii_alphabetic() && p.as_bytes()[2] == b':';
     if windows && path.starts_with('/') && drive(&path) {
         return path[1..].to_owned();
@@ -1557,7 +1535,7 @@ mod tests {
     #[test]
     fn views_a_path_of_building_build() {
         let b = parse_pob_xml(&fixture("pob_poe1.xml")).unwrap();
-        let v = build_view(&b, None);
+        let v = build_view(&b);
         assert!(!v.name.is_empty());
         assert!(v.subtitle.contains("Path of Building"));
         assert!(!v.skills.is_empty());
@@ -1575,7 +1553,7 @@ mod tests {
     #[test]
     fn a_real_build_shows_everything_it_carries() {
         let b = parse_pob_xml(&fixture("pob_real_dual_saviour_3_13.xml")).unwrap();
-        let v = build_view(&b, None);
+        let v = build_view(&b);
         let sword = &v.items[0];
         assert_eq!(sword.slot, "Weapon 1");
         assert!(sword.tags.iter().any(|t| t == "R-R-R (3-link)"), "{:?}", sword.tags);
@@ -1592,7 +1570,7 @@ mod tests {
     fn no_modifier_of_an_item_is_cut_off() {
         for name in ["pob_real_dual_saviour_3_13.xml", "pob_real_cospri_coc_clusters_3_13.xml", "pob_real_occultist_vortex_3_13.xml", "pob_poe2.xml"] {
             let b = parse_pob_xml(&fixture(name)).unwrap();
-            let v = build_view(&b, None);
+            let v = build_view(&b);
             let Some(set) = b.item_sets.get(v.set) else { continue };
             for (slot, item) in &set.slots {
                 let shown = v.items.iter().find(|i| i.slot.starts_with(slot.as_str()) && i.name == item.name).unwrap_or_else(|| panic!("{name}: {slot} is not shown"));
@@ -1608,7 +1586,7 @@ mod tests {
     #[test]
     fn uniques_can_be_looked_up_and_items_copied() {
         let b = parse_pob_xml(&fixture("pob_real_dual_saviour_3_13.xml")).unwrap();
-        let v = build_view(&b, None);
+        let v = build_view(&b);
         let unique = v.items.iter().find(|i| i.rarity == Rarity::Unique).expect("the build wears a unique");
         assert_eq!(unique.market, unique.name);
         assert!(v.items.iter().filter(|i| i.rarity == Rarity::Rare).all(|i| i.market.is_empty()));
@@ -1619,7 +1597,7 @@ mod tests {
     fn views_a_build_file_with_level_ranges() {
         let b = parse_build_file(&fixture("titan_warrior.build")).unwrap();
         assert_eq!(b.game, Game::Poe2);
-        let v = build_view(&b, None);
+        let v = build_view(&b);
         assert_eq!(v.subtitle, "Warrior · Titan · from .build file");
         assert!(!v.skills.is_empty());
     }
@@ -1628,7 +1606,7 @@ mod tests {
     fn gems_of_a_build_file_have_the_names_of_the_game() {
         let mut b = parse_build_file(&fixture("titan_warrior.build")).unwrap();
         let names = |v: &BuildView| v.skills.iter().find(|s| s.label == "Boneshatter").map(|s| s.gems.iter().map(|g| g.0.clone()).collect::<Vec<_>>()).unwrap();
-        assert_eq!(names(&build_view(&b, None)), ["Boneshatter", "Impact Shockwave", "Magnified Effect"], "all the file says are the ids");
+        assert_eq!(names(&build_view(&b)), ["Boneshatter", "Impact Shockwave", "Magnified Effect"], "all the file says are the ids");
         let bases = r#"{"Metadata/Items/Gems/SupportGemMagnifiedEffect": {"name": "Magnified Area I"}, "Metadata/Items/Gems/SkillGemShockwaveTotem": {"name": "Shockwave Totem of Tests"}, "Ring": {"name": "Ring", "domain": "item"}}"#;
         let data = ModTable::from_repoe(Game::Poe2, bases, "{}", &[]).unwrap();
         let v = build_view_with(&b, &Shown::default(), Some(&data));
@@ -1663,11 +1641,11 @@ mod tests {
         assert_eq!(lib.matching(&build, ""), None);
         let id = lib.add(build.clone(), "https://pobb.in/abc".into());
         // The same content, whatever it was pasted as.
-        assert_eq!(lib.matching(&build, ""), Some((id, true)));
+        assert_eq!(lib.matching(&build, ""), Some(id));
         let renamed = Build { name: "Another name".into(), ..build.clone() };
-        assert_eq!(lib.matching(&renamed, "").map(|m| m.0), Some(id), "the fingerprint does not depend on the name");
+        assert_eq!(lib.matching(&renamed, ""), Some(id), "the fingerprint does not depend on the name");
         // Another build from the same link: the saved one is out of date.
-        assert_eq!(lib.matching(&other, "https://pobb.in/abc"), Some((id, false)));
+        assert_eq!(lib.matching(&other, "https://pobb.in/abc"), Some(id));
         assert_eq!(lib.matching(&other, "https://pobb.in/other"), None);
         // A build of the other game is never the same build.
         let poe2 = parse_build_file(&fixture("titan_warrior.build")).unwrap();
@@ -1939,7 +1917,7 @@ mod tests {
         g.gems[0].count = Some(2);
         g.gems[0].enabled = true;
         g.gems[1].enabled = false;
-        let v = build_view(&b, None);
+        let v = build_view(&b);
         let sk = &v.skills[0];
         assert!(sk.main);
         assert!(sk.tags.iter().any(|t| t == "in full DPS"), "{:?}", sk.tags);
@@ -2066,14 +2044,14 @@ mod tests {
     fn the_source_and_the_rest_of_the_file_are_shown() {
         let mut b = parse_pob_xml(&fixture("pob_real_occultist_vortex_3_13.xml")).unwrap();
         b.link = Some("https://pobb.in/AbCd".into());
-        let v = build_view(&b, None);
+        let v = build_view(&b);
         assert!(v.can_refresh);
         assert_eq!(v.link, "https://pobb.in/AbCd");
         assert!(v.source.iter().any(|(_, val)| val.contains("pobb.in")), "{:?}", v.source);
         assert_eq!(v.other.len(), b.extras.other.len());
         // A pasted code has nowhere to be refreshed from.
         b.link = None;
-        assert!(!build_view(&b, None).can_refresh);
+        assert!(!build_view(&b).can_refresh);
     }
 
     #[test]

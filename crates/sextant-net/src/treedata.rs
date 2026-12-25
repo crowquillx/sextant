@@ -212,17 +212,12 @@ fn candidates(game: Game, requested: Option<&str>, versions: &[String]) -> Vec<C
 
 /// Usable versions out of a raw list of names, oldest to newest.
 fn usable_versions(game: Game, names: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut list: Vec<String> = names
-        .into_iter()
-        .filter(|n| match game {
-            Game::Poe1 => parse_tag(n).is_some(),
-            Game::Poe2 => parse_poe2(n).is_some(),
-        })
-        .collect();
-    match game {
-        Game::Poe1 => list.sort_by(|a, b| parse_tag(a).cmp(&parse_tag(b))),
-        Game::Poe2 => list.sort_by(|a, b| parse_poe2(a).cmp(&parse_poe2(b))),
-    }
+    let parse: fn(&str) -> Option<(u32, u32, u32, &str)> = match game {
+        Game::Poe1 => parse_tag,
+        Game::Poe2 => parse_poe2,
+    };
+    let mut list: Vec<String> = names.into_iter().filter(|n| parse(n).is_some()).collect();
+    list.sort_by(|a, b| parse(a).cmp(&parse(b)));
     list.dedup();
     list
 }
@@ -255,12 +250,6 @@ impl TreeClient {
     pub fn with_transport(transport: Arc<dyn Transport>, user_agent: &str) -> Self {
         let user_agent = if user_agent.is_empty() { DEFAULT_USER_AGENT } else { user_agent };
         Self { transport, user_agent: user_agent.to_string(), max_bytes: MAX_TREE_BYTES }
-    }
-
-    /// Lowers (or raises) the size cap of one tree file; [`MAX_TREE_BYTES`] by default.
-    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
-        self.max_bytes = max_bytes;
-        self
     }
 
     /// URL of the version list of a game (GitHub API: the tags of GGG's export).
@@ -810,7 +799,8 @@ mod tests {
         assert!(cache.read("tree_poe1_3.30.0").is_none());
         // Over the size cap.
         web.serve(&raw1("3.30.0", "data.json"), 200, POE1);
-        let small = client.clone().with_max_bytes(1000);
+        let mut small = client.clone();
+        small.max_bytes = 1000;
         assert!(matches!(small.fetch(Game::Poe1, None, &cache), Err(NetError::Decode(_))));
         assert!(cache.read("tree_poe1_3.30.0").is_none());
         // Rate limited by GitHub.

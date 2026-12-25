@@ -49,16 +49,7 @@ pub fn log_time_plus(t: LogTime, secs: i64) -> LogTime {
     let total = t.unix_secs() + secs;
     let days = total.div_euclid(86_400);
     let rem = total.rem_euclid(86_400);
-    // Civil-from-days (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
+    let (year, month, day) = sextant_net::merchant::civil_from_days(days);
     LogTime::new(year.clamp(0, 9999) as u16, month as u8, day as u8, (rem / 3600) as u8, (rem % 3600 / 60) as u8, (rem % 60) as u8)
 }
 
@@ -231,19 +222,21 @@ pub fn long_span(secs: u64) -> String {
     parts.join(" ")
 }
 
+/// Adds `line` and drops the oldest ones beyond [`FEED_MAX`].
+fn push_capped(list: &mut VecDeque<FeedLine>, line: FeedLine) {
+    list.push_back(line);
+    while list.len() > FEED_MAX {
+        list.pop_front();
+    }
+}
+
 impl Book {
     fn push(&mut self, time: LogTime, text: impl Into<String>, tone: u8) {
-        self.feed.push_back(FeedLine { time, text: text.into(), tone, area: false });
-        while self.feed.len() > FEED_MAX {
-            self.feed.pop_front();
-        }
+        push_capped(&mut self.feed, FeedLine { time, text: text.into(), tone, area: false });
     }
 
     fn push_chatter(&mut self, time: LogTime, text: String, tone: u8) {
-        self.chatter.push_back(FeedLine { time, text, tone, area: false });
-        while self.chatter.len() > FEED_MAX {
-            self.chatter.pop_front();
-        }
+        push_capped(&mut self.chatter, FeedLine { time, text, tone, area: false });
     }
 
     /// The session log with the chat and server lines put back in, oldest first.
@@ -344,10 +337,7 @@ impl Book {
                 }
             }
             if let Some(text) = area_line(session) {
-                self.feed.push_back(FeedLine { time: ev.time, text, tone: 0, area: true });
-                while self.feed.len() > FEED_MAX {
-                    self.feed.pop_front();
-                }
+                push_capped(&mut self.feed, FeedLine { time: ev.time, text, tone: 0, area: true });
             }
         }
         match &ev.kind {
@@ -799,8 +789,6 @@ pub struct LogState {
     saved_at: Option<Instant>,
     /// How the trackers were brought up to date, for the session panel.
     pub start: String,
-    /// Events applied since start-up.
-    pub applied: u64,
     reread: Option<Reread>,
 }
 
@@ -872,31 +860,17 @@ fn source_text(source: LocationSource) -> &'static str {
         LocationSource::Steam => "a Steam library",
         LocationSource::WinePrefix => "a Wine prefix",
         LocationSource::GamesDir => "a launcher's games folder",
-        #[allow(unreachable_patterns)]
         _ => "an install found automatically",
     }
 }
 
-/// Local wall-clock time on Windows, through the active time zone.
-#[cfg(windows)]
+/// Local wall-clock time, through the active time zone: the status line should read like the
+/// clock on the wall.
 fn wall_clock(t: SystemTime) -> String {
     let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let Some(offset) = crate::os::local_utc_offset_at(secs) else { return String::new() };
     let local = (secs + offset).rem_euclid(86_400);
     format!("{:02}:{:02}", local / 3600, (local % 3600) / 60)
-}
-
-#[cfg(unix)]
-fn wall_clock(t: SystemTime) -> String {
-    let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    // Local time through libc: the status line should read like the clock on the wall.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let t = secs as libc::time_t;
-    // SAFETY: both pointers are valid for the call; `localtime_r` writes only into `tm`.
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
-        return String::new();
-    }
-    format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
 }
 
 /// Hands on what a tailer reports until it stops. What was in the file already goes in one
@@ -1121,8 +1095,7 @@ impl Engine {
                     }
                 }
                 (Some(new), None) => self.start_tailer(game, new),
-                (None, Some(_)) => {}
-                (None, None) => {}
+                (None, _) => {}
             }
             self.report_log(game);
         }
@@ -1416,7 +1389,6 @@ impl Engine {
         let ctx = self.g_mut(game);
         ctx.last_log = Some(ev.time);
         ctx.last_log_at = Some(Instant::now());
-        ctx.log.applied += 1;
         ctx.log.touch();
         let mut trackers = Trackers { session: &mut ctx.session, level: &mut ctx.level, splits: &mut ctx.splits, campaign: &mut ctx.campaign, trades: &mut ctx.tracker, book: &mut ctx.log.book };
         let fed = trackers.feed(&ev);
@@ -1743,41 +1715,43 @@ mod tests {
         }
     }
 
+    /// Stops at every point of `events`, saves, restarts and catches up from the file: the result
+    /// must equal having run all along.
+    fn check_restarts(events: &[LogEvent], what: &str) {
+        let mut live = Set::new(Game::Poe1);
+        for ev in events {
+            live.trackers().feed(ev);
+        }
+        // The file as the tailer hands it over starts before the marker.
+        let mut tail = vec![LogEvent { time: LogTime::new(2000, 1, 1, 0, 0, 0), game: Game::Poe1, kind: EventKind::Chat { channel: sextant_log::ChatChannel::Global, player: "x".into(), guild: None, text: String::new() } }];
+        tail.extend(events.iter().cloned());
+        for cut in 1..=events.len() {
+            let mut first = Set::new(Game::Poe1);
+            for ev in &events[..cut] {
+                first.trackers().feed(ev);
+            }
+            let saved = Saved::of(None, &first.session, &first.level, &first.splits, &first.trades, &first.book);
+            let text = serde_json::to_string(&saved).unwrap();
+            let back: Saved = serde_json::from_str(&text).unwrap();
+            let mut second = Set::new(Game::Poe1);
+            second.session = back.session.clone().unwrap();
+            second.level = back.level.clone().unwrap();
+            second.splits = back.splits.clone().unwrap();
+            second.trades = back.trades(first.trades.history()).unwrap();
+            second.book = back.book.clone();
+            second.campaign = CampaignProgress::from_state(&first.campaign.state());
+            let (how, _) = start_up(&mut second.trackers(), &tail, true, false);
+            assert_eq!(how, StartUp::Continued(events.len() - cut), "{what} cut at {cut}");
+            // The filler line is before the marker and must not have been fed.
+            assert_eq!(second.json(), live.json(), "{what}: restart after {cut} of {} events", events.len());
+        }
+    }
+
     #[test]
     fn continuing_saved_state_equals_having_run_all_along() {
         for lang in languages() {
             let events = locale_events(lang);
-            let mut live = Set::new(Game::Poe1);
-            for ev in &events {
-                live.trackers().feed(ev);
-            }
-            // Stop at every point of the log, save, restart, and catch up from the file.
-            for cut in 0..=events.len() {
-                let mut first = Set::new(Game::Poe1);
-                for ev in &events[..cut] {
-                    first.trackers().feed(ev);
-                }
-                let saved = Saved::of(None, &first.session, &first.level, &first.splits, &first.trades, &first.book);
-                let text = serde_json::to_string(&saved).unwrap();
-                let back: Saved = serde_json::from_str(&text).unwrap();
-                let mut second = Set::new(Game::Poe1);
-                second.session = back.session.clone().unwrap();
-                second.level = back.level.clone().unwrap();
-                second.splits = back.splits.clone().unwrap();
-                second.trades = back.trades(first.trades.history()).unwrap();
-                second.book = back.book.clone();
-                second.campaign = CampaignProgress::from_state(&first.campaign.state());
-                // The file as the tailer hands it over starts before the marker.
-                let mut tail = vec![LogEvent { time: LogTime::new(2000, 1, 1, 0, 0, 0), game: Game::Poe1, kind: EventKind::Chat { channel: sextant_log::ChatChannel::Global, player: "x".into(), guild: None, text: String::new() } }];
-                tail.extend(events.iter().cloned());
-                let restored = cut > 0;
-                if restored {
-                    let (how, _) = start_up(&mut second.trackers(), &tail, true, false);
-                    assert_eq!(how, StartUp::Continued(events.len() - cut), "{lang} cut at {cut}");
-                    // The filler line is before the marker and must not have been fed.
-                    assert_eq!(second.json(), live.json(), "{lang}: restart after {cut} of {} events", events.len());
-                }
-            }
+            check_restarts(&events, lang);
         }
     }
 
@@ -1795,28 +1769,7 @@ mod tests {
                 LogEvent { time: log_time_plus(hour_start, 60 * k as i64), ..ev }
             })
             .collect();
-        let mut live = Set::new(Game::Poe1);
-        for ev in &events {
-            live.trackers().feed(ev);
-        }
-        for cut in 1..=events.len() {
-            let mut first = Set::new(Game::Poe1);
-            for ev in &events[..cut] {
-                first.trackers().feed(ev);
-            }
-            let mut second = Set::new(Game::Poe1);
-            second.session = first.session.clone();
-            second.level = first.level.clone();
-            second.splits = first.splits.clone();
-            second.trades = first.trades.clone();
-            second.book = first.book.clone();
-            second.campaign = CampaignProgress::from_state(&first.campaign.state());
-            let mut tail = vec![LogEvent { time: LogTime::new(2000, 1, 1, 0, 0, 0), game: Game::Poe1, kind: EventKind::Chat { channel: sextant_log::ChatChannel::Global, player: "x".into(), guild: None, text: String::new() } }];
-            tail.extend(events.iter().cloned());
-            let (how, _) = start_up(&mut second.trackers(), &tail, true, false);
-            assert_eq!(how, StartUp::Continued(events.len() - cut), "cut at {cut}");
-            assert_eq!(second.json(), live.json(), "restart after {cut} of {} events", events.len());
-        }
+        check_restarts(&events, "summer time");
     }
 
     #[test]

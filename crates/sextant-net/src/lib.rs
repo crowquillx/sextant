@@ -34,9 +34,7 @@ pub mod trade;
 pub mod treedata;
 pub mod usage;
 
-pub use builds::{
-    BuildFetcher, MAX_BUILD_BYTES, MAX_BUILD_FILE_BYTES, build_planner_dirs, build_planner_dirs_in, list_build_files, write_build_file,
-};
+pub use builds::{BuildFetcher, MAX_BUILD_BYTES, MAX_BUILD_FILE_BYTES, list_build_files};
 pub use builds::{CharacterImporter, PlannerBuildFile, PlannerDir, PlannerOrigin, find_build_planner_dirs, find_build_planner_dirs_for_user, planner_build_files, write_build_file_with};
 pub use cache::{Cached, DEFAULT_DATA_MAX_AGE, DataCache, LoadedData};
 pub use error::NetError;
@@ -46,7 +44,7 @@ pub use live::{LiveEnd, LiveEvent, LiveTarget};
 pub use locale::{CachedLocaleTable, DEFAULT_LOCALE_MAX_AGE, EE2_ORIGIN, LocaleClient};
 pub use merchant::{
     ConvertedIncome, DEFAULT_SALE_CAP, DayIncome, MERCHANT_ASSUMED_POLICY, MERCHANT_ENDPOINT, MERCHANT_MIN_POLL, MERCHANT_ORIGIN, MerchantClient, Sale,
-    SaleLog, csv_field, merchant_limiter, parse_history, seed_merchant_defaults,
+    SaleLog, merchant_limiter, parse_history, seed_merchant_defaults,
 };
 pub use ninja::{
     Confidence, Conversion, DEFAULT_PRICE_MAX_AGE, LookupHints, NinjaClient, NinjaLeague, PRICE_SERVICE, PRICE_SERVICE_VAR, PriceEntry, PriceIndex, PriceMatch,
@@ -59,15 +57,14 @@ pub use secrets::{POESESSID_KEY, SECRET_APPLICATION, Secret, SecretBackend, Secr
 pub use stash::{
     CHARACTER_ENDPOINT, CHARACTER_TAB, Character, CharacterInventory, LayoutSlot, STASH_ENDPOINT, STASH_ORIGIN, SnapshotChange, StashClient, StashFetch, StashItem,
     StashPage, StashProgress, StashSnapshot, StashStop, StashTab, TabLayout, UNREADABLE_TAB_KINDS, UnvaluedItem, Valuation, ValuedItem,
-    cap_history_per_series, comparable_snapshots, normalize_account_name, parse_account_name, parse_character_items, parse_characters, parse_stash_page, seed_stash_defaults,
+    comparable_snapshots, normalize_account_name, parse_account_name, parse_character_items, parse_characters, parse_stash_page, seed_stash_defaults,
     stash_limiter, tab_subtotals, value_items,
 };
 pub use trade::{
-    ClientConfig, DataKind, ExchangeListing, ExchangeOffer, ExchangeResult, FETCH_BATCH, FetchMany, ItemEntry, ItemExtended, ItemFlags, ItemGroup,
-    ItemProperty, ItemSocket, League, LeagueInfo, ListedItem, ListedMod, Listing, ListingAction, ModKind, ModMagnitude, ModTier, OnlineStatus, Price,
-    SearchResult, StatEntry, StatGroup, StaticEntry, StaticGroup, TRADE_ORIGIN, TradeClient, TravelOutcome, current_challenge_league, exchange_body,
-    exchange_body_with, is_permanent_league, is_private_league, is_variant_league, parse_exchange, parse_fetch, parse_items, parse_league_list,
-    parse_leagues, parse_listed_item, parse_listing, parse_static, parse_stats, pick_challenge_league, simple_search_body, strip_markup, token_expiry,
+    ClientConfig, DataKind, ExchangeListing, ExchangeOffer, ExchangeResult, FETCH_BATCH, FetchMany, ItemExtended, ItemFlags, ItemProperty,
+    ItemSocket, League, ListedItem, ListedMod, Listing, ListingAction, ModKind, ModMagnitude, ModTier, OnlineStatus, Price,
+    SearchResult, TRADE_ORIGIN, TradeClient, TravelOutcome, is_permanent_league, is_private_league, is_variant_league,
+    parse_exchange, parse_fetch, parse_leagues, parse_listed_item, parse_listing, pick_challenge_league, simple_search_body, strip_markup, token_expiry,
 };
 pub use treedata::{MAX_TREE_ART_BYTES, MAX_TREE_BYTES, POE1_KNOWN_TAGS, POE2_KNOWN_VERSIONS, TREE_API_ORIGIN, TREE_MAX_AGE, TREE_RAW_ORIGIN, TREE_VERSIONS_MAX_AGE, TreeClient};
 pub use sextant_core::game::Game;

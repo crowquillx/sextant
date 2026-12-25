@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -42,6 +43,18 @@ pub(crate) fn memfd_with(data: &str) -> Result<(OwnedFd, u32)> {
     let size =
         u32::try_from(data.len() + 1).map_err(|_| Error::Parse("keymap too large".into()))?;
     Ok((file.into(), size))
+}
+
+/// Reads the keymap text of `size` bytes (trailing NULs included) behind `fd`.
+pub(crate) fn keymap_text(fd: OwnedFd, size: u32) -> Option<String> {
+    let mut buf = vec![0u8; size as usize];
+    // The compositor may hand out a sealed, read-only shm file; a
+    // positional read works on those without mapping it.
+    File::from(fd).read_exact_at(&mut buf, 0).ok()?;
+    while buf.last() == Some(&0) {
+        buf.pop();
+    }
+    String::from_utf8(buf).ok()
 }
 
 fn timespec(duration: Duration) -> Timespec {

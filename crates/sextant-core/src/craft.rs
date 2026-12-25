@@ -757,9 +757,9 @@ impl Bench {
         let mut out = Outcome::default();
         match choice.orb {
             Orb::Transmutation => {
-                out.adds = self.draw(min_level, &[(1.0, None)], self.magic_limits, 1, false);
+                out.adds = self.draw(min_level, &[(1.0, None)], self.magic_limits, 1);
             }
-            Orb::Augmentation => out.adds = self.draw(min_level, &[(1.0, None)], self.free(self.limits, None), 1, false),
+            Orb::Augmentation => out.adds = self.draw(min_level, &[(1.0, None)], self.free(self.limits, None), 1),
             Orb::Regal | Orb::Exalted => {
                 let free = only(self.free(self.rare_limits, None));
                 if free == [0, 0] {
@@ -794,7 +794,7 @@ impl Bench {
                     free[1 - side_index(side)] = free[1 - side_index(side)].min(4 - most);
                 }
                 let bare = Bench { current: Vec::new(), ..self.clone() };
-                out.adds = bare.draw(min_level, &[(1.0, None)], free, 4, false);
+                out.adds = bare.draw(min_level, &[(1.0, None)], free, 4);
                 out.notes.push("Four modifiers are rolled; each percentage is the chance that the modifier is one of them.".into());
                 if !self.current.is_empty() {
                     out.notes.push("The item's present modifiers are replaced.".into());
@@ -806,7 +806,7 @@ impl Bench {
                     Err(why) => return blocked(why),
                 };
                 let ways: Vec<(f64, Option<usize>)> = out.targets.iter().map(|t| (t.chance, Some(t.index))).collect();
-                out.adds = self.draw(min_level, &ways, self.rare_limits, 1, false);
+                out.adds = self.draw(min_level, &ways, self.rare_limits, 1);
             }
             Orb::Annulment => {
                 out.targets = match self.removable(choice, &mut out.notes) {
@@ -929,8 +929,8 @@ impl Bench {
 
     /// Draws `rolls` modifiers. `ways` are the states to start from: their probability and the
     /// modifier removed first; `slots` is what is free, or the item's limits where one is removed.
-    fn draw(&self, min_level: u32, ways: &[(f64, Option<usize>)], slots: [u32; 2], rolls: u32, same_type: bool) -> Vec<Added> {
-        self.draw_favouring(min_level, ways, slots, rolls, same_type, None)
+    fn draw(&self, min_level: u32, ways: &[(f64, Option<usize>)], slots: [u32; 2], rolls: u32) -> Vec<Added> {
+        self.draw_favouring(min_level, ways, slots, rolls, false, None)
     }
 
     /// [`Bench::draw`] where the first modifier is so many times likelier to have a tag.
@@ -1081,7 +1081,7 @@ impl Bench {
     /// Corrupts the item, or corrupts it again.
     fn corrupt(&self, out: &mut Outcome) {
         const QUARTER: Option<f64> = Some(0.25);
-        let enchantments: Vec<Added> = self.candidates(&self.corruptions, 0, |_| true).iter().map(|c| added(c, None, |_| None)).collect();
+        let enchantments: Vec<Added> = self.candidates(&self.corruptions, 0, |_| true).iter().map(added).collect();
         let mut what = |text: &str, chance: Option<f64>| out.results.push((text.to_owned(), chance));
         let community = "The chances are what players agree on; the game does not publish them.";
         let note: &[&str] = match self.mods.domain.as_str() {
@@ -1236,18 +1236,18 @@ impl Bench {
                 None => (None, None),
             };
             if lord.is_none() || own == lord || rival == lord {
-                out.adds.push(Added { desecrated: true, lord: own, rival, ..added(&c, None, |_| None) });
+                out.adds.push(Added { desecrated: true, lord: own, rival, ..added(&c) });
             }
         }
         if lord.is_none() {
             let ordinary = self.without_blocked(self.candidates(&self.mods, min_level, |f| fits(f)), &added_tags);
-            out.adds.extend(ordinary.iter().map(|c| added(c, None, |_| None)));
+            out.adds.extend(ordinary.iter().map(added));
             if altered {
                 for (affix, title) in [(Affix::Prefix, "Otherworldly prefixes"), (Affix::Suffix, "Otherworldly suffixes")] {
                     let list: Vec<Added> = self
                         .without_blocked(self.candidates(&self.otherworldly, min_level, |f| f.affix == affix && fits(f)), &added_tags)
                         .iter()
-                        .map(|c| Added { desecrated: true, ..added(c, None, |_| None) })
+                        .map(|c| Added { desecrated: true, ..added(c) })
                         .collect();
                     if !list.is_empty() {
                         out.implicits.push((title.into(), list));
@@ -1278,16 +1278,16 @@ impl Bench {
     }
 }
 
-fn added(c: &Candidate, chance: Option<f64>, tier_chance: impl Fn(Option<u32>) -> Option<f64>) -> Added {
+fn added(c: &Candidate) -> Added {
     let tiers: Vec<AddedTier> = c
         .tiers
         .iter()
-        .map(|&(i, weight)| {
+        .map(|&(i, _)| {
             let t = &c.family.tiers[i];
-            AddedTier { tier: t.tier, level: t.required_level, text: t.text.clone(), chance: tier_chance(weight) }
+            AddedTier { tier: t.tier, level: t.required_level, text: t.text.clone(), chance: None }
         })
         .collect();
-    Added { affix: c.family.affix, text: tiers.first().map(|t| t.text.clone()).unwrap_or_default(), chance, tiers, desecrated: false, lord: None, rival: None }
+    Added { affix: c.family.affix, text: tiers.first().map(|t| t.text.clone()).unwrap_or_default(), chance: None, tiers, desecrated: false, lord: None, rival: None }
 }
 
 /// The chance of each open candidate to be among `rolls` draws without replacement, where each
@@ -1359,20 +1359,16 @@ fn current_mods(mods: &mut BaseMods, desecrated: &mut BaseMods, otherworldly: &m
         if allowed && let Some(c) = elsewhere_own[i] {
             options.push((2, c));
         }
+        let family_of = |source: u8, h: ExistingMod| match source {
+            0 => &mods.families(h.affix)[h.family],
+            1 => &desecrated.families(h.affix)[h.family],
+            _ => &otherworldly.families(h.affix)[h.family],
+        };
         // A name settles it; a desecrated hybrid's joined template beats the single-line families
         // its lines look like; otherwise the ordinary table goes first.
-        let line_count = |source: u8, h: ExistingMod| match source {
-            0 => mods.families(h.affix)[h.family].template.lines().count(),
-            1 => desecrated.families(h.affix)[h.family].template.lines().count(),
-            _ => otherworldly.families(h.affix)[h.family].template.lines().count(),
-        };
-        let score = |(source, h): (u8, ExistingMod)| (h.by_name, source != 0 && is_desecrated, if is_desecrated { line_count(source, h) } else { 0 });
-        let mut hit = options.first().copied();
-        for option in options.iter().copied().skip(1) {
-            if score(option) > score(hit.expect("options is not empty")) {
-                hit = Some(option);
-            }
-        }
+        let score = |(source, h): (u8, ExistingMod)| (h.by_name, source != 0 && is_desecrated, if is_desecrated { family_of(source, h).template.lines().count() } else { 0 });
+        // Reversed, as `max_by_key` keeps the last of equals and here the first is wanted.
+        let mut hit = options.iter().copied().rev().max_by_key(|&option| score(option));
         let crafted = first.kind == ModKind::Crafted;
         let mut line = line.clone();
         let mut essence = None;
@@ -1399,11 +1395,7 @@ fn current_mods(mods: &mut BaseMods, desecrated: &mut BaseMods, otherworldly: &m
                 hit = None;
             }
         }
-        let family = hit.map(|(source, h)| match source {
-            0 => &mods.families(h.affix)[h.family],
-            1 => &desecrated.families(h.affix)[h.family],
-            _ => &otherworldly.families(h.affix)[h.family],
-        });
+        let family = hit.map(|(source, h)| family_of(source, h));
         let essence = if family.is_none() { essence } else { None };
         if line.affix.is_none()
             && let Some(key) = hit.map(|(source, h)| (source, h.affix, h.family))
