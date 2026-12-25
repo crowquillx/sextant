@@ -713,7 +713,7 @@ fn craft_odds(src: &dyn Sources, a: &Args) -> ToolResult {
     let (item, data) = item(src, a, game)?;
     let table = src.mod_table(game).map_err(|e| format!("The game's modifier data could not be loaded: {e}"))?;
     // Prices make the costs; without poe.ninja the odds are still there.
-    let prices = src.prices(game, &src.league(game).unwrap_or_default()).ok();
+    let prices = if src.settings().price_check.ninja { src.league(game).and_then(|league| src.prices(game, &league)).ok() } else { None };
     let mut bench = CraftBench { table: &table, item: &item, data: Some(&data), prices: prices.as_deref(), poe2: None, poe1: Default::default() };
     let bare = bench.view();
     if bare.orbs.is_empty() {
@@ -1273,6 +1273,9 @@ mod tests {
         tables: Mutex<[Option<Arc<ModTable>>; 2]>,
         searches: Mutex<Vec<Value>>,
         limited: bool,
+        no_league: bool,
+        /// The leagues prices were asked for.
+        priced: Mutex<Vec<String>>,
         library: Library,
         pob: bool,
     }
@@ -1286,7 +1289,7 @@ mod tests {
             let mut cfg = Config::default();
             cfg.leagues.poe1 = "Standard".into();
             cfg.leagues.poe2 = "Standard".into();
-            Fixtures { cfg, data: [data(Game::Poe1, "trade"), data(Game::Poe2, "trade2")], tables: Mutex::new([None, None]), searches: Mutex::new(Vec::new()), limited: false, library: Library::default(), pob: false }
+            Fixtures { cfg, data: [data(Game::Poe1, "trade"), data(Game::Poe2, "trade2")], tables: Mutex::new([None, None]), searches: Mutex::new(Vec::new()), limited: false, no_league: false, priced: Mutex::new(Vec::new()), library: Library::default(), pob: false }
         }
     }
 
@@ -1321,9 +1324,13 @@ mod tests {
             Ok(table)
         }
         fn league(&self, _: Game) -> Result<String, String> {
+            if self.no_league {
+                return Err("offline".into());
+            }
             Ok("Standard".into())
         }
         fn prices(&self, game: Game, league: &str) -> Result<Arc<PriceIndex>, String> {
+            self.priced.lock().unwrap().push(league.to_owned());
             let mut index = PriceIndex::new(game, league);
             if game == Game::Poe1 {
                 index.add_exchange_overview("Currency", &read("net/ninja_poe1_exchange_currency.json")).unwrap();
@@ -1427,6 +1434,23 @@ mod tests {
         let (out, src) = call(Fixtures::new(), "price_check", json!({ "item_text": text, "game": "poe1", "league": "My League (PL12345)" }));
         assert!(out.unwrap_err().contains("never signs in"));
         assert!(src.searches.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn craft_odds_ask_for_prices_only_when_they_are_on_and_the_league_is_known() {
+        let args = json!({ "item_text": RING, "game": "poe2", "currency": "chaos" });
+        let (out, src) = call(Fixtures::new(), "craft_odds", args.clone());
+        assert!(out.is_ok());
+        assert_eq!(*src.priced.lock().unwrap(), ["Standard"]);
+        let mut off = Fixtures::new();
+        off.cfg.price_check.ninja = false;
+        let mut lost = Fixtures::new();
+        lost.no_league = true;
+        for f in [off, lost] {
+            let (out, src) = call(f, "craft_odds", args.clone());
+            assert!(out.is_ok());
+            assert!(src.priced.lock().unwrap().is_empty());
+        }
     }
 
     /// The trade site's data documents, as many as are up.
