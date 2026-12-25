@@ -1329,7 +1329,8 @@ impl ExchangeListing {
     /// Builds the whisper for buying `lots` multiples of offer `offer_index`.
     pub fn whisper_text(&self, offer_index: usize, lots: f64) -> Option<String> {
         let offer = self.offers.get(offer_index)?;
-        let fmt_amount = |a: f64| if a.fract() == 0.0 { format!("{a:.0}") } else { format!("{a}") };
+        // Rounded, so that 3 lots at 0.7 read 2.1 and not 2.0999999999999996.
+        let fmt_amount = |a: f64| ((a * 1e6).round() / 1e6).to_string();
         let get = offer.get_whisper.as_ref()?.replace("{0}", &fmt_amount(offer.get_amount * lots));
         let pay = offer.pay_whisper.as_ref()?.replace("{0}", &fmt_amount(offer.pay_amount * lots));
         Some(self.whisper.as_ref()?.replace("{0}", &get).replace("{1}", &pay))
@@ -2486,6 +2487,9 @@ mod tests {
         assert_eq!(l.offers[1].lots_for(40.0), 0);
         assert!(l.whisper_for_quantity(1, 40.0).is_none());
         assert_eq!(l.offers[1].pay_amount, 0.5);
+        let mut l = l.clone();
+        l.offers[1].pay_amount = 0.7;
+        assert_eq!(l.whisper_text(1, 3.0).unwrap(), "@Sel I'd like to buy your 6000 Orb of Fusing for my 2.1 Divine Orb");
         assert_eq!(l.best_offer(None), Some(1));
         assert_eq!(l.best_offer(Some("chaos")), Some(0));
         assert_eq!(l.best_offer(Some("mirror")), None);
