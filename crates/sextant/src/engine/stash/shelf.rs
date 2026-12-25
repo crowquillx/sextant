@@ -37,6 +37,8 @@ const LABEL: &str = "Stash history";
 /// The status row about item lists that could not be saved. They share one, since each has a
 /// file of its own and a row per file would never be cleared.
 const ITEMS_SAVE: &str = "state.stash-items.save";
+/// The status row about an item list that could not be read.
+pub(super) const ITEMS_READ: &str = "state.stash-items";
 
 /// An older version's history file as it was when it was taken over, to notice that such a
 /// version has run since.
@@ -114,7 +116,13 @@ impl History {
         ids.sort_unstable();
         for id in ids {
             self.last_id = id;
-            let Some(whole) = read_items(&self.dir, id, None) else { continue };
+            let whole = match read_items(&self.dir, id, None) {
+                Ok(whole) => whole,
+                Err(lost) => {
+                    lost.report();
+                    continue;
+                }
+            };
             let found = Arc::new(whole.without_items(Some(id)));
             // Its totals were saved earlier, when there was no room for the list.
             match self.readings.iter_mut().find(|r| r.trimmed && same_reading(&mark(r), &mark(&found))) {
@@ -189,6 +197,7 @@ impl History {
     /// reported; a list that could not be written stays in memory for the next save.
     pub fn save(&mut self) -> bool {
         let mut all_written = true;
+        let mut new_lists = false;
         for r in &mut self.readings {
             if r.trimmed || r.items_file.is_some() {
                 continue;
@@ -206,6 +215,7 @@ impl History {
                 break;
             }
             self.last_id = id;
+            new_lists = true;
             *r = Arc::new(r.without_items(Some(id)));
         }
         if all_written {
@@ -213,6 +223,11 @@ impl History {
         } else if self.taking_over {
             // The older file still has everything: it is taken over whole or not at all.
             return false;
+        }
+        if new_lists {
+            // The names of the new lists are on disk before the totals that name them.
+            store::sync_dir(&self.dir.join(ITEMS));
+            store::sync_dir(&self.dir);
         }
         let readings = self.readings.iter().map(|r| if r.trimmed || r.items_file.is_some() { Cow::Borrowed(&**r) } else { Cow::Owned(r.without_items(None)) }).collect();
         if !store::save_reporting(&self.dir.join(TOTALS), LABEL, &TotalsRef { last_id: self.last_id, taken_over: &self.taken_over, taken: &self.taken, readings }, true) {
@@ -237,13 +252,30 @@ impl History {
     /// `r` with its item lists, from disk when they are not in memory. `None` when the file is
     /// missing or damaged, which is reported.
     pub fn whole(&self, r: &Arc<Snapshot>) -> Option<Arc<Snapshot>> {
-        let Some(id) = r.items_file else { return Some(r.clone()) };
+        self.try_whole(r).map_err(|lost| lost.report()).ok()
+    }
+
+    /// The same for a worker, which has a copy of the history: a save may have removed the list
+    /// meanwhile, so whether its loss is a problem is for [`History::lose`] to say.
+    pub fn try_whole(&self, r: &Arc<Snapshot>) -> Result<Arc<Snapshot>, LostItems> {
+        let Some(id) = r.items_file else { return Ok(r.clone()) };
         let found = read_items(&self.dir, id, Some(r))?;
         let mut whole = Snapshot::clone(r);
         whole.snap.items = found.snap.items;
         whole.unvalued = found.unvalued;
         whole.items_file = None;
-        Some(Arc::new(whole))
+        Ok(Arc::new(whole))
+    }
+
+    /// Takes note of a list that a copy of this history could not read, and reports it unless no
+    /// reading here has that list any more. Returns whether it was reported.
+    pub fn lose(&mut self, lost: &LostItems) -> bool {
+        let named = self.readings.iter().any(|r| r.items_file == Some(lost.id));
+        if named {
+            lost.report();
+            self.forget_items(lost.id);
+        }
+        named
     }
 
     /// The list in file `id` is lost: its reading keeps its totals, and is not asked for again.
@@ -296,14 +328,29 @@ fn item_files(dir: &Path) -> Vec<(u64, PathBuf)> {
         .collect()
 }
 
+/// An item list that is missing or could not be used.
+#[derive(Clone, Debug)]
+pub struct LostItems {
+    id: u64,
+    text: String,
+    /// Where the damaged file was kept, if it was.
+    kept: String,
+}
+
+impl LostItems {
+    fn report(&self) {
+        status::warn(ITEMS_READ, LABEL, self.text.clone(), self.kept.clone());
+    }
+}
+
 /// Reads one item list, which must be that of `of` when it is given. A file that cannot be used
-/// is moved aside like any other state file.
-fn read_items(dir: &Path, id: u64, of: Option<&Snapshot>) -> Option<Snapshot> {
+/// is moved aside like any other state file; reporting it is left to the caller.
+fn read_items(dir: &Path, id: u64, of: Option<&Snapshot>) -> Result<Snapshot, LostItems> {
     let path = item_path(dir, id);
     let read = std::fs::read(&path).map_err(|e| (e.kind() == std::io::ErrorKind::NotFound, format!("cannot be read ({e})")));
     let parsed = read.and_then(|bytes| serde_json::from_slice::<Snapshot>(&bytes).map_err(|e| (false, format!("was damaged ({e})"))));
     let (missing, problem) = match parsed {
-        Ok(s) if of.is_none_or(|of| key(of) == key(&s)) => return Some(s),
+        Ok(s) if of.is_none_or(|of| key(of) == key(&s)) => return Ok(s),
         Ok(_) => (false, "belongs to another reading".to_owned()),
         Err(e) => e,
     };
@@ -311,8 +358,7 @@ fn read_items(dir: &Path, id: u64, of: Option<&Snapshot>) -> Option<Snapshot> {
         Some(aside) => format!("It was kept as {}.", aside.display()),
         None => String::new(),
     };
-    status::warn("state.stash-items", LABEL, format!("{} {problem}; only the totals of that reading remain.", path.display()), kept);
-    None
+    Err(LostItems { id, text: format!("{} {problem}; only the totals of that reading remain.", path.display()), kept })
 }
 
 #[cfg(test)]

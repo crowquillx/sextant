@@ -31,7 +31,8 @@
 //!             guide.feed(&event);
 //!         }
 //!         TailMessage::Error(error) => eprintln!("cannot read {}: {error}", tailer.path().display()),
-//!         TailMessage::Rotated | TailMessage::CaughtUp => {}
+//!         // `Backlog`: events up to the next `CaughtUp` are an old log's that turned up late.
+//!         TailMessage::Rotated | TailMessage::Backlog | TailMessage::CaughtUp => {}
 //!     }
 //! }
 //! # Ok::<(), std::io::Error>(())

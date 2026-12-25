@@ -529,10 +529,12 @@ pub struct PriceIndex {
     /// What the price service calls this state of the prices, sent back to it when asking
     /// for newer ones.
     pub tag: String,
-    /// `true` when this copy is older than the maximum age and was only returned
-    /// because refreshing failed. Set by [`NinjaClient::price_index_cached`]; not stored.
+    /// `true` when this copy is older than the maximum age and is only used because refreshing
+    /// failed, or has not finished yet ([`PriceIndex::is_refreshing`]). Set by
+    /// [`NinjaClient::price_index_cached`]; not stored.
     pub stale: bool,
-    /// Why the last refresh failed, when [`PriceIndex::stale`] is set. Not stored.
+    /// Why the last refresh failed, when [`PriceIndex::stale`] is set; `None` then means that it
+    /// is still running. Not stored.
     pub refresh_error: Option<String>,
     by_name: HashMap<String, Vec<usize>>,
 }
@@ -615,6 +617,11 @@ impl PriceIndex {
     /// Whether the prices are older than `max_age` (use [`DEFAULT_PRICE_MAX_AGE`]).
     pub fn is_older_than(&self, max_age: Duration) -> bool {
         self.age() > max_age
+    }
+
+    /// Whether this is an old copy to go by until the refresh now running has ended.
+    pub fn is_refreshing(&self) -> bool {
+        self.stale && self.refresh_error.is_none()
     }
 
     /// Entries of one overview type, in poe.ninja's order.
@@ -1544,25 +1551,44 @@ impl NinjaClient {
     /// [`PriceIndex::age`]. The same goes for prices the service itself could not renew, once
     /// they are older than the maximum age.
     pub fn price_index_cached(&self, cache: &DataCache, game: Game, league: &str) -> Result<(PriceIndex, Option<NetError>), NetError> {
+        self.price_index_kept_first(cache, game, league, |_| {})
+    }
+
+    /// Like [`NinjaClient::price_index_cached`], but hands an old copy to `kept` before asking
+    /// for a newer one: the answer may take many seconds, reading the copy only some
+    /// milliseconds. It is marked as [`PriceIndex::is_refreshing`]. Without a copy, or with one
+    /// that is still fresh, `kept` is not called.
+    ///
+    /// The copy is shared and not duplicated, since a PoE1 league takes tens of megabytes.
+    pub fn price_index_kept_first(&self, cache: &DataCache, game: Game, league: &str, kept: impl FnOnce(Arc<PriceIndex>)) -> Result<(PriceIndex, Option<NetError>), NetError> {
         let key = format!("ninja_{}_{}", game.short(), league);
         let max_age = cache.max_age().min(DEFAULT_PRICE_MAX_AGE);
         // A copy in an older format fails to parse and is simply replaced.
         let old = cache.read(&key).and_then(|c| PriceIndex::from_json(&c.body).ok()).filter(|i| i.game == game && i.league == league);
-        if let Some(idx) = &old
-            && idx.age() < max_age
-        {
-            return Ok((old.unwrap_or_else(|| unreachable!()), None));
-        }
-        let (mut idx, failed) = match (self.price_index(game, league, old.as_ref()), old) {
-            (Ok((idx, problem)), _) => {
+        let old = match old {
+            Some(idx) if idx.age() < max_age => return Ok((idx, None)),
+            Some(mut idx) => {
+                idx.stale = true;
+                let idx = Arc::new(idx);
+                kept(idx.clone());
+                Some(idx)
+            }
+            None => None,
+        };
+        let (mut idx, failed) = match (self.price_index(game, league, old.as_deref()), old) {
+            (Ok((idx, problem)), old) => {
+                // Prices that were only confirmed need their new time on disk, not all their
+                // megabytes again.
+                let time = |i: &PriceIndex| format!("\"fetched_at\":{},", i.fetched_at);
+                let confirmed = old.is_some_and(|old| !idx.tag.is_empty() && old.tag == idx.tag && cache.patch_head(&key, &time(&old), &time(&idx)));
                 // A failed write must not hide a successful download.
-                if let Ok(json) = idx.to_json() {
+                if !confirmed && let Ok(json) = idx.to_json() {
                     let _ = cache.write(&key, &json);
                 }
                 let failed = problem.filter(|_| idx.age() >= max_age);
                 (idx, failed)
             }
-            (Err(e), Some(old)) => (old, Some(e)),
+            (Err(e), Some(old)) => (Arc::unwrap_or_clone(old), Some(e)),
             (Err(e), None) => return Err(e),
         };
         idx.stale = failed.is_some();
@@ -1814,6 +1840,67 @@ mod tests {
         t.push(200, &[("ETag", "\"b2\"")], &pack(&[("Currency", "exchange", COVENS_CURRENCY), ("Fossil", "exchange", COVENS_FOSSIL)]));
         let (new, _) = c.price_index_cached(&cache, Game::Poe1, "Covens").unwrap();
         assert_eq!((new.tag.as_str(), new.category("Fossil").count()), ("\"b2\"", 8));
+    }
+
+    /// The network may take many seconds to answer or to give up; what is on disk is there at once.
+    #[test]
+    fn an_old_copy_is_handed_out_before_anything_is_asked() {
+        let (t, c) = client();
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DataCache::for_prices(dir.path());
+        let body = pack(&[("Currency", "exchange", COVENS_CURRENCY)]);
+        // How many requests had gone out when the copy came, and the copy.
+        let load = || {
+            let mut kept = None;
+            let result = c.price_index_kept_first(&cache, Game::Poe1, "Covens", |i| kept = Some((t.sent().len(), i)));
+            (kept, result)
+        };
+        t.push(200, &[("ETag", "\"a1\"")], &body);
+        let (kept, first) = load();
+        assert!(kept.is_none(), "there is no copy yet");
+        assert!(load().0.is_none(), "a fresh copy is the answer itself");
+        assert_eq!(t.sent().len(), 1);
+        let mut aged = first.unwrap().0;
+        aged.fetched_at -= 7200;
+        let save = |tail: &str| cache.write("ninja_poe1_Covens", &(aged.to_json().unwrap() + tail)).unwrap();
+        for (answer, asked) in [(304, 1), (200, 2)] {
+            save("");
+            t.push(answer, &[("ETag", "\"a1\"")], if answer == 304 { "" } else { &body });
+            let (kept, result) = load();
+            let (before, kept) = kept.unwrap();
+            assert_eq!((before, t.sent().len()), (asked, asked + 1), "handed out first, and one request as ever");
+            assert!(kept.is_refreshing() && kept.age() >= Duration::from_secs(7200) && kept.len() == aged.len());
+            let (new, failed) = result.unwrap();
+            assert!(failed.is_none() && !new.stale && !new.is_refreshing() && new.age() < Duration::from_secs(5));
+        }
+        // Once the refresh has failed the copy is no longer waiting for one.
+        save("");
+        t.push_err(NetError::Offline("no route".into()));
+        let (kept, result) = load();
+        assert!(kept.unwrap().1.is_refreshing());
+        let (old, failed) = result.unwrap();
+        assert!(failed.is_some() && old.stale && !old.is_refreshing());
+        // Neither a damaged file nor another league's prices are shown.
+        let mut other = aged.clone();
+        other.league = "Standard".into();
+        for wrong in ["{not json".to_owned(), aged.to_json().unwrap()[..200].to_owned(), other.to_json().unwrap()] {
+            cache.write("ninja_poe1_Covens", &wrong).unwrap();
+            t.push(200, &[], &body);
+            let (kept, result) = load();
+            assert!(kept.is_none() && result.is_ok());
+        }
+        // Prices that are only confirmed get their new time in the file, which is otherwise left
+        // as it is (here with an end no index is written with). Anything else is written anew.
+        for (tag, rewritten) in [("\"a1\"", false), ("\"b2\"", true)] {
+            save(" \n");
+            t.push(304, &[("ETag", tag)], "");
+            let new = load().1.unwrap().0;
+            let file = cache.read("ninja_poe1_Covens").unwrap().body;
+            assert_eq!(!file.ends_with(" \n"), rewritten);
+            let saved = PriceIndex::from_json(&file).unwrap();
+            assert_eq!((saved.fetched_at, &saved.tag, saved.len(), &saved.rates), (new.fetched_at, &new.tag, new.len(), &new.rates));
+            assert!(load().0.is_none(), "the new time is kept");
+        }
     }
 
     #[test]

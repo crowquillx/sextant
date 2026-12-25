@@ -31,7 +31,7 @@ use super::{Engine, Msg};
 use crate::config::Config;
 use crate::ui::model::*;
 
-pub use shelf::History;
+pub use shelf::{History, LostItems};
 
 const TELEGRAM_KEY: &str = "telegram-bot-token";
 const DISCORD_KEY: &str = "discord-webhook";
@@ -1081,15 +1081,22 @@ pub struct Saved {
     history: History,
     /// The reading just added, with its item lists, and the tab layouts it brought.
     read: Option<(Arc<Snapshot>, Arc<TabBook>)>,
+    /// Whether all of it is on disk.
+    complete: bool,
 }
 
 /// The prices to value a reading with, unless the league or the account (`now`) is no longer the
-/// one that was read (`then`): such a reading is dropped.
+/// one that was read (`then`): such a reading is dropped. So is one that ends while there are only
+/// old prices to go by for the moment, as after a change to another league and back.
 fn usable_prices(prices: Option<&Arc<PriceIndex>>, then: (&str, &str), now: (&str, &str)) -> Result<Arc<PriceIndex>, &'static str> {
     if !same_account(then.1, now.1) {
         return Err("The account changed while the stash was being read; refresh again.");
     }
-    prices.filter(|p| then.0 == now.0 && p.league == then.0).cloned().ok_or("The league changed while the stash was being read; refresh again.")
+    let prices = prices.filter(|p| then.0 == now.0 && p.league == then.0).ok_or("The league changed while the stash was being read; refresh again.")?;
+    if prices.is_refreshing() {
+        return Err("Prices from poe.ninja were still loading when the stash had been read; refresh again in a moment.");
+    }
+    Ok(prices.clone())
 }
 
 /// Values what a refresh brought back, adds it to the history and saves both that and the tab
@@ -1103,11 +1110,11 @@ fn keep_reading(mut history: History, league: &str, reading: &Reading, prices: &
         crate::status::ok("stash.read", "Stash tracker", format!("Read {} in {league}.", stash_view(&[&snap], &ViewQuery::default(), now()).coverage));
     }
     history.push(snap.clone());
-    history.save();
+    let complete = history.save();
     let mut book = TabBook::from_fetch(league, &reading.account, &reading.fetch, prices, now());
     book.merge_older(older, &reading.fetch.fetched);
     crate::store::save_reporting(&book_path(), "Stash tab layouts", &book, true);
-    Saved { history, read: Some((snap, Arc::new(book))) }
+    Saved { history, read: Some((snap, Arc::new(book))), complete }
 }
 
 /// What to do about a refused session.
@@ -1463,18 +1470,16 @@ impl Engine {
         self.stash.comparing = Some(pair.clone());
         let (history, bus) = (self.stash_history.clone(), self.bus.clone());
         spawn("stash-compare", move || {
-            let result = match history.whole(&older) {
-                Some(whole) => Ok(changes_between(&newer, &whole)),
-                None => Err(older.items_file.unwrap_or_default()),
-            };
+            let result = history.try_whole(&older).map(|whole| changes_between(&newer, &whole));
             bus.post(Msg::Done(Done::StashCompared { pair, result }));
         });
     }
 
-    /// The answer; `Err` is the number of an item list that could not be read.
-    pub(super) fn on_stash_compared(&mut self, pair: Compared, result: Result<Option<Vec<SnapshotChange>>, u64>) {
-        if let Err(id) = &result {
-            self.stash_history.forget_items(*id);
+    /// The answer; `Err` is an item list that could not be read. That is no problem when a save
+    /// removed it meanwhile.
+    pub(super) fn on_stash_compared(&mut self, pair: Compared, result: Result<Option<Vec<SnapshotChange>>, LostItems>) {
+        if let Err(lost) = &result {
+            self.stash_history.lose(lost);
         }
         // Another one was chosen meanwhile: its answer is the one to wait for.
         if self.stash.comparing.as_ref() != Some(&pair) {
@@ -1666,7 +1671,8 @@ impl Engine {
             self.refresh_stash_view();
             return false;
         };
-        if self.g(Game::Poe1).prices.is_none() {
+        // Old prices to go by for the moment are no measure for a reading that is kept.
+        if self.g(Game::Poe1).prices.as_ref().is_none_or(|p| p.is_refreshing()) {
             self.refresh_prices(Game::Poe1);
             let league = self.league(Game::Poe1);
             // poe.ninja has nothing for a private league: no amount of waiting brings prices.
@@ -1761,6 +1767,11 @@ impl Engine {
         self.stash_progress.clear();
         self.stash_history = saved.history;
         if let Some((snap, book)) = saved.read {
+            if saved.complete {
+                // Cleared here rather than by the worker: a comparison may have missed a list that
+                // this save removed, and said so before its history was known here.
+                crate::status::clear(shelf::ITEMS_READ);
+            }
             let id = self.stash_history.readings.iter().rev().find(|r| r.snap.taken_at == snap.snap.taken_at && r.snap.league == snap.snap.league && r.snap.account == snap.snap.account).and_then(|r| r.items_file);
             self.stash.newest = id.map(|id| (id, snap));
             self.stash.book = Some(book);
@@ -1780,8 +1791,8 @@ impl Engine {
         if self.stash_history.taking_over() {
             let mut history = self.stash_history.clone();
             self.stash_worker("Converting the stash history…", move || {
-                history.save();
-                Saved { history, read: None }
+                let complete = history.save();
+                Saved { history, read: None, complete }
             });
         }
     }
@@ -2061,6 +2072,20 @@ mod tests {
         assert!(of(None, "Standard", ACCOUNT).is_err());
         // The new league's prices can be in before the settings say so, and the other way round.
         assert!(usable_prices(Some(&p), ("Hardcore", ACCOUNT), ("Hardcore", ACCOUNT)).is_err());
+    }
+
+    #[test]
+    fn a_reading_that_ends_while_prices_are_refreshing_is_dropped() {
+        let usable = |p: PriceIndex| usable_prices(Some(&Arc::new(p)), ("Standard", ACCOUNT), ("Standard", ACCOUNT)).map(|_| ());
+        // The saved copy, to go by until the refresh has ended.
+        let mut kept = prices();
+        kept.stale = true;
+        assert!(kept.is_refreshing());
+        assert!(usable(kept.clone()).unwrap_err().contains("still loading"));
+        // Once it has failed, the old prices are the best there are; new ones are used as ever.
+        kept.refresh_error = Some("no answer".into());
+        assert_eq!(usable(kept), Ok(()));
+        assert_eq!(usable(prices()), Ok(()));
     }
 
     #[test]

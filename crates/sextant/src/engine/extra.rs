@@ -433,7 +433,9 @@ impl Engine {
                 // The age of the data itself, not of the last attempt to load it.
                 let age = index.age().as_secs() / 60;
                 let (mut view, urls) = trends_view(game, index, &query, &self.stars[game as usize], age);
-                if index.stale {
+                if index.is_refreshing() {
+                    view.note.push_str(" · Loading newer ones");
+                } else if index.stale {
                     view.note.push_str(" · Out of date: refresh failed");
                     if let Some(e) = &index.refresh_error {
                         view.note.push_str(&format!(" ({e})"));

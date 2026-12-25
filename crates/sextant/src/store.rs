@@ -120,6 +120,16 @@ pub fn save_bytes(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<(
     std::fs::rename(&tmp, path)
 }
 
+/// Puts the names of the files in `dir` on disk, for a file that must not outlast a crash without
+/// the ones saved before it. Windows has no such call; some file systems refuse it, which leaves
+/// things as they were.
+pub fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 pub fn save<T: Serialize + ?Sized>(path: &Path, value: &T, private: bool) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(value).map_err(std::io::Error::other)?;
     save_bytes(path, &bytes, private)
