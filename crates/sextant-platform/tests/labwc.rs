@@ -626,6 +626,10 @@ fn inner_x11_clipboard_backend() {
     );
     let targets = output_of("xclip", &["-selection", "clipboard", "-o", "-t", "TARGETS"]);
     assert!(targets.contains("UTF8_STRING") && targets.contains("TARGETS"), "{targets}");
+    // The time the selection was taken, as every owner has to tell.
+    assert!(targets.contains("TIMESTAMP"), "{targets}");
+    let since = Command::new("xclip").args(["-selection", "clipboard", "-o", "-t", "TIMESTAMP"]).output().unwrap();
+    assert!(since.status.success() && !since.stdout.is_empty(), "{since:?}");
     // Latin-1 STRING requests get the text with unrepresentable characters replaced.
     let latin1 = Command::new("xclip")
         .args(["-selection", "clipboard", "-o", "-t", "STRING"])

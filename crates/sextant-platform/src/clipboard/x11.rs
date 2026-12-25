@@ -126,6 +126,8 @@ struct X11Session {
     next_transfer: usize,
     /// What we serve while we own the selection.
     own: Option<Own>,
+    /// The server time the selection was last taken at.
+    owned_since: u32,
     pending: Vec<Pending>,
     /// The targets the selection's owner offers, once known.
     offered: Vec<Atom>,
@@ -345,6 +347,7 @@ impl X11Session {
         match self.pending.remove(0) {
             Pending::Own(own) => {
                 self.own = Some(own);
+                self.owned_since = time;
                 self.x
                     .conn
                     .set_selection_owner(self.window, self.atoms.clipboard, time)?;
@@ -401,6 +404,10 @@ impl X11Session {
                     Own::Data(formats) => targets.extend(formats.iter().map(|f| f.target)),
                 }
                 conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::ATOM, &targets)?;
+                true
+            }
+            Some(_) if request.target == self.atoms.timestamp => {
+                conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::INTEGER, &[self.owned_since])?;
                 true
             }
             Some(Own::Data(formats)) => match formats.iter().find(|f| f.target == request.target) {
@@ -771,6 +778,7 @@ pub(super) fn connect(shared: &Arc<Shared>) -> Result<Box<dyn Session>> {
         reading: None,
         next_transfer: 0,
         own: None,
+        owned_since: x11rb::CURRENT_TIME,
         pending: Vec::new(),
         offered: Vec::new(),
         truncated: false,
