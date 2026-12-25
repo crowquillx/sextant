@@ -43,6 +43,8 @@ struct PerGame {
     /// The league and account the rest describes.
     of: (String, String),
     loading: bool,
+    /// This league was to be read while the answer for another one was still awaited.
+    queued: bool,
     error: String,
     /// When the site was last asked, and when it last answered.
     asked: Option<Instant>,
@@ -63,7 +65,22 @@ impl PerGame {
             self.of = of;
             self.error.clear();
             (self.asked, self.read_at) = (None, None);
+            self.queued = false;
         }
+    }
+
+    /// Whether an answer is still awaited. When it is one for another league or account, this
+    /// one is read after it.
+    fn busy(&mut self) -> bool {
+        self.queued |= self.loading && self.asked.is_none();
+        self.loading
+    }
+
+    /// Notes that the answer came, `current` or for a league or account no longer shown, and
+    /// whether the one shown is to be read now.
+    fn answered(&mut self, current: bool) -> bool {
+        self.loading = false;
+        std::mem::take(&mut self.queued) && !current
     }
 
     /// Notes a failed reading. One that was not `ours`, for a league or account no longer shown,
@@ -546,7 +563,7 @@ impl Engine {
             }
         };
         let Some(session) = self.session.clone() else { return show(self) };
-        if self.sales.per[game as usize].loading {
+        if self.sales.per[game as usize].busy() {
             return;
         }
         if self.stash.expired {
@@ -581,9 +598,11 @@ impl Engine {
     pub(super) fn on_sales(&mut self, game: Game, league: String, account: String, manual: bool, result: Result<Vec<Sale>, SalesError>) {
         let (key, label) = sales_status(game);
         self.settle_sales(game);
-        self.sales.per[game as usize].loading = false;
+        let current = league == self.league(game) && account == self.account_name();
+        // A refused session is checked first.
+        let read_next = self.sales.per[game as usize].answered(current) && !matches!(&result, Err(e) if e.expired);
         match result {
-            Ok(sales) if league == self.league(game) && account == self.account_name() => {
+            Ok(sales) if current => {
                 let per = &mut self.sales.per[game as usize];
                 per.read_at = Some(unix_now());
                 per.not_before = None;
@@ -628,7 +647,7 @@ impl Engine {
             Ok(_) => {}
             Err(e) => {
                 // A refused session is refused for every league.
-                let ours = account == self.account_name() && (e.expired || league == self.league(game));
+                let ours = account == self.account_name() && (e.expired || current);
                 self.sales.per[game as usize].failed(&e, league, ours, manual);
                 if ours && e.expired {
                     self.session_refused();
@@ -636,6 +655,9 @@ impl Engine {
                     crate::status::warn(key, label, scrub(&e.text), "");
                 }
             }
+        }
+        if read_next {
+            self.read_sales(game, false);
         }
         if self.active == game {
             self.refresh_sales_view();
@@ -965,6 +987,30 @@ mod tests {
         per.read_at = Some(6);
         per.settle("Standard".into(), "Other#0001".into());
         assert!(per.read_at.is_none(), "another account's reading");
+    }
+
+    #[test]
+    fn a_league_opened_while_another_is_read_has_its_turn_next() {
+        let account = || "Exile#1234".to_owned();
+        let reading = || {
+            let mut per = PerGame::default();
+            per.settle("Covens".into(), account());
+            (per.loading, per.asked) = (true, Some(Instant::now()));
+            per
+        };
+        let mut per = reading();
+        per.settle("Standard".into(), account());
+        assert!(per.busy() && per.answered(false));
+        assert!(!per.busy() && !per.answered(false), "only once");
+        let mut per = reading();
+        assert!(per.busy() && !per.answered(true), "opened twice in one league");
+        let mut per = reading();
+        per.settle("Standard".into(), account());
+        assert!(!per.answered(false), "the new league was not opened");
+        let mut per = reading();
+        per.settle("Standard".into(), account());
+        per.settle("Covens".into(), account());
+        assert!(per.busy() && !per.answered(true), "back in the league that was being read");
     }
 
     #[test]
