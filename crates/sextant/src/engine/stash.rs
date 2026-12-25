@@ -761,6 +761,18 @@ fn check_sign_in(client: &StashClient, account: &str, league: &str) -> Result<(S
     }
 }
 
+/// Asks, and asks again after each wait the site's rate limit wants, as long as a refresh may
+/// wait: `waited` is what it has waited so far.
+fn wait_out<T>(waited: &mut Duration, say: &dyn Fn(String), sleep: &dyn Fn(Duration), ask: impl Fn() -> Result<T, NetError>) -> Result<T, NetError> {
+    loop {
+        let answer = ask();
+        let Some(wait) = answer.as_ref().err().and_then(NetError::retry_after).map(|w| w + Duration::from_secs(1)).filter(|w| *waited + *w <= MAX_WAIT) else { return answer };
+        *waited += wait;
+        say(format!("Rate limited by pathofexile.com: waiting {}", super::listing::fmt_span(wait.as_secs().max(1) as i64)));
+        sleep(wait);
+    }
+}
+
 fn same_account(a: &str, b: &str) -> bool {
     normalize_account_name(a).eq_ignore_ascii_case(&normalize_account_name(b))
 }
@@ -833,14 +845,14 @@ pub fn read_stash(client: &StashClient, account: &str, league: &str, only_tabs: 
     let mut read_characters = Vec::new();
     if characters {
         say("Reading characters…".to_owned());
-        match client.characters() {
+        match wait_out(&mut waited, say, sleep, || client.characters()) {
             Err(NetError::SessionExpired) => return Err(StashError { expired: true, text: net_text(&NetError::SessionExpired) }),
             Err(e) => gaps.push((CHARACTERS_GAP.to_owned(), format!("the character list could not be read: {}", net_text(&e)))),
             Ok(all) => {
                 let here: Vec<_> = all.into_iter().filter(|c| c.league == league).collect();
                 for (n, c) in here.iter().enumerate() {
                     say(format!("Reading character {} of {} · {}", n + 1, here.len(), c.name));
-                    match client.character_items(account, &c.name) {
+                    match wait_out(&mut waited, say, sleep, || client.character_items(account, &c.name)) {
                         Ok(inventory) => {
                             fetch.items.extend(inventory.items);
                             read_characters.push((c.name.clone(), character_line(inventory.character.as_ref().filter(|x| x.level > 0).unwrap_or(c))));
@@ -1884,6 +1896,8 @@ mod tests {
         fail: Mutex<Vec<(u32, u16)>>,
         account_page: (u16, String),
         characters: bool,
+        /// How many character requests are answered with "too many requests" first.
+        limited: Mutex<u32>,
         seen: Mutex<Vec<String>>,
     }
 
@@ -1894,6 +1908,7 @@ mod tests {
                 fail: Mutex::new(Vec::new()),
                 account_page: (200, fixture("stash_my_account.html")),
                 characters: true,
+                limited: Mutex::new(0),
                 seen: Mutex::new(Vec::new()),
             }
         }
@@ -1909,6 +1924,13 @@ mod tests {
             let answer = |status: u16, body: String| Ok(HttpResponse { status, headers: Vec::new(), body });
             if req.url.ends_with("/my-account") {
                 return answer(self.account_page.0, self.account_page.1.clone());
+            }
+            if req.url.contains("/get-characters") || req.url.contains("/get-items") {
+                let mut limited = self.limited.lock().unwrap();
+                if *limited > 0 {
+                    *limited -= 1;
+                    return Ok(HttpResponse { status: 429, headers: vec![("Retry-After".into(), "600".into())], body: "{}".into() });
+                }
             }
             if req.url.contains("/get-characters") {
                 return if self.characters { answer(200, fixture("stash_characters.json")) } else { answer(500, "{}".into()) };
@@ -2064,6 +2086,31 @@ mod tests {
         assert!(v.history_note.contains("incomplete"), "{}", v.history_note);
         assert!(v.delta.is_empty() && v.changes.is_empty());
         assert!(!v.compare[0].reason.is_empty());
+    }
+
+    #[test]
+    fn characters_wait_out_the_rate_limit_like_tabs() {
+        let read = |limited: u32| {
+            let site = Arc::new(Site { limited: Mutex::new(limited), ..Site::plain() });
+            let clock = Arc::new(sextant_net::ratelimit::FakeClock::default());
+            let limiter = Arc::new(RateLimiter::with_clock(LimiterConfig { mode: LimitMode::Refuse, hit_margin: 0, time_margin: Duration::ZERO }, clock.clone()));
+            let client = StashClient::with_parts(&ClientConfig::default(), Secret::new(SESSION), site, limiter).unwrap();
+            let slept = std::cell::Cell::new(Duration::ZERO);
+            let sleep = |d: Duration| {
+                slept.set(slept.get() + d);
+                clock.advance(d);
+            };
+            let reading = read_stash(&client, &page_account(), "Standard", &[], true, &|_| {}, &sleep).unwrap_or_else(|e| panic!("{}", e.text));
+            (reading, slept.get())
+        };
+        let (reading, slept) = read(2);
+        assert!(reading.gaps.is_empty(), "{:?}", reading.gaps);
+        assert_eq!(reading.characters.len(), 1);
+        assert!(slept >= Duration::from_secs(1200), "{slept:?}");
+        // Not for ever: past the longest wait it is a gap.
+        let (reading, slept) = read(u32::MAX);
+        assert_eq!(reading.gaps.len(), 1);
+        assert!(slept <= MAX_WAIT);
     }
 
     #[test]
