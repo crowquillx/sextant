@@ -165,6 +165,30 @@ fn ignore_list_auto_dismiss_away_state_and_follow_ups() {
 }
 
 #[test]
+fn kills_of_a_map_visited_twice_add_up() {
+    let mut s = SessionTracker::new(Game::Poe1);
+    let killed = |n: u32| format!(": You have killed {n} monsters.");
+    let mut feed = |clock: &str, payload: &str| {
+        s.feed(&p1(clock, payload));
+        s.map_runs().iter().map(|r| r.kills).collect::<Vec<_>>()
+    };
+    feed("10:00:00", &generated(83, "MapWorldsBeach", 111));
+    feed("10:00:10", &killed(1000));
+    feed("10:05:00", &generated(60, "HideoutCelestial", 1));
+    assert_eq!(feed("10:05:10", &killed(1100)), [Some(100)]);
+    // Back through the portal, with another pair of replies around the rest of the map.
+    feed("10:06:00", &generated(83, "MapWorldsBeach", 111));
+    assert_eq!(feed("10:06:10", &killed(1100)), [Some(100)]);
+    assert_eq!(feed("10:07:00", &killed(1150)), [Some(150)]);
+    // Kills made in another map in between are not this one's.
+    feed("10:08:00", &generated(83, "MapWorldsDunes", 222));
+    feed("10:09:00", &generated(83, "MapWorldsBeach", 111));
+    feed("10:09:10", &killed(1400));
+    feed("10:10:00", &generated(60, "HideoutCelestial", 1));
+    assert_eq!(feed("10:10:10", &killed(1425)), [Some(175), None]);
+}
+
+#[test]
 fn session_time_is_play_time() {
     let lines = [
         ("10:00:00", generated(60, "HideoutCelestial", 1)),
