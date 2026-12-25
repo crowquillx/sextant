@@ -588,11 +588,10 @@ fn watch_directory(dir: &Path) -> Result<OwnedFd> {
     Ok(fd)
 }
 
-/// Whether the current user can read at least one `/dev/input/event*` node.
-/// `Ok(false)` means there are devices but none is readable.
+/// Whether a [`HotkeyListener`] can start: false when there are devices but no keyboard
+/// or mouse among those that may be read.
 pub fn can_read_input_devices() -> bool {
-    let nodes = event_nodes(Path::new("/dev/input"));
-    nodes.is_empty() || nodes.iter().any(|path| std::fs::File::open(path).is_ok())
+    !matches!(input_access(), InputAccess::Denied { .. })
 }
 
 /// How the account relates to the `input` group.
