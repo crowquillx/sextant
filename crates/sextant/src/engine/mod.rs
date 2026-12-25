@@ -31,6 +31,8 @@ mod trade;
 pub mod translate;
 pub mod usage;
 mod value;
+#[cfg(test)]
+mod wait_bench;
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
