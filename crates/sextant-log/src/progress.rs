@@ -1,5 +1,5 @@
-//! Levelling progress: what the log can honestly tell about a character's levels, the
-//! experience penalty of the current area, plus the timers a levelling overlay needs.
+//! Levelling progress: what the log can honestly tell about a character's levels, and the
+//! experience penalty of the current area.
 //!
 //! `Client.txt` contains no experience numbers. It has level-ups
 //! (`Name (Class) is now level N`) and area changes (`Generating level N area "id"`), so
@@ -24,8 +24,7 @@ use crate::event::{EventKind, LogEvent, LogTime, ServerKind};
 use serde::{Deserialize, Serialize};
 use sextant_core::game::Game;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::OnceLock;
 
 // ---------------------------------------------------------------------------------------
 // Experience penalty
@@ -413,17 +412,6 @@ impl LevelTracker {
         self.idle_gap_secs = secs.max(1);
     }
 
-    /// Tells the tracker the character's level when no level-up has been seen yet
-    /// (for example from the character list), without counting it as a level gained.
-    pub fn set_known_level(&mut self, name: &str, class: &str, level: u32) {
-        if self.character.as_ref().is_some_and(|c| !same_name(&c.name, name)) {
-            self.forget_character();
-        }
-        self.credit_earlier_deaths(name);
-        self.character = Some(CharacterInfo { name: name.to_string(), class: class.to_string(), level });
-        self.level_started_at = None;
-    }
-
     /// `name` turned out to be the player's character: the deaths seen before count.
     fn credit_earlier_deaths(&mut self, name: &str) {
         self.earlier_deaths.retain(|who, n| {
@@ -645,210 +633,6 @@ impl LevelTracker {
             _ => false,
         }
     }
-}
-
-// ---------------------------------------------------------------------------------------
-// Stopwatch and countdown
-// ---------------------------------------------------------------------------------------
-
-/// A monotonic time source for [`Stopwatch`] and [`Countdown`].
-pub trait TimeSource: Send + Sync {
-    /// Time since an arbitrary fixed origin; never goes backwards.
-    fn now(&self) -> Duration;
-}
-
-/// The real monotonic clock.
-#[derive(Clone, Copy, Debug)]
-pub struct MonotonicClock(Instant);
-
-impl MonotonicClock {
-    /// A clock whose origin is now.
-    pub fn new() -> Self {
-        Self(Instant::now())
-    }
-}
-
-impl Default for MonotonicClock {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl TimeSource for MonotonicClock {
-    fn now(&self) -> Duration {
-        self.0.elapsed()
-    }
-}
-
-/// A clock that moves only when told to, for tests.
-#[derive(Debug, Default)]
-pub struct ManualClock(Mutex<Duration>);
-
-impl ManualClock {
-    /// A clock standing at zero.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Moves the clock forward.
-    pub fn advance(&self, by: Duration) {
-        let mut now = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        *now += by;
-    }
-}
-
-impl TimeSource for ManualClock {
-    fn now(&self) -> Duration {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-/// A stopwatch that can be paused and resumed; the time adds up across runs.
-#[derive(Clone)]
-pub struct Stopwatch {
-    clock: Arc<dyn TimeSource>,
-    accumulated: Duration,
-    running_since: Option<Duration>,
-}
-
-impl std::fmt::Debug for Stopwatch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Stopwatch").field("elapsed", &self.elapsed()).field("running", &self.is_running()).finish()
-    }
-}
-
-impl Default for Stopwatch {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Stopwatch {
-    /// A stopped stopwatch at zero on the real clock.
-    pub fn new() -> Self {
-        Self::with_clock(Arc::new(MonotonicClock::new()))
-    }
-
-    /// A stopped stopwatch at zero on the given clock.
-    pub fn with_clock(clock: Arc<dyn TimeSource>) -> Self {
-        Self { clock, accumulated: Duration::ZERO, running_since: None }
-    }
-
-    /// Starts or resumes; does nothing while running.
-    pub fn start(&mut self) {
-        if self.running_since.is_none() {
-            self.running_since = Some(self.clock.now());
-        }
-    }
-
-    /// Pauses, keeping the time so far; does nothing while stopped.
-    pub fn stop(&mut self) {
-        if let Some(since) = self.running_since.take() {
-            self.accumulated += self.clock.now().saturating_sub(since);
-        }
-    }
-
-    /// Starts when stopped, stops when running. Returns whether it runs now.
-    pub fn toggle(&mut self) -> bool {
-        if self.is_running() { self.stop() } else { self.start() }
-        self.is_running()
-    }
-
-    /// Stops and returns to zero.
-    pub fn reset(&mut self) {
-        self.accumulated = Duration::ZERO;
-        self.running_since = None;
-    }
-
-    /// Whether it is running.
-    pub fn is_running(&self) -> bool {
-        self.running_since.is_some()
-    }
-
-    /// Total time measured so far.
-    pub fn elapsed(&self) -> Duration {
-        self.accumulated + self.running_since.map(|since| self.clock.now().saturating_sub(since)).unwrap_or_default()
-    }
-
-    /// Starts the stopwatch as if it had already measured `elapsed` (restoring a saved one).
-    pub fn set_elapsed(&mut self, elapsed: Duration) {
-        self.accumulated = elapsed;
-        if self.running_since.is_some() {
-            self.running_since = Some(self.clock.now());
-        }
-    }
-}
-
-/// A countdown from a set duration that can be paused and resumed.
-#[derive(Clone, Debug)]
-pub struct Countdown {
-    watch: Stopwatch,
-    duration: Duration,
-}
-
-impl Countdown {
-    /// A stopped countdown of `duration` on the real clock.
-    pub fn new(duration: Duration) -> Self {
-        Self { watch: Stopwatch::new(), duration }
-    }
-
-    /// A stopped countdown of `duration` on the given clock.
-    pub fn with_clock(clock: Arc<dyn TimeSource>, duration: Duration) -> Self {
-        Self { watch: Stopwatch::with_clock(clock), duration }
-    }
-
-    /// Sets a new duration and returns to the start, stopped.
-    pub fn set_duration(&mut self, duration: Duration) {
-        self.duration = duration;
-        self.watch.reset();
-    }
-
-    /// The duration counted down from.
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    /// Starts or resumes.
-    pub fn start(&mut self) {
-        self.watch.start();
-    }
-
-    /// Pauses.
-    pub fn stop(&mut self) {
-        self.watch.stop();
-    }
-
-    /// Returns to the full duration, stopped.
-    pub fn reset(&mut self) {
-        self.watch.reset();
-    }
-
-    /// Whether it is counting (it keeps "running" after reaching zero until stopped).
-    pub fn is_running(&self) -> bool {
-        self.watch.is_running()
-    }
-
-    /// Time left; zero once finished.
-    pub fn remaining(&self) -> Duration {
-        self.duration.saturating_sub(self.watch.elapsed())
-    }
-
-    /// Whether the time is up.
-    pub fn finished(&self) -> bool {
-        self.watch.elapsed() >= self.duration
-    }
-
-    /// Done fraction, 0.0–1.0 (1.0 for a zero duration).
-    pub fn fraction(&self) -> f32 {
-        if self.duration.is_zero() { 1.0 } else { (self.watch.elapsed().as_secs_f32() / self.duration.as_secs_f32()).min(1.0) }
-    }
-}
-
-/// `1:02:03` or `2:03`.
-pub fn format_duration(d: Duration) -> String {
-    let s = d.as_secs();
-    let (h, m, s) = (s / 3600, s % 3600 / 60, s % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1498,69 +1282,6 @@ mod tests {
         tr.set_character(Some("Gamma".into()));
         assert!(tr.character().is_none());
         assert!(!tr.feed(&ev(g, "11:02:00", ": Beta (Ranger) is now level 9")));
-        // A level known from elsewhere gives notes before the first level-up, untimed.
-        tr.set_known_level("Gamma", "Witch", 30);
-        assert_eq!((tr.level(), tr.levels_gained(), tr.secs_at_current_level(None)), (Some(30), 0, None));
-        assert!(tr.feed(&ev(g, "11:10:00", ": Gamma (Witch) is now level 31")));
-        assert_eq!(tr.history()[0].secs_at_previous, None);
-    }
-
-    #[test]
-    fn stopwatch_accumulates_across_runs() {
-        let clock = Arc::new(ManualClock::new());
-        let mut w = Stopwatch::with_clock(clock.clone());
-        assert_eq!((w.elapsed(), w.is_running()), (Duration::ZERO, false));
-        clock.advance(Duration::from_secs(5));
-        assert_eq!(w.elapsed(), Duration::ZERO);
-        w.start();
-        clock.advance(Duration::from_secs(10));
-        w.start(); // no effect while running
-        assert_eq!(w.elapsed(), Duration::from_secs(10));
-        w.stop();
-        clock.advance(Duration::from_secs(100));
-        w.stop();
-        assert_eq!(w.elapsed(), Duration::from_secs(10));
-        assert!(w.toggle());
-        clock.advance(Duration::from_millis(2500));
-        assert_eq!(w.elapsed(), Duration::from_millis(12_500));
-        assert!(format!("{w:?}").contains("running: true"));
-        w.set_elapsed(Duration::from_secs(60));
-        clock.advance(Duration::from_secs(1));
-        assert_eq!(w.elapsed(), Duration::from_secs(61));
-        w.reset();
-        assert_eq!((w.elapsed(), w.is_running()), (Duration::ZERO, false));
-        // The real clock works too.
-        let mut real = Stopwatch::default();
-        real.start();
-        real.stop();
-        assert!(real.elapsed() < Duration::from_secs(5));
-    }
-
-    #[test]
-    fn countdown_runs_out_and_pauses() {
-        let clock = Arc::new(ManualClock::new());
-        let mut c = Countdown::with_clock(clock.clone(), Duration::from_secs(90));
-        assert_eq!((c.remaining(), c.finished(), c.is_running()), (Duration::from_secs(90), false, false));
-        c.start();
-        clock.advance(Duration::from_secs(30));
-        assert_eq!(c.remaining(), Duration::from_secs(60));
-        assert!(close(f64::from(c.fraction()), 1.0 / 3.0, 1e-6));
-        c.stop();
-        clock.advance(Duration::from_secs(500));
-        assert_eq!(c.remaining(), Duration::from_secs(60));
-        c.start();
-        clock.advance(Duration::from_secs(61));
-        assert_eq!((c.remaining(), c.finished(), c.fraction()), (Duration::ZERO, true, 1.0));
-        c.reset();
-        assert_eq!((c.remaining(), c.finished()), (Duration::from_secs(90), false));
-        c.start();
-        c.set_duration(Duration::from_secs(10));
-        assert_eq!((c.duration(), c.is_running(), c.remaining()), (Duration::from_secs(10), false, Duration::from_secs(10)));
-        let zero = Countdown::new(Duration::ZERO);
-        assert!(zero.finished() && zero.fraction() == 1.0);
-        assert_eq!(format_duration(Duration::from_secs(123)), "2:03");
-        assert_eq!(format_duration(Duration::from_secs(3723)), "1:02:03");
-        assert_eq!(format_duration(Duration::ZERO), "0:00");
     }
 
     fn enter(s: &mut Splits, time: &str, id: &str, name: &str) -> bool {

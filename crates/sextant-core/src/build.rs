@@ -935,11 +935,7 @@ fn says_something(value: &str) -> bool {
 const MAX_DUMP_DEPTH: usize = 16;
 
 /// Records every attribute and text of `node` and its descendants as `(path, value)`.
-fn dump_element(node: roxmltree::Node<'_, '_>, path: &str, out: &mut Vec<(String, String)>) {
-    dump_element_at(node, path, out, 0);
-}
-
-fn dump_element_at(node: roxmltree::Node<'_, '_>, path: &str, out: &mut Vec<(String, String)>, depth: usize) {
+fn dump_element(node: roxmltree::Node<'_, '_>, path: &str, out: &mut Vec<(String, String)>, depth: usize) {
     for a in node.attributes().filter(|a| says_something(a.value())) {
         out.push((format!("{path}.{}", a.name()), a.value().to_string()));
     }
@@ -951,7 +947,7 @@ fn dump_element_at(node: roxmltree::Node<'_, '_>, path: &str, out: &mut Vec<(Str
         return;
     }
     for c in node.children().filter(|c| c.is_element()) {
-        dump_element_at(c, &format!("{path}.{}", c.tag_name().name()), out, depth + 1);
+        dump_element(c, &format!("{path}.{}", c.tag_name().name()), out, depth + 1);
     }
 }
 
@@ -1081,17 +1077,12 @@ const STAT_LABELS: &[(&str, &str)] = &[
     ("TotalDPS", "Hit DPS"),
     ("TotalDot", "Damage over time"),
     ("TotalDotDPS", "Total DoT DPS"),
-    ("CombinedDPS", "Combined DPS"),
-    ("FullDPS", "Full DPS"),
     ("Speed", "Attacks / casts per second"),
     ("HitSpeed", "Hits per second"),
     ("CritChance", "Critical hit chance %"),
     ("PreEffectiveCritChance", "Critical hit chance % (before accuracy and luck)"),
     ("CritMultiplier", "Critical damage multiplier"),
     ("HitChance", "Hit chance %"),
-    ("AverageHit", "Average hit"),
-    ("AverageDamage", "Average damage"),
-    ("AverageBurstDamage", "Average burst damage"),
     ("LifeUnreserved", "Unreserved life"),
     ("LifeUnreservedPercent", "Unreserved life %"),
     ("ManaUnreserved", "Unreserved mana"),
@@ -1127,23 +1118,12 @@ const STAT_LABELS: &[(&str, &str)] = &[
     ("ReqDex", "Dexterity required"),
     ("ReqInt", "Intelligence required"),
     ("ReqOmni", "Omniscience required"),
-    ("Devotion", "Devotion"),
     ("WithPoisonDPS", "DPS with poison"),
     ("WithBleedDPS", "DPS with bleed"),
     ("WithIgniteDPS", "DPS with ignite"),
     ("WithImpaleDPS", "DPS with impale"),
-    ("ImpaleDPS", "Impale DPS"),
-    ("BleedDPS", "Bleed DPS"),
-    ("IgniteDPS", "Ignite DPS"),
-    ("PoisonDPS", "Poison DPS"),
     ("PoisonDamage", "Damage per poison"),
-    ("DecayDPS", "Decay DPS"),
-    ("CullingDPS", "Culling DPS"),
-    ("ReservationDPS", "Reservation DPS"),
-    ("TotalPoisonDPS", "Total poison DPS"),
-    ("ManaCost", "Mana cost"),
     ("ManaPerSecondCost", "Mana cost / s"),
-    ("LifeCost", "Life cost"),
     ("LifePerSecondCost", "Life cost / s"),
     ("AreaOfEffectRadiusMetres", "Area radius (m)"),
     ("Cooldown", "Cooldown (s)"),
@@ -1237,7 +1217,7 @@ fn pob_extras(root: roxmltree::Node<'_, '_>, build: Option<roxmltree::Node<'_, '
             x.other.push((format!("Build.{name}"), value));
         }
         for el in b.children().filter(|c| c.is_element() && !matches!(c.tag_name().name(), "PlayerStat" | "FullDPSSkill" | "MinionStat" | "Spectre" | "BeastCompanion" | "Buffs")) {
-            dump_element(el, &format!("Build.{}", el.tag_name().name()), &mut x.other);
+            dump_element(el, &format!("Build.{}", el.tag_name().name()), &mut x.other, 0);
         }
         x.bandit = b.attribute("bandit").map(str::trim).filter(|v| !v.is_empty()).map(|v| if v == "None" { "Kill all".to_string() } else { v.to_string() });
         for god in ["pantheonMajorGod", "pantheonMinorGod"] {
@@ -1344,7 +1324,7 @@ fn pob_extras(root: roxmltree::Node<'_, '_>, build: Option<roxmltree::Node<'_, '
         x.other.push((format!("PathOfBuilding.{name}"), value));
     }
     for el in root.children().filter(|c| c.is_element() && !matches!(c.tag_name().name(), "Build" | "Skills" | "Items" | "Tree" | "Notes" | "Config")) {
-        dump_element(el, el.tag_name().name(), &mut x.other);
+        dump_element(el, el.tag_name().name(), &mut x.other, 0);
     }
     x
 }
@@ -1466,29 +1446,28 @@ fn skill_weapon_sets(skill: roxmltree::Node<'_, '_>) -> Option<Vec<bool>> {
     Some(vec![said[0].unwrap_or(true), said[1].unwrap_or(true), said[2].unwrap_or(all_so_far)])
 }
 
+/// Which of `sets` are active: those with the active id, else the first.
+fn active_sets(sets: &[roxmltree::Node<'_, '_>], active_id: &str) -> Vec<bool> {
+    let mut active: Vec<bool> = sets.iter().map(|s| s.attribute("id").map(str::trim) == Some(active_id)).collect();
+    if !active.contains(&true)
+        && let Some(first) = active.first_mut()
+    {
+        *first = true;
+    }
+    active
+}
+
 fn pob_skills(skills: roxmltree::Node<'_, '_>, main_group: usize, game: Game) -> (Vec<SkillGroup>, Vec<SkillSet>) {
     // Old documents have <Skill> directly under <Skills>; newer ones wrap them in <SkillSet>.
     let sets: Vec<roxmltree::Node<'_, '_>> = children(skills, "SkillSet").collect();
     let active_id = skills.attribute("activeSkillSet").unwrap_or("1").trim();
+    let titles: Vec<String> = sets.iter().enumerate().map(|(i, set)| opt_text(set.attribute("title")).unwrap_or_else(|| format!("Skill set {}", i + 1))).collect();
     let containers: Vec<(roxmltree::Node<'_, '_>, Option<String>, bool)> = if sets.is_empty() {
         vec![(skills, None, true)]
     } else {
         let several = sets.len() > 1;
-        let any_active = sets.iter().any(|s| s.attribute("id").map(str::trim) == Some(active_id));
-        sets.iter()
-            .enumerate()
-            .map(|(i, set)| {
-                let active = if any_active {
-                    set.attribute("id").map(str::trim) == Some(active_id)
-                } else {
-                    i == 0
-                };
-                let title = opt_text(set.attribute("title")).unwrap_or_else(|| format!("Skill set {}", i + 1));
-                (*set, several.then_some(title), active)
-            })
-            .collect()
+        sets.iter().zip(&titles).zip(active_sets(&sets, active_id)).map(|((set, title), active)| (*set, several.then(|| title.clone()), active)).collect()
     };
-    let titles: Vec<String> = sets.iter().enumerate().map(|(i, set)| opt_text(set.attribute("title")).unwrap_or_else(|| format!("Skill set {}", i + 1))).collect();
     let ranges = title_level_ranges(&titles.iter().map(String::as_str).collect::<Vec<_>>(), game);
     let mut out = Vec::new();
     let mut set_list: Vec<SkillSet> = Vec::new();
@@ -1692,16 +1671,12 @@ fn pob_items(items: roxmltree::Node<'_, '_>, parsed: &[(String, BuildItem)], gam
     let titles: Vec<String> = sets.iter().map(|s| opt_text(s.attribute("title")).unwrap_or_else(|| "Default".to_string())).collect();
     let ranges = title_level_ranges(&titles.iter().map(String::as_str).collect::<Vec<_>>(), game);
     let active_id = items.attribute("activeItemSet").unwrap_or("1").trim();
-    let any_active = sets.iter().any(|s| s.attribute("id").map(str::trim) == Some(active_id));
+    let active = active_sets(&sets, active_id);
     sets.iter()
         .enumerate()
         .map(|(i, set)| ItemSet {
-            title: opt_text(set.attribute("title")).unwrap_or_else(|| "Default".to_string()),
-            active: if any_active {
-                set.attribute("id").map(str::trim) == Some(active_id)
-            } else {
-                i == 0
-            },
+            title: titles[i].clone(),
+            active: active[i],
             slots: slots_of(*set),
             id: attr_u32(*set, "id"),
             level_range: ranges.get(i).copied().flatten(),
@@ -1752,7 +1727,7 @@ fn pob_trees(tree: roxmltree::Node<'_, '_>, items: &[(String, BuildItem)], game:
                 .map(str::to_string)
                 .collect();
             TreeSpec {
-                title: opt_text(spec.attribute("title")).unwrap_or_else(|| "Default".to_string()),
+                title: titles[i].clone(),
                 version: spec.attribute("treeVersion").unwrap_or_default().trim().to_string(),
                 active: i + 1 == active,
                 node_count: nodes.len(),
@@ -2066,11 +2041,8 @@ pub fn parse_build_file(json: &str) -> Result<Build, BuildError> {
         }
         skill_groups.push(SkillGroup {
             label: gems[0].name.clone(),
-            set: None,
             active: true,
-            slot: None,
             enabled: true,
-            main: false,
             level_range: gems[0].level_range,
             gems,
             ..Default::default()
@@ -2123,11 +2095,7 @@ pub fn parse_build_file(json: &str) -> Result<Build, BuildError> {
                 }
                 trees.push(TreeSpec {
                     title,
-                    version: String::new(),
                     active: true,
-                    node_count: 0,
-                    nodes: Vec::new(),
-                    notes: String::new(),
                     level_range,
                     weapon_set,
                     ..Default::default()
@@ -2276,6 +2244,25 @@ fn ascendancy_id(name: &str) -> Option<String> {
         .map(|(_, id)| (*id).to_string())
 }
 
+/// Path of Building's slot names and the game's inventory ids for them.
+pub(crate) const SLOT_INVENTORY_IDS: [(&str, &str); 15] = [
+    ("Weapon 1", "Weapon1"),
+    ("Weapon 2", "Offhand1"),
+    ("Weapon 1 Swap", "Weapon2"),
+    ("Weapon 2 Swap", "Offhand2"),
+    ("Weapon 1 Set 3", "Weapon3"),
+    ("Weapon 2 Set 3", "Offhand3"),
+    ("Helmet", "Helm1"),
+    ("Body Armour", "BodyArmour1"),
+    ("Gloves", "Gloves1"),
+    ("Boots", "Boots1"),
+    ("Belt", "Belt1"),
+    ("Amulet", "Amulet1"),
+    ("Ring 1", "Ring1"),
+    ("Ring 2", "Ring2"),
+    ("Ring 3", "Ring3"),
+];
+
 /// The Build Planner inventory id for a slot name: Path of Building's names are mapped
 /// (`Body Armour` to `BodyArmour1`), names that already are ids (`Ring2`) pass through.
 ///
@@ -2284,29 +2271,12 @@ fn ascendancy_id(name: &str) -> Option<String> {
 /// `Ring3`) are from the game's `Inventories` table, as in Path of Building 2's own export. Flasks and charms are not mapped because they need a `slot_x`.
 pub fn inventory_id_for_slot(slot: &str) -> Option<String> {
     let slot = slot.trim();
-    let mapped = match slot {
-        "Weapon 1" => "Weapon1",
-        "Weapon 2" => "Offhand1",
-        "Weapon 1 Swap" => "Weapon2",
-        "Weapon 2 Swap" => "Offhand2",
-        "Weapon 1 Set 3" => "Weapon3",
-        "Weapon 2 Set 3" => "Offhand3",
-        "Helmet" => "Helm1",
-        "Body Armour" => "BodyArmour1",
-        "Gloves" => "Gloves1",
-        "Boots" => "Boots1",
-        "Belt" => "Belt1",
-        "Amulet" => "Amulet1",
-        "Ring 1" => "Ring1",
-        "Ring 2" => "Ring2",
-        "Ring 3" => "Ring3",
-        _ => {
-            let stem = slot.trim_end_matches(|c: char| c.is_ascii_digit());
-            let is_id = stem.len() < slot.len() && !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphabetic());
-            return is_id.then(|| slot.to_string());
-        }
-    };
-    Some(mapped.to_string())
+    if let Some((_, id)) = SLOT_INVENTORY_IDS.iter().find(|(name, _)| *name == slot) {
+        return Some((*id).to_string());
+    }
+    let stem = slot.trim_end_matches(|c: char| c.is_ascii_digit());
+    let is_id = stem.len() < slot.len() && !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphabetic());
+    is_id.then(|| slot.to_string())
 }
 
 fn interval_json(range: Option<(u32, u32)>) -> Option<Value> {
@@ -2695,7 +2665,7 @@ pub fn to_build_file_with(build: &Build, tree: Option<&PassiveTree>) -> Result<B
 const SE_MARKER: &str = "__SE_SHARED_BUILD__";
 
 /// Finds the JSON object assigned to `window.__SE_SHARED_BUILD__` in a share page.
-fn solved_exile_json(html: &str) -> Result<Value, BuildError> {
+fn solved_exile_json(html: &str) -> Result<Map<String, Value>, BuildError> {
     let mut search = html;
     let mut seen = false;
     while let Some(at) = search.find(SE_MARKER) {
@@ -2704,8 +2674,7 @@ fn solved_exile_json(html: &str) -> Result<Value, BuildError> {
         let rest = after.trim_start();
         // Skip mentions that are not the assignment (`if (window.__SE_SHARED_BUILD__) ...`, `==`).
         if let Some(value) = rest.strip_prefix('=').filter(|r| !r.starts_with('='))
-            && let Some(Ok(parsed)) = serde_json::Deserializer::from_str(value.trim_start()).into_iter::<Value>().next()
-            && parsed.is_object()
+            && let Some(Ok(Value::Object(parsed))) = serde_json::Deserializer::from_str(value.trim_start()).into_iter::<Value>().next()
         {
             return Ok(parsed);
         }
@@ -2741,10 +2710,7 @@ fn set_summary(summary: &mut Vec<(String, String)>, label: &str, value: String) 
 /// energy shield, mana, DPS, effective HP, main skill, patch) are laid over it, and `page_url`
 /// becomes the build's link.
 pub fn parse_solved_exile_page(html: &str, page_url: Option<&str>) -> Result<Build, BuildError> {
-    let shared = solved_exile_json(html)?;
-    let obj = shared
-        .as_object()
-        .ok_or_else(|| BuildError::Page("the embedded build is not an object".into()))?;
+    let obj = &solved_exile_json(html)?;
     let code = json_text(obj, "code").ok_or_else(|| BuildError::Page("the shared build carries no Path of Building code".into()))?;
     let mut build = parse_pob_code(&code)?;
     build.source = BuildSource::SolvedExile;
@@ -3185,7 +3151,6 @@ impl Build {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     const POB1: &str = include_str!("../../../testdata/builds/pob_poe1.xml");
     const POB2: &str = include_str!("../../../testdata/builds/pob_poe2.xml");
@@ -3196,13 +3161,6 @@ mod tests {
     fn sans_raw(mut b: Build) -> Build {
         b.extras.raw = None;
         b
-    }
-
-    /// Encodes like Path of Building does: zlib, then URL-safe base64.
-    fn encode(xml: &[u8]) -> String {
-        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
-        enc.write_all(xml).unwrap();
-        base64::engine::general_purpose::URL_SAFE.encode(enc.finish().unwrap())
     }
 
     fn item<'a>(build: &'a Build, set: &str, slot: &str) -> &'a BuildItem {
@@ -3216,7 +3174,7 @@ mod tests {
 
     #[test]
     fn code_round_trips_in_every_spelling() {
-        let code = encode(POB2.as_bytes());
+        let code = encode_pob_code(POB2).unwrap();
         assert_eq!(decode_pob_code(&code).unwrap(), POB2);
         // No padding, line-wrapped, and in the standard alphabet.
         let unpadded = code.trim_end_matches('=');
@@ -3245,19 +3203,19 @@ mod tests {
         assert!(matches!(err, BuildError::BadCode(_)));
         assert!(err.to_string().contains("not a valid Path of Building code"));
         // Truncated stream.
-        let code = encode(POB1.as_bytes());
+        let code = encode_pob_code(POB1).unwrap();
         assert!(matches!(decode_pob_code(&code[..code.len() / 2]), Err(BuildError::BadCode(_))));
     }
 
     #[test]
     fn zip_bomb_is_refused() {
-        let bomb = encode(&vec![b'a'; MAX_POB_XML_BYTES + 1024]);
+        let bomb = encode_pob_code(&"a".repeat(MAX_POB_XML_BYTES + 1024)).unwrap();
         assert!(bomb.len() < 64 * 1024, "the bomb itself is tiny");
         let err = decode_pob_code(&bomb).unwrap_err();
         assert_eq!(err, BuildError::TooLarge { limit: MAX_POB_XML_BYTES });
         assert!(err.to_string().contains("8 MB"));
         // Just under the limit is still decoded.
-        let ok = encode(&vec![b'a'; MAX_POB_XML_BYTES]);
+        let ok = encode_pob_code(&"a".repeat(MAX_POB_XML_BYTES)).unwrap();
         assert_eq!(decode_pob_code(&ok).unwrap().len(), MAX_POB_XML_BYTES);
     }
 
@@ -3879,7 +3837,7 @@ Driftwood Wand</Item><Slot name="Weapon 1" itemId="1"/></Items></PathOfBuilding>
 
     #[test]
     fn classifies_pasted_text() {
-        let code = encode(POB2.as_bytes());
+        let code = encode_pob_code(POB2).unwrap();
         assert_eq!(classify(&format!("\n {code} \n")), Ok(BuildInput::PobCode(code.clone())));
         // The standard alphabet contains '/', which must not turn a code into a link.
         assert!(matches!(
@@ -3936,7 +3894,7 @@ Driftwood Wand</Item><Slot name="Weapon 1" itemId="1"/></Items></PathOfBuilding>
     #[test]
     fn remote_bodies_are_parsed() {
         let r = remote("https://pobb.in/AbC");
-        let b = parse_remote(&r, &encode(POB1.as_bytes())).unwrap();
+        let b = parse_remote(&r, &encode_pob_code(POB1).unwrap()).unwrap();
         assert_eq!((b.game, b.link.as_deref()), (Game::Poe1, Some("https://pobb.in/AbC")));
         let se = remote("https://app.solvedexile.com/b/titan-quake-demo");
         let b = parse_remote(&se, SOLVED).unwrap();
@@ -4475,7 +4433,8 @@ Forge Maul
         assert!(alloc.ordered);
         let layout = TreeLayout::new(&tree, &alloc);
         assert_eq!(layout.unknown_ids, Vec::<String>::new());
-        assert_eq!(layout.order.len(), 34);
+        let order = tree.allocated_ids(&alloc);
+        assert_eq!(order.len(), 34);
         assert_eq!((layout.main_points.total(), layout.ascendancy_points), (32, 2));
         // `Warrior1` is the Titan, found through the tree's `internalId`.
         assert_eq!(tree.ascendancy(None, "Warrior1").map(|a| a.name.as_str()), Some("Titan"));
@@ -4484,7 +4443,7 @@ Forge Maul
         assert_eq!(tree.resolve_node("JEWEL_SLOT1956"), Some(26725));
         // The file's order is the order to take the passives in.
         let steps = tree.levelling_order(None, &alloc);
-        assert_eq!(steps.iter().map(|s| s.id).collect::<Vec<_>>(), layout.order);
+        assert_eq!(steps.iter().map(|s| s.id).collect::<Vec<_>>(), order);
         assert_eq!(steps[5].name, "Brutal");
         assert!(steps.iter().rev().take(2).all(|s| s.ascendancy));
         // "Strength +5 is recommended" on an attribute passive is the attribute to pick.

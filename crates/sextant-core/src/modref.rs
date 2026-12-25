@@ -17,7 +17,7 @@ use std::marker::PhantomData;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{DeserializeOwned, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use crate::Game;
@@ -388,16 +388,6 @@ impl StatTranslations {
         Ok(added)
     }
 
-    /// Number of entries.
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// True when no entry was loaded.
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
     /// Renders the stats of one modifier. Stats that render to nothing on purpose (`ignore`
     /// format, zero values) are neither in the text nor reported.
     pub fn translate(&self, stats: &[ModStat]) -> Translation {
@@ -569,14 +559,6 @@ impl<'de, F: FnMut(String, V), V: DeserializeOwned> Visitor<'de> for EachEntry<F
     }
 }
 
-impl<'de, F: FnMut(String, V), V: DeserializeOwned> DeserializeSeed<'de> for EachEntry<F, V> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
-        d.deserialize_map(self)
-    }
-}
-
 struct EachItem<F, V>(F, PhantomData<V>);
 
 impl<'de, F: FnMut(V), V: DeserializeOwned> Visitor<'de> for EachItem<F, V> {
@@ -594,23 +576,15 @@ impl<'de, F: FnMut(V), V: DeserializeOwned> Visitor<'de> for EachItem<F, V> {
     }
 }
 
-impl<'de, F: FnMut(V), V: DeserializeOwned> DeserializeSeed<'de> for EachItem<F, V> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
-        d.deserialize_seq(self)
-    }
-}
-
 fn for_each_map_entry<V: DeserializeOwned>(json: &str, f: impl FnMut(String, V)) -> Result<(), serde_json::Error> {
     let mut de = serde_json::Deserializer::from_str(json);
-    EachEntry(f, PhantomData).deserialize(&mut de)?;
+    de.deserialize_map(EachEntry(f, PhantomData))?;
     de.end()
 }
 
 fn for_each_seq_item<V: DeserializeOwned>(json: &str, f: impl FnMut(V)) -> Result<(), serde_json::Error> {
     let mut de = serde_json::Deserializer::from_str(json);
-    EachItem(f, PhantomData).deserialize(&mut de)?;
+    de.deserialize_seq(EachItem(f, PhantomData))?;
     de.end()
 }
 
@@ -702,13 +676,11 @@ impl Recipes {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(default)]
 struct RawBench {
-    #[serde(default)]
     actions: serde_json::Map<String, serde_json::Value>,
-    #[serde(default)]
     cost: BTreeMap<String, u32>,
-    #[serde(default)]
     item_classes: Vec<String>,
 }
 
@@ -718,59 +690,41 @@ struct RawEssenceType {
     is_corruption_only: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(default)]
 struct RawEssence {
-    #[serde(default)]
     name: String,
-    #[serde(default)]
     level: u32,
-    #[serde(default)]
     item_level_restriction: Option<u32>,
-    #[serde(default)]
     mods: BTreeMap<String, String>,
-    #[serde(default, rename = "type")]
+    #[serde(rename = "type")]
     kind: Option<RawEssenceType>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(default)]
 struct RawFossil {
-    #[serde(default)]
     name: String,
-    #[serde(default)]
     positive_mod_weights: Vec<RawWeight>,
-    #[serde(default)]
     negative_mod_weights: Vec<RawWeight>,
-    #[serde(default)]
     added_mods: Vec<String>,
-    #[serde(default)]
     forced_mods: Vec<String>,
-    #[serde(default)]
     allowed_tags: Vec<String>,
-    #[serde(default)]
     forbidden_tags: Vec<String>,
-    #[serde(default)]
     rolls_lucky: bool,
-    #[serde(default)]
     corrupted_essence_chance: u32,
-    #[serde(default)]
     descriptions: BTreeMap<String, String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(default)]
 struct RawBase {
-    #[serde(default)]
     name: String,
-    #[serde(default)]
     domain: String,
-    #[serde(default)]
     item_class: String,
-    #[serde(default)]
     tags: Vec<String>,
-    #[serde(default)]
     drop_level: u32,
-    #[serde(default)]
     release_state: String,
-    #[serde(default)]
     properties: RawProps,
 }
 
@@ -815,33 +769,22 @@ struct RawWeight {
     weight: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(default)]
 struct RawMod {
-    #[serde(default)]
     domain: String,
-    #[serde(default)]
     generation_type: String,
-    #[serde(default)]
     groups: Vec<String>,
-    #[serde(default)]
     is_essence_only: bool,
-    #[serde(default)]
     name: String,
-    #[serde(default)]
     required_level: u32,
-    #[serde(default)]
     spawn_weights: Vec<RawWeight>,
-    #[serde(default)]
     generation_weights: Vec<RawWeight>,
-    #[serde(default)]
     stats: Vec<ModStat>,
-    #[serde(default)]
     text: Option<String>,
-    #[serde(default, rename = "type")]
+    #[serde(rename = "type")]
     mod_type: String,
-    #[serde(default)]
     implicit_tags: Vec<String>,
-    #[serde(default)]
     adds_tags: Vec<String>,
 }
 
@@ -2149,7 +2092,6 @@ mod tests {
         // Filtered loading keeps only what is asked for.
         let mut some = StatTranslations::new();
         assert_eq!(some.add_json(json, |id| id == "max_dmg").unwrap(), 1);
-        assert_eq!(some.len(), 1);
     }
 
     #[test]

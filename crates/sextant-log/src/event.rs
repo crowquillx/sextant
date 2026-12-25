@@ -275,16 +275,6 @@ pub enum EventKind {
     HideoutDiscoverable,
 }
 
-impl EventKind {
-    /// The character that died, for [`EventKind::Death`] and [`EventKind::Suicide`].
-    pub fn death_of(&self) -> Option<&str> {
-        match self {
-            EventKind::Death { character } | EventKind::Suicide { character } => Some(character),
-            _ => None,
-        }
-    }
-}
-
 /// A parsed log line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogEvent {
@@ -531,24 +521,11 @@ pub const KOREAN: LogLocale = LogLocale {
 /// Every client language the parser knows, English first.
 pub const LOCALES: &[&LogLocale] = &[&ENGLISH, &GERMAN, &FRENCH, &PORTUGUESE, &SPANISH, &RUSSIAN, &THAI, &KOREAN];
 
-/// The locale table of a language code (`en`, `de`, `fr`, `pt-BR`/`pt`, `es`, `ru`, `th`, `ko-KR`/`ko`).
-pub fn locale(code: &str) -> Option<&'static LogLocale> {
-    let short = code.split(['-', '_']).next().unwrap_or(code);
-    LOCALES.iter().copied().find(|l| l.code.eq_ignore_ascii_case(code) || l.code.split('-').next().is_some_and(|c| c.eq_ignore_ascii_case(short)))
-}
-
 /// Parses one line of a client log in any of the [`LOCALES`]. Returns `None` for lines that
 /// carry no event of interest (the vast majority).
 pub fn parse_line(line: &str, game: Game) -> Option<LogEvent> {
     let (time, payload) = split_line(line)?;
-    let kind = parse_payload(payload, LOCALES)?;
-    Some(LogEvent { time, game, kind })
-}
-
-/// Parses one line using a single locale table.
-pub fn parse_line_with(line: &str, game: Game, locale: &LogLocale) -> Option<LogEvent> {
-    let (time, payload) = split_line(line)?;
-    let kind = parse_payload(payload, &[locale])?;
+    let kind = parse_payload(payload)?;
     Some(LogEvent { time, game, kind })
 }
 
@@ -808,9 +785,6 @@ fn parse_system(msg: &str, l: &LogLocale) -> Option<EventKind> {
 }
 
 fn parse_whisper(payload: &str) -> Option<EventKind> {
-    if !payload.starts_with('@') {
-        return None;
-    }
     for l in LOCALES {
         if let Some(rest) = payload.strip_prefix(l.whisper_from) {
             let (guild, player, text) = split_speaker(rest)?;
@@ -826,10 +800,10 @@ fn parse_whisper(payload: &str) -> Option<EventKind> {
     None
 }
 
-fn parse_payload(payload: &str, locales: &[&LogLocale]) -> Option<EventKind> {
+fn parse_payload(payload: &str) -> Option<EventKind> {
     if let Some(msg) = payload.strip_prefix(": ") {
         let msg = strip_markup(msg);
-        return locales.iter().find_map(|l| parse_system(msg, l)).or_else(|| parse_english_only(msg));
+        return LOCALES.iter().find_map(|l| parse_system(msg, l)).or_else(|| parse_english_only(msg));
     }
     if let Some(rest) = payload.strip_prefix("Generating level ") {
         // Generating level 68 area "MapWorldsBeach" with seed 123
@@ -868,13 +842,9 @@ fn parse_payload(payload: &str, locales: &[&LogLocale]) -> Option<EventKind> {
         let (id, name) = rest.split_once(", name: ").unwrap_or((rest, ""));
         return Some(EventKind::PassiveAllocated { id: id.trim().to_string(), name: name.trim().to_string(), allocated: verb == "allocated" });
     }
-    if let Some(ev) = parse_whisper(payload) {
-        return Some(ev);
-    }
     if payload.starts_with('@') {
-        // `@To PatrickRn:` etc. are covered above; an unknown language's whisper prefix is
-        // two tokens at most before the name.
-        return None;
+        // A whisper in an unknown language is ignored, not taken for chat.
+        return parse_whisper(payload);
     }
     let (channel, rest) = match payload.as_bytes().first()? {
         b'#' => (ChatChannel::Global, &payload[1..]),

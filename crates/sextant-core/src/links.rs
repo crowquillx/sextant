@@ -83,22 +83,6 @@ pub fn trade_exchange_url(game: Game, league: &str, search_id: &str) -> String {
     }
 }
 
-/// API path (relative to `https://www.pathofexile.com`) to POST a search body to.
-pub fn trade_search_path(game: Game, league: &str) -> String {
-    match game {
-        Game::Poe1 => format!("/api/trade/search/{}", encode(league, "%20")),
-        Game::Poe2 => format!("/api/trade2/search/poe2/{}", encode(league, "%20")),
-    }
-}
-
-/// API path (relative to `https://www.pathofexile.com`) to POST a bulk exchange body to.
-pub fn trade_exchange_path(game: Game, league: &str) -> String {
-    match game {
-        Game::Poe1 => format!("/api/trade/exchange/{}", encode(league, "%20")),
-        Game::Poe2 => format!("/api/trade2/exchange/poe2/{}", encode(league, "%20")),
-    }
-}
-
 /// A search copied from the trade site's address bar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TradeLink {

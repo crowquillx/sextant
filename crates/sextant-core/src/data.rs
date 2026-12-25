@@ -88,7 +88,7 @@ pub struct GameData {
     max_base_words: usize,
 }
 
-fn parse_doc(doc: &str, what: &str) -> Result<Vec<Value>, DataError> {
+pub(crate) fn parse_doc(doc: &str, what: &str) -> Result<Vec<Value>, DataError> {
     let v: Value = serde_json::from_str(doc).map_err(|e| DataError(format!("{what}: {e}")))?;
     match v.get("result").and_then(Value::as_array) {
         Some(a) => Ok(a.clone()),
@@ -247,12 +247,6 @@ impl GameData {
                 data.items.push(entry);
             }
         }
-        // Base types that only exist with a discriminator (e.g. PoE1 `Map`).
-        for (idx, entry) in data.items.iter().enumerate() {
-            if entry.name.is_none() && entry.text.is_none() {
-                data.base_types.entry(entry.base_type.to_lowercase()).or_insert(idx as u32);
-            }
-        }
 
         for group in parse_doc(static_json, "static")? {
             let group_id = group.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -394,22 +388,6 @@ impl GameData {
             .collect();
         hits.sort_by_key(|(rank, i, _)| (*rank, *i));
         hits.into_iter().take(limit).map(|(_, _, s)| s).collect()
-    }
-
-    /// Bulk-exchange entries of one static group (`Currency`, `Fragments`...), in document order.
-    pub fn statics_in_group<'a>(&'a self, group: &'a str) -> impl Iterator<Item = &'a StaticEntry> + 'a {
-        self.statics.iter().filter(move |s| s.group == group)
-    }
-
-    /// Ids of the static groups, in document order.
-    pub fn static_groups(&self) -> Vec<&str> {
-        let mut out: Vec<&str> = Vec::new();
-        for s in &self.statics {
-            if !out.contains(&s.group.as_str()) {
-                out.push(&s.group);
-            }
-        }
-        out
     }
 
     /// Finds a bulk-exchange entry by exchange id.

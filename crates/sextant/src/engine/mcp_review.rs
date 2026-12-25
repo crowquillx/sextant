@@ -17,7 +17,7 @@ use sextant_pob::{Baseline, Comparison, Pob, StatChange, Stats, locate};
 
 use super::build::{Library, Shown, Stored, class_line, gem_name, item_set, shown_groups, skill_set, stored_source, tree_spec};
 use super::compare::{pob_number, pob_source};
-use super::mcp_tools::{Args, Sources, ToolResult, game_id, named_build, which_build};
+use super::mcp_tools::{Args, Sources, ToolResult, named_build, which_build};
 use super::tree::stage_allocation;
 
 /// How long Path of Building may sit unused before its process is stopped.
@@ -93,7 +93,7 @@ fn run_pob(rx: &Receiver<Question>) {
                     old.stop();
                 }
                 loaded = None;
-                pob = crate::pob::open(install);
+                pob = crate::pob::open(install).ok();
             }
             let p = pob.as_mut().ok_or("Path of Building could not be started.")?;
             if loaded.as_deref() != Some(q.build.as_str()) {
@@ -225,7 +225,7 @@ pub(super) fn saved_builds(src: &dyn Sources, a: &Args) -> ToolResult {
             let b = &s.build;
             json!({
                 "name": s.name(),
-                "game": game_id(b.game),
+                "game": b.game.short(),
                 "class": class_line(b),
                 "level": b.level,
                 "source": stored_source(s),
@@ -237,14 +237,10 @@ pub(super) fn saved_builds(src: &dyn Sources, a: &Args) -> ToolResult {
         })
         .collect();
     let mut out = json!({ "builds": rows });
-    if rows_empty(&out) {
+    if rows.is_empty() {
         out["note"] = json!("No build is saved. The player can import their character or a build on Sextant's Build tab, or you can pass a Path of Building code or link to the other tools.");
     }
     Ok(out)
-}
-
-fn rows_empty(v: &Value) -> bool {
-    v["builds"].as_array().is_none_or(Vec::is_empty)
 }
 
 /// The player's build: the one named, else the character imported last, else the active build.
@@ -292,7 +288,7 @@ pub(super) fn simulate_item(src: &dyn Sources, a: &Args) -> ToolResult {
         .map(|(s, changes)| json!({ "slot": s.slot, "replaces": s.replaces, "changes": changes.iter().map(change).collect::<Vec<_>>() }))
         .collect();
     let mut out = json!({
-        "game": game_id(build.game),
+        "game": build.game.short(),
         "build": name,
         "item": cmp.item,
         "main_skill": base.main_skill,
@@ -360,16 +356,9 @@ impl Side<'_> {
             let gems: Vec<_> = g.gems.iter().filter(|x| x.enabled).collect();
             let supports: BTreeSet<String> = gems.iter().filter(|x| x.support).map(|x| plain(gem_name(x, self.table))).collect();
             for x in gems.iter().filter(|x| !x.support) {
-                let entry = out.entry(plain(gem_name(x, self.table)));
-                let skill = Skill { level: x.level, quality: x.quality, supports: supports.clone() };
-                match entry {
-                    std::collections::btree_map::Entry::Vacant(v) => {
-                        v.insert(skill);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut o) if o.get().supports.len() < supports.len() => {
-                        o.insert(skill);
-                    }
-                    std::collections::btree_map::Entry::Occupied(_) => {}
+                let name = plain(gem_name(x, self.table));
+                if out.get(&name).is_none_or(|known| known.supports.len() < supports.len()) {
+                    out.insert(name, Skill { level: x.level, quality: x.quality, supports: supports.clone() });
                 }
             }
         }
@@ -526,7 +515,7 @@ pub(super) fn compare_builds(src: &dyn Sources, a: &Args) -> ToolResult {
     let (theirs, their_name) = named_build(src, a, wanted)?;
     // The player's build of the same game, when it is not said which.
     let (mine, my_name) = if a.text("build")?.is_none() && a.text("game")?.is_none() {
-        let game = Map::from_iter([("game".to_owned(), json!(game_id(theirs.game)))]);
+        let game = Map::from_iter([("game".to_owned(), json!(theirs.game.short()))]);
         my_build(src, &Args(&game))?
     } else {
         my_build(src, a)?
@@ -593,7 +582,7 @@ pub(super) fn compare_builds(src: &dyn Sources, a: &Args) -> ToolResult {
     };
     let config = |b: &Build| b.extras.config.iter().map(|(k, v)| format!("{k}: {v}")).collect::<BTreeSet<_>>();
     let mut out = json!({
-        "game": game_id(game),
+        "game": game.short(),
         "yours": mine.stage(),
         "target": target.stage(),
         "numbers": numbers,

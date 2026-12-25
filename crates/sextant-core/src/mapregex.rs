@@ -144,15 +144,6 @@ const BACKGROUND_TEXT: &[&str] = &[
 /// the RePoE export had no text for; [`map_background`] adds those the table still lacks.
 const POE2_UNLISTED_LINES: &[&str] = &["33% increased number of Magic Monsters", "Monsters are Armoured"];
 
-/// Danger of a map modifier according to a [`DangerRule`] list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapDanger {
-    /// Severity of the most severe matching rule.
-    pub severity: Severity,
-    /// Label of that rule, e.g. `Reflect`.
-    pub label: String,
-}
-
 /// One rollable map or waystone modifier (all tiers of it merged).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapMod {
@@ -172,23 +163,15 @@ pub struct MapMod {
     /// after the rollable ones so that no term collides with their text, and can be
     /// selected like any other.
     pub rollable: bool,
-    /// Danger (info or worse) according to the built-in rules
-    /// ([`crate::map_danger::default_danger_rules`]); see [`dangerous_mods`] and
-    /// [`wanted_mods`] for the player's own rules.
-    pub danger: Option<MapDanger>,
 }
 
-static NUMBER: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"\(\s*-?\d+(?:\.\d+)?\s*-\s*-?\d+(?:\.\d+)?\s*\)|\d+(?:\.\d+)?").ok());
+static NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\(\s*-?\d+(?:\.\d+)?\s*-\s*-?\d+(?:\.\d+)?\s*\)|\d+(?:\.\d+)?").expect("regex"));
 
 /// Lower case with every number or `(min-max)` range replaced by `#`: the form terms are
 /// searched in, so that a term never depends on a rolled value.
 fn searchable(text: &str) -> String {
-    let lower = text.to_lowercase();
-    match NUMBER.as_ref() {
-        Some(re) => re.replace_all(&lower, "#").into_owned(),
-        None => lower.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect(),
-    }
+    NUMBER.replace_all(&text.to_lowercase(), "#").into_owned()
 }
 
 /// A term as typed in the search box: `#` stands for "some number".
@@ -200,26 +183,19 @@ fn emitted_len(term: &str) -> usize {
     term.len() + 2 * term.matches('#').count()
 }
 
-static RANGE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\(\s*-?\d+(?:\.\d+)?\s*-\s*(-?\d+(?:\.\d+)?)\s*\)").ok());
+static RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(\s*-?\d+(?:\.\d+)?\s*-\s*(-?\d+(?:\.\d+)?)\s*\)").expect("regex"));
 
 impl MapMod {
     /// `text` as it could read on an item: every `(min-max)` range replaced by its
     /// second bound, so that rules written for item text (`reflect \d+% of`) match.
     pub fn sample_text(&self) -> String {
-        match RANGE.as_ref() {
-            Some(re) => re.replace_all(&self.text, "$1").into_owned(),
-            None => self.text.clone(),
-        }
+        resolve_ranges(&self.text)
     }
 
     /// [`MapMod::sample_text`] followed by the reward lines, ranges resolved the same way:
     /// everything the search may see of this modifier on an item.
     pub fn sample_full_text(&self) -> String {
-        let full = self.full_text();
-        match RANGE.as_ref() {
-            Some(re) => re.replace_all(&full, "$1").into_owned(),
-            None => full,
-        }
+        resolve_ranges(&self.full_text())
     }
 
     /// `text` and `reward_text` together, with roll ranges.
@@ -236,10 +212,7 @@ impl MapMod {
 /// `text` as it could read on an item: every `(min-max)` roll range replaced by its second
 /// bound (`Monsters reflect (13-18)% of ...` becomes `Monsters reflect 18% of ...`).
 pub fn resolve_ranges(text: &str) -> String {
-    match RANGE.as_ref() {
-        Some(re) => re.replace_all(text, "$1").into_owned(),
-        None => text.to_string(),
-    }
+    RANGE.replace_all(text, "$1").into_owned()
 }
 
 /// The map (PoE1) or waystone (PoE2) modifiers of a table, one entry per modifier with
@@ -276,7 +249,7 @@ pub fn map_mods(table: &ModTable) -> Vec<MapMod> {
         let text = effect.join("\n");
         let strength: f64 = m.stats.iter().map(|s| s.min.abs() + s.max.abs()).sum::<f64>() + f64::from(m.required_level);
         let rollable = tag_sets.iter().any(|tags| m.weight_for(tags) > 0);
-        let entry = MapMod { id: m.id.clone(), name: m.name.clone(), text, reward_text: reward.join("\n"), kind: m.affix, rollable, danger: None };
+        let entry = MapMod { id: m.id.clone(), name: m.name.clone(), text, reward_text: reward.join("\n"), kind: m.affix, rollable };
         let mut key_lines: Vec<String> = text_template(&entry.text).lines().map(str::to_string).collect();
         key_lines.sort();
         let key = (m.affix, key_lines.join("\n"));
@@ -296,41 +269,21 @@ pub fn map_mods(table: &ModTable) -> Vec<MapMod> {
             }
         }
     }
-    let rules = RuleSet::defaults(table.game());
     out.sort_by_key(|(m, _)| !m.rollable);
-    out.into_iter()
-        .map(|(mut m, _)| {
-            m.danger = m.rated_by(&rules).filter(|r| r.severity.is_danger()).map(|r| MapDanger { severity: r.severity, label: r.label.clone() });
-            m
-        })
-        .collect()
+    out.into_iter().map(|(m, _)| m).collect()
 }
 
-/// Indices of the modifiers that the player's rules rate as a danger (info or worse), to
-/// preselect them as "avoid" in the UI. Disabled and broken rules never match; modifiers
-/// rated [`Severity::Good`] are returned by [`wanted_mods`] instead.
-pub fn dangerous_mods(mods: &[MapMod], rules: &[DangerRule]) -> Vec<usize> {
-    dangerous_mods_at_least(mods, rules, Severity::Info)
-}
-
-/// Like [`dangerous_mods`] but only ratings of at least `min` count.
+/// Indices of the modifiers that the player's rules rate at least `min`, to preselect them
+/// as "avoid" in the UI. Disabled and broken rules never match.
 pub fn dangerous_mods_at_least(mods: &[MapMod], rules: &[DangerRule], min: Severity) -> Vec<usize> {
     let rules = RuleSet::lenient(rules.to_vec()).0;
     mods.iter().enumerate().filter(|(_, m)| m.rated_by(&rules).is_some_and(|r| r.severity >= min)).map(|(i, _)| i).collect()
 }
 
 /// The rating each modifier gets from `rules`, in order; `None` for those no rule rates.
-/// One pass for what [`dangerous_mods_at_least`] and [`wanted_mods`] each work out.
 pub fn mod_ratings(mods: &[MapMod], rules: &[DangerRule]) -> Vec<Option<Severity>> {
     let rules = RuleSet::lenient(rules.to_vec()).0;
     mods.iter().map(|m| m.rated_by(&rules).map(|r| r.severity)).collect()
-}
-
-/// Indices of the modifiers that the player's rules rate [`Severity::Good`], to preselect
-/// them as "want" in the UI.
-pub fn wanted_mods(mods: &[MapMod], rules: &[DangerRule]) -> Vec<usize> {
-    let rules = RuleSet::lenient(rules.to_vec()).0;
-    mods.iter().enumerate().filter(|(_, m)| m.rated_by(&rules).is_some_and(|r| r.severity == Severity::Good)).map(|(i, _)| i).collect()
 }
 
 /// Result of [`build_regex`].
@@ -806,7 +759,7 @@ mod tests {
         texts
             .iter()
             .enumerate()
-            .map(|(i, t)| MapMod { id: format!("m{i}"), name: String::new(), text: t.to_string(), reward_text: String::new(), kind: Affix::Prefix, rollable: true, danger: None })
+            .map(|(i, t)| MapMod { id: format!("m{i}"), name: String::new(), text: t.to_string(), reward_text: String::new(), kind: Affix::Prefix, rollable: true })
             .collect()
     }
 
@@ -872,7 +825,6 @@ mod tests {
         assert_eq!((regen.name.as_str(), regen.kind), ("of Stasis", Affix::Suffix));
         assert!(regen.reward_text.contains("Pack size") && regen.reward_text.contains("Atlas Drops"));
         assert!(!regen.reward_text.contains('['));
-        assert_eq!(regen.danger, Some(MapDanger { severity: Severity::Deadly, label: "No regen".into() }));
         // Tier 17 modifiers are part of the list.
         assert!(poe1.iter().any(|m| m.text == "Area contains Drowning Orbs"));
         assert!(poe1.iter().any(|m| m.kind == Affix::Prefix) && poe1.iter().any(|m| m.kind == Affix::Suffix));
@@ -896,30 +848,27 @@ mod tests {
     fn preselects_dangerous_mods() {
         let all = mods(Game::Poe1);
         let rules = crate::map_danger::default_danger_rules(Game::Poe1);
-        let picked = dangerous_mods(&all, &rules);
+        let picked = dangerous_mods_at_least(&all, &rules, Severity::Info);
         assert!(picked.contains(&find(&all, "cannot Regenerate")));
         assert!(picked.contains(&find(&all, "Hexproof")));
         assert!(picked.contains(&find(&all, "Burning Ground")));
         // Harmless lines and wanted ones are not dangers.
         assert!(!picked.contains(&find(&all, "inhabited by Skeletons")));
-        let wanted = wanted_mods(&all, &rules);
         let ratings = mod_ratings(&all, &rules);
-        assert_eq!(wanted, (0..all.len()).filter(|i| ratings[*i] == Some(Severity::Good)).collect::<Vec<_>>());
+        let wanted: Vec<usize> = (0..all.len()).filter(|i| ratings[*i] == Some(Severity::Good)).collect();
         assert_eq!(picked, (0..all.len()).filter(|i| ratings[*i].is_some_and(|s| s >= Severity::Info)).collect::<Vec<_>>());
-        assert!(wanted.contains(&find(&all, "Beyond")) && wanted.iter().all(|i| !picked.contains(i) && all[*i].danger.is_none()));
-        assert!(picked.iter().all(|&i| all[i].danger.is_some()));
-        assert_eq!(picked.len(), all.iter().filter(|m| m.danger.is_some()).count());
+        assert!(wanted.contains(&find(&all, "Beyond")) && wanted.iter().all(|i| !picked.contains(i)));
         let deadly = dangerous_mods_at_least(&all, &rules, Severity::Deadly);
         assert!(!deadly.is_empty() && deadly.len() < picked.len());
         // The player's own list decides, not the built-in one.
         let own = [DangerRule::substring("temporal chains", Severity::Warning, "TC")];
-        let own_picked = dangerous_mods(&all, &own);
+        let own_picked = dangerous_mods_at_least(&all, &own, Severity::Info);
         let expected: Vec<usize> = (0..all.len()).filter(|&i| all[i].text.contains("Temporal Chains")).collect();
         assert!(!expected.is_empty());
         assert_eq!(own_picked, expected);
         let mut disabled = own.clone();
         disabled[0].enabled = false;
-        assert!(dangerous_mods(&all, &disabled).is_empty());
+        assert!(dangerous_mods_at_least(&all, &disabled, Severity::Info).is_empty());
     }
 
     #[test]
@@ -1276,7 +1225,7 @@ mod tests {
             let per_call = started.elapsed() / all.len() as u32;
             let unsearchable = rollable.iter().filter(|&&i| !singles[i].uncovered.is_empty()).count();
             let dragging = rollable.iter().filter(|&&i| !singles[i].also_matches.is_empty()).count();
-            let dangerous: Vec<usize> = dangerous_mods(&all, &crate::map_danger::default_danger_rules(game)).into_iter().filter(|i| all[*i].rollable).collect();
+            let dangerous: Vec<usize> = dangerous_mods_at_least(&all, &crate::map_danger::default_danger_rules(game), Severity::Info).into_iter().filter(|i| all[*i].rollable).collect();
             let danger = build_regex_with(&all, &dangerous, &[], usize::MAX, &background);
             let everything = build_regex_with(&all, &rollable, &[], usize::MAX, &background);
             println!(

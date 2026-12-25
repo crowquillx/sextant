@@ -163,11 +163,7 @@ impl BuildFetcher {
     fn download(&self, url: &str, host: &str) -> Result<String, NetError> {
         let mut resp = self.get(url)?;
         if (300..400).contains(&resp.status) {
-            let location = resp
-                .headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("location"))
-                .map(|(_, v)| v.trim().to_string());
+            let location = resp.header("location").map(|v| v.trim().to_string());
             let target = location
                 .as_deref()
                 .and_then(|l| same_host_redirect(l, host))
@@ -186,7 +182,7 @@ fn answer(resp: crate::http::HttpBytes, host: &str) -> Result<String, NetError> 
     match resp.status {
         200..=299 => String::from_utf8(resp.body).map_err(|_| NetError::Decode(format!("{host} did not answer with text"))),
         429 => {
-            let asked = resp.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("retry-after")).and_then(|(_, v)| retry_after(v));
+            let asked = resp.header("retry-after").and_then(retry_after);
             Err(NetError::RateLimited {
                 retry_after: asked.unwrap_or(Duration::from_secs(60)),
                 policy: Some(host.to_string()),
@@ -393,7 +389,7 @@ impl PlannerOrigin {
 /// A `BuildPlanner` folder of Path of Exile 2.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlannerDir {
-    /// The `BuildPlanner` directory. It may not exist yet; [`write_build_file`] creates it.
+    /// The `BuildPlanner` directory. It may not exist yet; [`write_build_file_with`] creates it.
     pub path: PathBuf,
     /// Where it was found.
     pub origin: PlannerOrigin,
@@ -451,7 +447,7 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut out: Vec<PlannerDir> = Vec::new();
     // `planner` is false for a folder to use as it is, true for the game's document folder.
-    let mut add_dir = |dir: PathBuf, planner: bool, origin: PlannerOrigin, out: &mut Vec<PlannerDir>| {
+    let mut add_dir = |dir: PathBuf, planner: bool, origin: PlannerOrigin| {
         // `.steam/steam` is usually a symlink to `.local/share/Steam`: report each real directory once.
         let real = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
         if seen.insert(real) {
@@ -459,28 +455,23 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
             out.push(PlannerDir { exists: path.is_dir(), path, origin });
         }
     };
-    macro_rules! add {
-        ($documents:expr, $origin:expr, $out:expr) => {
-            add_dir($documents, true, $origin, $out)
-        };
-    }
 
     // What the user named: the BuildPlanner folder itself, the game's document folder, or a prefix.
     for path in chosen {
         if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("BuildPlanner")) {
             if let Some(parent) = path.parent() {
-                add!(parent.to_path_buf(), PlannerOrigin::Chosen, &mut out);
+                add_dir(parent.to_path_buf(), true, PlannerOrigin::Chosen);
             }
         } else if path.file_name().and_then(|n| n.to_str()) == Some("Path of Exile 2") {
-            add!(path.clone(), PlannerOrigin::Chosen, &mut out);
+            add_dir(path.clone(), true, PlannerOrigin::Chosen);
         } else {
             let found = documents_in_prefix(path);
             if found.is_empty() {
                 // Not a prefix: taken as the folder to use.
-                add_dir(path.clone(), false, PlannerOrigin::Chosen, &mut out);
+                add_dir(path.clone(), false, PlannerOrigin::Chosen);
             }
             for documents in found {
-                add!(documents, PlannerOrigin::Chosen, &mut out);
+                add_dir(documents, true, PlannerOrigin::Chosen);
             }
         }
     }
@@ -508,7 +499,7 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
     // The game's own prefix first, wherever it was found; a non-Steam shortcut gets another id.
     steam.sort_by_key(|(rank, _)| *rank);
     for (_, documents) in steam {
-        add!(documents, PlannerOrigin::Steam, &mut out);
+        add_dir(documents, true, PlannerOrigin::Steam);
     }
 
     // Heroic: its default prefix folder and the prefixes its game settings name.
@@ -518,7 +509,7 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
     }
     for prefix in heroic {
         for documents in documents_in_prefix(&prefix) {
-            add!(documents, PlannerOrigin::Heroic, &mut out);
+            add_dir(documents, true, PlannerOrigin::Heroic);
         }
     }
 
@@ -533,7 +524,7 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
     }
     for prefix in lutris {
         for documents in documents_in_prefix(&prefix) {
-            add!(documents, PlannerOrigin::Lutris, &mut out);
+            add_dir(documents, true, PlannerOrigin::Lutris);
         }
     }
 
@@ -541,7 +532,7 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
     for bottles in [".local/share/bottles/bottles", ".var/app/com.usebottles.bottles/data/bottles/bottles"] {
         for bottle in sub_dirs(&home.join(bottles)) {
             for documents in documents_in_prefix(&bottle) {
-                add!(documents, PlannerOrigin::Bottles, &mut out);
+                add_dir(documents, true, PlannerOrigin::Bottles);
             }
         }
     }
@@ -549,7 +540,7 @@ fn find_planner_dirs(home: &Path, chosen: &[PathBuf], wine_prefixes: &[PathBuf])
     // Plain Wine.
     for prefix in wine_prefixes.iter().cloned().chain([home.join(".wine")]) {
         for documents in documents_in_prefix(&prefix) {
-            add!(documents, PlannerOrigin::Wine, &mut out);
+            add_dir(documents, true, PlannerOrigin::Wine);
         }
     }
     out
@@ -600,19 +591,6 @@ pub struct PlannerBuildFile {
 /// the builds the game itself would list. What the app shows as "builds in the game's folder".
 pub fn planner_build_files(dirs: &[PlannerDir]) -> Vec<PlannerBuildFile> {
     dirs.iter().flat_map(|dir| list_build_files(&dir.path).into_iter().map(move |(path, build)| PlannerBuildFile { dir: dir.clone(), path, build })).collect()
-}
-
-/// Candidate `BuildPlanner` directories of Path of Exile 2 for the current user: the paths of
-/// [`find_build_planner_dirs_for_user`] without a chosen folder.
-pub fn build_planner_dirs() -> Vec<PathBuf> {
-    find_build_planner_dirs_for_user(&[]).into_iter().map(|d| d.path).collect()
-}
-
-/// Candidate `BuildPlanner` directories under a home directory: the paths of
-/// [`find_build_planner_dirs`] without a chosen folder (Steam first, then Heroic, Lutris,
-/// Bottles and plain Wine).
-pub fn build_planner_dirs_in(home: &Path) -> Vec<PathBuf> {
-    find_build_planner_dirs(home, &[]).into_iter().map(|d| d.path).collect()
 }
 
 /// Every `*.build` file directly inside `dir`, sorted by path, each parsed or with the reason
@@ -668,13 +646,10 @@ fn file_stem(name: &str) -> String {
 ///   and `<name>-2.build`, `<name>-3.build`, … is tried instead, up to 50.
 /// * The write is atomic: a hidden temporary file without the `.build` extension (so the game's
 ///   file watcher never sees a half-written build) is renamed into place.
-pub fn write_build_file(dir: &Path, build: &Build) -> Result<PathBuf, String> {
-    write_build_file_with(dir, build, None, None).map(|(path, _)| path)
-}
-
-/// [`write_build_file`] with the passive tree data, so the passives of a Path of Building build
-/// are written too ([`sextant_core::build::to_build_file_with`]). Also returns the account of
-/// what was written, left out and assumed, for showing to the user.
+/// * The passives of a Path of Building build are written too when `tree`, the passive tree data,
+///   is given ([`sextant_core::build::to_build_file_with`]).
+///
+/// Also returns the account of what was written, left out and assumed, for showing to the user.
 ///
 /// `earlier` is the file an earlier export of this build wrote, with the fingerprint of what it
 /// wrote there: that file is replaced too while it still holds exactly that, so a changed build
@@ -1001,7 +976,7 @@ mod tests {
     fn finds_build_planner_dirs() {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
-        assert!(build_planner_dirs_in(home).is_empty());
+        assert!(find_build_planner_dirs(home, &[]).is_empty());
 
         let steam = home.join(".local/share/Steam");
         let external = home.join("mnt/games/SteamLibrary");
@@ -1026,13 +1001,17 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&steam, home.join(".steam/steam")).unwrap();
 
-        let dirs = build_planner_dirs_in(home);
+        let dirs: Vec<PathBuf> = find_build_planner_dirs(home, &[]).into_iter().map(|d| d.path).collect();
         assert_eq!(dirs.len(), 3, "{dirs:?}");
         assert!(dirs.iter().all(|d| d.ends_with("My Games/Path of Exile 2/BuildPlanner")));
         assert!(dirs[0].to_string_lossy().contains("2694490") && dirs[1].to_string_lossy().contains("2694490"));
         assert!(dirs[2].starts_with(&steam) && dirs[2].to_string_lossy().contains("2315204395"));
         assert!(dirs.contains(&docs(&external, POE2_STEAM_APP_ID).join("BuildPlanner")));
         assert!(dirs.contains(&docs(&flatpak, POE2_STEAM_APP_ID).join("BuildPlanner")));
+    }
+
+    fn write_build_file(dir: &Path, build: &Build) -> Result<PathBuf, String> {
+        write_build_file_with(dir, build, None, None).map(|(path, _)| path)
     }
 
     #[test]
@@ -1166,7 +1145,6 @@ mod tests {
             (PlannerOrigin::Bottles, planner(&bottle), false),
             (PlannerOrigin::Wine, planner(&wine), true),
         ]);
-        assert_eq!(build_planner_dirs_in(home).len(), 8);
         assert_eq!(PlannerOrigin::Lutris.label(), "Lutris");
 
         // What the user names comes first, in every form, and is not listed twice.

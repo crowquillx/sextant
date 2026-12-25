@@ -440,7 +440,6 @@ pub fn offer_row(index: usize, o: &ExchangeOffer, wanted: Option<u32>) -> OfferR
         receive,
         pay,
         pay_currency: o.pay_currency.clone(),
-        get_currency: o.get_currency.clone(),
         covers,
     }
 }
@@ -462,13 +461,10 @@ pub fn exchange_rows(listings: &[ExchangeListing], now: i64, wanted: Option<u32>
             if wanted.is_some() && o.lots > 0 {
                 detail.push(format!("{} for {}", fmt_amount(o.receive), fmt_amount(o.pay)));
             }
-            let offline = l.status == OnlineStatus::Offline;
-            let action = if l.whisper_token.is_some() && !offline && (opts.direct_whisper || l.whisper.is_none()) {
+            let action = if l.whisper_token.is_some() && l.status != OnlineStatus::Offline && (opts.direct_whisper || l.whisper.is_none()) {
                 RowAction::DirectWhisper
             } else if l.whisper.is_some() {
                 RowAction::Whisper
-            } else if l.whisper_token.is_some() && !offline {
-                RowAction::DirectWhisper
             } else {
                 RowAction::Site
             };

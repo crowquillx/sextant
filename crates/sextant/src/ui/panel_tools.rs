@@ -343,10 +343,6 @@ fn library(s: &PanelState) -> El {
     body
 }
 
-fn rarity_item(r: Rarity) -> rune::Color {
-    theme::rarity_color(r)
-}
-
 /// An import that equals a saved build: the user says what happens to the saved one.
 fn duplicate_card(d: &DuplicateView) -> El {
     let p = pal();
@@ -389,7 +385,7 @@ fn export_card(x: &ExportView) -> El {
 fn gear_card(it: &BuildItemView, key: String, details: bool) -> El {
     let p = pal();
     let mut c = col().key(key.clone()).w_full().padding(10.0).gap(3.0).radius(theme::R).border(1.0, p.border)
-        .child(row().w_full().gap(6.0).child(text(if it.name.is_empty() { it.base.clone() } else { it.name.clone() }).font(theme::BODY_STRONG).color(rarity_item(it.rarity)).truncate().grow(1.0).shrink()).child(text(it.slot.clone()).font(theme::SMALL).color(p.faint)));
+        .child(row().w_full().gap(6.0).child(text(if it.name.is_empty() { it.base.clone() } else { it.name.clone() }).font(theme::BODY_STRONG).color(theme::rarity_color(it.rarity)).truncate().grow(1.0).shrink()).child(text(it.slot.clone()).font(theme::SMALL).color(p.faint)));
     if !it.base.is_empty() && it.base != it.name && !it.name.is_empty() {
         c = c.child(text(it.base.clone()).font(theme::SMALL).color(p.muted).truncate());
     }
@@ -977,13 +973,6 @@ fn sheets_section(s: &PanelState) -> El {
             }
             groups = groups.child(chips);
         }
-        if v.sheet_groups.is_empty() {
-            let mut chips = row().w_full().flex_wrap().gaps(5.0, 5.0);
-            for (i, name) in v.sheets.iter().enumerate() {
-                chips = chips.child(theme::chip(name, (i == v.sheet).then_some(true)).key(format!("sheet-{i}")).on_press(move |s: &mut PanelState| s.bus.send(Cmd::Sheet(i))));
-            }
-            groups = groups.child(chips);
-        }
         body = body.child(groups);
 
         let sh = &v.current;
@@ -1031,8 +1020,8 @@ fn sheets_section(s: &PanelState) -> El {
             body = body.child(text(n.clone()).font(theme::SMALL).color(p.muted).wrap());
         }
         // Where the sheet comes from and under which licence: always at its foot.
-        if !sh.attribution.is_empty() || !sh.source.is_empty() {
-            let mut foot = row().key("sheet-attribution").w_full().gap(8.0).center_y().child(text(format!("Source: {}", if sh.source.is_empty() { sh.attribution.clone() } else { sh.source.clone() })).font(theme::SMALL).color(p.faint).wrap().grow(1.0).shrink().min_w(0.0));
+        if !sh.source.is_empty() {
+            let mut foot = row().key("sheet-attribution").w_full().gap(8.0).center_y().child(text(format!("Source: {}", sh.source)).font(theme::SMALL).color(p.faint).wrap().grow(1.0).shrink().min_w(0.0));
             if !sh.source_url.is_empty() {
                 let url = sh.source_url.clone();
                 foot = foot.child(theme::button("Open source", Btn::Ghost).key("sheet-source").help("Open the sheet's source in your browser").on_press(move |s: &mut PanelState| s.bus.send(Cmd::OpenUrl(url.clone()))));
@@ -1303,7 +1292,7 @@ pub fn tools_tab(s: &PanelState) -> El {
         }))
         .child(segments("tools-log-sec", &LOG_SECTIONS, s.tools_section.wrapping_sub(TOOL_SECTIONS.len()), |s, i| {
             s.tools_section = TOOL_SECTIONS.len() + i;
-            s.bus.send(Cmd::LogPanel(true));
+            s.bus.send(Cmd::LogPanel);
         }));
     let body = col().padding(14.0).gap(12.0).child(pickers);
     body.child(match s.tools_section {

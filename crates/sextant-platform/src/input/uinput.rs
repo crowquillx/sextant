@@ -107,17 +107,6 @@ impl UinputSender {
         })
     }
 
-    /// Which source of physical modifier state is in use (`evdev`,
-    /// `XWayland`), if any.
-    pub fn modifier_probe_name(&self) -> Option<&'static str> {
-        self.probe.as_ref().map(|probe| probe.name())
-    }
-
-    /// Where the layout used for key lookup came from.
-    pub fn keymap_source(&self) -> KeymapSource {
-        self.source
-    }
-
     fn emit(&mut self, evdev_code: u32, value: i32) -> Result<()> {
         if let Some(wait) = SETTLE.checked_sub(self.created.elapsed()) {
             std::thread::sleep(wait);

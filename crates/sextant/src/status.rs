@@ -7,9 +7,9 @@
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::Config;
+use crate::recover::unix_now;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -48,10 +48,6 @@ struct LogFile {
     written: u64,
 }
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
 pub fn log_path() -> PathBuf {
     Config::state_dir().join("sextant.log")
 }
@@ -85,7 +81,7 @@ pub fn append(line: &str) {
             None => return,
         }
     }
-    let text = format!("{} {line}\n", stamp(now()));
+    let text = format!("{} {line}\n", stamp(unix_now()));
     if log.file.write_all(text.as_bytes()).is_ok() {
         log.written += text.len() as u64;
     }
@@ -93,24 +89,13 @@ pub fn append(line: &str) {
 
 /// `2026-12-07 18:04:05Z` from Unix seconds, without a date library.
 fn stamp(secs: u64) -> String {
-    let days = secs / 86_400;
-    let rem = secs % 86_400;
-    // Civil-from-days (Howard Hinnant's algorithm).
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+    let (date, time) = sextant_net::merchant::civil(secs);
+    format!("{date} {time}Z")
 }
 
 /// Records the state of one subsystem, replacing what was there under `key`.
 pub fn set(key: &str, label: &str, level: Level, text: impl Into<String>, remedy: impl Into<String>) {
-    let entry = Entry { key: key.into(), label: label.into(), level, text: text.into(), remedy: remedy.into(), at: now() };
+    let entry = Entry { key: key.into(), label: label.into(), level, text: text.into(), remedy: remedy.into(), at: unix_now() };
     if store(&entry) {
         log_entry(&entry);
     }
@@ -133,7 +118,7 @@ fn store(entry: &Entry) -> bool {
 /// waiting for their first press or for the desktop's approval): shown in Settings → System at
 /// once, but written to the log only if it is still the state after `grace`.
 pub fn warn_unless_settled(key: &str, label: &str, text: impl Into<String>, remedy: impl Into<String>, grace: std::time::Duration) {
-    let entry = Entry { key: key.into(), label: label.into(), level: Level::Warn, text: text.into(), remedy: remedy.into(), at: now() };
+    let entry = Entry { key: key.into(), label: label.into(), level: Level::Warn, text: text.into(), remedy: remedy.into(), at: unix_now() };
     if !store(&entry) {
         return;
     }
@@ -209,7 +194,7 @@ mod tests {
         set("t.a", "Alpha", Level::Ok, "fine", "");
         set("t.b", "Beta", Level::Error, "broken", "fix it");
         // Other tests set entries of their own meanwhile, so the store's answer is what is checked.
-        let entry = |level| Entry { key: "t.a".into(), label: "Alpha".into(), level, text: "fine".into(), remedy: String::new(), at: now() };
+        let entry = |level| Entry { key: "t.a".into(), label: "Alpha".into(), level, text: "fine".into(), remedy: String::new(), at: unix_now() };
         assert!(!store(&entry(Level::Ok)), "an unchanged entry is not a change");
         let rev = revision();
         assert!(store(&entry(Level::Error)) && revision() > rev);

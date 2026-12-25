@@ -1,7 +1,6 @@
-use super::super::tests::{prices_for_tests, reading_for_tests};
+use super::super::tests::{prices, reading_for_tests};
 use super::super::*;
 use super::*;
-use sextant_net::stash::cap_history_per_series;
 use std::collections::HashMap;
 
 const LEAGUE: &str = "Standard";
@@ -28,7 +27,7 @@ struct Player {
 
 impl Player {
     fn new() -> Player {
-        Player { base: snapshot(LEAGUE, &reading_for_tests(&[]), &prices_for_tests()), at: 1_000 }
+        Player { base: snapshot(LEAGUE, &reading_for_tests(&[]), &prices()), at: 1_000 }
     }
 
     fn next(&mut self) -> Snapshot {
@@ -52,6 +51,22 @@ impl Player {
         (s.snap.account, s.snap.league) = (Some(account.to_owned()), league.to_owned());
         s
     }
+}
+
+/// Trims a history (oldest first) so that each account-and-league pair keeps its
+/// newest `per_series` snapshots, as versions up to 1.2.0 did.
+fn cap_history_per_series(history: &mut Vec<StashSnapshot>, per_series: usize) {
+    let mut seen: HashMap<(Option<String>, String), usize> = HashMap::new();
+    let mut keep = vec![false; history.len()];
+    for (i, s) in history.iter().enumerate().rev() {
+        let n = seen.entry((s.account.clone(), s.league.clone())).or_default();
+        if *n < per_series {
+            *n += 1;
+            keep[i] = true;
+        }
+    }
+    let mut it = keep.into_iter();
+    history.retain(|_| it.next().unwrap_or(false));
 }
 
 /// How versions up to 1.2.0 kept a reading, to compare with.
@@ -200,7 +215,7 @@ fn a_refresh_writes_the_new_list_and_the_totals_and_nothing_else() {
 fn a_refresh_that_loses_the_connection_is_kept_as_partial_and_compared_with_nothing() {
     let d = dir("partial");
     let (mut h, mut player) = saved(&d, 2);
-    let mut partial = snapshot(LEAGUE, &reading_for_tests(&[2]), &prices_for_tests());
+    let mut partial = snapshot(LEAGUE, &reading_for_tests(&[2]), &prices());
     partial.snap.taken_at = player.next().snap.taken_at;
     assert!(partial.incomplete());
     h.push(Arc::new(partial.clone()));

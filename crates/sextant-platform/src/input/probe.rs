@@ -228,7 +228,6 @@ pub(crate) mod tests {
     pub(crate) struct FakeProbe {
         pub(crate) held: Modifiers,
         pub(crate) release_at: Option<Instant>,
-        pub(crate) calls: usize,
     }
 
     impl ModifierProbe for FakeProbe {
@@ -236,7 +235,6 @@ pub(crate) mod tests {
             "fake"
         }
         fn held(&mut self) -> Result<Modifiers> {
-            self.calls += 1;
             if self.release_at.is_some_and(|at| Instant::now() >= at) {
                 self.held = Modifiers::NONE;
             }
@@ -248,7 +246,6 @@ pub(crate) mod tests {
         Box::new(FakeProbe {
             held,
             release_at: release_in.map(|d| Instant::now() + d),
-            calls: 0,
         })
     }
 

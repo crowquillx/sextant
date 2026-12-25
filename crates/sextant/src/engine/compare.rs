@@ -341,7 +341,7 @@ fn run_pob(rx: &Receiver<PobJob>, bus: &Bus) {
                 old.stop();
             }
             loaded = None;
-            pob = crate::pob::open(install);
+            pob = crate::pob::open(install).ok();
         }
         let Some(p) = pob.as_mut() else { continue };
         let post = |news| bus.post(Msg::Done(Done::Pob(news)));

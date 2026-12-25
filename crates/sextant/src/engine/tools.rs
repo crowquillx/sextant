@@ -31,12 +31,12 @@ pub struct BuiltRules {
 }
 
 /// A settings pattern as the rule engine wants it: `/…/` is a regular expression, anything
-/// else text to find anywhere in a modifier line.
-pub fn pattern_kind(pattern: &str) -> (&str, &'static str) {
+/// else text to find anywhere in a modifier line. The flag is true for a regular expression.
+pub fn pattern_kind(pattern: &str) -> (&str, bool) {
     let p = pattern.trim();
     match p.strip_prefix('/').and_then(|rest| rest.strip_suffix('/')) {
-        Some(inner) if !inner.is_empty() => (inner, "regex"),
-        _ => (p, "substring"),
+        Some(inner) if !inner.is_empty() => (inner, true),
+        _ => (p, false),
     }
 }
 
@@ -47,14 +47,14 @@ fn pattern_text(rule: &DangerRule) -> String {
 
 /// One rule from text the player typed. `danger` is what older settings called `deadly`.
 pub fn typed_rule(pattern: &str, severity: &str, label: &str) -> Result<DangerRule, String> {
-    let (text, kind) = pattern_kind(pattern);
+    let (text, regex) = pattern_kind(pattern);
     let severity = match severity.trim().to_ascii_lowercase().as_str() {
         "" => "warning".to_owned(),
         "danger" => "deadly".to_owned(),
         other => other.to_owned(),
     };
     let label = if label.trim().is_empty() { text } else { label.trim() };
-    DangerRule::from_config(text, kind, &severity, label).map_err(|e| e.problem())
+    DangerRule::from_config(text, regex, &severity, label).map_err(|e| e.problem())
 }
 
 /// The rule list for `game`: the settings' own rules, then the profile's, then the catalogue.
@@ -123,7 +123,7 @@ fn tone_of(severity: Severity) -> Tone {
     }
 }
 
-fn count(n: usize, one: &str, many: &str) -> String {
+pub(super) fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -219,13 +219,7 @@ pub fn rule_state(profile: &MapProfile, id: &str) -> u8 {
     } else if profile.ignore.contains(id) {
         1
     } else {
-        match profile.severities.get(id) {
-            Some(Severity::Deadly) => 5,
-            Some(Severity::Warning) => 4,
-            Some(Severity::Info) => 3,
-            Some(Severity::Good) => 2,
-            None => 0,
-        }
+        profile.severities.get(id).map_or(0, |s| state_of(Some(*s)))
     }
 }
 
@@ -334,7 +328,6 @@ pub fn sheet_view(s: &sextant_core::Sheet, highlight: Option<usize>, other_game:
         rows: s.rows.iter().map(|r| (r.label.clone(), r.cells.clone())).collect(),
         notes: s.notes.clone(),
         category: s.category.clone(),
-        attribution: s.attribution(),
         source_url: s.source_url.clone(),
         marks: if s.has_emphasis() {
             s.rows
@@ -975,7 +968,7 @@ mod tests {
             for s in all {
                 let v = sheet_view(s, None, false);
                 assert_eq!(v.rows.len(), s.rows.len());
-                assert_eq!(v.attribution, s.attribution());
+                assert!(v.source.starts_with(&s.attribution()));
                 assert_eq!(v.source_url, s.source_url);
                 assert_eq!(v.category, s.category);
                 assert_eq!(!v.marks.is_empty(), s.has_emphasis(), "{}", s.id);

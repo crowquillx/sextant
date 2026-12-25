@@ -190,8 +190,6 @@ fn session(s: &HudState) -> El {
 pub struct ToastState {
     pub text: String,
     pub tone: Tone,
-    /// Shown while a slow step is running.
-    pub busy: bool,
 }
 
 pub fn toast_view(s: &ToastState, cx: &mut Cx<ToastState>) -> El {

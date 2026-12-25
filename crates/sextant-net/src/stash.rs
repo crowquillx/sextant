@@ -11,8 +11,8 @@
 //! * `GET /character-window/get-characters?realm=pc` and
 //!   `GET /character-window/get-items?accountName=…&character=…&realm=pc` for what
 //!   characters wear and carry ([`StashClient::characters`], [`StashClient::character_items`]).
-//! * `GET /my-account` to learn the account name ([`StashClient::account_name`]) and to
-//!   check a session without naming a league or a game ([`StashClient::validate_session`]).
+//! * `GET /my-account` to learn the account name and to check a session without naming a
+//!   league or a game ([`StashClient::validate_session`]).
 //!   The old `/character-window/get-account-name` endpoint answers 404 today. `/my-account`
 //!   answers 401 without a session; what it contains *with* one could not be checked, so
 //!   the account name can always be supplied by the user instead.
@@ -36,11 +36,11 @@
 //! redirects are never followed, and the cookie never appears in an error or in `Debug`.
 
 use crate::error::NetError;
-use crate::http::{HttpRequest, HttpResponse, Transport, UreqTransport, url_encode};
+use crate::http::{HttpRequest, HttpResponse, Transport, UreqTransport, percent_decode, url_encode};
 use crate::ninja::{Confidence, LookupHints, PriceIndex, PricedItem, Rates, Unpriced};
 use crate::ratelimit::{LimitMode, LimiterConfig, RateLimiter, RateRule};
 use crate::secrets::{Secret, valid_poesessid};
-use crate::trade::{ClientConfig, ListedItem, session_error, parse_listed_item};
+use crate::trade::{ClientConfig, ListedItem, session_error, parse_listed_item, u32_of};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -63,8 +63,6 @@ const ACCOUNT_ENDPOINT: &str = "account-page";
 
 /// `frameType` of normal-rarity items (also fragments and scarabs).
 pub const FRAME_NORMAL: u32 = 0;
-/// `frameType` of magic items.
-pub const FRAME_MAGIC: u32 = 1;
 /// `frameType` of rare items.
 pub const FRAME_RARE: u32 = 2;
 /// `frameType` of unique items.
@@ -73,10 +71,6 @@ pub const FRAME_UNIQUE: u32 = 3;
 pub const FRAME_GEM: u32 = 4;
 /// `frameType` of currency.
 pub const FRAME_CURRENCY: u32 = 5;
-/// `frameType` of divination cards.
-pub const FRAME_DIVINATION_CARD: u32 = 6;
-/// `frameType` of relic (foil) uniques.
-pub const FRAME_RELIC: u32 = 9;
 /// `frameType` of foil uniques of newer leagues.
 pub const FRAME_FOIL: u32 = 10;
 
@@ -138,12 +132,6 @@ impl StashTab {
     /// Whether this is a quad tab (24 × 24 cells).
     pub fn is_quad(&self) -> bool {
         self.kind == "QuadStash"
-    }
-
-    /// Whether the tab is a plain grid (normal, premium or quad) rather than a
-    /// special tab with fixed slots (currency, fragment, essence, …).
-    pub fn is_grid(&self) -> bool {
-        matches!(self.kind.as_str(), "NormalStash" | "PremiumStash" | "QuadStash")
     }
 
     /// Cells per side of a grid tab: 12, or 24 for a quad tab; `None` for special tabs,
@@ -210,14 +198,6 @@ pub struct TabLayout {
     pub raw: Value,
 }
 
-impl TabLayout {
-    /// The slot an item sits in (its `x` is the slot key in special tabs).
-    pub fn slot_of(&self, item: &StashItem) -> Option<&LayoutSlot> {
-        let key = item.x.to_string();
-        self.slots.iter().find(|s| s.key == key)
-    }
-}
-
 /// One item in a stash tab.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StashItem {
@@ -280,21 +260,6 @@ impl StashItem {
         self.detail.as_ref().map(|d| d.all_mod_lines().into_iter().map(str::to_string).collect()).unwrap_or_default()
     }
 
-    /// Influences (`shaper`, `elder`, …).
-    pub fn influences(&self) -> &[String] {
-        self.detail.as_ref().map(|d| d.influences.as_slice()).unwrap_or_default()
-    }
-
-    /// Quality in percent, for any item kind.
-    pub fn quality(&self) -> Option<u32> {
-        self.detail.as_ref().and_then(|d| d.quality()).or(self.gem_quality)
-    }
-
-    /// The price note set on the item (`~price 5 chaos`), when it has one.
-    pub fn note(&self) -> Option<&str> {
-        self.detail.as_ref().and_then(|d| d.note.as_deref())
-    }
-
     /// The item as [`PriceIndex::price_item`] wants it.
     pub fn priced(&self) -> PricedItem<'_> {
         let gem = self.frame_type == FRAME_GEM;
@@ -345,10 +310,6 @@ fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-fn number(v: &Value, key: &str) -> Option<u32> {
-    v.get(key).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
-}
-
 /// First run of digits in the first value of the property called `name` (`"20 (Max)"`, `"+20%"`).
 fn property_number(item: &Value, name: &str) -> Option<u32> {
     let props = item.get("properties")?.as_array()?;
@@ -387,20 +348,20 @@ fn parse_item(v: &Value, tab_index: u32) -> Option<StashItem> {
         name: text(v, "name"),
         type_line,
         base_type,
-        frame_type: number(v, "frameType").unwrap_or(FRAME_NORMAL),
-        stack_size: number(v, "stackSize").or_else(|| property_number(v, "Stack Size")),
+        frame_type: u32_of(v, "frameType").unwrap_or(FRAME_NORMAL),
+        stack_size: u32_of(v, "stackSize").or_else(|| property_number(v, "Stack Size")),
         icon: v.get("icon").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string),
-        ilvl: number(v, "ilvl").filter(|n| *n > 0),
+        ilvl: u32_of(v, "ilvl").filter(|n| *n > 0),
         identified: v.get("identified").and_then(Value::as_bool).unwrap_or(true),
         corrupted: v.get("corrupted").and_then(Value::as_bool).unwrap_or(false),
         links: largest_link_group(v),
         gem_level: property_number(v, "Level"),
         gem_quality: property_number(v, "Quality"),
         map_tier: property_number(v, "Map Tier"),
-        x: number(v, "x").unwrap_or(0),
-        y: number(v, "y").unwrap_or(0),
-        w: number(v, "w").unwrap_or(1),
-        h: number(v, "h").unwrap_or(1),
+        x: u32_of(v, "x").unwrap_or(0),
+        y: u32_of(v, "y").unwrap_or(0),
+        w: u32_of(v, "w").unwrap_or(1),
+        h: u32_of(v, "h").unwrap_or(1),
         tab_index,
     })
 }
@@ -428,7 +389,7 @@ fn parse_tab(v: &Value, position: usize) -> Option<StashTab> {
     }
     let channel = |c: &str| v.get("colour").and_then(|col| col.get(c)).and_then(Value::as_u64).unwrap_or(0).min(255) as u8;
     Some(StashTab {
-        index: number(v, "i").unwrap_or(position as u32),
+        index: u32_of(v, "i").unwrap_or(position as u32),
         id: text(v, "id"),
         name: text(v, "n"),
         kind: text(v, "type"),
@@ -506,11 +467,8 @@ fn parse_layout(v: &Value) -> Option<TabLayout> {
 /// are skipped; `tab_index` is stamped on every item.
 pub fn parse_stash_page(json: &str, tab_index: u32) -> Result<StashPage, NetError> {
     let v: Value = serde_json::from_str(json)?;
-    if let Some(err) = v.get("error") {
-        return Err(NetError::Api {
-            code: err.get("code").and_then(Value::as_i64).unwrap_or(0),
-            message: err.get("message").and_then(Value::as_str).unwrap_or("the stash request was refused").to_string(),
-        });
+    if let Some(e) = api_error(&v, "the stash request was refused") {
+        return Err(e);
     }
     if !v.is_object() {
         // The endpoint answers a bare `false` for a league or account it does not accept.
@@ -520,7 +478,7 @@ pub fn parse_stash_page(json: &str, tab_index: u32) -> Result<StashPage, NetErro
     let tabs: Vec<StashTab> = list("tabs").iter().enumerate().filter_map(|(i, t)| parse_tab(t, i)).collect();
     let items = list("items").iter().flat_map(|i| parse_with_socketed(i, tab_index)).collect();
     Ok(StashPage {
-        num_tabs: number(&v, "numTabs").unwrap_or(tabs.len() as u32),
+        num_tabs: u32_of(&v, "numTabs").unwrap_or(tabs.len() as u32),
         tabs,
         items,
         layout: parse_layout(&v),
@@ -538,36 +496,16 @@ pub struct Character {
     pub league: String,
     /// Class or ascendancy name (`Deadeye`).
     pub class: String,
-    /// Base class number.
-    pub class_id: Option<u32>,
-    /// Ascendancy number inside the class (0 = none).
-    pub ascendancy_class: Option<u32>,
     /// Level.
     pub level: u32,
-    /// Total experience.
-    pub experience: Option<u64>,
-    /// Realm (`pc`).
-    pub realm: Option<String>,
-    /// The character last played.
-    pub last_active: bool,
-    /// Fields this struct has no name for, as sent.
-    pub extra: std::collections::BTreeMap<String, Value>,
 }
 
 fn parse_character(v: &Value) -> Option<Character> {
-    let obj = v.as_object()?;
-    const KNOWN: &[&str] = &["name", "league", "class", "classId", "ascendancyClass", "level", "experience", "realm", "lastActive"];
-    Some(Character {
+    v.is_object().then(|| Character {
         name: text(v, "name"),
         league: text(v, "league"),
         class: text(v, "class"),
-        class_id: number(v, "classId"),
-        ascendancy_class: number(v, "ascendancyClass"),
-        level: number(v, "level").unwrap_or(0),
-        experience: v.get("experience").and_then(Value::as_u64),
-        realm: v.get("realm").and_then(Value::as_str).map(str::to_string),
-        last_active: v.get("lastActive").and_then(Value::as_bool).unwrap_or(false),
-        extra: obj.iter().filter(|(k, _)| !KNOWN.contains(&k.as_str())).map(|(k, val)| (k.clone(), val.clone())).collect(),
+        level: u32_of(v, "level").unwrap_or(0),
     })
 }
 
@@ -639,26 +577,6 @@ pub fn normalize_account_name(name: &str) -> String {
     name.to_string()
 }
 
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(a), Some(b)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
-        {
-            out.push((a * 16 + b) as u8);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// Finds the account name in the HTML of a logged-in website page, from the first
 /// `/account/view-profile/<name>` link (the form Path of Building relies on).
 pub fn parse_account_name(html: &str) -> Option<String> {
@@ -672,7 +590,7 @@ pub fn parse_account_name(html: &str) -> Option<String> {
 }
 
 /// Whether `url` is an HTTPS URL on exactly the official website host.
-fn is_official_url(url: &str) -> bool {
+pub(crate) fn is_official_url(url: &str) -> bool {
     url.strip_prefix("https://")
         .map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default())
         .is_some_and(|host| host == &STASH_ORIGIN["https://".len()..])
@@ -826,17 +744,6 @@ impl StashClient {
             _ if !resp.is_success() => Err(session_error(&resp)),
             _ => Ok(resp),
         }
-    }
-
-    /// Learns the account name (`Name#1234`) of the session from the `/my-account` page.
-    ///
-    /// [`NetError::SessionExpired`] when the site refuses the cookie; [`NetError::Decode`]
-    /// when the page has no recognisable profile link, in which case the user has to
-    /// type the account name.
-    pub fn account_name(&self) -> Result<String, NetError> {
-        let resp = self.send(ACCOUNT_ENDPOINT, "/my-account", "text/html")?;
-        parse_account_name(&resp.body)
-            .ok_or_else(|| NetError::Decode("could not find the account name on the account page; enter it manually".into()))
     }
 
     /// Checks that the site accepts the session, without naming a league or a game:
@@ -1138,11 +1045,6 @@ impl Valuation {
         rates.chaos_to_divine(self.total_chaos)
     }
 
-    /// Value per tab; see [`tab_subtotals`].
-    pub fn tab_subtotals(&self, tabs: &[StashTab]) -> Vec<(String, f64)> {
-        tab_subtotals(&self.items, tabs)
-    }
-
     /// How many items are unpriced for each reason, most frequent first.
     pub fn unvalued_by_reason(&self) -> Vec<(Unpriced, usize)> {
         let mut counts: Vec<(Unpriced, usize)> = Vec::new();
@@ -1328,7 +1230,7 @@ impl StashSnapshot {
             league: league.to_string(),
             total_chaos: valuation.total_chaos,
             total_divine: valuation.total_divine(rates),
-            tabs: valuation.tab_subtotals(tabs),
+            tabs: tab_subtotals(&valuation.items, tabs),
             top: valuation.items.iter().take(top_n).cloned().collect(),
             items: valuation.items.clone(),
             covered_tabs: tabs.iter().map(|t| t.name.clone()).collect(),
@@ -1409,23 +1311,6 @@ impl StashSnapshot {
 /// newest one): same account, league and tabs, and not partial.
 pub fn comparable_snapshots<'a>(history: &'a [StashSnapshot], reference: &StashSnapshot) -> Vec<&'a StashSnapshot> {
     history.iter().filter(|s| s.is_comparable_with(reference)).collect()
-}
-
-/// Trims a history (oldest first) so that each account-and-league pair keeps its
-/// newest `per_series` snapshots. A cap over the whole list would let one busy
-/// league push another league's history out.
-pub fn cap_history_per_series(history: &mut Vec<StashSnapshot>, per_series: usize) {
-    let mut seen: HashMap<(Option<String>, String), usize> = HashMap::new();
-    let mut keep = vec![false; history.len()];
-    for (i, s) in history.iter().enumerate().rev() {
-        let n = seen.entry((s.account.clone(), s.league.clone())).or_default();
-        if *n < per_series {
-            *n += 1;
-            keep[i] = true;
-        }
-    }
-    let mut it = keep.into_iter();
-    history.retain(|_| it.next().unwrap_or(false));
 }
 
 #[cfg(test)]
@@ -1563,22 +1448,6 @@ mod tests {
         assert_eq!(parse_account_name("<html>Log in</html>"), None);
         assert_eq!(percent_decode("100%"), "100%");
         assert_eq!(percent_decode("%zz%2"), "%zz%2");
-    }
-
-    #[test]
-    fn discovers_the_account_name() {
-        let mock = Arc::new(MockTransport::default());
-        let c = client(&mock, limiter(&[], 5).0);
-        mock.push(200, &[], MY_ACCOUNT);
-        assert_eq!(c.account_name().unwrap(), "Wanderer#4821");
-        let sent = mock.sent();
-        assert_eq!(sent[0].url, "https://www.pathofexile.com/my-account");
-        mock.push(200, &[], "<html>nothing useful</html>");
-        assert!(matches!(c.account_name(), Err(NetError::Decode(_))));
-        mock.push(401, &[], "<html>Unauthorized</html>");
-        assert!(matches!(c.account_name(), Err(NetError::SessionExpired)));
-        mock.push(302, &[("Location", "https://www.pathofexile.com/login")], "");
-        assert!(matches!(c.account_name(), Err(NetError::SessionExpired)));
     }
 
     #[test]
@@ -1908,7 +1777,7 @@ mod tests {
         let prices = prices();
         let tabs = parse_stash_page(TAB0, 0).unwrap().tabs;
         let v = value_items(&all_items(), &prices);
-        let sub = v.tab_subtotals(&tabs);
+        let sub = tab_subtotals(&v.items, &tabs);
         assert_eq!(sub.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["$", "Dump", "Gems & Uniques"]);
         assert!((sub[0].1 - (1500.0 + 2514.6 + 40.0 * 0.1524)).abs() < 1e-6);
         assert!((sub[1].1 - 82.5).abs() < 1e-9);
@@ -1974,7 +1843,7 @@ mod tests {
             ("QuadStash", "Quad".to_string(), Some(24)),
             ("PremiumStash", "Premium".to_string(), Some(12)),
         ]);
-        assert!(page.tabs[3].is_quad() && page.tabs[3].is_grid() && !page.tabs[0].is_grid());
+        assert!(page.tabs[3].is_quad());
         assert!(page.tabs[1].is_unreadable_kind() && page.tabs[2].is_unreadable_kind() && !page.tabs[0].is_unreadable_kind());
         assert!(page.tabs[0].selected && !page.tabs[1].selected);
         assert!(page.tabs[4].hidden && !page.tabs[0].hidden);
@@ -1982,10 +1851,11 @@ mod tests {
         let layout = page.layout.as_ref().unwrap();
         assert_eq!((layout.kind.as_str(), layout.slots.len()), ("currencyLayout", 30));
         assert_eq!(layout.slots.iter().map(|s| s.key.as_str()).take(3).collect::<Vec<_>>(), vec!["0", "1", "2"]);
+        // An item's `x` is the key of its slot.
         let mirror = page.items.iter().find(|i| i.type_line == "Mirror of Kalandra").unwrap();
-        let slot = layout.slot_of(mirror).unwrap();
-        assert_eq!((slot.key.as_str(), slot.scale, slot.hidden), ("29", Some(0.7), true));
-        assert!(layout.slot_of(&page.items[0]).unwrap().x > 100.0);
+        let slot = &layout.slots[29];
+        assert_eq!((mirror.x, slot.key.as_str(), slot.scale, slot.hidden), (29, "29", Some(0.7), true));
+        assert_eq!((layout.slots[3].x, layout.slots[3].y), (152.2, 10.0));
         assert!(layout.raw.get("29").is_some());
         assert!(!page.quad_layout);
         // Layouts with a nested `layout` and with sections.
@@ -2007,10 +1877,10 @@ mod tests {
         assert!(mods.contains(&"Culling Strike".to_string()) && mods.contains(&"+33 to maximum Life".to_string()), "{mods:?}");
         assert_eq!(hh.inventory_id.as_deref(), Some("Stash4"));
         let foil = items.iter().find(|i| i.frame_type == FRAME_FOIL).unwrap();
-        assert_eq!(foil.influences(), ["shaper".to_string()]);
+        assert_eq!(foil.detail.as_ref().unwrap().influences, ["shaper".to_string()]);
         assert_eq!(foil.links, Some(6));
         let rare = items.iter().find(|i| i.name == "Dread Shell").unwrap();
-        assert_eq!(rare.note(), Some("~price 5 chaos"));
+        assert_eq!(rare.detail.as_ref().unwrap().note.as_deref(), Some("~price 5 chaos"));
         let jewel = items.iter().find(|i| i.base_type == "Large Cluster Jewel").unwrap();
         assert!(jewel.mod_lines().iter().any(|l| l.contains("Added Small Passive Skills grant")));
         assert!(items.iter().find(|i| i.name == "Forbidden Flesh").unwrap().corrupted);
@@ -2207,19 +2077,10 @@ mod tests {
             assert!(!s.is_comparable_with(&before));
             assert!(s.changes_since(&before).is_none());
         }
-        let mut history = vec![before.clone(), other_account, partial, other_league, after.clone()];
-        {
-            let usable = comparable_snapshots(&history, &after);
-            assert_eq!(usable.len(), 2);
-            assert!(std::ptr::eq(usable[0], &history[0]) && std::ptr::eq(usable[1], &history[4]));
-        }
-        // The cap is per account and league: three A/Covens snapshots become the newest
-        // two, and the other series are untouched.
-        cap_history_per_series(&mut history, 2);
-        let series: Vec<(Option<&str>, &str, bool)> = history.iter().map(|s| (s.account.as_deref(), s.league.as_str(), s.partial)).collect();
-        assert_eq!(series, vec![(Some("B#0002"), "Covens", false), (Some("A#0001"), "Covens", true), (Some("A#0001"), "Standard", false), (Some("A#0001"), "Covens", false)]);
-        cap_history_per_series(&mut history, 0);
-        assert!(history.is_empty());
+        let history = vec![before.clone(), other_account, partial, other_league, after.clone()];
+        let usable = comparable_snapshots(&history, &after);
+        assert_eq!(usable.len(), 2);
+        assert!(std::ptr::eq(usable[0], &history[0]) && std::ptr::eq(usable[1], &history[4]));
     }
 
     #[test]
@@ -2229,10 +2090,7 @@ mod tests {
         let chars = c.characters().unwrap();
         assert_eq!(mock.sent()[0].url, "https://www.pathofexile.com/character-window/get-characters?realm=pc");
         assert_eq!(chars.len(), 2);
-        assert_eq!((chars[0].name.as_str(), chars[0].league.as_str(), chars[0].class.as_str(), chars[0].level, chars[0].last_active), ("Wander_Arrow", "Covens", "Deadeye", 96, true));
-        assert_eq!((chars[0].class_id, chars[0].ascendancy_class, chars[0].experience), (Some(2), Some(2), Some(3_190_575_767)));
-        assert_eq!(chars[0].extra.get("pinnable"), Some(&Value::Bool(true)));
-        assert!(!chars[1].last_active);
+        assert_eq!((chars[0].name.as_str(), chars[0].league.as_str(), chars[0].class.as_str(), chars[0].level), ("Wander_Arrow", "Covens", "Deadeye", 96));
 
         mock.push(200, &[], CHARACTER_ITEMS);
         let inv = c.character_items("Wanderer-4821", "Wander_Arrow").unwrap();
@@ -2247,7 +2105,7 @@ mod tests {
         assert_eq!(v.items.iter().map(|i| (i.name.as_str(), i.unit_chaos, i.count)).collect::<Vec<_>>(), vec![("Headhunter", 19939.0, 1), ("Divine Orb", 207.7, 4)]);
         assert_eq!(v.items[0].character.as_deref(), Some("Wander_Arrow"));
         assert_eq!(v.unvalued_by_reason(), vec![(Unpriced::RareGear, 1)]);
-        assert_eq!(v.tab_subtotals(&[]), vec![("Characters".to_string(), 19939.0 + 4.0 * 207.7)]);
+        assert_eq!(tab_subtotals(&v.items, &[]), vec![("Characters".to_string(), 19939.0 + 4.0 * 207.7)]);
 
         assert!(matches!(c.character_items("", "x"), Err(NetError::InvalidInput(_))));
         assert!(matches!(c.character_items("a#0001", " "), Err(NetError::InvalidInput(_))));

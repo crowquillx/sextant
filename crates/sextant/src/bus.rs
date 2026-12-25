@@ -22,7 +22,6 @@ pub enum Cmd {
     Profile { generation: u64, profile: usize, edits: QueryEdits },
     /// Load ten more listings.
     LoadMore { generation: u64 },
-    /// Paste the listing's whisper into game chat and send it.
     /// Open the current search on the trade site.
     OpenTradeSite { generation: u64 },
     /// Open an arbitrary link in the browser.
@@ -132,7 +131,6 @@ pub enum Cmd {
     ForgetDiscord,
     /// Market tab: free-text search.
     MarketSearch { text: String },
-    /// Market tab: bulk exchange, `have` → `want` by exchange id.
     /// Market tab: bulk exchange with a wanted quantity and the exchange's other options.
     ExchangeWith { want: String, options: crate::ui::model::ExchangeOptions },
     /// Change the shape of the search being edited (add a stat, a group, a filter...).
@@ -210,8 +208,8 @@ pub enum Cmd {
     SetCharacter(Option<String>),
     /// Take a player off the trade ignore list.
     Unignore(String),
-    /// The panel shows (or stopped showing) one of the Guide, Session and Trades sections.
-    LogPanel(bool),
+    /// The panel shows one of the Guide, Session and Trades sections.
+    LogPanel,
     /// Stop the engine.
     Shutdown,
 }

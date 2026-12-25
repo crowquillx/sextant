@@ -104,15 +104,11 @@ pub struct WaylandGlobals {
     pub foreign_toplevel: bool,
     /// `wp_pointer_warp_v1`: moving the pointer.
     pub pointer_warp: bool,
-    /// Every advertised interface name, sorted.
-    pub interfaces: Vec<String>,
 }
 
 impl WaylandGlobals {
     /// Builds the summary from a list of interface names.
-    pub fn from_interfaces(mut interfaces: Vec<String>) -> WaylandGlobals {
-        interfaces.sort();
-        interfaces.dedup();
+    pub fn from_interfaces(interfaces: Vec<String>) -> WaylandGlobals {
         let has = |name: &str| interfaces.iter().any(|i| i == name);
         WaylandGlobals {
             layer_shell: has("zwlr_layer_shell_v1"),
@@ -121,7 +117,6 @@ impl WaylandGlobals {
             data_control_wlr: has("zwlr_data_control_manager_v1"),
             foreign_toplevel: has("zwlr_foreign_toplevel_manager_v1"),
             pointer_warp: has("wp_pointer_warp_v1"),
-            interfaces,
         }
     }
 }
@@ -227,9 +222,7 @@ pub struct Facts {
     pub portal_global_shortcuts: std::result::Result<u32, String>,
     /// `Ok` when `/dev/uinput` is writable, else the reason.
     pub uinput: std::result::Result<(), String>,
-    /// Whether `/dev/input/event*` is readable.
-    pub evdev_readable: bool,
-    /// The evdev permission state in detail (with the fitting remedy).
+    /// Whether `/dev/input/event*` is readable (with the fitting remedy).
     pub input_access: InputAccess,
     /// `Ok` when an X11 display (XWayland) is reachable, else the reason.
     pub xwayland: std::result::Result<(), String>,
@@ -251,7 +244,6 @@ pub struct Capabilities {
 impl Capabilities {
     /// Probes the running session. Never fails: problems become report lines.
     pub fn detect() -> Capabilities {
-        let access = input_access();
         let facts = Facts {
             compositor: detect_compositor(),
             globals: wayland_globals().map_err(|err| err.to_string()),
@@ -262,8 +254,7 @@ impl Capabilities {
                 Error::Unsupported { hint, .. } => hint,
                 other => other.to_string(),
             }),
-            evdev_readable: access.is_granted(),
-            input_access: access,
+            input_access: input_access(),
             xwayland: crate::x11::display_available().map_err(|err| match err {
                 Error::Unsupported { hint, .. } => hint,
                 other => other.to_string(),
@@ -516,7 +507,7 @@ fn evaluate(facts: &Facts) -> Vec<Capability> {
         },
     });
 
-    items.push(match (&facts.portal_global_shortcuts, facts.evdev_readable) {
+    items.push(match (&facts.portal_global_shortcuts, facts.input_access.is_granted()) {
         (Ok(version), _) => Capability {
             name: "global hotkeys",
             status: Status::Ok,
@@ -656,7 +647,6 @@ mod tests {
             )),
             portal_global_shortcuts: Err("no backend".into()),
             uinput: Err("permission denied".into()),
-            evdev_readable: false,
             input_access: InputAccess::Denied {
                 remedy: INPUT_GROUP_HINT.into(),
             },
@@ -829,7 +819,7 @@ mod tests {
             &["zwlr_layer_shell_v1", "zwlr_foreign_toplevel_manager_v1"],
         );
         facts.uinput = Ok(());
-        facts.evdev_readable = true;
+        facts.input_access = InputAccess::Granted { readable: 3, denied: 0 };
         let capabilities = Capabilities::from_facts(facts);
         assert_eq!(
             capabilities.get("synthetic input").unwrap().status,

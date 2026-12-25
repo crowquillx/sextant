@@ -99,17 +99,7 @@ impl DataCache {
 
     /// Stores an entry atomically (write to a temp file, then rename).
     pub fn write(&self, key: &str, body: &str) -> Result<(), NetError> {
-        fs::create_dir_all(&self.dir)?;
-        let path = self.path(key);
-        let tmp = tmp_path(&path);
-        // `fs::rename` replaces an existing entry on every platform (`MoveFileExW` with
-        // `MOVEFILE_REPLACE_EXISTING` on Windows). Readers in this process open files with
-        // `FILE_SHARE_DELETE` (std's default), so they do not block the replacement there.
-        if let Err(e) = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, &path)) {
-            let _ = fs::remove_file(&tmp);
-            return Err(e.into());
-        }
-        Ok(())
+        write_atomic(&self.path(key), body.as_bytes())
     }
 
     /// Replaces `from`, found near the start of an entry, with the equally long `to`, leaving
@@ -223,14 +213,27 @@ impl DataCache {
     }
 }
 
-fn tmp_path(path: &Path) -> PathBuf {
+/// Stores a file atomically (write to a unique temp file, then rename), creating its directory
+/// when that is missing.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), NetError> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     // Unique per write, not only per process: two threads storing the same key must not
     // write into each other's temporary file (on Windows the second create would also fail
     // while the first rename holds the file).
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     name.push(format!(".tmp{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    path.with_file_name(name)
+    let tmp = path.with_file_name(name);
+    // `fs::rename` replaces an existing entry on every platform (`MoveFileExW` with
+    // `MOVEFILE_REPLACE_EXISTING` on Windows). Readers in this process open files with
+    // `FILE_SHARE_DELETE` (std's default), so they do not block the replacement there.
+    if let Err(e) = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, path)) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

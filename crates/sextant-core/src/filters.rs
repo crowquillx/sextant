@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::Game;
-use crate::data::DataError;
+use crate::data::{DataError, parse_doc};
 
 /// Shape of a filter's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -48,8 +48,6 @@ pub struct FilterDef {
     pub options: Vec<FilterOption>,
     /// Tooltip text of the site, when present.
     pub tip: Option<String>,
-    /// For [`FilterKind::KnownItem`]: which item kinds the site accepts (`uniques`, `cards`, `currency`).
-    pub known_items: Vec<String>,
 }
 
 /// One group of the schema.
@@ -58,8 +56,6 @@ pub struct FilterGroupDef {
     pub id: String,
     /// Group title; `None` for the status group.
     pub title: Option<String>,
-    /// The site collapses this group by default.
-    pub hidden: bool,
     pub filters: Vec<FilterDef>,
 }
 
@@ -73,12 +69,8 @@ pub struct FilterSchema {
 impl FilterSchema {
     /// Parses the raw JSON body of the `filters` data endpoint.
     pub fn from_json(game: Game, filters_json: &str) -> Result<Self, DataError> {
-        let v: Value = serde_json::from_str(filters_json).map_err(|e| DataError(format!("filters: {e}")))?;
-        let Some(result) = v.get("result").and_then(Value::as_array) else {
-            return Err(DataError("filters: missing `result` array".into()));
-        };
         let mut groups = Vec::new();
-        for g in result {
+        for g in parse_doc(filters_json, "filters")? {
             let Some(group_id) = g.get("id").and_then(Value::as_str) else { continue };
             let mut filters = Vec::new();
             for f in g.get("filters").and_then(Value::as_array).into_iter().flatten() {
@@ -100,11 +92,6 @@ impl FilterSchema {
                         text: o.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
                     })
                     .collect();
-                let known_items: Vec<String> = f
-                    .pointer("/option/knownItem")
-                    .and_then(Value::as_object)
-                    .map(|m| m.iter().filter(|(_, v)| v.as_bool() == Some(true)).map(|(k, _)| k.clone()).collect())
-                    .unwrap_or_default();
                 let kind = if sockets {
                     FilterKind::Sockets
                 } else if f.pointer("/option/knownItem").is_some() {
@@ -127,13 +114,11 @@ impl FilterSchema {
                     kind,
                     options,
                     tip: f.get("tip").and_then(Value::as_str).map(str::to_string),
-                    known_items,
                 });
             }
             groups.push(FilterGroupDef {
                 id: group_id.to_string(),
                 title: g.get("title").and_then(Value::as_str).map(str::to_string),
-                hidden: g.get("hidden").and_then(Value::as_bool).unwrap_or(false),
                 filters,
             });
         }
@@ -148,11 +133,6 @@ impl FilterSchema {
     /// Finds a filter by group and id.
     pub fn find(&self, group: &str, id: &str) -> Option<&FilterDef> {
         self.groups.iter().find(|g| g.id == group)?.filters.iter().find(|f| f.id == id)
-    }
-
-    /// Finds a filter by id alone (ids are unique within one game's document today).
-    pub fn find_id(&self, id: &str) -> Option<&FilterDef> {
-        self.filters().find(|f| f.id == id)
     }
 
     /// Buyout currency choices of the `price` filter (`None` id = the game's "equivalent" default).
@@ -204,6 +184,16 @@ pub(crate) fn num_json(v: f64) -> Value {
     if v.fract() == 0.0 && v.abs() < 9.0e15 { json!(v as i64) } else { json!(v) }
 }
 
+/// Writes the bounds that are set as `min` and `max`.
+pub(crate) fn put_range(m: &mut Map<String, Value>, min: Option<f64>, max: Option<f64>) {
+    if let Some(v) = min {
+        m.insert("min".into(), num_json(v));
+    }
+    if let Some(v) = max {
+        m.insert("max".into(), num_json(v));
+    }
+}
+
 impl FilterValue {
     /// `true` / `false` option.
     pub fn bool(v: bool) -> Self {
@@ -228,16 +218,8 @@ impl FilterValue {
     /// JSON sent to the API; `None` when the value is empty and the filter must be left out.
     pub fn json(&self) -> Option<Value> {
         let mut m = Map::new();
-        let range = |m: &mut Map<String, Value>, min: &Option<f64>, max: &Option<f64>| {
-            if let Some(v) = min {
-                m.insert("min".into(), num_json(*v));
-            }
-            if let Some(v) = max {
-                m.insert("max".into(), num_json(*v));
-            }
-        };
         match self {
-            FilterValue::Range { min, max } => range(&mut m, min, max),
+            FilterValue::Range { min, max } => put_range(&mut m, *min, *max),
             FilterValue::Option(o) => {
                 if !o.is_empty() {
                     m.insert("option".into(), json!(o));
@@ -247,7 +229,7 @@ impl FilterValue {
                 if let Some(o) = option.as_deref().filter(|o| !o.is_empty()) {
                     m.insert("option".into(), json!(o));
                 }
-                range(&mut m, min, max);
+                put_range(&mut m, *min, *max);
             }
             FilterValue::Sockets(s) => {
                 for (k, v) in [("r", s.r), ("g", s.g), ("b", s.b), ("w", s.w)] {
@@ -255,7 +237,7 @@ impl FilterValue {
                         m.insert(k.into(), json!(v));
                     }
                 }
-                range(&mut m, &s.min, &s.max);
+                put_range(&mut m, s.min, s.max);
             }
             FilterValue::Input(text) => {
                 if !text.trim().is_empty() {

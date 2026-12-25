@@ -15,9 +15,7 @@
 //! against a stand-in portal on a private D-Bus daemon. What is not: a real
 //! GNOME or KDE session.
 
-use std::fs::File;
 use std::os::fd::AsFd;
-use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -103,13 +101,7 @@ fn read_keymap(keymap: &reis::event::Keymap) -> Option<String> {
     if keymap.type_ != ei::keyboard::KeymapType::Xkb {
         return None;
     }
-    let file = File::from(keymap.fd.try_clone().ok()?);
-    let mut buf = vec![0u8; keymap.size as usize];
-    file.read_exact_at(&mut buf, 0).ok()?;
-    while buf.last() == Some(&0) {
-        buf.pop();
-    }
-    String::from_utf8(buf).ok()
+    wl::keymap_text(keymap.fd.try_clone().ok()?, keymap.size)
 }
 
 fn ei_error(what: &str, err: impl std::fmt::Display) -> Error {
@@ -402,12 +394,7 @@ impl LibeiSender {
             let text = std::fs::read_to_string(options.token_file.as_ref()?).ok()?;
             Some(text.trim().to_string()).filter(|token| !token.is_empty())
         });
-        let (session, stream) = portal::open(
-            portal::Ask {
-                restore_token: stored,
-            },
-            options.dialog_timeout,
-        )?;
+        let (session, stream) = portal::open(stored, options.dialog_timeout)?;
         Self::with_session(session, stream, options)
     }
 
@@ -911,7 +898,6 @@ mod tests {
         Some(Box::new(FakeProbe {
             held: Modifiers::NONE,
             release_at: None,
-            calls: 0,
         }))
     }
 
@@ -1026,7 +1012,6 @@ mod tests {
         sender.set_modifier_probe(Some(Box::new(FakeProbe {
             held: Modifiers::ALT,
             release_at: None,
-            calls: 0,
         })));
         let err = sender
             .tap_clean(&"ctrl+c".parse().unwrap(), Modifiers::ALT)
@@ -1038,7 +1023,6 @@ mod tests {
         sender.set_modifier_probe(Some(Box::new(FakeProbe {
             held: Modifiers::ALT,
             release_at: Some(Instant::now() + Duration::from_millis(30)),
-            calls: 0,
         })));
         sender
             .tap_clean(&"ctrl+c".parse().unwrap(), Modifiers::ALT)

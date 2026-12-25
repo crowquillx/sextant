@@ -107,7 +107,6 @@ fn slept(before: (SystemTime, Instant), after: (SystemTime, Instant)) -> Duratio
 
 /// Everything kept per game.
 pub struct GameCtx {
-    pub game: Game,
     pub client: Arc<TradeClient>,
     pub data: Option<Arc<GameData>>,
     data_loading: bool,
@@ -332,7 +331,6 @@ pub struct Engine {
     craft_poe1: craft_poe1::Picked,
     /// The reference sheet shown, per game.
     sheet_index: [usize; 2],
-    _hotkeys: Option<std::thread::JoinHandle<()>>,
     /// The [`crate::status`] revision last shown in settings.
     status_shown: u64,
     /// The toggle-hud hotkey hid the widgets; which ones are on stays a setting.
@@ -373,7 +371,6 @@ impl Engine {
             crate::store::load(&trade::history_path(game), "Trade history")
         };
         let ctx = Game::ALL.map(|game| GameCtx {
-            game,
             client: client(game),
             data: None,
             data_loading: false,
@@ -533,7 +530,6 @@ impl Engine {
             craft_poe1: Default::default(),
             sheet_index: [0; 2],
             builds: build::BuildState { library: build::Library::load(), ..Default::default() },
-            _hotkeys: None,
             status_shown: u64::MAX,
             hud_hidden: false,
             kept_saved: keep::Kept::default(),
@@ -544,7 +540,7 @@ impl Engine {
             pob_wanted: None,
             cfg,
         };
-        engine._hotkeys = engine.spawn_evdev(portal_hotkeys);
+        engine.spawn_evdev(portal_hotkeys);
         engine
     }
 
@@ -565,7 +561,7 @@ impl Engine {
 
     /// The evdev listener covers hotkeys when the portal does not, and always the Ctrl+wheel
     /// stash scrolling, which no portal can express.
-    fn spawn_evdev(&mut self, portal_hotkeys: bool) -> Option<std::thread::JoinHandle<()>> {
+    fn spawn_evdev(&mut self, portal_hotkeys: bool) {
         let mut bindings: Vec<(String, Binding)> = Vec::new();
         let want_keys = match self.cfg.hotkeys.backend {
             HotkeyBackend::Evdev => true,
@@ -620,24 +616,25 @@ impl Engine {
             if want_keys && !bindings.is_empty() {
                 crate::status::error("hotkeys", "Hotkeys", "No way to receive hotkeys: the GlobalShortcuts portal is missing and the input devices cannot be read.", sextant_platform::hotkeys::INPUT_GROUP_HINT);
             }
-            return None;
+            return;
         }
         // Windows: the hooks may keep hotkeys from the game (only while it has focus); Linux
         // observes, exactly as `HotkeyListener::spawn`.
-        let listener = HotkeyListener::spawn_with_options(bindings, crate::desktop::hotkey_options(self.cfg.hotkeys.swallow))
+        let Ok(listener) = HotkeyListener::spawn_with_options(bindings, crate::desktop::hotkey_options(self.cfg.hotkeys.swallow))
             .map_err(|e| crate::status::error("hotkeys", "Hotkeys", format!("{}: {e}", crate::desktop::LISTENER_FAILED), sextant_platform::hotkeys::INPUT_GROUP_HINT))
-            .ok()?;
+        else {
+            return;
+        };
         crate::desktop::follow_focus(&listener);
         crate::status::ok("hotkeys.evdev", crate::desktop::LISTENER_LABEL, crate::desktop::listening_line(listener.device_count(), if want_keys { " for hotkeys and Ctrl+wheel" } else if shadow { " for Ctrl+wheel stash scrolling, and to notice hotkeys the portal does not deliver" } else { " for Ctrl+wheel stash scrolling" }));
         let bus = self.bus.clone();
-        std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name("sextant-hotkeys".into())
             .spawn(move || {
                 while let Ok(ev) = listener.recv() {
                     bus.post(Msg::Hotkey(ev));
                 }
-            })
-            .ok()
+            });
     }
 
     /// Runs until `Cmd::Shutdown` or every sender is gone.
@@ -797,7 +794,7 @@ impl Engine {
             Cmd::EarlierSessionsClear => self.earlier_sessions_clear(),
             Cmd::SetCharacter(name) => self.set_character(name),
             Cmd::Unignore(player) => self.unignore(player),
-            Cmd::LogPanel(open) => self.log_panel(open),
+            Cmd::LogPanel => self.log_panel(),
             Cmd::SetGame(poe2) => self.set_game(poe2),
             Cmd::Trends(query) => self.trends(query),
             Cmd::TrendStar(key) => self.trend_star(key),
@@ -1037,8 +1034,7 @@ impl Engine {
                     if moved {
                         self.refresh_grid();
                         if self.ui.panel_shown() {
-                            let placement = self.panel_placement();
-                            self.ui.show_panel(placement, false);
+                            self.show_panel(false);
                         }
                     }
                 }
@@ -1196,7 +1192,7 @@ impl Engine {
     }
 
     pub fn toast(&mut self, text: impl Into<String>, tone: Tone, secs: u64) {
-        self.ui.show_toast(text.into(), tone, false);
+        self.ui.show_toast(text.into(), tone);
         self.toast_until = Some(Instant::now() + Duration::from_secs(secs));
     }
 
@@ -1332,8 +1328,7 @@ impl Engine {
         // The views read the size as they run, which the updates below make them do.
         crate::ui::theme::set_scale(self.cfg.general.ui_scale);
         if self.ui.panel_shown() {
-            let placement = self.panel_placement();
-            self.ui.show_panel(placement, false);
+            self.show_panel(false);
         }
         let opacity = self.cfg.general.opacity;
         let (game, league) = (self.active, self.league(self.active));
@@ -1513,10 +1508,6 @@ impl Engine {
             Err(e) => self.prices_changed(game, Some(e)),
         }
     }
-
-    // ---- Client.txt -------------------------------------------------------------------------
-
-    // Finding, tailing and applying the logs: see `logwatch.rs`.
 
     // ---- chat and keys ----------------------------------------------------------------------
 

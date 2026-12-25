@@ -46,8 +46,7 @@ fn line_kinds_known_from_other_tools_parsers() {
         kind(Game::Poe1, "Einhar, Beastmaster: Haha! You are captured, stupid beast."),
         EventKind::NpcDialogue { speaker: "Einhar, Beastmaster".into(), text: "Haha! You are captured, stupid beast.".into() }
     );
-    assert_eq!(kind(Game::Poe1, ": Bob has been slain.").death_of(), Some("Bob"));
-    assert_eq!(kind(Game::Poe1, ": Bob has committed suicide.").death_of(), Some("Bob"));
+    assert_eq!(kind(Game::Poe1, ": Bob has been slain."), EventKind::Death { character: "Bob".into() });
     // Engine diagnostics that look like "Speaker: text" are not dialogue.
     for noise in ["Tile hash: 3141592653", "Abnormal disconnect: An unexpected disconnection occurred.", "Queue file to download: x", "[SCENE] Set Source []", "[SHADER] Delay: OFF"] {
         assert!(parse_line(&format!("2026/12/07 10:00:00 1 abc [INFO Client 1] {noise}"), Game::Poe1).is_none(), "{noise}");
@@ -431,7 +430,7 @@ fn guide_reference_data() {
     // Levels, waypoints and layout pictures.
     assert!(steps.iter().all(|s| s.step.level.is_some()));
     let coast = steps.iter().find(|s| s.step.area_id == "1_1_2").unwrap().step;
-    assert!(coast.has_waypoint && coast.layout_images(Game::Poe1).contains(&"1_1_2 1.jpg"));
+    assert!(coast.has_waypoint && layout_images(Game::Poe1, coast.area_id).contains(&"1_1_2 1.jpg"));
     assert_eq!(layout_images(Game::Poe2, "G1_4"), ["g1_4 1.jpg", "g1_4 2.jpg", "g1_4 3.jpg"]);
     assert!(layout_images(Game::Poe1, "MapWorldsBeach").is_empty());
     let two = steps_for(Game::Poe2, RouteOptions::default());

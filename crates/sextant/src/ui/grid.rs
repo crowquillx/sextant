@@ -19,12 +19,11 @@ impl Default for GridState {
     }
 }
 
-/// Where the stash grid sits inside a game window of the given size, as (x, y, side).
+/// Where the stash grid sits inside a game window of the given height, as (x, y, side).
 ///
 /// Both games lay the stash panel out relative to the window height: the 12×12 grid is a square
 /// whose side is a fixed fraction of the height, anchored to the left edge.
-pub fn stash_rect(game_w: f32, game_h: f32, poe2: bool) -> [f32; 4] {
-    let _ = game_w;
+pub fn stash_rect(game_h: f32, poe2: bool) -> [f32; 4] {
     // Measured at 1920×1080: PoE1 grid starts at (17, 162) and is 632 px wide; PoE2 at (15, 118), 634 px.
     let (x, y, side) = if poe2 { (15.0 / 1080.0, 118.0 / 1080.0, 634.0 / 1080.0) } else { (17.0 / 1080.0, 162.0 / 1080.0, 632.0 / 1080.0) };
     [x * game_h, y * game_h, side * game_h, side * game_h]
@@ -59,7 +58,7 @@ pub fn view(s: &GridState, cx: &mut Cx<GridState>) -> El {
     // Without window geometry from the compositor, the game is taken to fill this output.
     let (game, grid) = if v.game[2] <= 0.0 {
         let (w, h) = cx.window_size();
-        ([0.0, 0.0, w, h], stash_rect(w, h, v.poe2))
+        ([0.0, 0.0, w, h], stash_rect(h, v.poe2))
     } else {
         (v.game, v.grid)
     };
@@ -116,8 +115,8 @@ mod tests {
 
     #[test]
     fn stash_rect_scales_with_height() {
-        let a = stash_rect(1920.0, 1080.0, false);
-        let b = stash_rect(3840.0, 2160.0, false);
+        let a = stash_rect(1080.0, false);
+        let b = stash_rect(2160.0, false);
         assert!((b[2] - a[2] * 2.0).abs() < 0.01);
         assert!((a[0] - 17.0).abs() < 0.01 && (a[1] - 162.0).abs() < 0.01 && (a[2] - 632.0).abs() < 0.01);
     }
@@ -129,7 +128,7 @@ mod tests {
     #[test]
     fn frames_follow_the_tab_type_item_size_and_slot() {
         let game = [100.0, 50.0, 1920.0, 1080.0];
-        let grid = stash_rect(1920.0, 1080.0, false);
+        let grid = stash_rect(1080.0, false);
         let at = placed(game, grid, [0.0, 0.0, 100.0]);
         assert!((at[0] - 117.0).abs() < 0.01 && (at[1] - 212.0).abs() < 0.01 && (at[2] - 632.0).abs() < 0.01, "{at:?}");
         // A 2×3 item at column 3, row 5 of an ordinary tab.
@@ -148,11 +147,11 @@ mod tests {
 
     #[test]
     fn calibration_shifts_and_resizes_with_the_window() {
-        let grid = stash_rect(3840.0, 2160.0, false);
+        let grid = stash_rect(2160.0, false);
         // 4 px right and 2 px up at 1080p are 8 and 4 at 2160p; 110% widens the grid.
         let at = placed([0.0, 0.0, 3840.0, 2160.0], grid, [4.0, -2.0, 110.0]);
         assert!((at[0] - (34.0 + 8.0)).abs() < 0.01 && (at[1] - (324.0 - 4.0)).abs() < 0.01 && (at[2] - 1264.0 * 1.1).abs() < 0.01, "{at:?}");
         // Nonsense in the file never moves the frame off the screen.
-        assert!((placed([0.0, 0.0, 1920.0, 1080.0], stash_rect(1920.0, 1080.0, false), [0.0, 0.0, f32::NAN])[2] - 632.0).abs() < 0.01);
+        assert!((placed([0.0, 0.0, 1920.0, 1080.0], stash_rect(1080.0, false), [0.0, 0.0, f32::NAN])[2] - 632.0).abs() < 0.01);
     }
 }

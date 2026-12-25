@@ -12,6 +12,7 @@ use sextant_net::{NetError, Rates, TradeClient};
 
 use super::listing::{Ask, Summary, summarize_asks};
 use super::price::{Body, Check, Done, Found, Results, run_search, spawn};
+use super::tools::count;
 use super::{Engine, translate};
 use crate::bus::Msg;
 use crate::ui::model::*;
@@ -212,10 +213,6 @@ pub(super) fn tick_key_rows(item: &ParsedItem, q: &mut PriceQuery) {
 
 // ---- how the number came about -------------------------------------------------------------------
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
-}
-
 /// How far the trade estimate can be trusted, and why. The first reason is the main one.
 fn certainty(c: &Check, r: &Results, missed: &[&Row]) -> (Option<Certainty>, Vec<String>) {
     let Some(s) = &r.summary else {
@@ -225,7 +222,7 @@ fn certainty(c: &Check, r: &Results, missed: &[&Row]) -> (Option<Certainty>, Vec
     // Worst first; each reason holds the estimate down to its own level.
     let mut found: Vec<(Certainty, String)> = Vec::new();
     if let Some((m, total)) = &c.similar {
-        let items = plural(*total as usize, "item", "items");
+        let items = count(*total as usize, "item", "items");
         let verb = if *total == 1 { "goes" } else { "go" };
         found.push((Certainty::Low, format!("{items} a little worse than yours {verb} from ≈ {} {}. Trust that over the few listings of your exact item.", fmt_amount(m.amount), currency_short(&m.currency))));
     }
@@ -260,7 +257,7 @@ fn certainty(c: &Check, r: &Results, missed: &[&Row]) -> (Option<Certainty>, Vec
     found.sort_by_key(|(level, _)| *level); // Stable: the order above holds within a level.
     match found.first() {
         Some((level, _)) => (Some(*level), found.into_iter().map(|(_, t)| t).collect()),
-        None => (Some(Certainty::High), vec![format!("{} close together.", plural(s.sample, "price", "prices"))]),
+        None => (Some(Certainty::High), vec![format!("{} close together.", count(s.sample, "price", "prices"))]),
     }
 }
 
@@ -278,7 +275,7 @@ fn how(c: &Check, r: &Results, ticked: usize) -> Vec<String> {
         };
         let what = if c.query.use_name { c.query.name.as_deref().or(c.query.base_type.as_deref()) } else { c.query.base_type.as_deref().filter(|_| c.query.use_base_type) };
         let what = what.map(|w| format!(" for {w}")).unwrap_or_default();
-        let boxes = if ticked == 0 { String::new() } else { format!(" with {}", plural(ticked, "ticked filter", "ticked filters")) };
+        let boxes = if ticked == 0 { String::new() } else { format!(" with {}", count(ticked, "ticked filter", "ticked filters")) };
         out.push(format!("Searched the trade site{what}{boxes}, listings {who}."));
         let total = if r.total >= 10_000 { "10,000 or more".to_owned() } else { r.total.to_string() };
         out.push(match r.total {
@@ -303,7 +300,7 @@ fn how(c: &Check, r: &Results, ticked: usize) -> Vec<String> {
         out.push(format!("Left out: {}.", s.dropped.join(", ")));
     }
     if s.converted > 0 {
-        out.push(format!("{} converted to {cur} at poe.ninja's rates.", plural(s.converted, "price in another currency was", "prices in other currencies were")));
+        out.push(format!("{} converted to {cur} at poe.ninja's rates.", count(s.converted, "price in another currency was", "prices in other currencies were")));
     }
     out
 }
@@ -338,7 +335,7 @@ pub(super) fn value_view(c: &Check) -> ValueView {
                     (Some(w), None) => format!("{w} without"),
                     (None, _) => "no prices without".into(),
                 };
-                Driver { label: t.label.clone(), share: drop as f32, note, why: format!("{} without it", plural(t.total as usize, "listing matches", "listings match")) }
+                Driver { label: t.label.clone(), share: drop as f32, note, why: format!("{} without it", count(t.total as usize, "listing matches", "listings match")) }
             })
             .collect()
     };
@@ -583,7 +580,7 @@ impl Engine {
         let e = Estimate {
             source: SIMILAR.into(),
             value: format!("from {} {}", fmt_amount(s.median.amount), currency_short(&s.median.currency)),
-            detail: format!("{} a little worse than yours", plural(found.search.total as usize, "listing", "listings")),
+            detail: format!("{} a little worse than yours", count(found.search.total as usize, "listing", "listings")),
             tone: Tone::Info,
             notes: vec!["One of the ticked stats may be missing and the rolls up to 15% lower, so yours should be worth at least this.".into()],
             ..Estimate::default()

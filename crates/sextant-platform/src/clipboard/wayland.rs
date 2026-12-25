@@ -30,19 +30,10 @@ use wayland_protocols_wlr::data_control::v1::client::{
 
 use super::{
     ClipboardContent, ClipboardData, ClipboardProtocol, Command, Exit, Format, MAX_FORMATS, MAX_SAVED, MAX_TEXT,
-    READ_TIMEOUT, SAVE_TIME, Saved, Session, Shared,
+    READ_TIMEOUT, SAVE_TIME, Saved, Session, Shared, TEXT_MIMES,
 };
 use crate::error::{Error, Result};
 use crate::wl::{self, WakerRead};
-
-/// MIME types we accept as text, best first.
-const TEXT_MIMES: &[&str] = &[
-    "text/plain;charset=utf-8",
-    "UTF8_STRING",
-    "text/plain",
-    "STRING",
-    "TEXT",
-];
 
 /// One format being read by `Worker::save`.
 struct FormatRead {

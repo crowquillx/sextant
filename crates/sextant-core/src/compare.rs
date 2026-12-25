@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::build::{BuildItem, ItemSet, settle, split_camel_case};
+use crate::build::{BuildItem, ItemSet, SLOT_INVENTORY_IDS, settle, split_camel_case};
 use crate::category::trade_category;
 use crate::item::{DamageRange, Defences, ModKind, ParsedItem, WeaponStats, parse_item};
 use crate::modref::{BaseProps, ModTable};
@@ -283,30 +283,12 @@ const TWO_HANDED: &[&str] = &[
 /// for the flask inventory with a column.
 fn pob_slot(slot: &str, item: &BuildItem) -> String {
     let slot = slot.trim();
-    let name = match slot {
-        "Weapon1" => "Weapon 1",
-        "Offhand1" => "Weapon 2",
-        "Weapon2" => "Weapon 1 Swap",
-        "Offhand2" => "Weapon 2 Swap",
-        "Weapon3" => "Weapon 1 Set 3",
-        "Offhand3" => "Weapon 2 Set 3",
-        "Helm1" => "Helmet",
-        "BodyArmour1" => "Body Armour",
-        "Gloves1" => "Gloves",
-        "Boots1" => "Boots",
-        "Belt1" => "Belt",
-        "Amulet1" => "Amulet",
-        "Ring1" => "Ring 1",
-        "Ring2" => "Ring 2",
-        "Ring3" => "Ring 3",
-        // Flasks take the first two columns, charms the ones after them.
-        "Flask1" => {
-            let x = item.slot_x.unwrap_or(0);
-            return if x < 2 { format!("Flask {}", x + 1) } else { format!("Charm {}", x - 1) };
-        }
-        other => other,
-    };
-    name.to_string()
+    // Flasks take the first two columns, charms the ones after them.
+    if slot == "Flask1" {
+        let x = item.slot_x.unwrap_or(0);
+        return if x < 2 { format!("Flask {}", x + 1) } else { format!("Charm {}", x - 1) };
+    }
+    SLOT_INVENTORY_IDS.iter().find(|(_, id)| *id == slot).map_or(slot, |(name, _)| *name).to_string()
 }
 
 /// The `Item Class:` line the game writes for an item class of the game data (`LifeFlask` is

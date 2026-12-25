@@ -86,7 +86,7 @@ fn an_exalted_orb_adds_what_fits() {
     let pre = b.outcome(&with(Orb::Exalted, 0, &[Omen::Sinistral]));
     assert!(pre.adds.iter().all(|a| a.affix == Affix::Prefix) && close(total(&pre), 1.0));
     // With no room on that side, it cannot be used.
-    let three = [LIFE, MANA, "{ Prefix Modifier \"Glinting\" (Tier: 9) — Damage, Physical, Attack }\nAdds 1(1-2) to 3(3-3) Physical Damage to Attacks\n"].concat();
+    let three = [LIFE, MANA, DAMAGE].concat();
     let full = ring("Rare", 80, &three);
     assert_eq!(full.slots(Affix::Prefix), (3, 3));
     assert!(full.outcome(&with(Orb::Exalted, 0, &[Omen::Sinistral])).blocked.unwrap().contains("prefix"));
@@ -229,7 +229,7 @@ fn alloys_are_for_rare_items_and_mind_the_omens() {
     assert!(alloys.iter().all(|e| e.blocked.is_none()));
     assert_eq!(ring("Magic", 80, LIFE).grades(Orb::Essence).len(), 1);
     // Three prefixes, and a suffix is what goes: no room for another prefix.
-    let full = ring("Rare", 80, &[LIFE, MANA, "{ Prefix Modifier \"Glinting\" (Tier: 9) — Damage, Physical, Attack }\nAdds 1(1-2) to 3(3-3) Physical Damage to Attacks\n", FIRE].concat());
+    let full = ring("Rare", 80, &[LIFE, MANA, DAMAGE, FIRE].concat());
     let swift = |o: &Outcome, name: &str| o.essences.iter().find(|e| e.name == name).unwrap().blocked.clone();
     let out = full.outcome(&with(Orb::Essence, 1, &[Omen::Dextral]));
     assert!(swift(&out, "Runic Alloy").is_some() && swift(&out, "Swift Alloy").is_none());
@@ -277,8 +277,7 @@ fn catalysts_favour_their_type() {
 
 #[test]
 fn a_flux_turns_one_resistance_into_another() {
-    let lightning = "{ Suffix Modifier \"of the Cloud\" (Tier: 8) — Elemental, Lightning, Resistance }\n+8(6-10)% to Lightning Resistance\n";
-    let b = ring("Rare", 80, &[LIFE, FIRE, lightning].concat());
+    let b = ring("Rare", 80, &[LIFE, FIRE, LIGHTNING].concat());
     assert_eq!(b.outcome(&with(Orb::Flux, 1, &[])).targets, [Target { index: 1, chance: 0.5 }, Target { index: 2, chance: 0.5 }]);
     assert!(b.outcome(&with(Orb::Flux, 0, &[])).blocked.unwrap().contains("Fire"));
     assert_eq!(b.outcome(&with(Orb::Flux, 3, &[])).targets.len(), 2);
@@ -339,8 +338,7 @@ fn the_plain_copy_is_read_too() {
 /// A modifier that is not recognised still takes a slot, and a granted skill takes none.
 #[test]
 fn unread_lines_are_counted_for_what_they_are() {
-    let mods = "{ Prefix Modifier \"Hale\" (Tier: 10) — Life }\n+12(10-19) to maximum Life\n";
-    let with_skill = ring("Rare", 80, &format!("Grants Skill: Level 18 Cackling Companions\n--------\n{mods}"));
+    let with_skill = ring("Rare", 80, &format!("Grants Skill: Level 18 Cackling Companions\n--------\n{LIFE}"));
     assert_eq!(with_skill.current.len(), 1, "{:?}", with_skill.current);
     let plain = bench(&format!("Item Class: Rings\nRarity: Rare\nDoom Loop\nSapphire Ring\n--------\nItem Level: 80\n--------\n+25% to Cold Resistance (implicit)\n--------\n{}", (0..6).map(|i| format!("Nobody knows what number {i} does\n")).collect::<String>()));
     assert!(plain.current.len() == 6 && plain.blocked(Orb::Exalted).is_some());
@@ -393,9 +391,8 @@ fn an_essence_needs_something_it_can_remove() {
         assert!(one.outcome(&with(Orb::Essence, grade, &[])).blocked.is_none());
     }
     // Three prefixes that stay: only a suffix can make way, which leaves no room for a prefix.
-    let damage = "{ Prefix Modifier \"Glinting\" (Tier: 9) — Damage, Physical, Attack }\nAdds 1(1-2) to 3(3-3) Physical Damage to Attacks\n";
     let stay = |text: &str| format!("{} (fractured)\n", text.trim_end().replacen("{ ", "{ Fractured ", 1));
-    let full = ring("Rare", 80, &[stay(LIFE), stay(MANA), stay(damage), FIRE.into()].concat());
+    let full = ring("Rare", 80, &[stay(LIFE), stay(MANA), stay(DAMAGE), FIRE.into()].concat());
     let out = full.outcome(&with(Orb::Essence, 1, &[]));
     let why = |name: &str| out.essences.iter().find(|e| e.name == name).unwrap().blocked.clone();
     assert!(why("Runic Alloy").is_some() && why("Swift Alloy").is_none());

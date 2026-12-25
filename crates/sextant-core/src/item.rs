@@ -410,10 +410,6 @@ pub struct MapInfo {
     pub quantity: Option<i32>,
     pub rarity: Option<i32>,
     pub pack_size: Option<i32>,
-    pub more_maps: Option<i32>,
-    pub more_scarabs: Option<i32>,
-    pub more_currency: Option<i32>,
-    pub more_cards: Option<i32>,
     /// PoE1 `Atlas Drops` / PoE2 `Waystone Drop Chance`.
     pub drop_chance: Option<i32>,
     /// PoE2 `Revives Available`.
@@ -469,37 +465,6 @@ pub struct ItemFlags {
     pub crucible: bool,
     /// PoE1: has Scourge modifiers.
     pub scourged: bool,
-}
-
-/// Parsed `Note:` price, e.g. `~b/o 5 chaos`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PriceNote {
-    /// `b/o` or `price`.
-    pub kind: String,
-    pub amount: f64,
-    /// Currency tag as written (`chaos`, `divine`...).
-    pub currency: String,
-}
-
-/// Which kind of flask-like item this is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum FlaskKind {
-    Flask,
-    Charm,
-    Tincture,
-}
-
-/// Flask / charm / tincture properties.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FlaskInfo {
-    pub kind: FlaskKind,
-    /// Effect duration in seconds.
-    pub duration: Option<f64>,
-    pub charges_per_use: Option<u32>,
-    pub max_charges: Option<u32>,
-    pub current_charges: Option<u32>,
-    /// Life / mana recovered, when stated.
-    pub recovery: Option<String>,
 }
 
 /// Heist contract / blueprint details.
@@ -577,18 +542,11 @@ pub struct TempleRoom {
 pub struct LogbookArea {
     pub area: String,
     pub faction: Option<String>,
-    /// Implicit modifier texts of this area.
-    pub mods: Vec<String>,
 }
 
 /// Cluster jewel enchant summary.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ClusterJewelInfo {
-    /// `Adds N Passive Skills`.
-    pub passives: Option<u32>,
-    pub jewel_sockets: Option<u32>,
-    /// What the small passives grant.
-    pub small_passive_grants: Vec<String>,
     /// Added notables (`1 Added Passive Skill is X`).
     pub notables: Vec<String>,
 }
@@ -642,8 +600,6 @@ pub struct ParsedItem {
     pub flags: ItemFlags,
     /// Text after `Note:`.
     pub note: Option<String>,
-    pub price_note: Option<PriceNote>,
-    pub flask: Option<FlaskInfo>,
     pub heist: Option<HeistInfo>,
     pub logbook: Vec<LogbookArea>,
     pub cluster_jewel: Option<ClusterJewelInfo>,
@@ -1010,22 +966,6 @@ fn parse_sockets(value: &str) -> Sockets {
     s
 }
 
-fn parse_price_note(note: &str) -> Option<PriceNote> {
-    let rest = note.strip_prefix('~')?;
-    let mut it = rest.split_whitespace();
-    let kind = it.next()?;
-    if kind != "b/o" && kind != "price" {
-        return None;
-    }
-    let amount_raw = it.next()?;
-    let amount = match amount_raw.split_once('/') {
-        Some((a, b)) => a.parse::<f64>().ok()? / b.parse::<f64>().ok().filter(|v| *v != 0.0)?,
-        None => amount_raw.parse::<f64>().ok()?,
-    };
-    let currency = it.next()?.to_string();
-    Some(PriceNote { kind: kind.to_string(), amount, currency })
-}
-
 fn strip_tier(name: &str) -> (String, Option<u32>) {
     if let Some(open) = name.rfind(" (Tier ")
         && let Some(tier) = name[open + 7..].strip_suffix(')').and_then(uint)
@@ -1132,8 +1072,6 @@ pub fn parse_item(text: &str, game: Game, data: &GameData) -> Result<ParsedItem,
         influences: Vec::new(),
         flags: ItemFlags::default(),
         note: None,
-        price_note: None,
-        flask: None,
         heist: None,
         logbook: Vec::new(),
         cluster_jewel: None,
@@ -1219,7 +1157,6 @@ impl Builder<'_> {
                         self.item.influences.push(inf);
                     }
                 } else if let Some(note) = line.strip_prefix("Note: ") {
-                    self.item.price_note = parse_price_note(note.trim());
                     self.item.note = Some(note.trim().to_string());
                 } else {
                     return false;
@@ -1431,33 +1368,8 @@ impl Builder<'_> {
         }
     }
 
-    /// Property lines without `Key: Value` shape (flask lines, gem tags, weapon type).
+    /// Property lines without `Key: Value` shape (gem tags).
     fn bare_property(&mut self, line: &str, first_line: bool) {
-        let class = self.item.item_class.clone().unwrap_or_default();
-        let flask_kind = if class.contains("Flask") {
-            Some(FlaskKind::Flask)
-        } else if class.contains("Charm") {
-            Some(FlaskKind::Charm)
-        } else if class.contains("Tincture") {
-            Some(FlaskKind::Tincture)
-        } else {
-            None
-        };
-        if let Some(kind) = flask_kind {
-            let flask = self.item.flask.get_or_insert(FlaskInfo { kind, duration: None, charges_per_use: None, max_charges: None, current_charges: None, recovery: None });
-            let plain = line.replace(" (augmented)", "");
-            if let Some(rest) = plain.strip_prefix("Lasts ") {
-                flask.duration = num(rest);
-            } else if let Some(rest) = plain.strip_prefix("Consumes ") {
-                flask.charges_per_use = uint(rest);
-                flask.max_charges = rest.split(" of ").nth(1).and_then(uint);
-            } else if let Some(rest) = plain.strip_prefix("Currently has ") {
-                flask.current_charges = uint(rest);
-            } else if plain.starts_with("Recovers ") {
-                flask.recovery = Some(plain);
-            }
-            return;
-        }
         if self.item.rarity == Rarity::Gem && first_line {
             self.item.gem.get_or_insert_with(GemInfo::default).tags = line.split(", ").map(str::to_string).collect();
         }
@@ -1515,10 +1427,10 @@ impl Builder<'_> {
             "Item Quantity" => item.map.get_or_insert_with(MapInfo::default).quantity = int(value),
             "Item Rarity" => item.map.get_or_insert_with(MapInfo::default).rarity = int(value),
             "Monster Pack Size" | "Pack Size" => item.map.get_or_insert_with(MapInfo::default).pack_size = int(value),
-            "More Maps" => item.map.get_or_insert_with(MapInfo::default).more_maps = int(value),
-            "More Scarabs" | "More Threads" => item.map.get_or_insert_with(MapInfo::default).more_scarabs = int(value),
-            "More Currency" => item.map.get_or_insert_with(MapInfo::default).more_currency = int(value),
-            "More Divination Cards" => item.map.get_or_insert_with(MapInfo::default).more_cards = int(value),
+            // The values are read from the properties; here they only mark the item as a map.
+            "More Maps" | "More Scarabs" | "More Threads" | "More Currency" | "More Divination Cards" => {
+                item.map.get_or_insert_with(MapInfo::default);
+            }
             "Atlas Drops" | "Waystone Drop Chance" => item.map.get_or_insert_with(MapInfo::default).drop_chance = int(value),
             "Revives Available" => item.map.get_or_insert_with(MapInfo::default).revives = int(value),
             "Monster Effectiveness" | "Magic Monsters" => item.map.get_or_insert_with(MapInfo::default).magic_monsters = int(value),
@@ -1635,7 +1547,6 @@ impl Builder<'_> {
                     self.item.logbook.push(LogbookArea {
                         area: lines[0].to_string(),
                         faction: lines.get(1).filter(|_| lead == 2).map(|s| s.to_string()),
-                        mods: lines[lead..].iter().map(|l| split_suffix(l).0.to_string()).collect(),
                     });
                     lines = &lines[lead..];
                 }
@@ -1795,13 +1706,9 @@ impl Builder<'_> {
         if item.base_type.contains("Cluster Jewel") {
             let mut c = ClusterJewelInfo::default();
             for t in item.modifiers.iter().flat_map(|m| m.text.split('\n')) {
-                if let Some(rest) = t.strip_prefix("Adds ").filter(|r| r.ends_with("Passive Skills")) {
-                    c.passives = uint(rest);
-                } else if t.contains("Added Passive Skill") && t.contains("Jewel Socket") {
-                    c.jewel_sockets = uint(t);
-                } else if let Some(rest) = t.strip_prefix("Added Small Passive Skills grant: ") {
-                    c.small_passive_grants.push(rest.to_string());
-                } else if let Some(rest) = t.split_once("Added Passive Skill is ").map(|x| x.1) {
+                if !t.contains("Jewel Socket")
+                    && let Some((_, rest)) = t.split_once("Added Passive Skill is ")
+                {
                     c.notables.push(rest.trim_start_matches("a ").to_string());
                 }
             }

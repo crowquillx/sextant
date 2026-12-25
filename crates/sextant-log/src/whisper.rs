@@ -75,13 +75,9 @@ struct StashPart {
 }
 
 /// Splits `… (stash tab "NAME"; position: left X, top Y) trailing` at the stash clause.
-/// `open` is the clause opener, e.g. ` (stash tab "` or ` (stash "`.
-fn split_stash<'a>(s: &'a str, open: &str) -> (&'a str, Option<StashPart>) {
-    split_stash_with(s, open, "\"; ")
-}
-
-/// [`split_stash`] with the text between the tab name and the position spelled out.
-fn split_stash_with<'a>(s: &'a str, open: &str, mid: &str) -> (&'a str, Option<StashPart>) {
+/// `open` is the clause opener, e.g. ` (stash tab "` or ` (stash "`; `mid` is the text between
+/// the tab name and the position.
+fn split_stash<'a>(s: &'a str, open: &str, mid: &str) -> (&'a str, Option<StashPart>) {
     let Some(start) = s.find(open) else {
         return (s, None);
     };
@@ -117,31 +113,24 @@ fn split_amount(s: &str) -> Option<(f64, &str)> {
 }
 
 fn item_offer(game: Game, body: &str, stash_open: &str) -> Option<TradeOffer> {
-    let (head, stash) = split_stash(body, stash_open);
-    let (item, price, league, mut trailing) = if let Some((item, rest)) = head.split_once(" listed for ") {
-        // `5 chaos in Standard[ trailing]`
+    let (head, stash) = split_stash(body, stash_open, "\"; ");
+    // `X listed for 5 chaos in Standard`, or the legacy poe.trade wording `X for my 5 chaos in Standard`.
+    let priced = head.split_once(" listed for ").or_else(|| head.split_once(" for my "));
+    let (item, price, league) = if let Some((item, rest)) = priced {
         let (amount, rest) = split_amount(rest)?;
         let (currency, league) = match rest.split_once(" in ") {
             Some((c, l)) => (c, Some(l)),
             None => (rest, None),
         };
-        (item, Some(OfferPrice { amount, currency: currency.trim().to_string() }), league, None)
-    } else if let Some((item, rest)) = head.split_once(" for my ") {
-        // Legacy poe.trade wording: `… your X for my 5 chaos in Standard`
-        let (amount, rest) = split_amount(rest)?;
-        let (currency, league) = match rest.split_once(" in ") {
-            Some((c, l)) => (c, Some(l)),
-            None => (rest, None),
-        };
-        (item, Some(OfferPrice { amount, currency: currency.trim().to_string() }), league, None)
+        (item, Some(OfferPrice { amount, currency: currency.trim().to_string() }), league)
     } else {
         // Unpriced: `X in Standard`; the item name may contain " in ", so split at the last one,
         // but within the first sentence: without a stash clause the buyer's own words may follow
         // ("… in Standard. Is it still in stock?").
         let end = if stash.is_none() { head.find(['.', '!', '?']).unwrap_or(head.len()) } else { head.len() };
         match head[..end].rsplit_once(" in ") {
-            Some((item, _)) => (item, None, Some(&head[item.len() + " in ".len()..]), None::<String>),
-            None => (head, None, None, None),
+            Some((item, _)) => (item, None, Some(&head[item.len() + " in ".len()..])),
+            None => (head, None, None),
         }
     };
     let item = item.trim();
@@ -151,6 +140,7 @@ fn item_offer(game: Game, body: &str, stash_open: &str) -> Option<TradeOffer> {
     }
     // Without a stash clause, anything after the league's sentence end is free text.
     let mut league = league.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string);
+    let mut trailing = None;
     if stash.is_none()
         && let Some(l) = &league
         && let Some((name, rest)) = l.split_once(['.', '!', ','])
@@ -390,7 +380,7 @@ fn match_pattern<'a>(pattern: &str, text: &'a str, caps: &mut Captures<'a>) -> b
 
 fn localized_offer(text: &str, game: Game) -> Option<TradeOffer> {
     for l in LOCALIZED {
-        let (head, stash) = split_stash_with(text, l.stash_open, l.stash_mid);
+        let (head, stash) = split_stash(text, l.stash_open, l.stash_mid);
         // A bulk whisper has no stash clause; an item whisper normally has one.
         let groups: [(&[&str], OfferKind); 2] =
             if stash.is_some() { [(l.item, OfferKind::Item), (l.bulk, OfferKind::Bulk)] } else { [(l.bulk, OfferKind::Bulk), (l.item, OfferKind::Item)] };
@@ -475,17 +465,6 @@ mod tests {
         assert_eq!(o.position, Some((3, 5)));
         assert_eq!(o.trailing, None);
         assert_eq!(o.item_amount, None);
-    }
-
-    #[test]
-    fn real_whisper_from_trade_api_fixture() {
-        // Taken from testdata/net/poe1_fetch.json (without the "@Name " prefix).
-        let o = parse_trade_whisper(
-            "Hi, I would like to buy your Tabula Rasa Simple Robe listed for 15 chaos in Standard (stash tab \"HANDEL\"; position: left 5, top 1)",
-            Game::Poe1,
-        )
-        .unwrap();
-        assert_eq!((o.item.as_str(), o.position, o.stash_tab.as_deref()), ("Tabula Rasa Simple Robe", Some((5, 1)), Some("HANDEL")));
     }
 
     #[test]

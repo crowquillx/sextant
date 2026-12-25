@@ -57,8 +57,6 @@ pub struct LocaleClient {
     game: Game,
     transport: Arc<dyn Transport>,
     user_agent: String,
-    repoe_url: String,
-    ee2_url: String,
     max_age: Duration,
 }
 
@@ -73,14 +71,7 @@ impl LocaleClient {
     /// Client on a custom transport.
     pub fn with_transport(game: Game, transport: Arc<dyn Transport>, user_agent: &str) -> Self {
         let user_agent = if user_agent.is_empty() { DEFAULT_USER_AGENT } else { user_agent };
-        Self { game, transport, user_agent: user_agent.to_string(), repoe_url: REPOE_ORIGIN.to_string(), ee2_url: EE2_ORIGIN.to_string(), max_age: DEFAULT_LOCALE_MAX_AGE }
-    }
-
-    /// Same client against other origins (tests, mirrors).
-    pub fn with_base_urls(mut self, repoe: &str, ee2: &str) -> Self {
-        self.repoe_url = repoe.trim_end_matches('/').to_string();
-        self.ee2_url = ee2.trim_end_matches('/').to_string();
-        self
+        Self { game, transport, user_agent: user_agent.to_string(), max_age: DEFAULT_LOCALE_MAX_AGE }
     }
 
     /// Same client with another maximum age for the cached table.
@@ -96,7 +87,7 @@ impl LocaleClient {
 
     /// The documents a language's table is made from, as absolute URLs, in download order.
     pub fn urls(&self, language: Language) -> Vec<String> {
-        let (r, e) = (&self.repoe_url, &self.ee2_url);
+        let (r, e) = (REPOE_ORIGIN, EE2_ORIGIN);
         let code = language.code();
         match self.game {
             Game::Poe1 => {

@@ -127,11 +127,6 @@ impl VirtualKeyboard {
         self.source
     }
 
-    /// The layout used to translate chords into key codes.
-    pub fn layout(&self) -> &Layout {
-        &self.base
-    }
-
     /// Round-trips to the compositor, so that everything sent so far has been
     /// processed (and any protocol error is reported).
     pub fn sync(&mut self) -> Result<()> {

@@ -12,7 +12,7 @@
 //!   catalogue rules that have a severity are the defaults ([`default_danger_rules`]); the
 //!   player adds own rules, as case-insensitive substrings or regular expressions, of any
 //!   severity including [`Severity::Good`] for wanted modifiers. Broken rules are reported
-//!   ([`RuleSet::new`], [`validate_rules`]), not ignored.
+//!   ([`RuleSet::lenient`], [`validate_rules`]), not ignored.
 //! * **Profiles** ([`MapProfile`]): what one build cannot run, does not care about, or
 //!   wants. [`suggest_profile`] proposes one from a [`Build`].
 
@@ -62,11 +62,6 @@ impl Severity {
         }
     }
 
-    /// True for everything except [`Severity::Good`].
-    pub fn is_danger(self) -> bool {
-        self != Severity::Good
-    }
-
     /// Every severity, least severe first.
     pub const ALL: [Severity; 4] = [Severity::Good, Severity::Info, Severity::Warning, Severity::Deadly];
 }
@@ -101,8 +96,6 @@ pub enum RuleError {
     InvalidRegex { rule: usize, pattern: String, message: String },
     /// A severity name that is none of `good`, `info`, `warning`, `deadly`.
     UnknownSeverity { value: String },
-    /// A rule kind that is neither `substring` nor `regex`.
-    UnknownKind { value: String },
     /// A profile names a built-in rule the game's catalogue does not have.
     UnknownRule { id: String },
 }
@@ -115,7 +108,6 @@ impl RuleError {
             RuleError::EmptyPattern { .. } => "the pattern is empty".to_owned(),
             RuleError::InvalidRegex { pattern, message, .. } => format!("`{pattern}` is not a valid regular expression: {message}"),
             RuleError::UnknownSeverity { value } => format!("unknown severity `{value}` (use good, info, warning or deadly)"),
-            RuleError::UnknownKind { value } => format!("unknown rule kind `{value}` (use substring or regex)"),
             RuleError::UnknownRule { id } => format!("no built-in rule is called `{id}`"),
         }
     }
@@ -162,37 +154,19 @@ impl DangerRule {
         DangerRule { pattern: pattern.to_string(), regex: true, severity, label: label.to_string(), enabled: true, id: String::new(), note: String::new() }
     }
 
-    /// A rule as written in a configuration file. `kind` is `regex` (also `regexp`, `re`)
-    /// or `substring` (also `text`, `contains`); `severity` is parsed by
+    /// A rule as written in a configuration file. `severity` is parsed by
     /// [`Severity::from_str`]. The pattern is checked; nothing is guessed.
-    pub fn from_config(pattern: &str, kind: &str, severity: &str, label: &str) -> Result<Self, RuleError> {
-        let regex = match kind.trim().to_ascii_lowercase().as_str() {
-            "regex" | "regexp" | "re" => true,
-            "substring" | "text" | "contains" => false,
-            _ => return Err(RuleError::UnknownKind { value: kind.to_string() }),
-        };
+    pub fn from_config(pattern: &str, regex: bool, severity: &str, label: &str) -> Result<Self, RuleError> {
         let severity: Severity = severity.parse()?;
         let rule = DangerRule { pattern: pattern.to_string(), regex, severity, label: label.to_string(), enabled: true, id: String::new(), note: String::new() };
         rule.validate()?;
         Ok(rule)
     }
 
-    /// True when the rule matches `text`. Disabled, empty and invalid rules never match;
-    /// use [`DangerRule::validate`] to find out why. Compiles the pattern on every call:
-    /// build a [`RuleSet`] to check many lines.
-    pub fn matches(&self, text: &str) -> bool {
-        self.enabled && Matcher::compile(self).is_ok_and(|m| m.matches(text))
-    }
-
     /// Checks that the pattern is not empty and, for a regular expression, compiles.
     /// Errors carry rule index 0; [`validate_rules`] numbers them.
     pub fn validate(&self) -> Result<(), RuleError> {
         Matcher::compile(self).map(|_| ()).map_err(|e| e.at(0))
-    }
-
-    /// True when [`DangerRule::validate`] passes.
-    pub fn is_valid(&self) -> bool {
-        self.validate().is_ok()
     }
 }
 
@@ -260,11 +234,7 @@ impl Matcher {
     }
 
     /// Any line, or (for modifiers of several lines) the lines joined with spaces.
-    fn matches(&self, text: &str) -> bool {
-        self.matches_lowered(text, &text.to_lowercase())
-    }
-
-    /// [`Matcher::matches`] with the text's lower case at hand.
+    /// `lower` is `text` in lower case.
     fn matches_lowered(&self, text: &str, lower: &str) -> bool {
         if !text.contains('\n') {
             return self.matches_line(text.trim(), lower.trim());
@@ -321,12 +291,6 @@ impl fmt::Debug for RuleSet {
 }
 
 impl RuleSet {
-    /// Compiles `rules`; fails with every problem found when any rule is broken.
-    pub fn new(rules: Vec<DangerRule>) -> Result<RuleSet, Vec<RuleError>> {
-        let (set, errors) = RuleSet::lenient(rules);
-        if errors.is_empty() { Ok(set) } else { Err(errors) }
-    }
-
     /// Compiles `rules`, leaving broken ones out of the matching, and returns what was
     /// wrong with them so that the caller can tell the player.
     pub fn lenient(rules: Vec<DangerRule>) -> (RuleSet, Vec<RuleError>) {
@@ -348,11 +312,6 @@ impl RuleSet {
     /// The built-in rules of a game.
     pub fn defaults(game: Game) -> RuleSet {
         RuleSet::lenient(default_danger_rules(game)).0
-    }
-
-    /// The rules, in the order given.
-    pub fn rules(&self) -> &[DangerRule] {
-        &self.rules
     }
 
     fn hit(&self, i: usize, text: &str, lower: &str) -> bool {
@@ -421,7 +380,7 @@ impl RuleSet {
     }
 }
 
-/// Result of [`RuleSet::check`] / [`check_map`].
+/// Result of [`RuleSet::check`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapCheck {
     /// Modifiers rated info, warning or deadly, most severe first.
@@ -436,19 +395,6 @@ pub struct MapCheck {
     pub unknown: Vec<usize>,
     /// Severity of the worst danger, if any.
     pub worst: Option<Severity>,
-}
-
-/// Checks every modifier of `item` against `rules` and returns the reported ones; see
-/// [`RuleSet`] for which rule wins and [`RuleSet::analyze`] for the order. Broken rules
-/// never match here: validate the list with [`validate_rules`] or build a [`RuleSet`] to
-/// learn about them.
-pub fn analyze_map_mods(item: &ParsedItem, rules: &[DangerRule]) -> Vec<MapModWarning> {
-    RuleSet::lenient(rules.to_vec()).0.analyze(item)
-}
-
-/// [`RuleSet::check`] for a plain rule list. Broken rules never match (see [`analyze_map_mods`]).
-pub fn check_map(item: &ParsedItem, rules: &[DangerRule]) -> MapCheck {
-    RuleSet::lenient(rules.to_vec()).0.check(item)
 }
 
 /// What a catalogue rule is about.
@@ -617,15 +563,6 @@ impl MapProfile {
             None => DangerRule { enabled: false, ..r.to_rule(r.severity.unwrap_or(Severity::Info)) },
         }));
         rules
-    }
-
-    /// [`MapProfile::danger_rules`] compiled; fails with [`MapProfile::validate`]'s findings.
-    pub fn rule_set(&self, game: Game) -> Result<RuleSet, Vec<RuleError>> {
-        let errors = self.validate(game);
-        if !errors.is_empty() {
-            return Err(errors);
-        }
-        RuleSet::new(self.danger_rules(game))
     }
 }
 
@@ -1004,20 +941,22 @@ mod tests {
 
     #[test]
     fn user_rules_substring_regex_and_good() {
-        let sub = DangerRule::from_config("Temporal Chains", "substring", "deadly", "TC").unwrap();
+        let matches = |rule: &DangerRule, text: &str| RuleSet::lenient(vec![rule.clone()]).0.classify(text).is_some();
+        let sub = DangerRule::from_config("Temporal Chains", false, "deadly", "TC").unwrap();
         assert!(!sub.regex && sub.severity == Severity::Deadly);
-        assert!(sub.matches("Players are Cursed with temporal chains"));
+        assert!(matches(&sub, "Players are Cursed with temporal chains"));
         // A substring is literal text, not a pattern.
-        let literal = DangerRule::from_config("reflect \\d+%", "substring", "warning", "x").unwrap();
-        assert!(!literal.matches("Monsters reflect 18% of Physical Damage"));
-        let re = DangerRule::from_config(r"reflect \d+% of (physical|elemental)", "regex", "good", "I am immune").unwrap();
+        let literal = DangerRule::from_config("reflect \\d+%", false, "warning", "x").unwrap();
+        assert!(!matches(&literal, "Monsters reflect 18% of Physical Damage"));
+        let re = DangerRule::from_config(r"reflect \d+% of (physical|elemental)", true, "good", "I am immune").unwrap();
         assert!(re.regex && re.severity == Severity::Good);
-        assert!(re.matches("Monsters REFLECT 18% of Elemental Damage"));
+        assert!(matches(&re, "Monsters REFLECT 18% of Elemental Damage"));
 
         // The player's own rule overrules the catalogue, even downwards.
         let mut rules = vec![re];
         rules.extend(default_danger_rules(Game::Poe1));
-        let set = RuleSet::new(rules).unwrap();
+        let (set, errors) = RuleSet::lenient(rules);
+        assert!(errors.is_empty());
         let (index, rule) = set.classify("Monsters reflect 18% of Physical Damage").unwrap();
         assert_eq!((index, rule.severity, rule.label.as_str()), (0, Severity::Good, "I am immune"));
         // Lines the own rule does not match keep their catalogue rating.
@@ -1025,7 +964,7 @@ mod tests {
 
         // A modifier of several lines can be matched across its lines.
         let across = DangerRule::regex("action speed .* movement speed", Severity::Warning, "both");
-        assert!(across.matches("Monsters' Action Speed cannot be modified to below Base Value\nMonsters' Movement Speed cannot be modified to below Base Value"));
+        assert!(matches(&across, "Monsters' Action Speed cannot be modified to below Base Value\nMonsters' Movement Speed cannot be modified to below Base Value"));
     }
 
     #[test]
@@ -1041,18 +980,16 @@ mod tests {
             assert_eq!(serde_json::from_str::<Severity>(&format!("\"{}\"", s.as_str())).unwrap(), s);
             assert_eq!(serde_json::from_str::<Severity>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
         }
-        assert!(!Severity::Good.is_danger() && Severity::Info.is_danger());
     }
 
     #[test]
     fn broken_rules_are_reported() {
-        assert_eq!(DangerRule::from_config("(", "regex", "info", ""), Err(DangerRule::regex("(", Severity::Info, "").validate().unwrap_err()));
+        assert_eq!(DangerRule::from_config("(", true, "info", ""), Err(DangerRule::regex("(", Severity::Info, "").validate().unwrap_err()));
         assert!(matches!(DangerRule::regex("(", Severity::Info, "").validate(), Err(RuleError::InvalidRegex { rule: 0, .. })));
-        assert_eq!(DangerRule::from_config("x", "glob", "info", ""), Err(RuleError::UnknownKind { value: "glob".into() }));
-        assert_eq!(DangerRule::from_config("x", "regex", "fatal", ""), Err(RuleError::UnknownSeverity { value: "fatal".into() }));
-        assert_eq!(DangerRule::from_config("  ", "substring", "info", ""), Err(RuleError::EmptyPattern { rule: 0 }));
+        assert_eq!(DangerRule::from_config("x", true, "fatal", ""), Err(RuleError::UnknownSeverity { value: "fatal".into() }));
+        assert_eq!(DangerRule::from_config("  ", false, "info", ""), Err(RuleError::EmptyPattern { rule: 0 }));
         // An unbalanced bracket is fine as a substring.
-        assert!(DangerRule::substring("(", Severity::Info, "").is_valid());
+        assert!(DangerRule::substring("(", Severity::Info, "").validate().is_ok());
 
         let mut off = DangerRule::regex("[", Severity::Info, "off");
         off.enabled = false;
@@ -1063,7 +1000,6 @@ mod tests {
         assert_eq!(errors[1], RuleError::EmptyPattern { rule: 2 });
         assert!(matches!(&errors[2], RuleError::InvalidRegex { rule: 3, .. }));
         assert!(errors[0].to_string().starts_with("rule 2: `a(` is not a valid regular expression"));
-        assert_eq!(RuleSet::new(rules.clone()).unwrap_err(), errors);
         // The lenient set still works with the good rule and hands the errors back.
         let (set, lenient_errors) = RuleSet::lenient(rules);
         assert_eq!(lenient_errors, errors);
@@ -1077,10 +1013,10 @@ mod tests {
         let mut rules = default_danger_rules(Game::Poe1);
         let enfeeble = rules.iter().position(|r| r.id == "curse-enfeeble").unwrap();
         assert!(rules.iter().position(|r| r.id == "curse-other").unwrap() > enfeeble);
-        let set = RuleSet::new(rules.clone()).unwrap();
+        let set = RuleSet::lenient(rules.clone()).0;
         assert_eq!(set.classify("Players are Cursed with Enfeeble").unwrap().1.id, "curse-enfeeble");
         rules[enfeeble].enabled = false;
-        let set = RuleSet::new(rules).unwrap();
+        let set = RuleSet::lenient(rules).0;
         assert!(set.classify("Players are Cursed with Enfeeble").is_none());
         assert_eq!(set.classify("Players are Cursed with Silence").unwrap().1.id, "curse-other");
     }
@@ -1094,7 +1030,7 @@ mod tests {
         profile.severities.insert("monster-life".into(), Severity::Info);
         profile.rules.push(DangerRule::substring("Drowning Orbs", Severity::Deadly, "nope"));
         assert!(profile.validate(Game::Poe1).is_empty());
-        let set = profile.rule_set(Game::Poe1).unwrap();
+        let set = RuleSet::lenient(profile.danger_rules(Game::Poe1)).0;
         let rate = |line: &str| set.classify(line).map(|(_, r)| (r.label.clone(), r.severity));
         assert_eq!(rate("Players have 60% less Recovery Rate of Life and Energy Shield"), Some(("Less recovery".into(), Severity::Deadly)));
         assert_eq!(rate("Monsters reflect 18% of Physical Damage"), None);
@@ -1105,7 +1041,7 @@ mod tests {
         // Unrated catalogue lines stay unreported.
         assert_eq!(rate("Area is inhabited by Skeletons"), None);
         // One rule per catalogue entry plus the own rule, so a settings page can list all.
-        assert_eq!(set.rules().len(), map_mod_rules(Game::Poe1).len() + 1);
+        assert_eq!(set.rules.len(), map_mod_rules(Game::Poe1).len() + 1);
 
         // Serialisable, and tolerant of missing fields.
         let json = serde_json::to_string(&profile).unwrap();
@@ -1120,7 +1056,6 @@ mod tests {
         assert_eq!(errors.len(), 2);
         assert_eq!(errors[0], RuleError::UnknownRule { id: "no-such-rule".into() });
         assert!(matches!(errors[1], RuleError::InvalidRegex { rule: 1, .. }));
-        assert_eq!(profile.rule_set(Game::Poe1).unwrap_err(), errors);
         // `reflect-physical` is not a waystone rule.
         assert!(MapProfile { ignore: ["reflect-physical".to_string()].into(), ..MapProfile::default() }.validate(Game::Poe2).len() == 1);
     }
@@ -1141,7 +1076,7 @@ mod tests {
             let touched: BTreeSet<&String> = s.profile.cannot_run.iter().chain(&s.profile.ignore).chain(s.profile.severities.keys()).collect();
             assert_eq!(touched.len(), s.reasons.len(), "{file}");
             assert!(s.reasons.iter().all(|r| touched.contains(&r.rule_id) && !r.reason.is_empty()), "{file}");
-            assert!(s.profile.rule_set(build.game).is_ok(), "{file}");
+            assert!(RuleSet::lenient(s.profile.danger_rules(build.game)).1.is_empty(), "{file}");
         }
         // The Vortex Occultist: Path of Building saved zero leech of every kind.
         let vortex = suggest_profile(&build_from("pob_real_occultist_vortex_3_13.xml"), &[]);

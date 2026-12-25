@@ -456,8 +456,6 @@ pub struct TailStatus {
     pub position: u64,
     /// The last read error; `None` after a successful read.
     pub last_error: Option<String>,
-    /// When the file was last read successfully.
-    pub last_read: Option<SystemTime>,
     /// When new lines were last found.
     pub last_new_data: Option<SystemTime>,
     /// Timestamp of the newest log line seen (parsed or not).
@@ -486,30 +484,15 @@ pub struct LogTailer {
 }
 
 impl LogTailer {
-    /// Starts following `path`. Parsed events arrive on the returned receiver; the
-    /// channel closes when the tailer is dropped. Read errors are not sent on this
-    /// channel: see [`LogTailer::status`], or use [`LogTailer::spawn_with`].
-    pub fn spawn(path: impl Into<PathBuf>, game: Game, options: TailerOptions) -> io::Result<(LogTailer, Receiver<LogEvent>)> {
-        let (tx, rx) = mpsc::channel();
-        let tailer = Self::start(path.into(), game, options, move |msg| match msg {
-            TailMessage::Event(ev) => tx.send(ev).is_ok(),
-            _ => true,
-        })?;
-        Ok((tailer, rx))
-    }
-
-    /// Like [`LogTailer::spawn`], but the channel also carries read errors, rotations and
-    /// the end of the initial backlog ([`TailMessage`]).
+    /// Starts following `path`. Parsed events, read errors, rotations and the end of the
+    /// initial backlog ([`TailMessage`]) arrive on the returned receiver; the channel closes
+    /// when the tailer is dropped.
     pub fn spawn_with(path: impl Into<PathBuf>, game: Game, options: TailerOptions) -> io::Result<(LogTailer, Receiver<TailMessage>)> {
+        let path: PathBuf = path.into();
         let (tx, rx) = mpsc::channel();
-        let tailer = Self::start(path.into(), game, options, move |msg| tx.send(msg).is_ok())?;
-        Ok((tailer, rx))
-    }
-
-    fn start(path: PathBuf, game: Game, options: TailerOptions, mut emit: impl FnMut(TailMessage) -> bool + Send + 'static) -> io::Result<LogTailer> {
         let (wake_tx, wake_rx) = mpsc::channel::<()>();
         let stop = Arc::new(AtomicBool::new(false));
-        // Open before returning so nothing written after `spawn` is missed.
+        // Open before returning so nothing written after `spawn_with` is missed.
         let mut reader = TailReader::new(&path, options.start);
         // Whether the file is there is known now, not only after the thread's first read: a
         // status taken in between must not say the game has not created it yet.
@@ -575,10 +558,8 @@ impl LogTailer {
                         st.position = reader.position();
                         st.rotations += u32::from(rotated);
                         if failed.is_none() {
-                            let now = SystemTime::now();
-                            st.last_read = Some(now);
                             if found_new {
-                                st.last_new_data = Some(now);
+                                st.last_new_data = Some(SystemTime::now());
                             }
                             st.last_line_time = last_time.or(st.last_line_time);
                             st.lines += count as u64;
@@ -588,7 +569,7 @@ impl LogTailer {
                         st.last_error = failed;
                     }
                     for msg in out {
-                        if !emit(msg) {
+                        if tx.send(msg).is_err() {
                             return; // receiver gone
                         }
                     }
@@ -600,7 +581,7 @@ impl LogTailer {
                 }
             })?
         };
-        Ok(LogTailer { stop, wake: wake_tx, thread: Some(thread), path, game, status })
+        Ok((LogTailer { stop, wake: wake_tx, thread: Some(thread), path, game, status }, rx))
     }
 
     /// The file being followed.
@@ -1142,8 +1123,10 @@ mod tests {
         assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
     }
 
-    fn collect(rx: &Receiver<LogEvent>, n: usize) -> Vec<EventKind> {
-        (0..n).map(|_| rx.recv_timeout(Duration::from_secs(10)).expect("event").kind).collect()
+    fn collect(rx: &Receiver<TailMessage>, n: usize) -> Vec<EventKind> {
+        let messages = std::iter::from_fn(|| Some(rx.recv_timeout(Duration::from_secs(10)).expect("event")));
+        let events = messages.filter_map(|msg| if let TailMessage::Event(ev) = msg { Some(ev.kind) } else { None });
+        events.take(n).collect()
     }
 
     fn tailer_delivers(use_notify: bool) {
@@ -1151,7 +1134,7 @@ mod tests {
         let path = dir.path().join("Client.txt");
         append(&path, line(0, ": You have entered Old Zone.").as_bytes());
         let opts = TailerOptions { start: StartAt::End, poll_interval: Duration::from_millis(20), use_notify };
-        let (tailer, rx) = LogTailer::spawn(&path, Game::Poe2, opts).unwrap();
+        let (tailer, rx) = LogTailer::spawn_with(&path, Game::Poe2, opts).unwrap();
         assert_eq!(tailer.game(), Game::Poe2);
         append(&path, line(1, ": You have entered The Coast.").as_bytes());
         append(&path, b"2024/12/07 12:00:02 1 abc [DEBUG Client 1] some noise\r\n");
@@ -1163,7 +1146,8 @@ mod tests {
         std::fs::write(&path, line(4, ": Trade accepted.")).unwrap();
         assert_eq!(collect(&rx, 1), vec![EventKind::TradeAccepted]);
         drop(tailer);
-        // Thread stopped: the channel is closed.
+        // Thread stopped: no further event, and the channel is closed.
+        assert!(rx.try_iter().all(|msg| !matches!(msg, TailMessage::Event(_))));
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_err());
     }
 
@@ -1232,7 +1216,7 @@ mod tests {
         assert!(matches!(rx.recv_timeout(wait).unwrap(), TailMessage::Event(ev) if matches!(ev.kind, EventKind::AreaEntered { .. })));
         assert_eq!(rx.recv_timeout(wait).unwrap(), TailMessage::CaughtUp);
         let st = tailer.status();
-        assert!(st.open && st.caught_up && !st.notify && st.last_error.is_none() && st.last_read.is_some());
+        assert!(st.open && st.caught_up && !st.notify && st.last_error.is_none());
         assert_eq!((st.lines, st.events, st.path.clone()), (2, 1, path.clone()));
         assert_eq!(st.last_line_time, Some(LogTime::new(2024, 12, 7, 12, 0, 1)));
         assert_eq!(st.position, std::fs::metadata(&path).unwrap().len());

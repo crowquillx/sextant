@@ -567,10 +567,15 @@ mod tests {
         ModTable::from_repoe(Game::Poe1, &fixture("poe1_base_items.json"), &fixture("poe1_mods.json"), &[&fixture("poe1_stat_translations.json")]).unwrap()
     }
 
+    fn data(game: Game) -> sextant_core::GameData {
+        let prefix = if game == Game::Poe2 { "trade2" } else { "trade" };
+        let api = |what: &str| fixture(&format!("../api/{prefix}_data_{what}.json"));
+        sextant_core::GameData::from_json(game, &api("stats"), &api("items"), &api("static")).unwrap()
+    }
+
     fn items() -> Vec<ParsedItem> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade_data_{what}.json"))).unwrap();
-        let data = sextant_core::GameData::from_json(Game::Poe1, &api("stats"), &api("items"), &api("static")).unwrap();
+        let data = data(Game::Poe1);
         std::fs::read_dir(root.join("items/poe1"))
             .unwrap()
             .filter_map(|e| e.ok())
@@ -613,9 +618,7 @@ mod tests {
 
     #[test]
     fn an_influenced_item_can_roll_its_influence_modifiers() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade_data_{what}.json"))).unwrap();
-        let data = sextant_core::GameData::from_json(Game::Poe1, &api("stats"), &api("items"), &api("static")).unwrap();
+        let data = data(Game::Poe1);
         let ring = |influence: &str| {
             let text = format!("Item Class: Rings\nRarity: Rare\nDoom Loop\nPaua Ring\n--------\nItem Level: 84\n--------\n+25 to maximum Mana (implicit)\n--------\n+40 to maximum Life\n{influence}");
             let item = sextant_core::parse_item(&text, Game::Poe1, &data).unwrap();
@@ -627,10 +630,7 @@ mod tests {
     }
 
     fn poe2_item(text: &str) -> ParsedItem {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade2_data_{what}.json"))).unwrap();
-        let data = sextant_core::GameData::from_json(Game::Poe2, &api("stats"), &api("items"), &api("static")).unwrap();
-        sextant_core::parse_item(text, Game::Poe2, &data).unwrap()
+        sextant_core::parse_item(text, Game::Poe2, &data(Game::Poe2)).unwrap()
     }
 
     /// A belt with three prefixes must not read as if two were free.
@@ -669,16 +669,14 @@ mod tests {
     /// Today's PoE1 maps are bases of their own per tier; named maps carry the tier as a tag.
     #[test]
     fn a_map_rolls_the_modifiers_of_its_tier() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade_data_{what}.json"))).unwrap();
-        let data = sextant_core::GameData::from_json(Game::Poe1, &api("stats"), &api("items"), &api("static")).unwrap();
+        let data = data(Game::Poe1);
         let mut bases: serde_json::Value = serde_json::from_str(&fixture("poe1_base_items.json")).unwrap();
         let mut tiered = bases["Metadata/Items/Maps/MapAtlasStrand"].clone();
         tiered["name"] = "Map (Tier 16)".into();
         tiered["tags"] = serde_json::json!(["high_level_map", "not_for_sale", "top_tier_map", "map", "default"]);
         bases["Metadata/Items/Maps/MapKeyTier16"] = tiered;
         let table = ModTable::from_repoe(Game::Poe1, &bases.to_string(), &fixture("poe1_mods.json"), &[&fixture("poe1_stat_translations.json")]).unwrap();
-        let map = sextant_core::parse_item(&std::fs::read_to_string(root.join("items/poe1/map_pernicious_solitude.txt")).unwrap(), Game::Poe1, &data).unwrap();
+        let map = sextant_core::parse_item(&fixture("../items/poe1/map_pernicious_solitude.txt"), Game::Poe1, &data).unwrap();
         assert_eq!((map.base_type.as_str(), map.map.as_ref().and_then(|m| m.tier)), ("Map", Some(16)));
         let v = modref_view(&table, &map).expect("the tier's own base");
         assert!(v.prefixes.iter().chain(&v.suffixes).any(|f| f.have), "the map's own modifiers are found");
@@ -689,9 +687,7 @@ mod tests {
     /// A cluster jewel rolls the notables of the kind its enchantment adds.
     #[test]
     fn a_cluster_jewel_lists_the_notables_of_its_kind() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-        let api = |what: &str| std::fs::read_to_string(root.join(format!("api/trade_data_{what}.json"))).unwrap();
-        let data = sextant_core::GameData::from_json(Game::Poe1, &api("stats"), &api("items"), &api("static")).unwrap();
+        let data = data(Game::Poe1);
         let mut bases: serde_json::Value = serde_json::from_str(&fixture("poe1_base_items.json")).unwrap();
         bases["Metadata/Items/Jewels/JewelPassiveTreeExpansionSmall"] = serde_json::json!({
             "domain": "affliction_jewel", "item_class": "Jewel", "name": "Small Cluster Jewel", "release_state": "released",
@@ -713,7 +709,7 @@ mod tests {
             "text": "Added Small Passive Skills also grant: +(12-14) to Strength", "type": "AfflictionStrength"
         });
         let table = ModTable::from_repoe(Game::Poe1, &bases.to_string(), &mods.to_string(), &[&fixture("poe1_stat_translations.json")]).unwrap();
-        let jewel = sextant_core::parse_item(&std::fs::read_to_string(root.join("items/poe1/jewel_oblivion_ruin.txt")).unwrap(), Game::Poe1, &data).unwrap();
+        let jewel = sextant_core::parse_item(&fixture("../items/poe1/jewel_oblivion_ruin.txt"), Game::Poe1, &data).unwrap();
         let v = modref_view(&table, &jewel).expect("a pool for the jewel");
         let readiness = v.prefixes.iter().find(|f| f.text.contains("Readiness")).expect("the evasion notable is listed");
         assert!(readiness.have, "the jewel's own notable is marked");

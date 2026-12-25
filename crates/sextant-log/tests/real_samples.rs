@@ -284,7 +284,7 @@ fn real_poe2_lines_drive_the_trackers_without_a_name_line() {
     let s = session.summary(None);
     let cur = s.current_area.clone().unwrap();
     assert_eq!((cur.name.as_str(), cur.area_id.as_deref(), cur.kind, cur.level, cur.seed), ("The Grelwood", Some("G1_4"), AreaKind::Campaign, Some(4), Some(2913)));
-    assert_eq!((s.secs_in_campaign, s.areas_entered), (7 * 60 + 2, 1));
+    assert_eq!((s.secs_by_kind, s.areas_entered), (vec![(AreaKind::Campaign, 7 * 60 + 2)], 1));
     // Two characters level in the same second; the first one seen is followed.
     assert_eq!((s.levels_gained, s.character_level, s.character.as_ref().map(|c| c.name.as_str())), (1, Some(3), Some("Kiwi")));
     assert_eq!(levels.character().map(|c| (c.name.as_str(), c.level)), Some(("Kiwi", 3)));
@@ -297,7 +297,7 @@ fn real_poe2_lines_drive_the_trackers_without_a_name_line() {
     // only the ten minutes the live clock showed count.
     session.feed(toolbelt[3]);
     let s = session.summary(None);
-    assert_eq!((s.maps_entered, s.secs_in_campaign), (1, 7 * 60 + 2 + 600));
+    assert_eq!((s.maps_entered, s.secs_by_kind), (1, vec![(AreaKind::Campaign, 7 * 60 + 2 + 600)]));
     let run = &session.map_runs()[0];
     assert_eq!((run.area_id.as_str(), run.level, run.tier, run.seed), ("MapSinkhole", 73, Some(9), 348342956));
     assert_eq!(run.name, "Sinkhole");
@@ -354,7 +354,7 @@ fn a_german_evening_from_real_lines() {
         Some("@Wardilla Hi, ich möchte ' Drachen-Stern, Kobaltblaues Juwel' zum angebotenen Preis von 4 divine in der Kalandra-Liga kaufen (Truhenfach \"Shop\"; Position: 12 von links, 10 von oben)")
     );
     // Our "still interested?" reply is part of the conversation.
-    let last = r.last_message().unwrap();
+    let last = r.chat.last().unwrap();
     assert!(last.from_me && last.text.starts_with("Do you still want"));
     // Outgoing requests of that evening: two bulk purchases.
     let outgoing: Vec<_> = trades.outgoing().collect();

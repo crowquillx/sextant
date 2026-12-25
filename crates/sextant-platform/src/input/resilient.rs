@@ -48,14 +48,12 @@ pub struct ResilientSender {
     release_timeout: Option<Duration>,
     /// A probe set while there was no connection, for the next one.
     pending_probe: Option<Option<Box<dyn ModifierProbe>>>,
-    reconnects: u32,
 }
 
 impl std::fmt::Debug for ResilientSender {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ResilientSender")
             .field("status", &self.status())
-            .field("reconnects", &self.reconnects)
             .finish()
     }
 }
@@ -88,7 +86,6 @@ impl ResilientSender {
             timing: None,
             release_timeout: None,
             pending_probe: None,
-            reconnects: 0,
         }
     }
 
@@ -105,21 +102,6 @@ impl ResilientSender {
     /// The backend in use, when connected.
     pub fn current_backend(&self) -> Option<InputBackend> {
         self.current.as_ref().map(|s| s.backend)
-    }
-
-    /// Why the current backend was chosen, when connected.
-    pub fn reason(&self) -> Option<&str> {
-        self.current.as_ref().map(|s| s.reason.as_str())
-    }
-
-    /// How many times a lost connection was re-established.
-    pub fn reconnects(&self) -> u32 {
-        self.reconnects
-    }
-
-    /// When the next automatic reconnect attempt is allowed, while disconnected.
-    pub fn retry_at(&self) -> Option<Instant> {
-        self.retry_at.filter(|_| self.current.is_none())
     }
 
     /// Which backend serves key injection and how well, for a settings page.
@@ -165,9 +147,6 @@ impl ResilientSender {
                     }
                     if let Some(probe) = self.pending_probe.take() {
                         selection.sender.set_modifier_probe(probe);
-                    }
-                    if self.last_backend.is_some() {
-                        self.reconnects += 1;
                     }
                     self.last_backend = Some(selection.backend);
                     self.backoff.succeed();
@@ -404,7 +383,6 @@ mod tests {
         sender.tap(&chord("ctrl+c")).unwrap();
         assert_eq!(world.connects.load(Ordering::SeqCst), 2);
         assert_eq!(world.taps.load(Ordering::SeqCst), 2);
-        assert_eq!(sender.reconnects(), 1);
         assert_eq!(sender.timing(), Timing::INSTANT);
     }
 
@@ -421,7 +399,7 @@ mod tests {
         let status = sender.status();
         assert_eq!(status.backend, "none");
         assert_eq!(status.state.remedy(), Some("start the compositor"));
-        assert!(sender.retry_at().is_some());
+        assert!(sender.retry_at.is_some());
         // Within the backoff pause nothing hammers the backend.
         let before = world.connects.load(Ordering::SeqCst);
         let err = sender.tap(&chord("a")).unwrap_err();
@@ -434,7 +412,7 @@ mod tests {
         sender.connect_now().unwrap();
         sender.tap(&chord("a")).unwrap();
         assert!(sender.status().state.is_working());
-        assert_eq!(sender.retry_at(), None);
+        assert_eq!(sender.retry_at, None);
     }
 
     #[test]

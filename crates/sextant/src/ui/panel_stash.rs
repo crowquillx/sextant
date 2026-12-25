@@ -11,6 +11,7 @@ use super::theme::{self, Framed, Btn, pal};
 use crate::bus::Cmd;
 
 /// What these tabs keep between frames and never send to the engine until asked.
+#[derive(Default)]
 pub struct LocalUi {
     pub stash_filter: TextEdit,
     /// The full table of tabs and characters is unfolded.
@@ -34,26 +35,6 @@ pub struct LocalUi {
 }
 
 pub const RULE_SEVERITIES: [&str; 4] = ["deadly", "warning", "info", "good"];
-
-impl Default for LocalUi {
-    fn default() -> Self {
-        let edit = || TextEdit::new("");
-        LocalUi {
-            stash_filter: edit(),
-            stash_tabs_open: false,
-            stash_compare_open: false,
-            unvalued_open: None,
-            sale_open: None,
-            export_name: edit(),
-            sheet_search: edit(),
-            profile_filter: edit(),
-            profile_changed_only: false,
-            rule_pattern: edit(),
-            rule_label: edit(),
-            rule_severity: 0,
-        }
-    }
-}
 
 /// The notice both account tabs show when the site has refused the session.
 pub(super) fn expired_card(key: &'static str) -> El {

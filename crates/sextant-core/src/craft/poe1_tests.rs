@@ -144,7 +144,7 @@ fn a_sure_modifier_comes_first() {
             }
         }
         let first = |f: &ModFamily| has(&f.tags, tag);
-        let Some(adds) = b.reforge([3, 3], |_, _| 1.0, Some(&first)) else {
+        let Some(adds) = b.reforge([3, 3], &b.totals([3, 3]), |_, _| 1.0, Some(&first)) else {
             assert!(heads.is_empty(), "{tag}");
             continue;
         };

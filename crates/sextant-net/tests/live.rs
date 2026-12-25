@@ -3,7 +3,7 @@
 //! requests in total and stop at the first rate-limit error.
 
 use sextant_net::{
-    ClientConfig, Game, LookupHints, NetError, NinjaClient, PoePricesClient, TradeClient, exchange_body, simple_search_body,
+    ClientConfig, Game, LookupHints, NetError, NinjaClient, PoePricesClient, TradeClient, simple_search_body,
 };
 
 fn stop_on_429<T>(r: Result<T, NetError>) -> T {
@@ -24,7 +24,12 @@ fn live_poe1_search_fetch_exchange() {
     assert!(!listings.is_empty());
     assert_eq!(listings[0].item.name, "Tabula Rasa");
     assert!(listings[0].price.is_some());
-    let ex = stop_on_429(c.exchange("Standard", &exchange_body(&["chaos"], &["divine"], true)));
+    let body = serde_json::json!({
+        "query": { "status": { "option": "online" }, "have": ["chaos"], "want": ["divine"] },
+        "sort": { "have": "asc" },
+        "engine": "new",
+    });
+    let ex = stop_on_429(c.exchange("Standard", &body));
     assert!(!ex.listings.is_empty());
     assert!(ex.listings[0].offers[0].unit_price() > 1.0);
     for p in c.limiter().snapshot() {
@@ -107,7 +112,7 @@ fn live_icon_download_from_the_cdn() {
 fn live_stash_refuses_a_bogus_session() {
     let c = sextant_net::StashClient::new(&ClientConfig::default(), sextant_net::Secret::new("0".repeat(32))).unwrap();
     assert!(matches!(c.tab_page("nobody#0000", "Standard", 0, true), Err(NetError::SessionExpired)));
-    assert!(matches!(c.account_name(), Err(NetError::SessionExpired)));
+    assert!(matches!(c.validate_session(), Err(NetError::SessionExpired)));
     for p in c.limiter().snapshot() {
         println!("{p:?}");
     }

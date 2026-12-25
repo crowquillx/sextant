@@ -13,22 +13,24 @@ mod shelf;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sextant_core::Game;
+use sextant_core::csv::csv_field;
 use sextant_net::ninja::{Confidence, Unpriced};
 use sextant_net::secrets::{POESESSID_KEY, Secret, SecretBackend, SecretStore};
 use sextant_net::stash::{
     CHARACTER_TAB, SnapshotChange, StashClient, StashFetch, StashProgress, StashSnapshot, StashTab, TabLayout, ValuedItem, comparable_snapshots, normalize_account_name, value_items,
 };
-use sextant_net::{ClientConfig, NetError, PriceIndex, csv_field};
+use sextant_net::{ClientConfig, NetError, PriceIndex};
 
 use super::extra::{category_label, icon_url};
 use super::listing::fmt_age;
 use super::price::{Done, spawn};
 use super::{Engine, Msg};
 use crate::config::Config;
+use crate::recover::unix_now as now;
 use crate::ui::model::*;
 
 pub use shelf::{History, LostItems};
@@ -357,10 +359,6 @@ fn book_path() -> PathBuf {
     Config::state_dir().join("stash-tabs.json")
 }
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
 fn worth(chaos: f64, per_divine: Option<f64>) -> Money {
     match per_divine.filter(|r| *r > 0.0) {
         Some(rate) if chaos >= rate => Money { amount: chaos / rate, currency: "divine".into() },
@@ -484,8 +482,7 @@ fn minimum_chaos(index: usize, per_divine: Option<f64>) -> f64 {
 
 /// `+12 div`, `−40 c`: a change with its sign.
 fn signed_worth(chaos: f64, rate: Option<f64>) -> String {
-    let m = worth(chaos.abs(), rate);
-    format!("{}{} {}", if chaos > 0.0 { "+" } else { "−" }, fmt_amount(m.amount), if m.currency == "divine" { "div" } else { "c" })
+    format!("{}{}", if chaos > 0.0 { "+" } else { "−" }, worth_text(chaos.abs(), rate))
 }
 
 /// The list of changes between two readings, or that they cannot be compared.
@@ -1446,14 +1443,15 @@ impl Engine {
         (self.focus_tracked && self.in_game && self.active == game) || self.g(game).last_log_at.is_some_and(|t| t.elapsed() < LOG_ALIVE)
     }
 
-    fn stash_account(&self) -> String {
+    /// The configured account name, normalised.
+    pub(super) fn account_name(&self) -> String {
         normalize_account_name(self.cfg.general.account.as_deref().unwrap_or_default())
     }
 
     /// This account's readings in the current league, oldest first. Readings from before the
     /// account was recorded are listed too (and shown as not comparable).
     fn stash_series(&self) -> Vec<&Arc<Snapshot>> {
-        let (league, account) = (self.league(Game::Poe1), self.stash_account());
+        let (league, account) = (self.league(Game::Poe1), self.account_name());
         self.stash_history.readings.iter().filter(|s| s.snap.league == league && s.snap.account.as_deref().is_none_or(|a| a.eq_ignore_ascii_case(&account))).collect()
     }
 
@@ -1551,9 +1549,7 @@ impl Engine {
             v.progress = self.stash_progress.clone();
             v.auto = self.auto_line();
             v.export_note = self.stash_export_note.clone();
-            if !self.stash_error.is_empty() {
-                v.error = self.stash_error.clone();
-            }
+            v.error = self.stash_error.clone();
             for r in &v.items {
                 if !r.icon.is_empty() {
                     self.icon_wanted.push((r.icon.clone(), r.icon.clone()));
@@ -1649,7 +1645,7 @@ impl Engine {
         let rect = self.game_rect().unwrap_or([0.0; 4]);
         Some(GridView {
             game: rect,
-            grid: crate::ui::grid::stash_rect(rect[2], rect[3], false),
+            grid: crate::ui::grid::stash_rect(rect[3], false),
             cells: found.cells,
             label: format!("{} · {} in {} {} of {} or more", found.tab, worth_text(found.total, rate), found.count, if found.count == 1 { "item" } else { "items" }, worth_text(floor, rate)),
             note: format!("read {} ago", fmt_age(now().saturating_sub(read) as i64)),
@@ -1742,7 +1738,7 @@ impl Engine {
     pub(super) fn on_stash(&mut self, league: String, result: Result<Box<Reading>, StashError>) {
         self.stash_progress.clear();
         match result {
-            Ok(reading) => match usable_prices(self.g(Game::Poe1).prices.as_ref(), (&league, &reading.account), (&self.league(Game::Poe1), &self.stash_account())) {
+            Ok(reading) => match usable_prices(self.g(Game::Poe1).prices.as_ref(), (&league, &reading.account), (&self.league(Game::Poe1), &self.account_name())) {
                 Ok(prices) => {
                     let (history, book) = (self.stash_history.clone(), self.stash.book().clone());
                     self.stash_worker("Valuing the items…", move || keep_reading(history, &league, &reading, &prices, &book));
@@ -1862,7 +1858,7 @@ impl Engine {
 
     /// The tab layouts of the last reading, when it was of the signed-in account's stash.
     fn tab_book(&mut self) -> Option<&TabBook> {
-        let account = self.stash_account();
+        let account = self.account_name();
         Some(&**self.stash.book()).filter(|b| b.belongs_to(&account))
     }
 }
@@ -1954,7 +1950,7 @@ mod tests {
         sextant_net::stash::parse_account_name(&fixture("stash_my_account.html")).expect("the fixture page names its account")
     }
 
-    fn prices() -> PriceIndex {
+    pub(super) fn prices() -> PriceIndex {
         let mut idx = PriceIndex::new(Game::Poe1, "Standard");
         idx.add_exchange_overview("Currency", &fixture("ninja_poe1_exchange_currency.json")).unwrap();
         idx.add_item_overview("UniqueArmour", &fixture("ninja_poe1_item_uniquearmour.json")).unwrap();
@@ -1968,10 +1964,6 @@ mod tests {
         let site = Site::plain();
         site.fail.lock().unwrap().extend(lost.iter().map(|tab| (*tab, 502)));
         read(&Arc::new(site), &page_account(), &[], true).unwrap_or_else(|e| panic!("{}", e.text))
-    }
-
-    pub(super) fn prices_for_tests() -> PriceIndex {
-        prices()
     }
 
     fn snap_of(site: &Arc<Site>, only: &[&str], characters: bool) -> (Reading, Snapshot) {

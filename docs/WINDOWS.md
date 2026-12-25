@@ -240,7 +240,7 @@ Unit tests that run on every system: pipe name and SDDL (`ipc::tests`), the owne
 SDDL and SID validation, Windows directory resolution from environment values and known
 folders, home-directory fallback (`os::tests`), Run-key quoting and verbatim-prefix stripping
 (`install::tests`), DPI conversion, own-window filtering, the game-window status rows and the
-hotkey wording (`desktop::tests`), the icon drawing and the ICO/RES encoders (`winres::tests`).
+hotkey wording (`desktop::tests`), the icon drawing and the RES encoders (`winres::tests`).
 
 Windows-only unit tests (need a desktop session): `os::win::tests` (owner-only DACL on a real
 file, current-user SID, known folders, local time offset) and, in sextant-platform,

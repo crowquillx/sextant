@@ -4,8 +4,7 @@
 //! [`crate::area`]). Play time is *active* time: AFK periods, the time the client was
 //! closed and long silent gaps are kept out of it.
 
-pub use crate::area::{AreaKind, classify_area};
-use crate::area::{AreaTracker, AreaUpdate};
+use crate::area::{AreaKind, AreaTracker, AreaUpdate};
 use crate::character::{CharacterIdentity, KnownCharacter};
 use crate::event::{EventKind, LogEvent, LogTime, ServerKind};
 use serde::{Deserialize, Serialize};
@@ -99,7 +98,7 @@ pub struct SessionLevel {
 }
 
 /// Snapshot of the session statistics.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionSummary {
     /// First event of the session.
     pub started: Option<LogTime>,
@@ -108,16 +107,10 @@ pub struct SessionSummary {
     pub duration_secs: i64,
     /// Current area, if known.
     pub current_area: Option<CurrentArea>,
-    /// Seconds per area kind.
-    pub secs_in_town: i64,
     /// Seconds in hideouts.
     pub secs_in_hideout: i64,
     /// Seconds in maps (Vaal side areas not included).
     pub secs_in_maps: i64,
-    /// Seconds in campaign zones.
-    pub secs_in_campaign: i64,
-    /// Seconds in other/unknown areas (everything not listed separately).
-    pub secs_elsewhere: i64,
     /// Distinct non-town, non-hideout instances entered.
     pub areas_entered: u32,
     /// Distinct map instances entered (Vaal side areas are not maps).
@@ -139,47 +132,34 @@ pub struct SessionSummary {
     /// Whether AFK mode is currently on.
     pub afk: bool,
     /// Seconds in Vaal side areas.
-    #[serde(default)]
     pub secs_in_side_areas: i64,
     /// Seconds in other endgame content: Labyrinth, Heist, Delve, Sanctum, boss arenas and
     /// league instances.
-    #[serde(default)]
     pub secs_in_endgame_content: i64,
     /// Seconds for every area kind that has any, largest first.
-    #[serde(default)]
     pub secs_by_kind: Vec<(AreaKind, i64)>,
     /// `duration_secs + afk_secs`.
-    #[serde(default)]
     pub wall_secs: i64,
     /// The player's character, as far as known.
-    #[serde(default)]
     pub character: Option<KnownCharacter>,
     /// Deaths of other players (party members) seen in the log.
-    #[serde(default)]
     pub party_deaths: u32,
     /// Total play time of the character from the last `/played` reply.
-    #[serde(default)]
     pub played_secs: Option<u64>,
     /// Total deaths of the character from the last `/deaths` reply.
-    #[serde(default)]
     pub total_deaths: Option<u32>,
     /// Total kills of the character from the last `/kills` reply.
-    #[serde(default)]
     pub total_kills: Option<u64>,
     /// Monsters left in the area from the last `/remaining` reply there (`true`: "more than").
-    #[serde(default)]
     pub monsters_remaining: Option<(u32, bool)>,
     /// The client is closed (an exit line was the last thing logged) or nothing was logged
     /// for longer than the stale limit, so the clock is not running.
-    #[serde(default)]
     pub paused: bool,
     /// Seconds since the last log event at the time of the snapshot.
-    #[serde(default)]
     pub secs_since_last_event: Option<i64>,
     /// Seconds of the silence since the clock last moved that the totals count as play in the
     /// current area: all of it while short, then no more than the stale limit. Add it to a
     /// [`MapRun`]'s `secs` for the running map's time.
-    #[serde(default)]
     pub live_secs: i64,
 }
 
@@ -353,12 +333,6 @@ impl SessionTracker {
     /// member or a visitor, not the player.
     pub fn is_other(&self, name: &str) -> bool {
         self.identity.others().any(|o| o == name)
-    }
-
-    /// Silent gaps between two events longer than this are not play time
-    /// (default [`DEFAULT_IDLE_GAP_SECS`]; `i64::MAX` counts everything).
-    pub fn set_idle_gap_secs(&mut self, secs: i64) {
-        self.idle_gap_secs = secs.max(1);
     }
 
     /// How long after the last event [`SessionTracker::summary`] keeps the clock running
@@ -647,11 +621,8 @@ impl SessionTracker {
             started: snapshot.started,
             duration_secs,
             current_area: snapshot.current.clone(),
-            secs_in_town: get(AreaKind::Town),
             secs_in_hideout: get(AreaKind::Hideout),
             secs_in_maps,
-            secs_in_campaign: get(AreaKind::Campaign),
-            secs_elsewhere: get(AreaKind::Other) + get(AreaKind::Unknown) + get(AreaKind::Pvp),
             areas_entered: snapshot.areas_entered,
             maps_entered: maps,
             avg_map_secs: (maps > 0).then(|| run_secs as f64 / f64::from(maps)),
@@ -760,9 +731,7 @@ mod tests {
         feed(&mut t, "10:06:00", ": You have entered The Mud Flats.");
         feed(&mut t, "10:07:00", ": Somebody has joined the area.");
         let s = t.summary(None);
-        assert_eq!(s.secs_in_campaign, 180 + 120);
-        assert_eq!(s.secs_in_town, 60);
-        assert_eq!(s.secs_elsewhere, 60);
+        assert_eq!(s.secs_by_kind, vec![(AreaKind::Campaign, 180 + 120), (AreaKind::Town, 60), (AreaKind::Unknown, 60)]);
         assert_eq!(s.areas_entered, 2);
         assert_eq!(s.maps_entered, 0);
         assert_eq!(s.avg_map_secs, None);

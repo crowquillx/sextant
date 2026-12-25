@@ -385,11 +385,7 @@ mod tests {
             return;
         };
         assert_eq!([Modifiers::CTRL, Modifiers::ALT, Modifiers::SHIFT, Modifiers::SUPER].map(|m| us.modifier_evdev(m)), [29, 56, 42, 125]);
-        let compile = |options: &str| {
-            let keymap = xkb::Keymap::new_from_names(&context(), "evdev", "pc105", "us", "", Some(options.to_owned()), xkb::KEYMAP_COMPILE_NO_FLAGS).expect("keymap");
-            let text = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
-            Layout::from_keymap(&keymap, text)
-        };
+        let compile = |options| Layout::with_options("us", "", options).unwrap();
         // Ctrl where Caps Lock is printed: pressing evdev 29 would toggle Caps Lock.
         assert_eq!(compile("ctrl:swapcaps").modifier_evdev(Modifiers::CTRL), 58);
         assert_eq!(compile("altwin:swap_alt_win").modifier_evdev(Modifiers::ALT), 125);

@@ -728,36 +728,14 @@ impl Chord {
     /// so the key is the XKB keysym name; single letters are upper-cased to
     /// match the style of Umbriel's own documentation.
     pub fn to_umbriel(&self) -> String {
-        let mut out = String::new();
-        for (m, label) in [
-            (Modifiers::CTRL, "Ctrl+"),
-            (Modifiers::ALT, "Alt+"),
-            (Modifiers::SHIFT, "Shift+"),
-            (Modifiers::SUPER, "Super+"),
-        ] {
-            if self.mods.contains(m) {
-                out.push_str(label);
-            }
-        }
-        let name = match self.key {
+        let mut parts = self.modifier_list(["Ctrl", "Alt", "Shift", "Super"]);
+        parts.push(match self.key {
             // Umbriel's keybind syntax names buttons like this; it rejects
             // them in `[global_shortcuts]` and requires a modifier in `[keybinds]`.
-            Key::Mouse(button) => match button {
-                MouseButton::Left => "MouseLeft",
-                MouseButton::Right => "MouseRight",
-                MouseButton::Middle => "MouseMiddle",
-                MouseButton::Back => "MouseBack",
-                MouseButton::Forward => "MouseForward",
-            }
-            .to_string(),
-            key => key.keysym_name(),
-        };
-        if name.chars().count() == 1 {
-            out.push_str(&name.to_uppercase());
-        } else {
-            out.push_str(&name);
-        }
-        out
+            Key::Mouse(button) => compositor_button_name(button).to_string(),
+            key => upper_keysym_name(key),
+        });
+        parts.join("+")
     }
 
     /// Checks that the chord is sane as a *global hotkey*: a bare left or
@@ -859,14 +837,7 @@ impl Chord {
             Key::Named(named) if named.is_numpad() => {
                 format!("code:{}", u32::from(named.evdev_code()) + 8)
             }
-            key => {
-                let name = key.keysym_name();
-                if name.chars().count() == 1 {
-                    name.to_uppercase()
-                } else {
-                    name
-                }
-            }
+            key => upper_keysym_name(key),
         };
         format!("{mods}, {key}")
     }
@@ -899,30 +870,37 @@ impl Chord {
     pub fn to_niri(&self) -> String {
         let mut parts = self.modifier_list(["Ctrl", "Alt", "Shift", "Super"]);
         parts.push(match self.key {
-            Key::Mouse(button) => match button {
-                MouseButton::Left => "MouseLeft",
-                MouseButton::Right => "MouseRight",
-                MouseButton::Middle => "MouseMiddle",
-                MouseButton::Back => "MouseBack",
-                MouseButton::Forward => "MouseForward",
-            }
-            .to_string(),
+            Key::Mouse(button) => compositor_button_name(button).to_string(),
             Key::Named(NamedKey::Numpad(n)) => NUMPAD_UNSHIFTED
                 .get(usize::from(n))
                 .copied()
                 .unwrap_or("KP_Begin")
                 .to_string(),
             Key::Named(NamedKey::NumpadDecimal) => "KP_Delete".to_string(),
-            key => {
-                let name = key.keysym_name();
-                if name.chars().count() == 1 {
-                    name.to_uppercase()
-                } else {
-                    name
-                }
-            }
+            key => upper_keysym_name(key),
         });
         parts.join("+")
+    }
+}
+
+/// A mouse button's name in Umbriel's and niri's keybind syntax.
+fn compositor_button_name(button: MouseButton) -> &'static str {
+    match button {
+        MouseButton::Left => "MouseLeft",
+        MouseButton::Right => "MouseRight",
+        MouseButton::Middle => "MouseMiddle",
+        MouseButton::Back => "MouseBack",
+        MouseButton::Forward => "MouseForward",
+    }
+}
+
+/// The key's XKB keysym name, with single characters upper-cased.
+fn upper_keysym_name(key: Key) -> String {
+    let name = key.keysym_name();
+    if name.chars().count() == 1 {
+        name.to_uppercase()
+    } else {
+        name
     }
 }
 

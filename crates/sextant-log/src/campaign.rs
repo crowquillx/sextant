@@ -114,11 +114,6 @@ impl CampaignStep {
     pub fn quest_rewards(&self) -> Vec<(&'static Quest, &'static RewardOffer)> {
         self.quests.iter().filter_map(|(q, o)| quest(q).and_then(|quest| quest.offers.iter().find(|offer| offer.id == *o).map(|offer| (quest, offer)))).collect()
     }
-
-    /// Zone-layout pictures of this step's area ([`layout_images`]).
-    pub fn layout_images(&self, game: Game) -> &'static [&'static str] {
-        layout_images(game, self.area_id)
-    }
 }
 
 /// One act of the route.
@@ -412,11 +407,7 @@ pub struct GuideStore {
 
 impl GuideStore {
     fn key(game: Game, character: &str) -> String {
-        let game = match game {
-            Game::Poe1 => "poe1",
-            Game::Poe2 => "poe2",
-        };
-        format!("{game}:{character}")
+        format!("{}:{character}", game.short())
     }
 
     /// Remembers the position of a character.

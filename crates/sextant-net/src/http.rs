@@ -192,18 +192,8 @@ const MAX_BODY: u64 = 64 * 1024 * 1024;
 
 impl Transport for UreqTransport {
     fn execute(&self, req: &HttpRequest) -> Result<HttpResponse, NetError> {
-        let mut resp = self.call(req)?;
-        let status = resp.status().as_u16();
-        let headers = resp
-            .headers()
-            .iter()
-            .map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned()))
-            .collect();
-        let bytes = resp.body_mut().with_config().limit(MAX_BODY).read_to_vec().map_err(|e| match e {
-            ureq::Error::BodyExceedsLimit(_) => NetError::Decode("response body too large".into()),
-            other => map_ureq_error(other),
-        })?;
-        Ok(HttpResponse { status, headers, body: body_text(bytes) })
+        let HttpBytes { status, headers, body } = self.execute_bytes(req, MAX_BODY)?;
+        Ok(HttpResponse { status, headers, body: body_text(body) })
     }
 
     fn execute_bytes(&self, req: &HttpRequest, max_bytes: u64) -> Result<HttpBytes, NetError> {
@@ -258,6 +248,27 @@ pub fn url_encode(s: &str) -> String {
         }
     }
     out
+}
+
+/// Undoes percent-encoding. A stray `%` stays as it is; bytes that are not UTF-8 are replaced.
+pub fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(a), Some(b)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push((a * 16 + b) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]

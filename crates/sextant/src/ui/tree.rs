@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 use rune::{Color, Cx, El, Key, KeyEvent, LineCap, Phase, Pixels, PixelsWrap, ScrollSpec, Shape, TextEdit, Tx, canvas_with, col, el, memo, row, spacer, text, text_input};
 
@@ -39,15 +39,11 @@ const SEARCH_ROWS: usize = 200;
 
 // ------------------------------------------------------------------ icon sheets
 
-static ART: OnceLock<RwLock<HashMap<String, Pixels>>> = OnceLock::new();
-
-fn art_registry() -> &'static RwLock<HashMap<String, Pixels>> {
-    ART.get_or_init(Default::default)
-}
+static ART: LazyLock<RwLock<HashMap<String, Pixels>>> = LazyLock::new(Default::default);
 
 /// Whether the icon sheet `key` has been decoded and registered.
 pub fn has_art(key: &str) -> bool {
-    art_registry().read().map(|m| m.contains_key(key)).unwrap_or(false)
+    ART.read().map(|m| m.contains_key(key)).unwrap_or(false)
 }
 
 /// Registers a decoded icon sheet (RGBA) under `key`.
@@ -55,13 +51,13 @@ pub fn put_art(key: &str, w: u32, h: u32, rgba: Vec<u8>) {
     if w == 0 || h == 0 || rgba.len() != w as usize * h as usize * 4 {
         return;
     }
-    if let Ok(mut m) = art_registry().write() {
+    if let Ok(mut m) = ART.write() {
         m.insert(key.to_owned(), Pixels::from_rgba(w, h, rgba));
     }
 }
 
 fn art(key: &str) -> Option<Pixels> {
-    art_registry().read().ok()?.get(key).cloned()
+    ART.read().ok()?.get(key).cloned()
 }
 
 // ------------------------------------------------------------------ state
@@ -96,8 +92,6 @@ pub struct TreeState {
     /// The passive a list row or a search step centred on.
     pub selected: Option<u32>,
     pub menu: Menu,
-    /// Which search match Enter last jumped to.
-    pub hit: usize,
     /// The canvas size last drawn, for the keyboard (which has no layout to ask).
     size: [AtomicU32; 2],
     /// Bumped when an icon sheet arrives, so the view is built again.
@@ -134,7 +128,6 @@ impl TreeState {
             list: 0,
             selected: None,
             menu: Menu::None,
-            hit: 0,
             pending: None,
             size: [AtomicU32::new(0), AtomicU32::new(0)],
             art_seen: 0,
@@ -191,7 +184,6 @@ impl TreeState {
         self.hover = None;
         self.selected = None;
         self.menu = Menu::None;
-        self.hit = 0;
         self.keep_list(before);
         self.apply_pending();
     }
@@ -249,12 +241,12 @@ impl TreeState {
         // From the passive selected now, however it was selected (a list row, a click, another
         // stage re-sorting the matches); the first Enter goes to the first match, not past it.
         let at = self.selected.and_then(|id| found.iter().position(|i| self.view.nodes[*i].id == id));
-        self.hit = match at {
+        let next = match at {
             Some(at) => (at as i32 + by).rem_euclid(n) as usize,
             None if by < 0 => (n - 1) as usize,
             None => 0,
         };
-        let node = &self.view.nodes[found[self.hit.min(found.len() - 1)]];
+        let node = &self.view.nodes[found[next]];
         let (pos, id) = (node.pos, node.id);
         self.centre_on(pos);
         self.selected = Some(id);
@@ -328,7 +320,7 @@ fn hit(view: &TreeView, at: [f32; 2], cam: [f32; 2], zoom: f32, size: [f32; 2]) 
 }
 
 fn matches(n: &TreeNodeView, needle: &str) -> bool {
-    !needle.is_empty() && (n.name.to_lowercase().contains(needle) || n.stats.iter().any(|s| s.to_lowercase().contains(needle)))
+    n.name.to_lowercase().contains(needle) || n.stats.iter().any(|s| s.to_lowercase().contains(needle))
 }
 
 /// Indexes of the passives a search finds: what the build takes first, then by name.
@@ -521,7 +513,7 @@ fn icons(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], k: &Paint) -
         .map(|key| {
             let p = art(key)?;
             let (w, h) = p.size();
-            (w > 0 && h > 0).then_some((p, [w as f32, h as f32]))
+            Some((p, [w as f32, h as f32]))
         })
         .collect();
     if sheets.iter().all(Option::is_none) {
@@ -566,16 +558,14 @@ fn names(view: &TreeView, cam: [f32; 2], zoom: f32, size: [f32; 2], k: &Paint) -
     if zoom < LABEL_ZOOM {
         return out;
     }
-    let mut shown = 0;
     for n in view.nodes.iter().filter(|n| matches!(n.kind, NodeKind::Notable | NodeKind::Keystone) && !n.name.is_empty()) {
         let c = to_screen(n.pos, cam, zoom, size);
         if c[0] < 0.0 || c[1] < 0.0 || c[0] > size[0] - 60.0 || c[1] > size[1] - 16.0 {
             continue;
         }
-        if shown >= MAX_LABELS {
+        if out.len() >= MAX_LABELS {
             break;
         }
-        shown += 1;
         let r = radius(n.kind) * zoom;
         out.push(
             text(n.name.clone()).font(theme::SMALL_STRONG).color(if n.taken { k.taken } else { k.idle_strong }).inert()
@@ -927,7 +917,6 @@ fn view_in(s: &TreeState, cx: &mut Cx<TreeState>) -> El {
             text_input(&s.find, theme::BODY).key("tree-find").label("Find a passive").single_line().w_full().color(p.text)
                 .placeholder("Find a passive or stat (/)", p.faint).on_edit(|s: &mut TreeState| &mut s.find)
                 .on_input_change(|s: &mut TreeState, _| {
-                    s.hit = 0;
                     s.selected = None;
                     // The results are a list of their own, after the build's.
                     s.list = if s.find.text.trim().is_empty() { 0 } else { s.view.lists.len() };

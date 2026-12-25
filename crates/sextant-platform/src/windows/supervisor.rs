@@ -283,17 +283,6 @@ impl FocusTracker {
             }
         }
     }
-
-    /// Returns a pending event without blocking.
-    pub fn try_recv(&self) -> Result<Option<TrackerEvent>> {
-        match self.events.try_recv() {
-            Ok(event) => Ok(Some(event)),
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => {
-                Err(Error::Disconnected("focus tracker stopped".into()))
-            }
-        }
-    }
 }
 
 impl Drop for FocusTracker {

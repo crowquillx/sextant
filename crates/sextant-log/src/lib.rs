@@ -5,8 +5,8 @@
 //!
 //! // The install being played: an override if configured, else the log written most recently.
 //! let found = locate_logs();
-//! let location = most_recent_log(&found).expect("no Path of Exile log found");
-//! let game = location.game;
+//! let game = Game::Poe2;
+//! let location = pick_log(&found, game).expect("no Path of Exile 2 log found");
 //!
 //! let mut trades = TradeTracker::new();
 //! let mut session = SessionTracker::new(game);
@@ -54,16 +54,15 @@ pub use campaign::{
     area_recipes, class_bit, class_start_gems, gem, gems, kill_waypoints, layout_images, quest, quests, route, steps_for,
 };
 pub use event::{
-    ChatChannel, ENGLISH, EventKind, FRENCH, GERMAN, KOREAN, LOCALES, LogEvent, LogLocale, LogTime, PORTUGUESE, RUSSIAN, SPANISH, ServerKind, THAI, line_time, locale, parse_line,
-    parse_line_with,
+    ChatChannel, ENGLISH, EventKind, FRENCH, GERMAN, KOREAN, LOCALES, LogEvent, LogLocale, LogTime, PORTUGUESE, RUSSIAN, SPANISH, ServerKind, THAI, line_time, parse_line,
 };
 pub use locate::{
-    CLIENT_LOG, EpicInstall, KAKAO_CLIENT_LOG, LocationSource, LogLocation, WindowsHints, guess_game, locate_logs, locate_logs_in, locate_logs_windows, locate_logs_with,
-    most_recent_log, parse_app_manifest_installdir, parse_epic_manifest, parse_library_folders, pick_log, steam_app_id, windows_hints,
+    CLIENT_LOG, EpicInstall, KAKAO_CLIENT_LOG, LocationSource, LogLocation, WindowsHints, locate_logs, locate_logs_in, locate_logs_windows, locate_logs_with,
+    parse_app_manifest_installdir, parse_epic_manifest, parse_library_folders, pick_log, steam_app_id, windows_hints,
 };
 pub use progress::{
-    BestAreas, CharacterInfo, Countdown, LevelRecord, LevelTracker, ManualClock, MonotonicClock, Split, Splits, Stopwatch, TimeSource, TrackedArea,
-    best_areas, effective_monster_level, format_duration, high_level_multiplier, level_difference_multiplier, level_excess, safe_zone, xp_multiplier,
+    BestAreas, CharacterInfo, LevelRecord, LevelTracker, Split, Splits, TrackedArea,
+    best_areas, effective_monster_level, high_level_multiplier, level_difference_multiplier, level_excess, safe_zone, xp_multiplier,
     xp_note,
 };
 pub use area::{AreaInfo, AreaKind, AreaTracker, AreaUpdate, AreaVisit, all_areas, area_info, area_name, classify_area, is_campaign_area, normalize_area_id};

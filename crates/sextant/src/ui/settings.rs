@@ -253,11 +253,11 @@ fn write_list(cfg: &mut Config, l: L, rows: &[ListRow]) -> Result<(), String> {
                     other => return Err(format!("Map rule “{pattern}”: severity “{other}” should be deadly, warning, good or info")),
                 };
                 // Between slashes it is a regular expression, and has to be a valid one.
-                let (text, kind) = match pattern.strip_prefix('/').and_then(|rest| rest.strip_suffix('/')) {
-                    Some(inner) if !inner.is_empty() => (inner, "regex"),
-                    _ => (pattern.as_str(), "substring"),
+                let (text, regex) = match pattern.strip_prefix('/').and_then(|rest| rest.strip_suffix('/')) {
+                    Some(inner) if !inner.is_empty() => (inner, true),
+                    _ => (pattern.as_str(), false),
                 };
-                if let Err(e) = sextant_core::DangerRule::from_config(text, kind, &severity, &note) {
+                if let Err(e) = sextant_core::DangerRule::from_config(text, regex, &severity, &note) {
                     return Err(format!("Map rule “{pattern}”: {}", e.problem()));
                 }
                 out.push(crate::config::MapRule { pattern, severity, note });
@@ -497,7 +497,6 @@ pub struct SettingsState {
     /// Whether the menu entry and the autostart entry exist (checked when the page is built).
     installed: (bool, bool),
     lists: Vec<(L, Vec<ListRow>)>,
-    /// The hotkey row waiting for the keys to be pressed.
     /// The action whose hotkey row is recording: by id, since rows move when commands change.
     recording: Option<String>,
     /// What works and what does not, from [`crate::status`].
@@ -785,10 +784,6 @@ impl SettingsState {
         self.sign_in();
     }
 
-    fn needs_restart(&self) -> bool {
-        self.restart_reason().is_some()
-    }
-
     /// What saved change the running program has not picked up, in the words of the footer.
     fn restart_reason(&self) -> Option<&'static str> {
         let keys = self.cfg.hotkeys.bindings != self.started_with || (self.cfg.hotkeys.backend, self.cfg.hotkeys.stash_scroll, self.cfg.hotkeys.swallow) != self.started_input;
@@ -921,24 +916,28 @@ fn line() -> El {
 }
 
 fn toggle(label: &str, hint: &str, cfg: &Config, get: fn(&mut Config) -> &mut bool) -> El {
-    let p = pal();
     let mut probe = cfg.clone();
     let on = *get(&mut probe);
+    switch_row(format!("toggle-{label}"), label, hint, on, move |s| {
+        let v = get(&mut s.draft);
+        *v = !*v;
+        s.status = None;
+    })
+}
+
+fn switch_row(key: String, label: &str, hint: &str, on: bool, act: impl Fn(&mut SettingsState) + 'static) -> El {
+    let p = pal();
     let knob = el().size(14.0, 14.0).radius(7.0).fill(if on { p.on_accent } else { p.muted });
     let track = row().size(34.0, 20.0).radius(10.0).px(3.0).center_y().fill(if on { p.accent } else { p.raised }).border(1.0, if on { p.accent } else { p.border_strong });
     let track = if on { track.justify_end() } else { track };
     line()
-        .key(format!("toggle-{label}"))
+        .key(key)
         .cursor(rune::Cursor::Pointer)
         .role("switch")
         .label(label)
         .checked(on)
         .focusable(true)
-        .on_press(move |s: &mut SettingsState| {
-            let v = get(&mut s.draft);
-            *v = !*v;
-            s.status = None;
-        })
+        .on_press(act)
         .child(label_col(label, hint))
         .child(track.child(knob))
 }
@@ -1035,9 +1034,15 @@ fn list_editor(s: &SettingsState, l: L) -> El {
 }
 
 fn segmented(key: &str, options: &[(&'static str, &'static str)], current: &str, set: fn(&mut Config, &'static str)) -> El {
+    prefixed_segments(key, "", options, current, set)
+}
+
+/// [`segmented`], with `prefix` before each option's accessible label.
+fn prefixed_segments(key: &str, prefix: &str, options: &[(&'static str, &'static str)], current: &str, set: impl Fn(&mut Config, &'static str) + Clone + 'static) -> El {
     let mut seg = theme::segments_track();
     for (value, label) in options.iter().copied() {
         let on = value == current;
+        let set = set.clone();
         seg = seg.child(
             el().key(format!("{key}-{value}"))
                 .h(24.0)
@@ -1046,7 +1051,7 @@ fn segmented(key: &str, options: &[(&'static str, &'static str)], current: &str,
                 .segment(on)
                 .cursor(rune::Cursor::Pointer)
                 .role("radio")
-                .label(label)
+                .label(format!("{prefix}{label}"))
                 .checked(on)
                 .on_press(move |s: &mut SettingsState| {
                     set(&mut s.draft, value);
@@ -1066,30 +1071,13 @@ fn kind_profile(kind: sextant_core::CheckKind, current: &str) -> El {
         "crafting" => "base",
         c => c,
     };
-    let mut seg = theme::segments_track();
-    for (value, label) in OPTIONS {
-        let on = value == current;
-        seg = seg.child(
-            el().key(format!("kind-{id}-{value}"))
-                .h(24.0)
-                .px(10.0)
-                .center()
-                .segment(on)
-                .cursor(rune::Cursor::Pointer)
-                .role("radio")
-                .label(format!("{}: {label}", kind.label()))
-                .checked(on)
-                .on_press(move |s: &mut SettingsState| {
-                    if value.is_empty() {
-                        s.draft.price_check.kind_profiles.remove(id);
-                    } else {
-                        s.draft.price_check.kind_profiles.insert(id.to_owned(), value.to_owned());
-                    }
-                    s.status = None;
-                })
-                .child(theme::segment_text(label, on)),
-        );
-    }
+    let seg = prefixed_segments(&format!("kind-{id}"), &format!("{}: ", kind.label()), &OPTIONS, current, move |c, value| {
+        if value.is_empty() {
+            c.price_check.kind_profiles.remove(id);
+        } else {
+            c.price_check.kind_profiles.insert(id.to_owned(), value.to_owned());
+        }
+    });
     choice_row(kind.label(), "", seg)
 }
 
@@ -1105,15 +1093,24 @@ fn league_chips(s: &SettingsState, game: usize, f: F) -> Option<El> {
         return None;
     }
     let current = s.field(f).text.trim().to_owned();
+    Some(value_chips(&format!("league-{game}"), f, names.iter().take(12).map(|name| (name.as_str(), name.as_str(), current == *name, None))))
+}
+
+/// Chips that fill the field `f`: the value, the label, whether it is the current one, and the tooltip.
+fn value_chips<'a>(key: &str, f: F, options: impl Iterator<Item = (&'a str, &'a str, bool, Option<String>)>) -> El {
     let mut chips = row().w_full().flex_wrap().gaps(6.0, 6.0).pb(4.0);
-    for (i, name) in names.iter().enumerate().take(12) {
-        let value = name.clone();
-        chips = chips.child(theme::chip(name, (current == *name).then_some(true)).key(format!("league-{game}-{i}")).on_press(move |s: &mut SettingsState| {
+    for (i, (value, label, on, help)) in options.enumerate() {
+        let value = value.to_owned();
+        let mut chip = theme::chip(label, on.then_some(true)).key(format!("{key}-{i}")).on_press(move |s: &mut SettingsState| {
             s.field_mut(f).replace_text(value.clone());
             s.status = None;
-        }));
+        });
+        if let Some(help) = help {
+            chip = chip.help(help);
+        }
+        chips = chips.child(chip);
     }
-    Some(chips)
+    chips
 }
 
 fn general(s: &SettingsState) -> El {
@@ -1161,7 +1158,7 @@ fn usage_counts(s: &SettingsState) -> El {
     let p = pal();
     let small = |t: &str| text(t.to_owned()).font(theme::SMALL).color(p.muted).wrap();
     let (when, report) = match sextant_net::usage::current() {
-        Some(counts) => ("The next report, with the counts so far:", counts.next(crate::engine::usage::unix_now())),
+        Some(counts) => ("The next report, with the counts so far:", counts.next(crate::recover::unix_now())),
         None => ("The first report, sent soon after you save. Later ones add the number of requests per site since the one before:", sextant_net::usage::Usage::default().next(0)),
     };
     col().w_full().gap(6.0)
@@ -1232,17 +1229,10 @@ fn game_page(s: &SettingsState, poe2: bool) -> El {
     ));
     if !facts.characters[g].is_empty() {
         let current = s.field(character).text.trim().to_owned();
-        let mut chips = row().w_full().flex_wrap().gaps(6.0, 6.0).pb(4.0);
-        for (i, (name, detail)) in facts.characters[g].iter().enumerate() {
-            let value = name.clone();
-            chips = chips.child(
-                theme::chip(name, (current == *name).then_some(true)).key(format!("character-{g}-{i}")).help(if detail.is_empty() { "Seen in the game log".to_owned() } else { format!("{detail} · seen in the game log") }).on_press(move |s: &mut SettingsState| {
-                    s.field_mut(character).replace_text(value.clone());
-                    s.status = None;
-                }),
-            );
-        }
-        page = page.child(chips);
+        page = page.child(value_chips(&format!("character-{g}"), character, facts.characters[g].iter().map(|(name, detail)| {
+            let help = if detail.is_empty() { "Seen in the game log".to_owned() } else { format!("{detail} · seen in the game log") };
+            (name.as_str(), name.as_str(), current == *name, Some(help))
+        })));
     }
     let guess = &facts.hideout_guess[g];
     page = page.child(field_row(
@@ -1255,18 +1245,11 @@ fn game_page(s: &SettingsState, poe2: bool) -> El {
     ));
     if !facts.hideouts[g].is_empty() {
         let current = s.field(hideout).text.trim().to_owned();
-        let mut chips = row().w_full().flex_wrap().gaps(6.0, 6.0).pb(4.0);
-        for (i, (id, name)) in facts.hideouts[g].iter().enumerate() {
-            let value = id.clone();
+        page = page.child(value_chips(&format!("hideout-{g}"), hideout, facts.hideouts[g].iter().map(|(id, name)| {
             let on = current.eq_ignore_ascii_case(id) || current.eq_ignore_ascii_case(name);
-            chips = chips.child(
-                theme::chip(name, on.then_some(true)).key(format!("hideout-{g}-{i}")).help(if guess.eq_ignore_ascii_case(id) { format!("{id} · the one in use now") } else { id.clone() }).on_press(move |s: &mut SettingsState| {
-                    s.field_mut(hideout).replace_text(value.clone());
-                    s.status = None;
-                }),
-            );
-        }
-        page = page.child(chips);
+            let help = if guess.eq_ignore_ascii_case(id) { format!("{id} · the one in use now") } else { id.clone() };
+            (id.as_str(), name.as_str(), on, Some(help))
+        })));
     }
     let uses = if poe2 {
         "Signing in under General lets Sextant read your merchant sales, live searches and character imports here. Path of Exile 2 has no stash API, so there is no stash tracker."
@@ -1370,26 +1353,8 @@ fn price(s: &SettingsState) -> El {
         _ => "auto",
     };
     // The trade site's own choices; an empty value follows the two switches below.
-    let sellers: &str = match d.price_check.status.trim().to_lowercase().as_str() {
-        "available" => "available",
-        "securable" => "securable",
-        "onlineleague" => "onlineleague",
-        "online" => "online",
-        "any" => "any",
-        _ => "",
-    };
-    let listed: &str = match crate::engine::translate::listed_within_from(&d.price_check.listed_within).map(|w| w.option()) {
-        Some("1hour") => "1hour",
-        Some("3hours") => "3hours",
-        Some("12hours") => "12hours",
-        Some("1day") => "1day",
-        Some("3days") => "3days",
-        Some("1week") => "1week",
-        Some("2weeks") => "2weeks",
-        Some("1month") => "1month",
-        Some("2months") => "2months",
-        _ => "",
-    };
+    let sellers = sextant_core::ListingStatus::from_option(&d.price_check.status.trim().to_lowercase()).map_or("", |s| s.option());
+    let listed = crate::engine::translate::listed_within_from(&d.price_check.listed_within).map_or("", |w| w.option());
     col().w_full().gap(4.0)
         .child(section_title("Price check", ""))
         .child(toggle("Search as soon as the panel opens", "Off: review the filters first, then press Search. Easier on the trade site's rate limit.", d, |c| &mut c.price_check.auto_search))
@@ -1801,15 +1766,8 @@ fn input_access_line() -> String {
 
 /// Menu entry and autostart, as two switches that act at once (they are files, not settings).
 fn desktop_integration(s: &SettingsState) -> El {
-    let p = pal();
-    let switch = |label: &'static str, hint: &'static str, on: bool, key: &'static str, act: fn(&mut SettingsState)| {
-        let knob = el().size(14.0, 14.0).radius(7.0).fill(if on { p.on_accent } else { p.muted });
-        let track = row().size(34.0, 20.0).radius(10.0).px(3.0).center_y().fill(if on { p.accent } else { p.raised }).border(1.0, if on { p.accent } else { p.border_strong });
-        let track = if on { track.justify_end() } else { track };
-        line().key(key).cursor(rune::Cursor::Pointer).role("switch").label(label).checked(on).focusable(true).on_press(act).child(label_col(label, hint)).child(track.child(knob))
-    };
     col().w_full().gap(4.0)
-        .child(switch(crate::desktop::MENU_SWITCH.0, crate::desktop::MENU_SWITCH.1, s.installed.0, "install-menu", |s| {
+        .child(switch_row("install-menu".to_owned(), crate::desktop::MENU_SWITCH.0, crate::desktop::MENU_SWITCH.1, s.installed.0, |s| {
             let result = if s.installed.0 { crate::install::remove_menu_entry().map(|()| crate::desktop::MENU_REMOVED.to_owned()) } else { crate::install::install_menu_entry().map(|p| format!("Added {}", p.display())) };
             s.installed.0 = crate::install::menu_entry_installed();
             s.status = Some(match result {
@@ -1817,7 +1775,7 @@ fn desktop_integration(s: &SettingsState) -> El {
                 Err(e) => (e, false),
             });
         }))
-        .child(switch(crate::desktop::AUTOSTART_SWITCH.0, crate::desktop::AUTOSTART_SWITCH.1, s.installed.1, "install-autostart", |s| {
+        .child(switch_row("install-autostart".to_owned(), crate::desktop::AUTOSTART_SWITCH.0, crate::desktop::AUTOSTART_SWITCH.1, s.installed.1, |s| {
             let result = crate::install::set_autostart(!s.installed.1);
             s.installed.1 = crate::install::autostart_enabled();
             s.status = Some(match result {
@@ -1923,7 +1881,7 @@ fn view_in(s: &SettingsState, _: &mut Cx<SettingsState>) -> El {
         footer = footer.child(text(why).key("settings-restart-hint").font(theme::SMALL).color(p.warn));
     }
     footer = footer.child(spacer().key("settings-footer-gap"));
-    if s.needs_restart() {
+    if s.restart_reason().is_some() {
         footer = footer.child(theme::button("Restart Sextant", Btn::Normal).key("restart").on_press(|s: &mut SettingsState| {
             if let Some(app) = &s.app {
                 app.relaunch();

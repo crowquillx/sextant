@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use super::item_text::MARKS;
 use super::{Build, BuildError, BuildExtras, BuildItem, BuildOrigin, BuildSource, Gem, ItemSet, SkillGroup, TreeSpec, json_text, own_rune, slot_order};
 use crate::game::Game;
-use crate::tree::{PassiveTree, plain_text};
+use crate::tree::{PassiveTree, first_number, plain_text};
 
 /// One row of `character-window/get-characters`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,13 +32,19 @@ pub struct CharacterEntry {
     pub realm: Option<String>,
 }
 
-/// Parses the account's character list (`character-window/get-characters`), in the order the
-/// site gives it.
-pub fn parse_character_list(json: &str) -> Result<Vec<CharacterEntry>, BuildError> {
-    let value: Value = serde_json::from_str(json.trim()).map_err(|e| BuildError::Json(format!("the character list is not valid JSON ({e})")))?;
+/// One answer of the site; `subject` starts the message when it is not JSON (`the character list is`).
+fn site_json(text: &str, subject: &str) -> Result<Value, BuildError> {
+    let value: Value = serde_json::from_str(text.trim()).map_err(|e| BuildError::Json(format!("{subject} not valid JSON ({e})")))?;
     if let Some(error) = value.get("error") {
         return Err(BuildError::Json(format!("the site answered with an error: {}", error.get("message").and_then(Value::as_str).unwrap_or("no message"))));
     }
+    Ok(value)
+}
+
+/// Parses the account's character list (`character-window/get-characters`), in the order the
+/// site gives it.
+pub fn parse_character_list(json: &str) -> Result<Vec<CharacterEntry>, BuildError> {
+    let value = site_json(json, "the character list is")?;
     let rows = value.as_array().or_else(|| value.get("characters").and_then(Value::as_array)).ok_or_else(|| BuildError::Json("the character list is not a list".into()))?;
     Ok(rows
         .iter()
@@ -130,10 +136,6 @@ fn properties(item: &Map<String, Value>, key: &str) -> Vec<(String, String)> {
 
 fn value_of<'a>(properties: &'a [(String, String)], label: &str) -> Option<&'a str> {
     properties.iter().find(|(l, _)| l == label).map(|(_, v)| v.as_str())
-}
-
-fn first_number(text: &str) -> Option<u32> {
-    text.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty())?.parse().ok()
 }
 
 /// One item as a [`BuildItem`].
@@ -429,11 +431,7 @@ fn passive_tree(game: Game, p: &Map<String, Value>, tree: Option<&PassiveTree>, 
 /// the cursor) are left out, as Path of Building does.
 pub fn parse_character(game: Game, items_json: Option<&str>, passives_json: Option<&str>, tree: Option<&PassiveTree>) -> Result<Build, BuildError> {
     let parse = |text: &str, what: &str| -> Result<Map<String, Value>, BuildError> {
-        let value: Value = serde_json::from_str(text.trim()).map_err(|e| BuildError::Json(format!("the character's {what} are not valid JSON ({e})")))?;
-        if let Some(error) = value.get("error") {
-            return Err(BuildError::Json(format!("the site answered with an error: {}", error.get("message").and_then(Value::as_str).unwrap_or("no message"))));
-        }
-        match value {
+        match site_json(text, &format!("the character's {what} are"))? {
             Value::Object(map) => Ok(map),
             _ => Err(BuildError::Json(format!("the site has no {what} for this character (the profile or its characters tab may be private)"))),
         }

@@ -247,7 +247,6 @@ pub fn kind_color(kind: &str) -> Color {
         "enchant" => hex("#9fe3ff"),
         "rune" => hex("#8fe0c0"),
         "desecrated" => hex("#7fd66a"),
-        "prefix" | "suffix" | "explicit" => p.muted,
         _ => p.muted,
     }
 }

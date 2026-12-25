@@ -481,24 +481,10 @@ pub(crate) fn match_lines(data: &GameData, lines: &[String], ctx: &MatchContext)
     let mut out = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        let mut taken = None;
-        for len in (2..=(lines.len() - i).min(4)).rev() {
-            let joined = lines[i..i + len].join("\n");
-            if let Some(m) = find_stat(data, &joined, ctx) {
-                taken = Some((len, m));
-                break;
-            }
-        }
-        match taken {
-            Some((len, m)) => {
-                out.push((i..i + len, Some(m)));
-                i += len;
-            }
-            None => {
-                out.push((i..i + 1, find_stat(data, &lines[i], ctx)));
-                i += 1;
-            }
-        }
+        let hit = (1..=(lines.len() - i).min(4)).rev().find_map(|len| Some((len, find_stat(data, &lines[i..i + len].join("\n"), ctx)?)));
+        let (len, found) = hit.map_or((1, None), |(len, m)| (len, Some(m)));
+        out.push((i..i + len, found));
+        i += len;
     }
     out
 }

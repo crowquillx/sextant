@@ -11,10 +11,6 @@ fn schema(game: Game) -> FilterSchema {
     FilterSchema::from_json(game, &doc).unwrap()
 }
 
-fn suggest(game: Game, name: &str, profile: Profile) -> PriceQuery {
-    PriceQuery::suggest(&item(game, name), profile, &QueryDefaults::default())
-}
-
 fn sent(body: &Value, group: &str, id: &str) -> Value {
     body["query"]["filters"][group]["filters"][id].clone()
 }
@@ -50,7 +46,6 @@ fn every_filter_of_the_schema_can_be_emitted() {
                 sent(&body, &def.group, &def.id)
             };
             assert!(got.is_object(), "{:?} {}.{} is not emitted: {body}", game, def.group, def.id);
-            assert_eq!(Some(got.clone()), q.sent_filter(&def.group, &def.id), "sent_filter agrees with the body");
             match def.kind {
                 FilterKind::Range => assert_eq!(got, json!({ "min": 1, "max": 2 })),
                 FilterKind::Option => assert_eq!(got, json!({ "option": first_option.unwrap() })),
@@ -72,7 +67,7 @@ fn every_filter_of_the_schema_can_be_emitted() {
         for def in schema.filters().filter(|d| d.group != "status_filters") {
             let mut q = PriceQuery::empty(game, &QueryDefaults::default());
             q.set_filter(def, def.empty_value());
-            assert_eq!(q.sent_filter(&def.group, &def.id), None, "{}.{}", def.group, def.id);
+            assert!(sent(&q.to_trade_json(), &def.group, &def.id).is_null(), "{}.{}", def.group, def.id);
         }
     }
 }
@@ -122,6 +117,55 @@ fn typed_options_match_the_schema() {
             }
         }
     }
+}
+
+/// Whether the crate can produce this pseudo stat for some item, by summing modifiers, counting
+/// them, or from item properties.
+fn is_supported_pseudo(id: &str) -> bool {
+    const OTHER: &[&str] = &[
+        "pseudo.pseudo_count_resistances",
+        "pseudo.pseudo_count_elemental_resistances",
+        "pseudo.pseudo_number_of_enchant_mods",
+        "pseudo.pseudo_number_of_implicit_mods",
+        "pseudo.pseudo_number_of_prefix_mods",
+        "pseudo.pseudo_number_of_suffix_mods",
+        "pseudo.pseudo_number_of_affix_mods",
+        "pseudo.pseudo_number_of_crafted_prefix_mods",
+        "pseudo.pseudo_number_of_crafted_suffix_mods",
+        "pseudo.pseudo_number_of_crafted_mods",
+        "pseudo.pseudo_number_of_desecrated_prefix_mods",
+        "pseudo.pseudo_number_of_desecrated_suffix_mods",
+        "pseudo.pseudo_number_of_desecrated_mods",
+        "pseudo.pseudo_number_of_unrevealed_prefix_mods",
+        "pseudo.pseudo_number_of_unrevealed_suffix_mods",
+        "pseudo.pseudo_number_of_unrevealed_mods",
+        "pseudo.pseudo_number_of_empty_prefix_mods",
+        "pseudo.pseudo_number_of_empty_suffix_mods",
+        "pseudo.pseudo_number_of_empty_affix_mods",
+        "pseudo.pseudo_number_of_fractured_mods",
+        "pseudo.pseudo_number_of_notable_passive_skills",
+        "pseudo.pseudo_number_of_uses_remaining",
+        "pseudo.pseudo_has_influence_count",
+        "pseudo.pseudo_searing_implicit_tier",
+        "pseudo.pseudo_tangled_implicit_tier",
+        // Offered by the query builder straight from `ParsedItem::influences`.
+        "pseudo.pseudo_has_shaper_influence",
+        "pseudo.pseudo_has_elder_influence",
+        "pseudo.pseudo_has_crusader_influence",
+        "pseudo.pseudo_has_redeemer_influence",
+        "pseudo.pseudo_has_hunter_influence",
+        "pseudo.pseudo_has_warlord_influence",
+    ];
+    // Matched by text from properties, rooms, logbook areas or the item's own lines.
+    const PREFIXES: &[&str] = &[
+        "pseudo.pseudo_temple_",
+        "pseudo.pseudo_logbook_",
+        "pseudo.pseudo_jewellery_",
+        "pseudo.pseudo_map_",
+        "pseudo.pseudo_ritual_",
+        "pseudo.lake_",
+    ];
+    OTHER.contains(&id) || PREFIXES.iter().any(|p| id.starts_with(p)) || supported_pseudo_ids().any(|s| s == id)
 }
 
 /// Finding 14: every pseudo stat of both stats documents is accounted for.
@@ -440,8 +484,9 @@ fn equipment_properties_reach_the_query() {
     assert_eq!((&lvl.value, lvl.item_value), (&FilterValue::at_most(67.0), Some(67.0)));
     assert_eq!(q.filter("req_filters", "int").unwrap().item_value, Some(123.0));
     let mut with = q.clone();
-    with.filter_mut("req_filters", "int").unwrap().enabled = true;
-    with.filter_mut("socket_filters", "sockets").unwrap().enabled = true;
+    for (group, id) in [("req_filters", "int"), ("socket_filters", "sockets")] {
+        with.filters.extra.iter_mut().find(|f| f.group == group && f.id == id).unwrap().enabled = true;
+    }
     with.filters.sockets = RangeFilter::at_least(3.0);
     let body = with.to_trade_json();
     assert_eq!(sent(&body, "req_filters", "int"), json!({ "max": 123 }));
@@ -515,7 +560,7 @@ fn equipment_properties_reach_the_query() {
             found = true;
         }
     }
-    let _ = found;
+    assert!(found, "some fixture is catalysed jewellery");
 }
 
 /// Finding 13: Chronicle of Atzoatl rooms.
@@ -631,7 +676,7 @@ fn query_model_covers_price_groups_and_custom_stats() {
     let def = schema.find("misc_filters", "identified").unwrap();
     assert!(q.set_filter(def, FilterValue::bool(false)));
     assert_eq!(sent(&q.to_trade_json(), "misc_filters", "identified"), json!({ "option": "false" }));
-    q.remove_filter("misc_filters", "identified");
+    q.filters.extra.retain(|f| !(f.group == "misc_filters" && f.id == "identified"));
     assert!(sent(&q.to_trade_json(), "misc_filters", "identified").is_null());
     // The status can be set through the schema as well.
     assert!(q.set_filter(schema.find("status_filters", "status").unwrap(), FilterValue::Option("securable".into())));
@@ -772,8 +817,7 @@ fn bulk_exchange_quantity_stock_and_offers() {
     assert_eq!(resolve_exchange_paying(d, "", "Divine Orb", &usual[..1]).unwrap().have, vec!["chaos"], "nothing of it left: the game's usual");
     assert_eq!(resolve_exchange_paying(d, "chaos", "Divine Orb", &usual).unwrap().have, vec!["chaos"], "what was typed wins");
     // Have-currency choices come from the static document.
-    assert!(d.statics_in_group("Currency").any(|s| s.id == "mirror"));
-    assert_eq!(d.static_groups()[0], "Currency");
+    assert!(d.static_by_id("mirror").is_some());
     assert_eq!(default_exchange_have(Game::Poe2), vec!["exalted", "divine", "chaos"]);
 }
 

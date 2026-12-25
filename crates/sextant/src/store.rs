@@ -6,17 +6,13 @@
 //! atomic and keep the previous version as `.bak`.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::config::write_private;
+use crate::recover::unix_now;
 use crate::status;
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
 
 fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
@@ -24,7 +20,7 @@ fn file_name(path: &Path) -> String {
 
 /// Moves an unreadable file aside and returns where it went.
 pub fn quarantine(path: &Path) -> Option<PathBuf> {
-    let aside = path.with_file_name(format!("{}.bad-{}", file_name(path), now()));
+    let aside = path.with_file_name(format!("{}.bad-{}", file_name(path), unix_now()));
     std::fs::rename(path, &aside).ok().map(|()| aside)
 }
 

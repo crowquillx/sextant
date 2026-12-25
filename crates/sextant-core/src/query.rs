@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::Game;
 use crate::data::{GameData, ItemEntry, StatEntry};
-use crate::filters::{FilterDef, FilterOption, FilterSchema, FilterValue, SocketFilter, TradeFilter, num_json};
+use crate::filters::{FilterDef, FilterOption, FilterSchema, FilterValue, SocketFilter, TradeFilter, num_json, put_range};
 use crate::item::{DpsSummary, Influence, ModKind, Modifier, ParsedItem, Rarity, RollRange};
 use crate::stats::StatMatch;
 use crate::versions::{self, Says};
@@ -295,17 +295,10 @@ impl RangeFilter {
     }
 
     fn json(&self) -> Option<Value> {
-        if !self.enabled || (self.min.is_none() && self.max.is_none()) {
+        if !self.enabled {
             return None;
         }
-        let mut m = Map::new();
-        if let Some(v) = self.min {
-            m.insert("min".into(), num_json(v));
-        }
-        if let Some(v) = self.max {
-            m.insert("max".into(), num_json(v));
-        }
-        Some(Value::Object(m))
+        FilterValue::Range { min: self.min, max: self.max }.json()
     }
 }
 
@@ -1252,29 +1245,6 @@ impl PriceQuery {
         self.filters.extra.iter().find(|f| f.group == group && f.id == id)
     }
 
-    /// Mutable access to a filter of [`MiscFilters::extra`].
-    pub fn filter_mut(&mut self, group: &str, id: &str) -> Option<&mut TradeFilter> {
-        self.filters.extra.iter_mut().find(|f| f.group == group && f.id == id)
-    }
-
-    /// Removes every entry of [`MiscFilters::extra`] with this group and id.
-    pub fn remove_filter(&mut self, group: &str, id: &str) {
-        self.filters.extra.retain(|f| !(f.group == group && f.id == id));
-    }
-
-    /// What is currently sent for a filter of the schema, typed fields and extras merged; `None` when
-    /// the filter is not part of the request. Lets a generic "all filters" UI show every row's state.
-    pub fn sent_filter(&self, group: &str, id: &str) -> Option<Value> {
-        if group == "status_filters" && id == "status" {
-            return Some(option_json(self.status.option()));
-        }
-        let filters = match self.game {
-            Game::Poe1 => self.poe1_filters(),
-            Game::Poe2 => self.poe2_filters(),
-        };
-        filters.get(group)?.get("filters")?.get(id).cloned()
-    }
-
     /// Builds a query for `item` with filters pre-selected according to `profile`.
     pub fn suggest(item: &ParsedItem, profile: Profile, defaults: &QueryDefaults) -> PriceQuery {
         let game = item.game;
@@ -1292,10 +1262,7 @@ impl PriceQuery {
 
         let mut f = MiscFilters {
             category: item.category.clone(),
-            listed_within: defaults.listed_within,
-            price: PriceFilter { currency: defaults.price_currency.clone(), min: None, max: None },
-            collapse_by_account: defaults.collapse_by_account,
-            ..MiscFilters::default()
+            ..PriceQuery::empty(game, defaults).filters
         };
 
         // --- name / type -------------------------------------------------------------------
@@ -1478,7 +1445,6 @@ impl PriceQuery {
                         m.kind == ModKind::Enchant || s.value.is_none()
                     } else {
                         match m.kind {
-                            ModKind::Fractured => true,
                             ModKind::Explicit | ModKind::Desecrated => match tier {
                                 Some(t) => t <= 2,
                                 // Simple copy format has no tiers: jewels and flasks are defined by their
@@ -1811,12 +1777,7 @@ impl PriceQuery {
                     continue;
                 }
                 let mut value = Map::new();
-                if let Some(v) = s.min {
-                    value.insert("min".into(), num_json(v));
-                }
-                if let Some(v) = s.max {
-                    value.insert("max".into(), num_json(v));
-                }
+                put_range(&mut value, s.min, s.max);
                 if let Some(o) = s.option {
                     value.insert("option".into(), json!(o));
                 }
@@ -1858,12 +1819,7 @@ impl PriceQuery {
             g.insert("type".into(), json!(kind.api_type()));
             if kind.has_value() {
                 let mut value = Map::new();
-                if let Some(v) = group.min {
-                    value.insert("min".into(), num_json(v));
-                }
-                if let Some(v) = group.max {
-                    value.insert("max".into(), num_json(v));
-                }
+                put_range(&mut value, group.min, group.max);
                 if kind == StatGroupKind::Count && value.is_empty() {
                     value.insert("min".into(), json!(1));
                 }
@@ -1916,19 +1872,8 @@ impl PriceQuery {
     fn trade_group(&self, g: &mut Groups) {
         let f = &self.filters;
         g.put("trade_filters", "indexed", f.listed_within.map(|l| option_json(l.option())));
-        if f.price.currency.is_some() || f.price.min.is_some() || f.price.max.is_some() {
-            let mut m = Map::new();
-            if let Some(c) = &f.price.currency {
-                m.insert("option".into(), json!(c));
-            }
-            if let Some(v) = f.price.min {
-                m.insert("min".into(), num_json(v));
-            }
-            if let Some(v) = f.price.max {
-                m.insert("max".into(), num_json(v));
-            }
-            g.put("trade_filters", "price", Some(Value::Object(m)));
-        }
+        let price = FilterValue::OptionRange { option: f.price.currency.clone(), min: f.price.min, max: f.price.max };
+        g.put("trade_filters", "price", price.json());
         if f.collapse_by_account {
             g.put("trade_filters", "collapse", Some(option_json("true")));
         }

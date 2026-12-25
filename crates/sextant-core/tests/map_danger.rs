@@ -2,7 +2,7 @@
 
 mod common;
 
-use sextant_core::{Game, MapProfile, RuleSet, Severity, check_map, classify_map_line, default_danger_rules};
+use sextant_core::{Game, MapProfile, RuleSet, Severity, classify_map_line};
 
 fn map_fixtures(game: Game) -> Vec<(String, String)> {
     common::all_fixtures(game).into_iter().filter(|(name, _)| name.starts_with("map_") || name.starts_with("waystone_")).collect()
@@ -63,7 +63,7 @@ fn every_annotated_fixture_line_is_classified() {
 #[test]
 fn real_map_is_rated() {
     let item = common::item(Game::Poe1, "map_terror_grind");
-    let check = check_map(&item, &default_danger_rules(Game::Poe1));
+    let check = RuleSet::defaults(Game::Poe1).check(&item);
     let rated: Vec<(&str, Severity)> = check.dangers.iter().map(|w| (w.rule_id.as_str(), w.severity)).collect();
     assert_eq!(rated, [("reflect-physical", Severity::Deadly), ("power-charges", Severity::Info), ("crit-resist", Severity::Info), ("impale", Severity::Info), ("temporary-revive", Severity::Info)]);
     assert_eq!(check.worst, Some(Severity::Deadly));
@@ -75,7 +75,7 @@ fn real_map_is_rated() {
     let mut profile = MapProfile::default();
     profile.ignore.insert("reflect-physical".into());
     profile.wanted.insert("temporary-revive".into());
-    let check = profile.rule_set(Game::Poe1).unwrap().check(&item);
+    let check = RuleSet::lenient(profile.danger_rules(Game::Poe1)).0.check(&item);
     assert_eq!(check.worst, Some(Severity::Info));
     assert_eq!(check.good.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["Rare monsters in area Temporarily Revive on death"]);
     assert!(check.dangers.iter().all(|w| w.rule_id != "reflect-physical"));
@@ -85,7 +85,7 @@ fn real_map_is_rated() {
 #[test]
 fn real_waystone_is_rated() {
     let item = common::item(Game::Poe2, "waystone_barren_frontier");
-    let check = check_map(&item, &default_danger_rules(Game::Poe2));
+    let check = RuleSet::defaults(Game::Poe2).check(&item);
     assert_eq!(check.dangers[0].rule_id, "penetration");
     assert_eq!(check.dangers[0].severity, Severity::Warning);
     // Seven of the eight modifiers are reported; "more Monster Life" is only recognised.
@@ -93,7 +93,7 @@ fn real_waystone_is_rated() {
     assert!(check.unknown.is_empty());
 
     let item = common::item(Game::Poe2, "waystone_putrid_navigation");
-    let check = check_map(&item, &default_danger_rules(Game::Poe2));
+    let check = RuleSet::defaults(Game::Poe2).check(&item);
     let good: Vec<&str> = check.good.iter().map(|w| w.rule_id.as_str()).collect();
     assert_eq!(good, ["more-magic-monsters", "more-rare-monsters"]);
     assert_eq!(check.worst, Some(Severity::Warning));
@@ -101,5 +101,5 @@ fn real_waystone_is_rated() {
     // An unknown line is reported as unknown, not as safe.
     let mut odd = item.clone();
     odd.modifiers[0].text = "Players are followed by a Friendly Llama".into();
-    assert_eq!(check_map(&odd, &default_danger_rules(Game::Poe2)).unknown, [0]);
+    assert_eq!(RuleSet::defaults(Game::Poe2).check(&odd).unknown, [0]);
 }

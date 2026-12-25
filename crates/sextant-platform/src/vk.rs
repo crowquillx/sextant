@@ -239,7 +239,6 @@ pub(crate) fn scancode_us(key: Key) -> Option<(u16, bool)> {
 
 /// The virtual-key code a US QWERTY layout gives the character key at
 /// evdev position `code` (`VK_OEM_*` for punctuation).
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn us_char_vk(code: u16) -> Option<u16> {
     const OEM: &[(u16, u16)] = &[
         (12, 0xBD), // -  VK_OEM_MINUS
@@ -272,7 +271,6 @@ pub(crate) fn named_vk(named: NamedKey) -> u16 {
 }
 
 /// Whether a scan code needs `KEYEVENTF_EXTENDEDKEY`.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn is_extended(scancode: u16) -> bool {
     scancode & 0xFF00 == EXTENDED
 }

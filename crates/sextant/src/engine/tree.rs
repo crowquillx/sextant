@@ -416,11 +416,11 @@ pub fn tree_view_with(build: &Build, shown: &TreeShown, tree: &PassiveTree, labe
 
     // Everything the drawing cannot show, said once each. Missing passives lead.
     let mut notes = Vec::new();
-    if layout.unknown_allocated > 0 {
-        notes.push(if layout.unknown_allocated == 1 {
+    if !layout.unknown_ids.is_empty() {
+        notes.push(if layout.unknown_ids.len() == 1 {
             format!("1 of this build's passives is not in tree {version} and is not drawn.")
         } else {
-            format!("{} of this build's passives are not in tree {version} and are not drawn.", layout.unknown_allocated)
+            format!("{} of this build's passives are not in tree {version} and are not drawn.", layout.unknown_ids.len())
         });
     }
     // Files of the Ruthless tree exist from 3.24 on.

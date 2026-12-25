@@ -59,12 +59,6 @@ impl LogLocation {
         let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file());
         Self { game, path, source, exists: meta.is_some(), modified: meta.as_ref().and_then(|m| m.modified().ok()), size: meta.as_ref().map(|m| m.len()) }
     }
-
-    /// Reads the file's size and modification time again (the list returned by
-    /// [`locate_logs`] is a snapshot).
-    pub fn refresh(&mut self) {
-        *self = Self::new(self.game, std::mem::take(&mut self.path), self.source);
-    }
 }
 
 /// The log to follow for a game when several installs were found: an explicit override
@@ -76,11 +70,6 @@ pub fn pick_log(locations: &[LogLocation], game: Game) -> Option<&LogLocation> {
         .find(|l| l.source == LocationSource::Override)
         .or_else(|| of_game().filter(|l| l.exists).max_by_key(|l| l.modified))
         .or_else(|| of_game().next())
-}
-
-/// The log written to most recently among all games: the game being played right now.
-pub fn most_recent_log(locations: &[LogLocation]) -> Option<&LogLocation> {
-    locations.iter().filter(|l| l.exists).max_by_key(|l| l.modified)
 }
 
 const STEAM_ROOTS: &[&str] = &[
@@ -385,12 +374,6 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir)
         .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect())
         .unwrap_or_default()
-}
-
-/// Guesses the game from an explicit path (`…/Path of Exile 2/logs/Client.txt`).
-pub fn guess_game(path: &Path) -> Game {
-    let squashed: String = path.to_string_lossy().chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
-    if squashed.contains("pathofexile2") || squashed.contains("poe2") { Game::Poe2 } else { Game::Poe1 }
 }
 
 /// Discovers log files below the given home directory. `overrides` are explicit
@@ -715,12 +698,11 @@ mod tests {
         let steam_log = home.join(".local/share/Steam/steamapps/common/Path of Exile/logs/Client.txt");
         touch(&steam_log);
         let custom = home.join("custom/Path of Exile 2/logs/Client.txt");
-        let found = locate_logs_in(home, &[(Game::Poe1, steam_log.clone()), (guess_game(&custom), custom.clone())]);
+        let found = locate_logs_in(home, &[(Game::Poe1, steam_log.clone()), (Game::Poe2, custom.clone())]);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].source, LocationSource::Override);
         assert_eq!(found[0].path, steam_log);
         assert_eq!((found[1].game, found[1].exists), (Game::Poe2, false));
-        assert_eq!(guess_game(Path::new("/x/Path of Exile/logs/Client.txt")), Game::Poe1);
     }
 
     #[test]
@@ -750,18 +732,12 @@ mod tests {
         let picked = pick_log(&found, Game::Poe1).unwrap();
         assert_eq!((picked.path.clone(), picked.size), (wine.clone(), Some(11)));
         assert_eq!(pick_log(&found, Game::Poe2).unwrap().path, poe2);
-        assert_eq!(most_recent_log(&found).unwrap().path, wine);
         // An override always wins, even when it does not exist yet.
         let custom = home.path().join("custom/Client.txt");
         let found = locate_logs_in(home.path(), &[(Game::Poe1, custom.clone())]);
         let picked = pick_log(&found, Game::Poe1).unwrap();
         assert_eq!((picked.path.clone(), picked.exists, picked.modified), (custom, false, None));
-        // The snapshot can be refreshed.
-        let mut loc = found.iter().find(|l| l.path == steam).unwrap().clone();
-        fs::write(&steam, b"now this one").unwrap();
-        loc.refresh();
-        assert_eq!(loc.size, Some(12));
-        assert!(pick_log(&[], Game::Poe1).is_none() && most_recent_log(&[]).is_none());
+        assert!(pick_log(&[], Game::Poe1).is_none());
     }
 
     #[test]

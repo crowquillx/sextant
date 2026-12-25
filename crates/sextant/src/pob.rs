@@ -15,11 +15,11 @@ pub fn install(cfg: &Config, game: Game) -> Option<Install> {
 }
 
 /// `install`, not started yet: it starts with the first build loaded.
-pub fn open(install: Install) -> Option<Pob> {
-    let command = WorkerCommand::current_exe().ok()?;
+pub fn open(install: Install) -> std::io::Result<Pob> {
+    let command = WorkerCommand::current_exe()?;
     // PoB's own user folder (settings, saved builds) is pointed at a folder that doesn't exist,
     // so it starts with its defaults and has nowhere to save anything.
-    Some(Pob::new(install, command).with_user_dir(Config::cache_dir().join("pob-user-unused")))
+    Ok(Pob::new(install, command).with_user_dir(Config::cache_dir().join("pob-user-unused")))
 }
 
 const HELP: &str = "\
@@ -125,8 +125,7 @@ fn check(args: &[String]) -> Result<(), String> {
         None => install(&cfg, game).ok_or("no Path of Building found for this game; set its folder with --pob or in Settings")?,
     };
     eprintln!("Path of Building {} in {}", install.version, install.root.display());
-    let command = WorkerCommand::current_exe().map_err(|e| e.to_string())?;
-    let mut pob = Pob::new(install, command).with_user_dir(Config::cache_dir().join("pob-user-unused"));
+    let mut pob = open(install).map_err(|e| e.to_string())?;
     let base = pob.load_build(&build).map_err(|e| e.to_string())?;
     println!(
         "{} {}, main skill {}",
@@ -149,7 +148,8 @@ fn number(unit: Unit, v: f64) -> String {
     }
 }
 
-fn thousands(v: f64) -> String {
+/// `v` with a comma between each three digits: 1,204,311.
+pub(crate) fn thousands(v: f64) -> String {
     let s = format!("{:.0}", v.abs());
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {

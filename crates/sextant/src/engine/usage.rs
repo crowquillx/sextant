@@ -2,7 +2,7 @@
 //! deleted when they are switched off. What they are is in [`sextant_net::usage`].
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use sextant_net::NetError;
 use sextant_net::ninja::NinjaClient;
@@ -12,6 +12,7 @@ use super::Engine;
 use super::price::{Done, spawn};
 use super::Msg;
 use crate::config::Config;
+use crate::recover::unix_now;
 
 /// How often the counts are saved and the day is looked at.
 const LOOK: Duration = Duration::from_secs(60);
@@ -64,10 +65,6 @@ fn take_pending() {
         // One that cannot be read is no count of anything; it is not tried again.
         let _ = std::fs::remove_file(&file);
     }
-}
-
-pub fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 impl Engine {

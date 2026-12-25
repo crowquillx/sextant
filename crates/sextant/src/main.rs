@@ -444,7 +444,7 @@ fn run() -> i32 {
                 .options(passive)
                 .sizing(ContentSizing::Fit)
                 .wayland_layer(WaylandLayer::Overlay),
-            hud::ToastState { text: String::new(), tone: ui::model::Tone::Neutral, busy: false },
+            hud::ToastState { text: String::new(), tone: ui::model::Tone::Neutral },
         );
 
         let handle = app.handle();
