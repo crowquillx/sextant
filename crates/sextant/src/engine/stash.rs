@@ -768,6 +768,9 @@ fn same_account(a: &str, b: &str) -> bool {
     normalize_account_name(a).eq_ignore_ascii_case(&normalize_account_name(b))
 }
 
+/// Research prototype: a tab lost to the connection or a server error is asked for again.
+pub static RETRY_DROPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Reads the stash as the settings ask: the session is checked first, then the chosen tabs (or
 /// all of them) are read, waiting out the site's rate limit when it asks, then the league's
 /// characters. Whatever could not be read is listed with its reason instead of being left out
@@ -803,11 +806,19 @@ pub fn read_stash(client: &StashClient, account: &str, league: &str, only_tabs: 
         client.fetch_tabs_listed(account, league, listing, &wanted, &mut progress).map_err(|e| fail(&e))?
     };
     let mut waited = Duration::ZERO;
+    let (mut tries, mut lost_at) = (0u32, usize::MAX);
     while let Some(stop) = &fetch.stopped {
         if matches!(stop.error, Some(NetError::SessionExpired)) {
             return Err(StashError { expired: true, text: net_text(&NetError::SessionExpired) });
         }
-        let Some(wait) = stop.retry_after.map(|w| w + Duration::from_secs(1)) else { break };
+        let lost = RETRY_DROPS.load(std::sync::atomic::Ordering::Relaxed) && matches!(stop.error, Some(NetError::Offline(_) | NetError::Http { status: 500..=599, .. }));
+        if lost {
+            // Tries start over whenever a tab got through.
+            tries = if stop.remaining.len() == lost_at { tries + 1 } else { 1 };
+            lost_at = stop.remaining.len();
+        }
+        let again = (lost && tries <= 5).then(|| Duration::from_secs(1 << tries));
+        let Some(wait) = stop.retry_after.map(|w| w + Duration::from_secs(1)).or(again) else { break };
         if waited + wait > MAX_WAIT {
             break;
         }
