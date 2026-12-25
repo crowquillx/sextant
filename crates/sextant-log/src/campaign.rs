@@ -805,7 +805,12 @@ mod tests {
             ("Oriana's Dream", "Oriana", "g6_5", "Oriana"),
             ("Nexus of Nightmare", "The Beast", "g6_6_2", "the Beast"),
         ];
-        let sheet = sextant_core::sheets::sheet(Game::Poe2, "permanent-bonuses").unwrap();
+        // Read from the file: this crate alone is built without the wiki sheets.
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../sextant-core/src/sheets/wiki_cc_by_nc_sa.json");
+        let mut file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let sheet = file["sheets"].as_array_mut().unwrap().iter_mut().find(|s| s["id"] == "permanent-bonuses").unwrap().take();
+        let sheet: sextant_core::sheets::Sheet = serde_json::from_value(sheet).unwrap();
+        assert_eq!(sheet.game, Game::Poe2);
         assert_eq!(sheet.rows.len(), BONUSES.len());
         for row in &sheet.rows {
             let how = &row.cells[1];

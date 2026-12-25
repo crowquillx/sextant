@@ -1440,8 +1440,7 @@ impl Engine {
         }
         let Some(ninja) = self.ninja.clone() else { return };
         let ctx = self.g_mut(game);
-        // The league was changed during its first load: its old prices are not this one's.
-        ctx.prices.take_if(|p| p.is_refreshing() && p.league != league);
+        price::drop_other_league(&mut ctx.prices, &league);
         // Every view that finds no prices asks for them, also the one that shows a failed load.
         if ctx.prices_loading || !ctx.prices_hold.allows(&league, Instant::now()) {
             return;
