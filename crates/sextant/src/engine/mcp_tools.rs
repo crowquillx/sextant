@@ -19,13 +19,13 @@ use sextant_log::campaign::{self, Bandit, RouteOptions};
 use sextant_net::builds::BuildFetcher;
 use sextant_net::repoe::RepoeClient;
 use sextant_net::treedata::TreeClient;
-use sextant_net::{ClientConfig, DataCache, DataKind, NetError, NinjaClient, PriceIndex, TradeClient, is_private_league};
+use sextant_net::{ClientConfig, DataCache, DataKind, LoadedData, NetError, NinjaClient, PriceIndex, TradeClient, is_private_league};
 
 use super::build::{Library, Shown, build_view_with, tree_spec};
 use super::craft::CraftOp;
 use super::listing::fmt_span;
 use super::mcp_review::{self, PobDesk};
-use super::price::{Body, Found, Results, error_text, ninja_estimate, query_defaults, results_view, run_search, start_profile, suggest_query, trade_estimate, unique_candidates};
+use super::price::{Body, Found, Results, error_text, ninja_estimate, query_defaults, results_view, run_search, spawn, start_profile, suggest_query, trade_estimate, unique_candidates};
 use super::reference::modref_view;
 use super::tools::{ToolsState, build_rules, check_item};
 use super::translate::{self, ViewCtx};
@@ -1125,7 +1125,8 @@ pub struct Live {
     clients: [Arc<TradeClient>; 2],
     ninja: Option<NinjaClient>,
     /// One lock for all of it: a second call waits for a download the first one started.
-    loaded: Mutex<Loaded>,
+    /// What a saved copy stands in for is put here once it is downloaded.
+    loaded: Arc<Mutex<Loaded>>,
     pob: PobDesk,
 }
 
@@ -1146,14 +1147,18 @@ impl Live {
             price_cache: DataCache::for_prices(Config::cache_dir()),
             net,
             cfg,
-            loaded: Mutex::new(Loaded::default()),
+            loaded: Arc::default(),
             pob: PobDesk::default(),
         }
     }
 
     fn loaded(&self) -> std::sync::MutexGuard<'_, Loaded> {
-        self.loaded.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.loaded)
     }
+}
+
+fn lock(loaded: &Mutex<Loaded>) -> std::sync::MutexGuard<'_, Loaded> {
+    loaded.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Sources for Live {
@@ -1172,10 +1177,16 @@ impl Sources for Live {
         {
             return Ok(d.clone());
         }
-        let client = &self.clients[game as usize];
-        let doc = |kind| self.cache.trade_data(client, kind).map_err(|e| error_text(&e));
-        let (stats, items, statics) = (doc(DataKind::Stats)?, doc(DataKind::Items)?, doc(DataKind::Static)?);
-        let data = Arc::new(GameData::from_json(game, &stats.body, &items.body, &statics.body).map_err(|e| e.to_string())?);
+        // As in the app, lists on disk serve however old they are while newer ones are downloaded.
+        let (client, cache, loaded) = (self.clients[game as usize].clone(), self.cache.clone(), self.loaded.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn("mcp-lists", move || match cache.game_data(&client, true, |saved| drop(tx.send(Ok(saved)))) {
+            Ok(LoadedData { data: Some(new), refreshed: true, .. }) => lock(&loaded).data[game as usize] = Some((Arc::from(new), Instant::now())),
+            Ok(LoadedData { data: Some(data), .. }) => drop(tx.send(Ok(data))),
+            Ok(_) => {}
+            Err(e) => drop(tx.send(Err(error_text(&e)))),
+        });
+        let data: Arc<GameData> = Arc::from(rx.recv().map_err(|_| "the trade lists could not be read")??);
         l.data[game as usize] = Some((data.clone(), Instant::now()));
         Ok(data)
     }
@@ -1185,7 +1196,18 @@ impl Sources for Live {
         let i = game as usize;
         if !l.filters_tried[i] {
             l.filters_tried[i] = true;
-            l.filters[i] = self.cache.trade_data(&self.clients[i], DataKind::Filters).ok().and_then(|doc| FilterSchema::from_json(game, &doc.body).ok()).map(Arc::new);
+            let load = move |cache: &DataCache, client: &TradeClient| {
+                let doc = cache.trade_data(client, DataKind::Filters).ok()?;
+                FilterSchema::from_json(game, &doc.body).ok().map(Arc::new)
+            };
+            l.filters[i] = load(&self.cache.clone().with_max_age(Duration::MAX), &self.clients[i]);
+            let (client, cache, loaded) = (self.clients[i].clone(), self.cache.clone(), self.loaded.clone());
+            // Costs a request only when the copy just read is past its age.
+            spawn("mcp-filters", move || {
+                if let Some(new) = load(&cache, &client) {
+                    lock(&loaded).filters[i] = Some(new);
+                }
+            });
         }
         l.filters[i].clone()
     }
@@ -1612,5 +1634,91 @@ mod tests {
         assert_eq!(by_id.unwrap()["visits"][0]["zone"], visit["zone"]);
         let (out, _) = call(Fixtures::new(), "campaign_step", json!({ "zone": "Atlantis", "game": "poe2" }));
         assert!(out.is_err());
+    }
+
+    /// A trade site that answers only once it is let; counts what it is asked.
+    #[derive(Default)]
+    struct Site {
+        open: (Mutex<bool>, std::sync::Condvar),
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Site {
+        fn open(&self) {
+            *self.open.0.lock().unwrap() = true;
+            self.open.1.notify_all();
+        }
+    }
+
+    /// The lists with one currency of that name.
+    fn list(name: &str, currency: &str) -> String {
+        match name {
+            "stats" => r#"{"result":[{"id":"explicit","label":"Explicit","entries":[{"id":"explicit.stat_1","text":"Cannot be Frozen","type":"explicit"}]}]}"#.into(),
+            "items" => r#"{"result":[{"id":"armour","label":"Armour","entries":[{"type":"Astral Plate"}]}]}"#.into(),
+            "filters" => format!(r#"{{"result":[{{"id":"type_filters","filters":[{{"id":"{currency}"}}]}}]}}"#),
+            _ => format!(r#"{{"result":[{{"id":"Currency","label":"Currency","entries":[{{"id":"{currency}","text":"{currency}"}}]}}]}}"#),
+        }
+    }
+
+    impl sextant_net::Transport for Site {
+        fn execute(&self, req: &sextant_net::HttpRequest) -> Result<sextant_net::HttpResponse, NetError> {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let shut = self.open.0.lock().unwrap();
+            let (_open, late) = self.open.1.wait_timeout_while(shut, Duration::from_secs(5), |open| !*open).unwrap();
+            if late.timed_out() {
+                return Err(NetError::Offline("no answer".into()));
+            }
+            Ok(sextant_net::HttpResponse { status: 200, headers: Vec::new(), body: list(req.url.rsplit('/').next().unwrap(), "new") })
+        }
+    }
+
+    /// The tools on that site, with a folder of their own.
+    fn live(site: &Arc<Site>, dir: &std::path::Path, max_age: Duration) -> Live {
+        let limiter = Arc::new(sextant_net::RateLimiter::new(Default::default()));
+        let client = Arc::new(TradeClient::with_parts(Game::Poe1, ClientConfig::default(), site.clone(), limiter));
+        Live { clients: [client.clone(), client], cache: DataCache::new(dir).with_max_age(max_age), ninja: None, ..Live::new(Config::default()) }
+    }
+
+    fn until(what: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !what() {
+            assert!(start.elapsed() < Duration::from_secs(20), "it never came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn saved_trade_lists_serve_while_newer_ones_are_downloaded() {
+        let dir = std::env::temp_dir().join(format!("sextant-mcp-lists-{}", std::process::id()));
+        let cache = DataCache::new(&dir);
+        let names = ["stats", "items", "static", "filters"];
+        for name in names {
+            cache.write(&format!("poe1_{name}"), &list(name, "old")).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+
+        let has = |live: &Live, id: &str| live.trade_data(Game::Poe1).unwrap().static_by_id(id).is_some();
+        let filter = |live: &Live, id: &str| format!("{:?}", live.filters(Game::Poe1).unwrap()).contains(id);
+        let site = Arc::new(Site::default());
+        let old = live(&site, &dir, Duration::ZERO);
+        // The site has answered nothing yet.
+        assert!(has(&old, "old") && filter(&old, "old"));
+        site.open();
+        until(|| has(&old, "new") && filter(&old, "new"));
+        assert_eq!(site.asked.load(std::sync::atomic::Ordering::SeqCst), 4);
+
+        // Fresh lists cost nothing; without all of them, or with a broken one, the site is asked first.
+        let site = Arc::new(Site::default());
+        site.open();
+        let week = Duration::from_secs(7 * 86_400);
+        assert!(has(&live(&site, &dir, week), "new"));
+        assert_eq!(site.asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+        cache.write("poe1_static", "{\"result\":[").unwrap();
+        assert!(has(&live(&site, &dir, week), "new"));
+        assert_eq!(site.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        std::fs::remove_file(dir.join("poe1_stats.json")).unwrap();
+        assert!(has(&live(&site, &dir, week), "new"));
+        assert_eq!(site.asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
