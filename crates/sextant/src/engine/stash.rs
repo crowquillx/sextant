@@ -1086,12 +1086,17 @@ pub struct Saved {
 }
 
 /// The prices to value a reading with, unless the league or the account (`now`) is no longer the
-/// one that was read (`then`): such a reading is dropped.
+/// one that was read (`then`): such a reading is dropped. So is one that ends while there are only
+/// old prices to go by for the moment, as after a change to another league and back.
 fn usable_prices(prices: Option<&Arc<PriceIndex>>, then: (&str, &str), now: (&str, &str)) -> Result<Arc<PriceIndex>, &'static str> {
     if !same_account(then.1, now.1) {
         return Err("The account changed while the stash was being read; refresh again.");
     }
-    prices.filter(|p| then.0 == now.0 && p.league == then.0).cloned().ok_or("The league changed while the stash was being read; refresh again.")
+    let prices = prices.filter(|p| then.0 == now.0 && p.league == then.0).ok_or("The league changed while the stash was being read; refresh again.")?;
+    if prices.is_refreshing() {
+        return Err("Prices from poe.ninja were still loading when the stash had been read; refresh again in a moment.");
+    }
+    Ok(prices.clone())
 }
 
 /// Values what a refresh brought back, adds it to the history and saves both that and the tab
@@ -1666,7 +1671,8 @@ impl Engine {
             self.refresh_stash_view();
             return false;
         };
-        if self.g(Game::Poe1).prices.is_none() {
+        // Old prices to go by for the moment are no measure for a reading that is kept.
+        if self.g(Game::Poe1).prices.as_ref().is_none_or(|p| p.is_refreshing()) {
             self.refresh_prices(Game::Poe1);
             let league = self.league(Game::Poe1);
             // poe.ninja has nothing for a private league: no amount of waiting brings prices.
@@ -2066,6 +2072,20 @@ mod tests {
         assert!(of(None, "Standard", ACCOUNT).is_err());
         // The new league's prices can be in before the settings say so, and the other way round.
         assert!(usable_prices(Some(&p), ("Hardcore", ACCOUNT), ("Hardcore", ACCOUNT)).is_err());
+    }
+
+    #[test]
+    fn a_reading_that_ends_while_prices_are_refreshing_is_dropped() {
+        let usable = |p: PriceIndex| usable_prices(Some(&Arc::new(p)), ("Standard", ACCOUNT), ("Standard", ACCOUNT)).map(|_| ());
+        // The saved copy, to go by until the refresh has ended.
+        let mut kept = prices();
+        kept.stale = true;
+        assert!(kept.is_refreshing());
+        assert!(usable(kept.clone()).unwrap_err().contains("still loading"));
+        // Once it has failed, the old prices are the best there are; new ones are used as ever.
+        kept.refresh_error = Some("no answer".into());
+        assert_eq!(usable(kept), Ok(()));
+        assert_eq!(usable(prices()), Ok(()));
     }
 
     #[test]

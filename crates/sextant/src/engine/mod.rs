@@ -1440,19 +1440,16 @@ impl Engine {
         }
         let Some(ninja) = self.ninja.clone() else { return };
         let ctx = self.g_mut(game);
+        // The league was changed during its first load: its old prices are not this one's.
+        ctx.prices.take_if(|p| p.is_refreshing() && p.league != league);
         // Every view that finds no prices asks for them, also the one that shows a failed load.
         if ctx.prices_loading || !ctx.prices_hold.allows(&league, Instant::now()) {
             return;
         }
         ctx.prices_loading = true;
+        let none_yet = price::none_loaded(ctx.prices.as_deref(), &league);
         let (cache, bus) = (self.px.price_cache.clone(), self.bus.clone());
-        price::spawn("prices", move || {
-            let (result, wait) = match ninja.price_index_cached(&cache, game, &league) {
-                Ok((index, failed)) => (Ok(Box::new(index)), failed.as_ref().map(price::price_wait)),
-                Err(e) => (Err(e.to_string()), Some(price::price_wait(&e))),
-            };
-            bus.post(Msg::Done(Done::Prices { game, league, result, wait }));
-        });
+        price::spawn("prices", move || price::load_prices(&ninja, &cache, game, league, none_yet, |done| bus.post(Msg::Done(done))));
     }
 
     /// Puts newly loaded trade data to use.

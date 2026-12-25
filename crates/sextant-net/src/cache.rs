@@ -4,6 +4,7 @@ use crate::error::NetError;
 use crate::trade::{DataKind, TradeClient};
 use sextant_core::GameData;
 use std::fs;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -109,6 +110,24 @@ impl DataCache {
             return Err(e.into());
         }
         Ok(())
+    }
+
+    /// Replaces `from`, found near the start of an entry, with the equally long `to`, leaving
+    /// the rest of the file alone. `false` when that is not possible; nothing has changed then.
+    ///
+    /// Not atomic like [`DataCache::write`]: only for a text that stays valid when cut anywhere
+    /// between old and new, such as a number.
+    pub(crate) fn patch_head(&self, key: &str, from: &str, to: &str) -> bool {
+        let patch = || -> std::io::Result<bool> {
+            let mut file = fs::File::options().read(true).write(true).open(self.path(key))?;
+            let mut head = Vec::new();
+            (&mut file).take(4096).read_to_end(&mut head)?;
+            let Some(at) = head.windows(from.len()).position(|w| w == from.as_bytes()).filter(|_| from.len() == to.len()) else { return Ok(false) };
+            file.seek(SeekFrom::Start(at as u64))?;
+            file.write_all(to.as_bytes())?;
+            Ok(true)
+        };
+        patch().unwrap_or(false)
     }
 
     /// Removes an entry.
@@ -406,6 +425,19 @@ mod tests {
         assert_eq!(DataCache::for_prices(dir.path()).max_age(), Duration::from_secs(15 * 60));
         assert_eq!(DataCache::new(dir.path()).max_age(), DEFAULT_DATA_MAX_AGE);
         assert!(DEFAULT_PRICE_MAX_AGE < DEFAULT_DATA_MAX_AGE);
+    }
+
+    #[test]
+    fn a_patch_fits_exactly_or_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DataCache::new(dir.path());
+        assert!(!cache.patch_head("k", "1", "2"), "no file");
+        let far = format!("{}42", " ".repeat(5000));
+        for (body, from, to, after) in [("a:10,b", ":10,", ":11,", "a:11,b"), ("a:99,b", ":99,", ":100,", "a:99,b"), ("a:10,b", ":7,", ":8,", "a:10,b"), (far.as_str(), "42", "43", far.as_str())] {
+            cache.write("k", body).unwrap();
+            assert_eq!(cache.patch_head("k", from, to), body != after);
+            assert_eq!(cache.read("k").unwrap().body, after);
+        }
     }
 
     #[test]

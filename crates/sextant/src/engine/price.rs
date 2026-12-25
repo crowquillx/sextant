@@ -21,7 +21,7 @@ use super::{Engine, translate};
 use crate::action::Action;
 use crate::bus::Msg;
 use crate::ui::model::*;
-use crate::ui::panel::Tab;
+use crate::ui::panel::{PanelState, Tab};
 
 /// A finished background job.
 pub enum Done {
@@ -32,6 +32,8 @@ pub enum Done {
     /// `wait`: poe.ninja did not answer (old prices may have been used instead); how long to
     /// leave it alone.
     Prices { game: Game, league: String, result: Result<Box<PriceIndex>, String>, wait: Option<Duration> },
+    /// The old prices on disk, to go by while [`Done::Prices`] is still on its way.
+    KeptPrices { game: Game, index: Arc<PriceIndex> },
     /// A search came back. `serial` tells the searches of one check apart (see [`Check::serial`]).
     Found { market: bool, generation: u64, serial: u64, result: Result<Found, NetError> },
     /// More listings of the search `search`: how many ids were asked for, and what came back.
@@ -646,7 +648,8 @@ pub fn ninja_estimate(item: &ParsedItem, prices: &PriceIndex) -> Result<Estimate
         notes.push("The modifiers of this unique differ from one to the next, and poe.ninja has one price for all of them. Go by the listings with yours.".to_owned());
     }
     if prices.stale {
-        notes.push(format!("These prices are {}; refreshing them failed.", prices_age(prices).unwrap_or_else(|| "of unknown age".to_owned())));
+        let why = if prices.is_refreshing() { "newer ones are being loaded" } else { "refreshing them failed" };
+        notes.push(format!("These prices are {}; {why}.", prices_age(prices).unwrap_or_else(|| "of unknown age".to_owned())));
     }
     Ok(Estimate {
         source: "poe.ninja".into(),
@@ -701,12 +704,11 @@ pub fn price_footer(index: &PriceIndex) -> (String, Tone) {
     };
     let mut parts = vec![format!("poe.ninja · {} · prices {age}", index.league)];
     let mut tone = Tone::Neutral;
-    if index.stale {
+    if let Some(e) = index.refresh_error.as_ref().filter(|_| index.stale) {
         tone = Tone::Warn;
-        parts.push(match &index.refresh_error {
-            Some(e) => format!("out of date: refreshing failed ({e})"),
-            None => "out of date: refreshing failed".to_owned(),
-        });
+        parts.push(format!("out of date: refreshing failed ({e})"));
+    } else if index.is_refreshing() {
+        parts.push("loading newer ones".to_owned());
     }
     if !index.type_errors.is_empty() {
         tone = Tone::Warn;
@@ -730,6 +732,44 @@ pub fn price_footer(index: &PriceIndex) -> (String, Tone) {
 /// soon.
 pub(super) fn price_wait(e: &NetError) -> Duration {
     if e.is_offline() { Duration::from_secs(2 * 60) } else { super::PRICE_REFRESH.max(e.retry_after().unwrap_or_default()) }
+}
+
+/// Whether no prices of `league` are loaded, only none at all or another league's.
+pub(super) fn none_loaded(loaded: Option<&PriceIndex>, league: &str) -> bool {
+    loaded.is_none_or(|p| p.league != league)
+}
+
+/// Loads a league's prices on a worker thread: always ends with one [`Done::Prices`]. With
+/// `none_yet`, old ones on disk are posted first, so that a check need not wait for the network.
+pub(super) fn load_prices(ninja: &sextant_net::NinjaClient, cache: &DataCache, game: Game, league: String, none_yet: bool, post: impl Fn(Done)) {
+    let kept = |index| {
+        if none_yet {
+            post(Done::KeptPrices { game, index });
+        }
+    };
+    let (result, wait) = match ninja.price_index_kept_first(cache, game, &league, kept) {
+        Ok((index, failed)) => (Ok(Box::new(index)), failed.as_ref().map(price_wait)),
+        Err(e) => (Err(e.to_string()), Some(price_wait(&e))),
+    };
+    post(Done::Prices { game, league, result, wait });
+}
+
+/// Puts what poe.ninja's prices say about the open check into the panel, in place of what
+/// older prices said.
+fn show_ninja(s: &mut PanelState, estimate: Result<Estimate, String>, candidates: Vec<Candidate>) {
+    s.est_notes.retain(|(key, _, _)| key != "ninja");
+    match estimate {
+        // In front, where it is when the prices were there from the start.
+        Ok(e) if s.estimates.iter().all(|x| x.source != e.source) => s.estimates.insert(0, e),
+        Ok(e) => upsert(&mut s.estimates, e),
+        Err(why) => {
+            s.estimates.retain(|x| x.source != "poe.ninja");
+            if candidates.is_empty() {
+                s.set_note("ninja", why, Tone::Neutral);
+            }
+        }
+    }
+    s.candidates = candidates;
 }
 
 /// Keeps a failed price load from being started again by the next view that finds no prices.
@@ -776,6 +816,7 @@ impl Engine {
                 }
             }
             Done::Prices { game, league, result, wait } => self.on_prices(game, league, result, wait),
+            Done::KeptPrices { game, index } => self.on_kept_prices(game, index),
             Done::Live(news) => self.on_live(news),
             Done::Icons(got) => self.on_icons(got),
             Done::Secrets(opened) => {
@@ -1073,6 +1114,17 @@ impl Engine {
         true
     }
 
+    /// Old prices came from disk while newer ones are being loaded. That load goes on: when it is
+    /// due again and what became of it is noted when it ends, in `on_prices`.
+    fn on_kept_prices(&mut self, game: Game, index: Arc<PriceIndex>) {
+        let league = self.league(game);
+        let ctx = self.g_mut(game);
+        if index.league == league && none_loaded(ctx.prices.as_deref(), &league) {
+            ctx.prices = Some(index);
+            self.prices_changed(game, None);
+        }
+    }
+
     /// New prices arrived for `game`, or loading them failed.
     pub(super) fn prices_changed(&mut self, game: Game, error: Option<String>) {
         let key = format!("prices.{}", game.label());
@@ -1115,17 +1167,9 @@ impl Engine {
         {
             let (generation, estimate, candidates) = (c.generation, ninja_estimate(&c.item, &index), unique_candidates(&c.item, &index));
             self.ui.update_panel(move |s| {
-                if s.generation != generation {
-                    return;
+                if s.generation == generation {
+                    show_ninja(s, estimate, candidates);
                 }
-                match estimate {
-                    // In front, where it is when the prices were there from the start.
-                    Ok(e) if s.estimates.iter().all(|x| x.source != e.source) => s.estimates.insert(0, e),
-                    Ok(e) => upsert(&mut s.estimates, e),
-                    Err(_) if !candidates.is_empty() => {}
-                    Err(why) => s.set_note("ninja", why, Tone::Neutral),
-                }
-                s.candidates = candidates;
             });
         }
     }

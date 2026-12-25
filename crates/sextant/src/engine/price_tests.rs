@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::Value;
 use sextant_core::query::ListingStatus;
 use sextant_core::{FilterSchema, Game, GameData, ParsedItem, PriceQuery, Profile, QueryDefaults, StatGroupKind, parse_item};
-use sextant_net::{ExchangeListing, Listing, NetError, PriceIndex, SearchResult};
+use sextant_net::{ExchangeListing, Listing, NetError, NinjaClient, PriceIndex, SearchResult};
 
 use super::*;
 use crate::engine::listing::{RowOpts, exchange_rows, listing_rows, offer_row, row_action};
@@ -40,6 +40,94 @@ fn a_failed_price_load_is_not_repeated_at_once() {
     assert_eq!(hold.note_text(), "Sextant tries again in 2 minutes.");
     hold.note("Covenz", None, later);
     assert!(hold.allows("Covenz", later), "after a success nothing is held back");
+}
+
+/// A price service that has one answer for everything.
+struct Service(Result<(u16, Vec<u8>), ()>, std::sync::atomic::AtomicUsize);
+
+impl sextant_net::Transport for Service {
+    fn execute(&self, _: &sextant_net::HttpRequest) -> Result<sextant_net::HttpResponse, NetError> {
+        unreachable!("prices are asked for as bytes")
+    }
+
+    fn execute_bytes(&self, _: &sextant_net::HttpRequest, _: u64) -> Result<sextant_net::HttpBytes, NetError> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (status, body) = self.0.clone().map_err(|()| NetError::Offline("no route".into()))?;
+        Ok(sextant_net::HttpBytes { status, headers: vec![("etag".into(), "\"a\"".into())], body })
+    }
+}
+
+/// On most starts the prices on disk are old. They come first, and the load goes on: only its
+/// end, always the one `Done::Prices`, says how it went and when the next one is due.
+#[test]
+fn old_prices_come_before_the_network_answers() {
+    let dir = std::env::temp_dir().join(format!("sextant-kept-prices-{}", std::process::id()));
+    let cache = DataCache::for_prices(&dir);
+    let mut old = ninja_index();
+    old.tag = "\"a\"".into();
+    old.fetched_at -= 7200;
+    let old = old.to_json().unwrap();
+    // What a load posts: (whether old prices still being renewed, whether it failed).
+    let load = |saved: &str, none_yet: bool, answer: Result<(u16, Vec<u8>), ()>| {
+        cache.write("ninja_poe1_Standard", saved).unwrap();
+        let service = Arc::new(Service(answer, Default::default()));
+        let posted = std::cell::RefCell::new(Vec::new());
+        load_prices(&NinjaClient::with_transport(service.clone(), ""), &cache, Game::Poe1, "Standard".into(), none_yet, |done| {
+            let asked = service.1.load(std::sync::atomic::Ordering::SeqCst);
+            posted.borrow_mut().push(match done {
+                Done::KeptPrices { game, index } => {
+                    assert!(asked == 0 && game == Game::Poe1 && index.league == "Standard" && index.is_refreshing());
+                    ("kept", false)
+                }
+                Done::Prices { league, result, wait, .. } => {
+                    assert!(asked == 1 && league == "Standard" && result.is_ok_and(|i| !i.is_refreshing() && i.stale == wait.is_some()));
+                    ("loaded", wait.is_some())
+                }
+                _ => unreachable!(),
+            });
+        });
+        posted.into_inner()
+    };
+    let pack = include_bytes!("../../../../testdata/net/price_service_poe2.bin").to_vec();
+    assert_eq!(load(&old, true, Ok((304, Vec::new()))), [("kept", false), ("loaded", false)]);
+    assert_eq!(load(&old, true, Ok((200, pack.clone()))), [("kept", false), ("loaded", false)]);
+    assert_eq!(load(&old, true, Err(())), [("kept", false), ("loaded", true)]);
+    // Prices already in use are not replaced by older ones, and a damaged file is no price list.
+    assert_eq!(load(&old, false, Ok((304, Vec::new()))), [("loaded", false)]);
+    assert_eq!(load("{\"game\":\"poe1\"", true, Ok((200, pack))), [("loaded", false)]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let index = ninja_index();
+    assert!(none_loaded(None, "Standard") && none_loaded(Some(&index), "Covens") && !none_loaded(Some(&index), "Standard"));
+}
+
+/// Old prices say how old they are and that newer ones are coming, not that something failed;
+/// the newer ones then take their place on the open check, whatever either has to say.
+#[test]
+fn prices_being_renewed_are_marked_old_and_then_replaced() {
+    let data = data(Game::Poe1);
+    let mut index = ninja_index();
+    index.fetched_at -= 7500;
+    index.stale = true;
+    let (text, tone) = price_footer(&index);
+    assert!(text.contains("2h 5m old") && text.contains("loading newer ones") && !text.contains("fail"), "{text}");
+    assert_eq!(tone, Tone::Neutral, "nothing to warn of in the status list");
+    let orb = item(&data, "currency_exalted_orb.txt");
+    let old = ninja_estimate(&orb, &index).unwrap();
+    assert_eq!(old.tone, Tone::Warn);
+    assert!(old.notes.iter().any(|n| n.contains("2h 5m old") && !n.contains("fail")), "{:?}", old.notes);
+
+    let new = ninja_estimate(&orb, &ninja_index()).unwrap();
+    let mut s = PanelState::new(crate::bus::Bus::dead());
+    let sources = |s: &PanelState| s.estimates.iter().map(|e| e.source.clone()).collect::<Vec<_>>();
+    s.estimates = vec![Estimate { source: "Trade".into(), ..new.clone() }];
+    show_ninja(&mut s, Ok(old), Vec::new());
+    show_ninja(&mut s, Ok(new.clone()), Vec::new());
+    assert_eq!((sources(&s), s.estimates[0].tone), (vec!["poe.ninja".to_owned(), "Trade".to_owned()], new.tone));
+    show_ninja(&mut s, Err("not listed".into()), Vec::new());
+    assert_eq!((sources(&s), s.est_notes.len()), (vec!["Trade".to_owned()], 1), "an old price does not outlive its listing");
+    show_ninja(&mut s, Ok(new), Vec::new());
+    assert_eq!((sources(&s).len(), s.est_notes.len()), (2, 0));
 }
 
 /// A search the trade site's limits refuse is sent when the wait is over, not forgotten, and
