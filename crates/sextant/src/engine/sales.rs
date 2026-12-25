@@ -40,6 +40,8 @@ struct Book {
 
 #[derive(Default)]
 struct PerGame {
+    /// The league and account the rest describes.
+    of: (String, String),
     loading: bool,
     error: String,
     /// When the site was last asked, and when it last answered.
@@ -50,6 +52,42 @@ struct PerGame {
     /// The league has ended: the site keeps no sales for it, so the timer stops asking.
     ended: Option<String>,
     paused: String,
+}
+
+impl PerGame {
+    /// Forgets the last reading when another league or account is shown now. A wait the site
+    /// asked for stands: its limit is shared by all leagues.
+    fn settle(&mut self, league: String, account: String) {
+        let of = (league, account);
+        if self.of != of {
+            self.of = of;
+            self.error.clear();
+            (self.asked, self.read_at) = (None, None);
+        }
+    }
+
+    /// Notes a failed reading. One that was not `ours`, for a league or account no longer shown,
+    /// only says how long to wait.
+    fn failed(&mut self, e: &SalesError, league: String, ours: bool, manual: bool) {
+        if let Some(wait) = e.wait {
+            self.not_before = Some(Instant::now() + wait + Duration::from_secs(5));
+        }
+        if !ours {
+            return;
+        }
+        if e.ended {
+            self.ended = Some(league);
+        }
+        // A timer reading that was merely too soon is not an error to show.
+        if manual || e.expired || e.ended || e.wait.is_none() {
+            self.error = scrub(&e.text);
+        }
+        if e.expired || (e.wait.is_none() && !e.ended) {
+            // Back off: a failing site is not asked again on the next tick, nor a refused
+            // session, should it turn out to be good.
+            self.not_before = Some(Instant::now() + Duration::from_secs(5 * 60));
+        }
+    }
 }
 
 #[derive(Default)]
@@ -391,6 +429,11 @@ impl Engine {
         &mut self.sales.books[at]
     }
 
+    fn settle_sales(&mut self, game: Game) {
+        let (league, account) = (self.league(game), self.account_name());
+        self.sales.per[game as usize].settle(league, account);
+    }
+
     fn sales_currency(&self) -> String {
         let c = self.cfg.sales.currency.trim().to_lowercase();
         if c.is_empty() { "divine".to_owned() } else { c }
@@ -434,6 +477,7 @@ impl Engine {
 
     pub(super) fn refresh_sales_view(&mut self) {
         let game = self.active;
+        self.settle_sales(game);
         let signed_in = self.session.is_some() && self.cfg.general.account.as_deref().is_some_and(|a| !a.is_empty());
         let (window, filter) = self.sales.query.clone();
         let mut view = if signed_in {
@@ -495,6 +539,7 @@ impl Engine {
 
     /// Asks the site. `manual` is the Refresh button: only then is "too soon" worth saying.
     fn read_sales(&mut self, game: Game, manual: bool) {
+        self.settle_sales(game);
         let show = |e: &mut Engine| {
             if e.active == game {
                 e.refresh_sales_view();
@@ -535,6 +580,7 @@ impl Engine {
 
     pub(super) fn on_sales(&mut self, game: Game, league: String, account: String, manual: bool, result: Result<Vec<Sale>, SalesError>) {
         let (key, label) = sales_status(game);
+        self.settle_sales(game);
         self.sales.per[game as usize].loading = false;
         match result {
             Ok(sales) if league == self.league(game) && account == self.account_name() => {
@@ -581,25 +627,13 @@ impl Engine {
             // belongs to no open log, and the new one is read on its own turn.
             Ok(_) => {}
             Err(e) => {
-                let per = &mut self.sales.per[game as usize];
-                if let Some(wait) = e.wait {
-                    per.not_before = Some(Instant::now() + wait + Duration::from_secs(5));
-                }
-                if e.ended {
-                    per.ended = Some(league.clone());
-                }
-                // A timer reading that was merely too soon is not an error to show.
-                if manual || e.expired || e.ended || e.wait.is_none() {
-                    per.error = scrub(&e.text);
-                }
-                if e.expired {
-                    // Not again on the next tick, should the session turn out to be good.
-                    self.sales.per[game as usize].not_before = Some(Instant::now() + Duration::from_secs(5 * 60));
+                // A refused session is refused for every league.
+                let ours = account == self.account_name() && (e.expired || league == self.league(game));
+                self.sales.per[game as usize].failed(&e, league, ours, manual);
+                if ours && e.expired {
                     self.session_refused();
-                } else if e.wait.is_none() && !e.ended {
+                } else if ours && e.wait.is_none() && !e.ended {
                     crate::status::warn(key, label, scrub(&e.text), "");
-                    // Back off: a failing site is not asked again on the next tick.
-                    self.sales.per[game as usize].not_before = Some(Instant::now() + Duration::from_secs(5 * 60));
                 }
             }
         }
@@ -643,6 +677,7 @@ impl Engine {
             if !self.plays(game) {
                 continue;
             }
+            self.settle_sales(game);
             let league = self.league(game);
             let paused = if self.stash.expired {
                 "the session has expired".to_owned()
@@ -914,6 +949,38 @@ mod tests {
         assert!(e.wait == Some(Duration::from_secs(600)) && e.text.contains("10m") && !e.expired);
         let e = sales_error(&NetError::SessionExpired);
         assert!(e.expired && e.wait.is_none());
+    }
+
+    #[test]
+    fn another_league_starts_without_the_last_reading() {
+        let mut per = PerGame::default();
+        per.settle("Covens".into(), "Exile#1234".into());
+        let wait = Some(Instant::now());
+        (per.asked, per.read_at, per.not_before, per.error) = (wait, Some(5), wait, "down".into());
+        per.settle("Covens".into(), "Exile#1234".into());
+        assert!(per.asked.is_some() && per.read_at == Some(5) && per.error == "down", "nothing changed");
+        per.settle("Standard".into(), "Exile#1234".into());
+        assert!(per.asked.is_none() && per.read_at.is_none() && per.error.is_empty());
+        assert_eq!(per.not_before, wait, "the site's limit is shared by all leagues");
+        per.read_at = Some(6);
+        per.settle("Standard".into(), "Other#0001".into());
+        assert!(per.read_at.is_none(), "another account's reading");
+    }
+
+    #[test]
+    fn a_failure_for_a_league_left_behind_is_not_shown() {
+        let ended = sales_error(&NetError::Http { status: 410, message: String::new() });
+        assert!(ended.ended);
+        let mut per = PerGame::default();
+        per.failed(&ended, "Covens".into(), false, true);
+        assert!(per.error.is_empty() && per.ended.is_none() && per.not_before.is_none());
+        per.failed(&ended, "Covens".into(), true, true);
+        assert!(!per.error.is_empty() && per.ended.as_deref() == Some("Covens"));
+        // The rate limit holds in the new league too.
+        let limited = sales_error(&NetError::RateLimited { retry_after: Duration::from_secs(600), policy: None, local: false });
+        let mut per = PerGame::default();
+        per.failed(&limited, "Covens".into(), false, true);
+        assert!(per.error.is_empty() && per.not_before.is_some());
     }
 
     #[test]
