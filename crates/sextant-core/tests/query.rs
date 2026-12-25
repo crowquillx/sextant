@@ -754,6 +754,30 @@ fn negative_rolls_are_bounded_on_the_side_a_buyer_wants() {
     }
 }
 
+/// A drawback asks for this much or less of it; what only sounds like one keeps its minimum.
+#[test]
+fn positive_drawbacks_are_bounded_from_above() {
+    for (line, drawback) in [
+        ("20% increased Attribute Requirements", true),
+        ("+20 to Total Mana Cost of Skills", true),
+        ("20% increased Damage taken", true),
+        ("20% increased Bleed Duration on you", true),
+        ("20% increased Soul Gain Prevention Duration", true),
+        ("Enemies within 6 metres have +20% to Lightning Resistance", true),
+        ("20% of Damage taken Recouped as Mana", false),
+        ("20% increased Damage per Curse on you", false),
+        ("20% increased Duration of Shrine Effects on you", false),
+        ("20% increased effect of Non-Curse Auras from your Skills on your Minions", false),
+        ("+20% to Fire Resistance", false),
+    ] {
+        let text = format!("Item Class: Rings\nRarity: Unique\nThe Test\nGold Ring\n--------\nItem Level: 80\n--------\n+1% to Critical Strike Multiplier (implicit)\n--------\n{line}\n");
+        let q = quick(Game::Poe1, &text);
+        let row = q.stats.iter().rfind(|s| matches!(s.source, StatSource::Modifier(_))).unwrap();
+        assert!(row.searchable, "{line}: {row:?}");
+        assert_eq!((row.min.is_some(), row.max), (!drawback, drawback.then_some(20.0)), "{line}: {row:?}");
+    }
+}
+
 /// Bases that hold more or fewer modifiers than others say so.
 #[test]
 fn open_affixes_follow_the_base() {

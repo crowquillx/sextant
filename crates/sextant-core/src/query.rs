@@ -911,6 +911,23 @@ fn less_is_better(text: &str) -> bool {
     burden != any(&["reduced", " less ", "fewer", "slower"])
 }
 
+/// Whether a positive value of a trade text is a drawback. Stricter than [`less_is_better`]: "#% of
+/// Damage taken Recouped as Life" and "#% increased Damage per Curse on you" are good to have.
+fn is_drawback(text: &str) -> bool {
+    let text = text.to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if any(&["% of ", "chance", "aura", "reduced", " less "]) {
+        return false;
+    }
+    any(&[
+        "increased attribute requirements", "cost of skills", "to total mana cost", "skills cost +#", "reservation of skills", "charges per use", "speed penalty",
+        "seconds to cooldown", "minions take #%", "soul gain prevention duration", "souls per use", "mana cost of lightning skills", "reservation multiplier",
+    ]) || text.ends_with(" reservation")
+        || text.trim_start_matches('+').starts_with('#') && any(&["damage taken", " requirement"])
+        || any(&["effect of", "duration of", "magnitude of", "duration on you"]) && text.contains(" on you") && any(&["curse", "ailment", "bleed", "poison", "stun", "freeze", "chill", "shock"])
+        || text.starts_with("enemies") && text.contains("resistance")
+}
+
 /// Filters the item provides beyond the typed fields of [`MiscFilters`].
 fn item_filters(item: &ParsedItem, profile: Profile) -> Vec<TradeFilter> {
     let game = item.game;
@@ -1385,7 +1402,11 @@ impl PriceQuery {
                     Says::Version | Says::Nothing => {}
                 }
                 let exact_max = profile == Profile::ExactMatch && defaults.exact_sets_max;
-                if v >= 0.0 {
+                if v > 0.0 && is_drawback(text) {
+                    // As bad as this one or milder.
+                    max = Some(v);
+                    min = exact_max.then_some(v);
+                } else if v >= 0.0 {
                     min = Some(scaled(v, fraction));
                     max = exact_max.then_some(v);
                 } else if less_is_better(text) {
