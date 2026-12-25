@@ -24,6 +24,19 @@ pub fn documents_dir() -> Option<PathBuf> {
     }
 }
 
+/// This program's file. Once an upgrade has replaced it, Linux names the running one
+/// `… (deleted)`; the new one is then at the path without that.
+pub fn current_exe() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(without_deleted)
+}
+
+fn without_deleted(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(path) if cfg!(target_os = "linux") && !exe.exists() => path.into(),
+        _ => exe,
+    }
+}
+
 /// A path typed in settings, with a leading `~/` taken as the home folder as a shell would.
 pub fn expand_home(path: &str) -> PathBuf {
     match path.trim().strip_prefix("~/") {
@@ -478,6 +491,19 @@ mod tests {
 
     fn os(s: &str) -> Option<OsString> {
         Some(OsString::from(s))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_program_is_found_at_its_path() {
+        let dir = std::env::temp_dir().join(format!("sextant-os-exe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, odd) = (dir.join("sextant"), dir.join("sextant (deleted)"));
+        assert_eq!(without_deleted(exe.clone()), exe);
+        assert_eq!(without_deleted(odd.clone()), exe);
+        std::fs::write(&odd, "").unwrap();
+        assert_eq!(without_deleted(odd.clone()), odd, "a file really called that");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
