@@ -1185,6 +1185,8 @@ impl Engine {
         let hud_yields = crate::ui::shell::hud_yields_to_grid(&self.cfg.hud.position, grid);
         self.ui.set_hud_visible(visible && !self.hud_hidden && !hud_yields && (self.cfg.hud.guide && self.guide_in_area(active) || self.cfg.hud.session));
         crate::ipc::set_game_focused(self.game_focused());
+        // Not `game_focused()`: that is also true in other windows when hotkeys may run there.
+        crate::desktop::game_focused(self.focus_tracked && self.in_game);
         self.ui.set_grid_visible(grid);
         // The panel and the tree are opened on purpose and close on Escape, on the master
         // switch, or when the game loses focus (`on_focus`); not because some other window
