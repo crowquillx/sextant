@@ -469,10 +469,13 @@ fn price_check(src: &dyn Sources, a: &Args) -> ToolResult {
                 Body::Search(b) => Some(b.clone()),
                 Body::Exchange(_) => None,
             };
-            let count = usize::from(pc.fetch_count).clamp(10, 100);
+            let count = usize::from(pc.fetch_count).clamp(10, 100).max(want);
             match src.search(game, &league, &body, count) {
                 Err(e) => match e.retry_after() {
-                    Some(wait) => return Err(format!("The trade site's rate limit is reached: Sextant may search again in {}. Nothing was sent.", fmt_span(wait.as_secs().max(1) as i64))),
+                    Some(wait) => {
+                        let sent = if matches!(e, NetError::RateLimited { local: true, .. }) { "Nothing was sent." } else { "The site refused this search." };
+                        return Err(format!("The trade site's rate limit is reached: Sextant may search again in {}. {sent}", fmt_span(wait.as_secs().max(1) as i64)));
+                    }
                     None => notes.push(format!("The trade search failed: {}", error_text(&e))),
                 },
                 Ok(found) => {
@@ -1272,7 +1275,10 @@ mod tests {
         data: [Arc<GameData>; 2],
         tables: Mutex<[Option<Arc<ModTable>>; 2]>,
         searches: Mutex<Vec<Value>>,
-        limited: bool,
+        /// How many listings each search asked for.
+        counts: Mutex<Vec<usize>>,
+        /// The rate limit refuses searches: here (`true`) or on the site.
+        limited: Option<bool>,
         no_league: bool,
         /// The leagues prices were asked for.
         priced: Mutex<Vec<String>>,
@@ -1289,7 +1295,7 @@ mod tests {
             let mut cfg = Config::default();
             cfg.leagues.poe1 = "Standard".into();
             cfg.leagues.poe2 = "Standard".into();
-            Fixtures { cfg, data: [data(Game::Poe1, "trade"), data(Game::Poe2, "trade2")], tables: Mutex::new([None, None]), searches: Mutex::new(Vec::new()), limited: false, no_league: false, priced: Mutex::new(Vec::new()), library: Library::default(), pob: false }
+            Fixtures { cfg, data: [data(Game::Poe1, "trade"), data(Game::Poe2, "trade2")], tables: Mutex::new([None, None]), searches: Mutex::new(Vec::new()), counts: Mutex::new(Vec::new()), limited: None, no_league: false, priced: Mutex::new(Vec::new()), library: Library::default(), pob: false }
         }
     }
 
@@ -1338,9 +1344,10 @@ mod tests {
             }
             Ok(Arc::new(index))
         }
-        fn search(&self, _: Game, _: &str, body: &Body, _: usize) -> Result<Found, NetError> {
-            if self.limited {
-                return Err(NetError::RateLimited { retry_after: Duration::from_secs(42), policy: None, local: true });
+        fn search(&self, _: Game, _: &str, body: &Body, count: usize) -> Result<Found, NetError> {
+            self.counts.lock().unwrap().push(count);
+            if let Some(local) = self.limited {
+                return Err(NetError::RateLimited { retry_after: Duration::from_secs(42), policy: None, local });
             }
             let Body::Search(b) = body else { panic!("an item search") };
             self.searches.lock().unwrap().push(b.clone());
@@ -1427,13 +1434,28 @@ mod tests {
     fn a_price_check_never_waits_on_the_rate_limit_or_signs_in() {
         let text = read("items/poe1/bodyarmour_carcass_jack.txt");
         let mut f = Fixtures::new();
-        f.limited = true;
+        f.limited = Some(true);
         let (out, _) = call(f, "price_check", json!({ "item_text": text, "game": "poe1" }));
         let e = out.unwrap_err();
         assert!(e.contains("may search again in 42s") && e.contains("Nothing was sent"), "{e}");
+        // The site's own refusal comes after the search was sent.
+        let mut f = Fixtures::new();
+        f.limited = Some(false);
+        let (out, _) = call(f, "price_check", json!({ "item_text": text, "game": "poe1" }));
+        let e = out.unwrap_err();
+        assert!(e.contains("may search again in 42s") && !e.contains("Nothing was sent"), "{e}");
         let (out, src) = call(Fixtures::new(), "price_check", json!({ "item_text": text, "game": "poe1", "league": "My League (PL12345)" }));
         assert!(out.unwrap_err().contains("never signs in"));
         assert!(src.searches.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn as_many_listings_are_loaded_as_were_asked_for() {
+        let text = read("items/poe1/bodyarmour_carcass_jack.txt");
+        for (listings, loaded) in [(5, 20), (40, 40)] {
+            let (_, src) = call(Fixtures::new(), "price_check", json!({ "item_text": text, "game": "poe1", "listings": listings }));
+            assert_eq!(*src.counts.lock().unwrap(), [loaded]);
+        }
     }
 
     #[test]
