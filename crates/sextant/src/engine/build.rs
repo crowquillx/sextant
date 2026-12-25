@@ -57,13 +57,14 @@ pub struct Stored {
 ///
 /// 1: rolls, catalysts and versions of items as Path of Building counts them, Path of Exile 2's
 /// third weapon set and passives with options, modifiers of characters from the official site.
-const READER: u32 = 1;
+/// 2: constants of every configuration set in plain words.
+const READER: u32 = 2;
 
 impl Stored {
     /// Why this build may show less than its source says, when it does: a character from the
     /// official site is saved without its source, so it can only be imported again.
     fn outdated(&self) -> Option<&'static str> {
-        (self.reader < READER && self.build.source_text().is_none())
+        (self.reader < 1 && self.build.source_text().is_none())
             .then_some("Imported by an older version of Sextant, which missed the modifiers of its items. Import the character again to see them.")
     }
 
@@ -1696,6 +1697,14 @@ mod tests {
         assert!(build(ids[2]).item_sets.is_empty() && lib.get(ids[2]).unwrap().outdated().is_some());
         assert!(lib.get(ids[0]).unwrap().outdated().is_none());
         lib.replace(ids[2], character, String::new());
+        assert!(lib.get(ids[2]).unwrap().outdated().is_none());
+        // Version 1 missed nothing of a character, but the rest is read again all the same.
+        for id in [ids[0], ids[2]] {
+            lib.builds.iter_mut().find(|b| b.id == id).unwrap().reader = 1;
+        }
+        lib.builds.iter_mut().find(|b| b.id == ids[0]).unwrap().build = wrong(&right);
+        lib.read_again();
+        assert_eq!(lib.get(ids[0]).unwrap().build, right);
         assert!(lib.get(ids[2]).unwrap().outdated().is_none());
         // What this version read stays as it is.
         let id = lib.add(wrong(&right), String::new());
