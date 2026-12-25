@@ -79,7 +79,7 @@ pub enum Done {
     /// The stash history was saved, with a new reading or converted from an older version's.
     StashSaved(Box<super::stash::Saved>),
     /// What changed between two readings, or the number of an item list that is lost.
-    StashCompared { pair: super::stash::Compared, result: Result<Option<Vec<sextant_net::stash::SnapshotChange>>, u64> },
+    StashCompared { pair: super::stash::Compared, result: Result<Option<Vec<sextant_net::stash::SnapshotChange>>, super::stash::LostItems> },
 }
 
 /// What a request through the trade site did.
