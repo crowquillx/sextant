@@ -83,6 +83,7 @@ fn run_pob(rx: &Receiver<Question>) {
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        let mut kept = false;
         let answer = (|| {
             let install = locate::find(q.game, q.dir.as_deref())
                 .into_iter()
@@ -104,12 +105,15 @@ fn run_pob(rx: &Receiver<Question>) {
             let base = p.baseline().cloned().unwrap_or_default();
             let compared = match &q.item {
                 None => None,
-                Some((item, slot)) => Some(p.compare(item, slot.as_deref()).map_err(|e| e.to_string())?),
+                Some((item, slot)) => Some(p.compare(item, slot.as_deref()).map_err(|e| {
+                    kept = matches!(e, sextant_pob::PobError::Pob(_));
+                    e.to_string()
+                })?),
             };
             Ok((base, compared))
         })();
-        if answer.is_err() {
-            // Loaded again next time, in case the failure took the build with it.
+        if answer.is_err() && !kept {
+            // Path of Building itself is gone. An item it only refuses leaves the build loaded.
             loaded = None;
         }
         let _ = q.answer.send(answer);

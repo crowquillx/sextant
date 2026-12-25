@@ -354,11 +354,12 @@ fn run_pob(rx: &Receiver<PobJob>, bus: &Bus) {
             }
             loaded = Some(xml);
         }
-        let result = p.compare(&item, None).map(Box::new).map_err(|e| e.to_string());
-        if result.is_err() {
-            // Loaded again next time, in case the failure took the build with it.
+        let result = p.compare(&item, None);
+        if result.as_ref().is_err_and(|e| !matches!(e, sextant_pob::PobError::Pob(_))) {
+            // Path of Building itself is gone. An item it only refuses leaves the build loaded.
             loaded = None;
         }
+        let result = result.map(Box::new).map_err(|e| e.to_string());
         post(PobNews::Compared { generation, version, result });
     }
     if let Some(mut p) = pob {

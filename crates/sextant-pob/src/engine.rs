@@ -199,7 +199,7 @@ impl Engine {
         let c: Comparison = serde_json::from_value(serde_json::json!({
             "item": j.get("name").cloned().unwrap_or_default(),
             "before": j.get("before").cloned().unwrap_or_default(),
-            "slots": j.get("slots").cloned().filter(|s| s.is_array()).unwrap_or_default(),
+            "slots": j.get("slots").cloned().filter(|s| s.is_array()).unwrap_or_else(|| serde_json::json!([])),
         }))
         .map_err(|e| format!("Path of Building's answer was not understood: {e}"))?;
         Ok(c)

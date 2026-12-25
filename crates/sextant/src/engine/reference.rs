@@ -398,10 +398,8 @@ impl Engine {
         let game = self.active;
         let limit = search_limit(game);
         let Some(r) = self.reference(game) else {
-            // A failed download is retried the next time the tab is opened.
-            let note = self.reference_note(game);
-            self.reference.failed[game as usize] = None;
-            return RegexView { limit, note, ..RegexView::default() };
+            // A failed download is tried again after REFERENCE_RETRY, by whatever asks next.
+            return RegexView { limit, note: self.reference_note(game), ..RegexView::default() };
         };
         let chosen = &self.reference.chosen[game as usize];
         let rules = self.danger_rules(game);
