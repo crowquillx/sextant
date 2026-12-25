@@ -790,7 +790,7 @@ impl Chord {
         let unsupported = || {
             Error::unsupported(
                 format!("`{self}` as a portal shortcut"),
-                "the GlobalShortcuts portal backend cannot express this key; bind it through the                  evdev listener or a compositor keybind running `sextant trigger <action>`",
+                "the GlobalShortcuts portal backend cannot express this key; bind it through the evdev listener or a compositor keybind running `sextant trigger <action>`",
             )
         };
         let key = match self.key {

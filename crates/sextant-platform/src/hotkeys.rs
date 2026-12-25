@@ -647,9 +647,9 @@ pub(crate) fn membership(
 /// The remedy fitting the account's relation to the `input` group.
 pub(crate) fn remedy_for(membership: Membership) -> String {
     match membership {
-        Membership::PendingLogin => "your account is already in the `input` group, but this login session              started before that: log out and in again (or reboot)"
+        Membership::PendingLogin => "your account is already in the `input` group, but this login session started before that: log out and in again (or reboot)"
             .to_string(),
-        Membership::Active => "this process is in the `input` group and the devices still refuse to open;              check the device permissions with `ls -l /dev/input/` (they should be `root input rw-rw----`)              and whether a sandbox (Flatpak, Snap) hides them"
+        Membership::Active => "this process is in the `input` group and the devices still refuse to open; check the device permissions with `ls -l /dev/input/` (they should be `root input rw-rw----`) and whether a sandbox (Flatpak, Snap) hides them"
             .to_string(),
         Membership::Absent | Membership::Unknown => INPUT_GROUP_HINT.to_string(),
     }
@@ -1035,6 +1035,9 @@ mod tests {
         assert!(remedy_for(Membership::PendingLogin).contains("log out and in again"));
         assert!(remedy_for(Membership::Absent).contains("usermod -aG input"));
         assert!(remedy_for(Membership::Active).contains("ls -l /dev/input/"));
+        for membership in [Membership::Active, Membership::PendingLogin, Membership::Absent, Membership::Unknown] {
+            assert!(!remedy_for(membership).contains("  "), "{membership:?}");
+        }
 
         // No event nodes at all.
         let dir = tempfile::tempdir().unwrap();
