@@ -87,9 +87,18 @@ enum Command {
     Stop,
 }
 
-/// What the worker reports once the keyboard is usable.
+/// What the worker reports once a keyboard is usable: the first, and any that replaces it.
 struct Ready {
     keymap: Option<String>,
+}
+
+/// A keyboard device the server offers.
+struct Keyboard {
+    device: reis::event::Device,
+    proxy: ei::Keyboard,
+    keymap: Option<String>,
+    resumed: bool,
+    announced: bool,
 }
 
 fn now_us() -> u64 {
@@ -175,9 +184,8 @@ impl Worker {
         };
 
         let mut converter = EiEventConverter::new(&self.context, response);
-        let mut keyboard: Option<(reis::event::Device, ei::Keyboard)> = None;
-        let mut keymap = None;
-        let mut resumed = false;
+        // The first is in use; the others wait for it to be removed.
+        let mut keyboards: Vec<Keyboard> = Vec::new();
         let mut emulating = false;
         let mut sequence = 1u32;
         let mut announced = false;
@@ -201,39 +209,34 @@ impl Worker {
                             .seat
                             .bind_capabilities(DeviceCapability::Keyboard.into());
                     }
-                    EiEvent::DeviceAdded(added) if keyboard.is_none() => {
+                    EiEvent::DeviceAdded(added) => {
                         if let Some(proxy) = added.device.interface::<ei::Keyboard>() {
-                            keymap = added.device.keymap().and_then(read_keymap);
-                            keyboard = Some((added.device, proxy));
+                            keyboards.push(Keyboard {
+                                keymap: added.device.keymap().and_then(read_keymap),
+                                device: added.device,
+                                proxy,
+                                resumed: false,
+                                announced: false,
+                            });
                         }
                     }
-                    EiEvent::DeviceResumed(event)
-                        if keyboard.as_ref().is_some_and(|(d, _)| *d == event.device) =>
-                    {
-                        resumed = true;
-                        emulating = false;
-                        self.set_link(Link::Ready);
-                        if !announced {
-                            announced = true;
-                            let _ = announce.send(Ok(Ready {
-                                keymap: keymap.take(),
-                            }));
+                    EiEvent::DeviceResumed(event) => {
+                        if let Some(at) = keyboards.iter().position(|k| k.device == event.device) {
+                            keyboards[at].resumed = true;
+                            emulating &= at != 0;
                         }
                     }
-                    EiEvent::DevicePaused(event)
-                        if keyboard.as_ref().is_some_and(|(d, _)| *d == event.device) =>
-                    {
-                        resumed = false;
-                        emulating = false;
-                        self.set_link(Link::Paused);
+                    EiEvent::DevicePaused(event) => {
+                        if let Some(at) = keyboards.iter().position(|k| k.device == event.device) {
+                            keyboards[at].resumed = false;
+                            emulating &= at != 0;
+                        }
                     }
-                    EiEvent::DeviceRemoved(event)
-                        if keyboard.as_ref().is_some_and(|(d, _)| *d == event.device) =>
-                    {
-                        keyboard = None;
-                        resumed = false;
-                        emulating = false;
-                        self.set_link(Link::Paused);
+                    EiEvent::DeviceRemoved(event) => {
+                        if let Some(at) = keyboards.iter().position(|k| k.device == event.device) {
+                            keyboards.remove(at);
+                            emulating &= at != 0;
+                        }
                     }
                     EiEvent::Disconnected(event) => {
                         return Err(Error::Disconnected(format!(
@@ -248,6 +251,19 @@ impl Worker {
                     _ => {}
                 }
             }
+            match keyboards.first_mut().filter(|k| k.resumed) {
+                Some(keyboard) => {
+                    if !keyboard.announced {
+                        keyboard.announced = true;
+                        announced = true;
+                        let _ = announce.send(Ok(Ready {
+                            keymap: keyboard.keymap.take(),
+                        }));
+                    }
+                    self.set_link(Link::Ready);
+                }
+                None => self.set_link(Link::Paused),
+            }
             self.context
                 .flush()
                 .map_err(|err| ei_error("write", err))?;
@@ -255,8 +271,8 @@ impl Worker {
             loop {
                 match self.commands.try_recv() {
                     Ok(Command::Keys(keys, reply)) => {
-                        let result = match &keyboard {
-                            Some((device, proxy)) if resumed => {
+                        let result = match keyboards.first() {
+                            Some(Keyboard { device, proxy, resumed: true, .. }) => {
                                 let serial = converter.connection().serial();
                                 if !emulating {
                                     device.device().start_emulating(serial, sequence);
@@ -286,7 +302,7 @@ impl Worker {
                         }
                     }
                     Ok(Command::Stop) | Err(TryRecvError::Disconnected) => {
-                        if let Some((device, _)) = &keyboard
+                        if let Some(Keyboard { device, .. }) = keyboards.first()
                             && emulating
                         {
                             device
@@ -328,6 +344,7 @@ fn paused_error() -> Error {
 ///   [`KeySender::release_modifiers`] waits for the user to let go.
 pub struct LibeiSender {
     commands: Sender<Command>,
+    announced: Receiver<Result<Ready>>,
     waker: WakerWrite,
     thread: Option<JoinHandle<()>>,
     link: Arc<Mutex<Link>>,
@@ -466,23 +483,14 @@ impl LibeiSender {
                 return Err(err);
             }
         };
-        let from_server = ready
-            .keymap
-            .and_then(|text| Layout::from_keymap_string(&text).ok())
-            .filter(Layout::is_complete);
-        let (layout, source) = match from_server {
-            Some(layout) => (layout, KeymapSource::Seat),
-            None => {
-                let chosen = best_layout()?;
-                (chosen.layout, chosen.source)
-            }
-        };
+        let (layout, source) = layout_of(ready)?;
         let (probe, probe_error) = match probe::modifier_probe() {
             Ok(probe) => (Some(probe), None),
             Err(err) => (None, Some(err.to_string())),
         };
         Ok(LibeiSender {
             commands,
+            announced,
             waker,
             thread: Some(thread),
             link,
@@ -520,6 +528,15 @@ impl LibeiSender {
             Link::Closed(reason) => Error::Disconnected(format!("libei: {reason}")),
             _ => Error::Disconnected("libei: the worker stopped".into()),
         }
+    }
+
+    /// Takes over the layout of a keyboard that replaced the one in use. Nothing is held on it.
+    fn follow_keyboard(&mut self) -> Result<()> {
+        while let Ok(Ok(ready)) = self.announced.try_recv() {
+            (self.layout, self.source) = layout_of(ready)?;
+            self.held = Modifiers::NONE;
+        }
+        Ok(())
     }
 
     fn emit(&mut self, evdev_code: u32, down: bool) -> Result<()> {
@@ -564,6 +581,21 @@ impl LibeiSender {
     }
 }
 
+/// The layout the server announced for a keyboard, else the best guess.
+fn layout_of(ready: Ready) -> Result<(Layout, KeymapSource)> {
+    let from_server = ready
+        .keymap
+        .and_then(|text| Layout::from_keymap_string(&text).ok())
+        .filter(Layout::is_complete);
+    Ok(match from_server {
+        Some(layout) => (layout, KeymapSource::Seat),
+        None => {
+            let chosen = best_layout()?;
+            (chosen.layout, chosen.source)
+        }
+    })
+}
+
 fn store_token(file: &std::path::Path, token: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -593,6 +625,7 @@ impl KeySender for LibeiSender {
     }
 
     fn press(&mut self, chord: &Chord) -> Result<()> {
+        self.follow_keyboard()?;
         let (pos, shift) = self.checked(
             self.layout.find_key_or_us_position(chord.key),
             &format!("`{chord}`"),
@@ -609,6 +642,7 @@ impl KeySender for LibeiSender {
     }
 
     fn release(&mut self, chord: &Chord) -> Result<()> {
+        self.follow_keyboard()?;
         let (pos, _) = self.checked(
             self.layout.find_key_or_us_position(chord.key),
             &format!("`{chord}`"),
@@ -622,6 +656,7 @@ impl KeySender for LibeiSender {
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {
+        self.follow_keyboard()?;
         // Validate first so that nothing is typed when part of the text is impossible.
         let mut plan = Vec::new();
         // A Windows line end is one Enter, as SendInput types it.
@@ -717,6 +752,10 @@ pub(crate) mod fake_eis {
     pub(crate) enum Control {
         Pause,
         Resume,
+        /// Adds a keyboard with this keymap.
+        Add(String),
+        /// Removes the keyboard added first.
+        Remove,
         Close,
     }
 
@@ -774,9 +813,26 @@ pub(crate) mod fake_eis {
         let mut handshaker = Some(EisHandshaker::new(&context, 1));
         let mut converter: Option<EisRequestConverter> = None;
         let mut seat = None;
-        let mut device: Option<reis::request::Device> = None;
+        let mut devices: Vec<reis::request::Device> = Vec::new();
         // Keymap files stay open until the message naming them was flushed.
         let mut keymap_fds = Vec::new();
+        let add = |seat: &reis::request::Seat, keymap: Option<&String>, fds: &mut Vec<_>| {
+            let added = seat.add_device(
+                Some("keyboard"),
+                eis::device::DeviceType::Virtual,
+                DeviceCapability::Keyboard.into(),
+                |device| {
+                    if let Some(text) = keymap {
+                        let keyboard = device.interface::<eis::Keyboard>().unwrap();
+                        let (fd, size) = wl::memfd_with(text).unwrap();
+                        keyboard.keymap(eis::keyboard::KeymapType::Xkb, size, fd.as_fd());
+                        fds.push(fd);
+                    }
+                },
+            );
+            added.resumed();
+            added
+        };
         loop {
             while let Some(pending) = context.pending_request() {
                 let PendingRequestResult::Request(request) = pending else {
@@ -802,27 +858,8 @@ pub(crate) mod fake_eis {
             if let Some(converter) = &mut converter {
                 while let Some(request) = converter.next_request() {
                     match request {
-                        EisRequest::Bind(bind) if device.is_none() => {
-                            let added = bind.seat.add_device(
-                                Some("keyboard"),
-                                eis::device::DeviceType::Virtual,
-                                DeviceCapability::Keyboard.into(),
-                                |device| {
-                                    if let Some(text) = &keymap {
-                                        let keyboard =
-                                            device.interface::<eis::Keyboard>().unwrap();
-                                        let (fd, size) = wl::memfd_with(text).unwrap();
-                                        keyboard.keymap(
-                                            eis::keyboard::KeymapType::Xkb,
-                                            size,
-                                            fd.as_fd(),
-                                        );
-                                        keymap_fds.push(fd);
-                                    }
-                                },
-                            );
-                            added.resumed();
-                            device = Some(added);
+                        EisRequest::Bind(bind) if devices.is_empty() => {
+                            devices.push(add(&bind.seat, keymap.as_ref(), &mut keymap_fds));
                         }
                         EisRequest::DeviceStartEmulating(_) => {
                             log.lock().unwrap().push(Seen::StartEmulating);
@@ -841,21 +878,24 @@ pub(crate) mod fake_eis {
             loop {
                 match control.try_recv() {
                     Ok(Control::Pause) => {
-                        if let Some(device) = &device {
+                        if let Some(device) = devices.first() {
                             device.paused();
                         }
                     }
                     Ok(Control::Resume) => {
-                        if let Some(device) = &device {
+                        if let Some(device) = devices.first() {
                             device.resumed();
                         }
                     }
+                    Ok(Control::Add(keymap)) => {
+                        devices.push(add(seat.as_ref().unwrap(), Some(&keymap), &mut keymap_fds));
+                    }
+                    Ok(Control::Remove) => devices.remove(0).remove(),
                     Ok(Control::Close) | Err(TryRecvError::Disconnected) => return,
                     Err(TryRecvError::Empty) => break,
                 }
             }
             let _ = context.flush();
-            let _ = &seat;
             let ready = wl::poll_readable(&[context.as_fd(), wake.fd()], None).unwrap();
             if ready[1] {
                 wake.drain();
@@ -971,6 +1011,27 @@ mod tests {
         // On AZERTY the Q key sits where US has A (KEY_A = 30).
         sender.tap(&"q".parse().unwrap()).unwrap();
         assert_eq!(server.wait_for(3)[1..], [key(30, true), key(30, false)]);
+    }
+
+    #[test]
+    fn a_keyboard_that_replaces_another_brings_its_keymap() {
+        let french = Layout::named("fr", "").unwrap().keymap_text().to_string();
+        // Removed before the new one is added, and after.
+        for controls in [[Control::Remove, Control::Add(french.clone())], [Control::Add(french), Control::Remove]] {
+            let (server, mut sender) = pair("us");
+            sender.type_text("q").unwrap();
+            assert_eq!(server.wait_for(3)[1..], [key(16, true), key(16, false)]);
+            for control in controls {
+                server.send(control);
+            }
+            // KEY_A = 30, where AZERTY has its Q. Keys sent while the change is under way are lost.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !server.keys().ends_with(&[key(30, true), key(30, false)]) {
+                assert!(Instant::now() < deadline, "{:?}", server.keys());
+                let _ = sender.type_text("q");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     #[test]
