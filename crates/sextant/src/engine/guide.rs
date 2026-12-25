@@ -279,6 +279,14 @@ impl Engine {
         }
     }
 
+    /// Remembers the loaded guide, unless what moved it may be another character's steps.
+    pub(super) fn store_played_guide(&mut self, game: Game) {
+        let ctx = self.g(game);
+        if ctx.log.book.guide_is_played(&ctx.session) {
+            self.store_guide(game);
+        }
+    }
+
     /// Makes the loaded guide the one of the character being played.
     pub(super) fn sync_guide(&mut self, game: Game) {
         let Some(name) = self.g(game).session.character().map(|c| c.name.clone()) else { return };
@@ -331,7 +339,7 @@ impl Engine {
         if !fresh.steps().first().is_some_and(|s| s.step.area_id.eq_ignore_ascii_case(&area)) {
             return;
         }
-        self.store_guide(game);
+        self.store_played_guide(game);
         let ctx = self.g_mut(game);
         ctx.campaign = fresh;
         ctx.campaign.feed(ev);
