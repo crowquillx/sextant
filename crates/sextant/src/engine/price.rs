@@ -1247,11 +1247,12 @@ impl Engine {
             Ok(item) => self.open_check(item, Tab::Price),
             Err(ItemError::Parse(e)) => self.notice(format!("That item can no longer be read ({e})."), Tone::Warn),
             Err(ItemError::Language(why)) => self.notice(why, Tone::Warn),
+            Err(ItemError::Coming(language, why)) => self.wait_for_locale(game, language, &why, text, Tab::Price),
         }
     }
 
     /// Shows a one-line message in the panel instead of an item.
-    fn notice(&mut self, text: String, tone: Tone) {
+    pub(super) fn notice(&mut self, text: String, tone: Tone) {
         self.generation += 1;
         self.check = None;
         let generation = self.generation;
@@ -1272,12 +1273,17 @@ impl Engine {
             self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
             return;
         };
-        let item = self.copy_item(held).and_then(|text| {
-            self.read_item(&text, game, &data).map_err(|e| match e {
-                ItemError::Parse(e) => format!("That does not look like an item ({e}). Hover over an item and try again."),
-                ItemError::Language(why) => why,
-            })
-        });
+        let tab = if action == Action::Inspect { Tab::Inspect } else { Tab::Price };
+        let item = match self.copy_item(held) {
+            Err(msg) => Err(msg),
+            Ok(text) => match self.read_item(&text, game, &data) {
+                Ok(item) => Ok(item),
+                Err(ItemError::Parse(e)) => Err(format!("That does not look like an item ({e}). Hover over an item and try again.")),
+                Err(ItemError::Language(why)) => Err(why),
+                Err(ItemError::Coming(language, why)) if panel => return self.wait_for_locale(game, language, &why, text, tab),
+                Err(ItemError::Coming(_, why)) => Err(format!("{why} Try again in a moment.")),
+            },
+        };
         let item = match item {
             Ok(item) => item,
             Err(msg) if panel => return self.notice(msg, Tone::Warn),
@@ -1290,21 +1296,27 @@ impl Engine {
                 let name = if item.rarity == Rarity::Unique { item.display_name() } else { item.base_type.as_str() };
                 self.paste("ctrl+f", &format!("\"{name}\""), false, held);
             }
-            _ => self.open_check(item, if action == Action::Inspect { Tab::Inspect } else { Tab::Price }),
+            _ => self.open_check(item, tab),
         }
     }
 
     /// `sextant check`: item text supplied from outside instead of copied from the game.
     pub(super) fn check_text(&mut self, text: String) {
+        self.check_as(text, Tab::Price);
+    }
+
+    /// Shows the item a text describes in `tab` of the panel.
+    pub(super) fn check_as(&mut self, text: String, tab: Tab) {
         let game = self.active;
         let Some(data) = self.g(game).data.clone() else {
             self.ensure_data(game);
             return self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
         };
         match self.read_item(&text, game, &data) {
-            Ok(item) => self.open_check(item, Tab::Price),
+            Ok(item) => self.open_check(item, tab),
             Err(ItemError::Parse(e)) => self.notice(format!("That does not look like an item ({e})."), Tone::Warn),
             Err(ItemError::Language(why)) => self.notice(why, Tone::Warn),
+            Err(ItemError::Coming(language, why)) => self.wait_for_locale(game, language, &why, text, tab),
         }
     }
 
@@ -2031,6 +2043,7 @@ impl Engine {
     // ---- market tab -------------------------------------------------------------------------
 
     pub(super) fn open_market(&mut self) {
+        self.locale.forget_waiting();
         self.ui.update_panel(|s| {
             s.tab = Tab::Market;
             s.market_query.focused = true;

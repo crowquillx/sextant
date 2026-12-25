@@ -10,6 +10,7 @@ use sextant_core::item::Affix;
 use sextant_core::mapregex::{MapMod, RegexResult, at_least_term, build_regex_full, dangerous_mods_at_least, map_background, map_mods, map_numbers, mod_ratings, search_limit};
 use sextant_core::modref::{BaseMods, ModTable, defence_tag, influence_tags, item_mod_lines, rune_tags, text_template};
 use sextant_core::{Game, ParsedItem, Rarity, Severity};
+use sextant_net::DataCache;
 use sextant_net::repoe::{CachedModTable, RepoeClient};
 
 use super::price::{Done, spawn};
@@ -74,6 +75,31 @@ impl Reference {
     pub(super) fn table(&self) -> &ModTable {
         &self.table
     }
+}
+
+/// Brings a game's table: the copy on disk first, then a newer one when it is past its week or a
+/// patch has come out. With a table in use already (`none_yet` unset) an old copy is no news.
+fn find_table(client: &RepoeClient, cache: &DataCache, none_yet: bool, post: impl Fn(Result<Arc<Reference>, String>)) {
+    let kept = match client.saved_table(cache).filter(|saved| none_yet || !saved.stale) {
+        Some(saved) => saved,
+        None => match client.mod_table(cache) {
+            Ok(table) => return post(Ok(Arc::new(Reference::new(table)))),
+            Err(e) => return post(Err(e.to_string())),
+        },
+    };
+    let (stale, age) = (kept.stale, kept.age);
+    // Called old only once a newer one could not be had.
+    let kept = Arc::new(Reference::new(CachedModTable { stale: false, ..kept }));
+    post(Ok(kept.clone()));
+    if !stale {
+        // The copy is good for a week, but a patch may have come out since: it serves meanwhile.
+        if let Some(new) = client.update(cache, &kept.table) {
+            post(Ok(Arc::new(Reference::new(new))));
+        }
+        return;
+    }
+    let new = client.renew(cache).unwrap_or_else(|_| CachedModTable { table: kept.table.clone(), age, stale: true, from_cache: true });
+    post(Ok(Arc::new(Reference::new(new))));
 }
 
 impl BuiltFrom {
@@ -264,20 +290,13 @@ impl Engine {
     /// Loads the game's modifier table on a worker: from the cache, or downloaded.
     fn load_reference(&mut self, game: Game) {
         self.reference.loading[game as usize] = true;
+        let none_yet = self.reference.tables[game as usize].is_none();
         let (cfg, cache, bus) = (self.net_config(), self.cache.clone(), self.bus.clone());
         spawn("reference", move || {
             let post = |result: Result<Arc<Reference>, String>| bus.post(Msg::Done(Done::Reference { game, result }));
-            let found = RepoeClient::new(game, &cfg).and_then(|client| Ok((client.mod_table(&cache)?, client)));
-            let (kept, client) = match found {
-                Ok(found) => found,
-                Err(e) => return post(Err(e.to_string())),
-            };
-            let current = !kept.from_cache || kept.stale;
-            let kept = Arc::new(Reference::new(kept));
-            post(Ok(kept.clone()));
-            // The copy is good for a week, but a patch may have come out since: it serves meanwhile.
-            if !current && let Some(new) = client.update(&cache, &kept.table) {
-                post(Ok(Arc::new(Reference::new(new))));
+            match RepoeClient::new(game, &cfg) {
+                Ok(client) => find_table(&client, &cache, none_yet, post),
+                Err(e) => post(Err(e.to_string())),
             }
         });
     }
@@ -744,5 +763,45 @@ mod tests {
         // And no modifier that could be searched for before is lost to them.
         assert_eq!(covered[0], covered[1]);
     }
-}
 
+    /// RePoE's site, or none at all; counts what it is asked.
+    struct Site(bool, std::sync::atomic::AtomicUsize);
+
+    impl sextant_net::Transport for Site {
+        fn execute(&self, req: &sextant_net::HttpRequest) -> Result<sextant_net::HttpResponse, sextant_net::NetError> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if !self.0 {
+                return Err(sextant_net::NetError::Offline("no route".into()));
+            }
+            let name = req.url.rsplit('/').next().unwrap();
+            let body = if name == "version.txt" { "3.30.0.6".to_owned() } else { fixture(&format!("poe1_{}.json", name.trim_end_matches(".min.json"))) };
+            Ok(sextant_net::HttpResponse { status: 200, headers: Vec::new(), body })
+        }
+    }
+
+    /// The table on disk is shown before anything is asked of the site, however old it is; a newer
+    /// one follows, or word that there is none.
+    #[test]
+    fn a_table_on_disk_is_shown_before_the_network_answers() {
+        let dir = std::env::temp_dir().join(format!("sextant-kept-modref-{}", std::process::id()));
+        let cache = DataCache::new(&dir);
+        // What a load posts: (requests made by then, whether the table is called old).
+        let load = |up: bool, max_age: Duration, none_yet: bool| {
+            let site = Arc::new(Site(up, Default::default()));
+            let client = RepoeClient::with_transport(Game::Poe1, site.clone(), "").with_max_age(max_age);
+            let posted = std::cell::RefCell::new(Vec::new());
+            find_table(&client, &cache, none_yet, |r| posted.borrow_mut().push((site.1.load(std::sync::atomic::Ordering::SeqCst), r.map(|r| r.stale_days.is_some()).map_err(|_| ()))));
+            posted.into_inner()
+        };
+        let week = Duration::from_secs(7 * 86_400);
+        assert_eq!(load(false, week, true), [(2, Err(()))], "nothing on disk and no network");
+        assert_eq!(load(true, week, true), [(6, Ok(false))]);
+        assert_eq!(load(true, week, true)[0], (0, Ok(false)));
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(load(true, Duration::ZERO, true), [(0, Ok(false)), (6, Ok(false))]);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(load(false, Duration::ZERO, true), [(0, Ok(false)), (2, Ok(true))]);
+        assert_eq!(load(false, Duration::ZERO, false), [(2, Ok(true))], "a table in use is not replaced by the same one");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

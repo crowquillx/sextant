@@ -165,6 +165,22 @@ impl LocaleClient {
         Ok(b.finish()?)
     }
 
+    /// The table on disk, whatever its age, to go by while [`LocaleClient::renew`] makes a newer
+    /// one. `None` when there is none, or none in today's form.
+    pub fn saved_table(&self, cache: &DataCache, language: Language) -> Option<CachedLocaleTable> {
+        let c = cache.clone().with_max_age(self.max_age).read(&self.table_key(language))?;
+        let table = LocaleTable::from_json(&c.body).ok().filter(|t| t.game() == self.game && t.language() == language && !t.is_outdated())?;
+        Some(CachedLocaleTable { table, age: c.age, stale: c.stale })
+    }
+
+    /// Builds a language's table from today's documents and stores it.
+    pub fn renew(&self, cache: &DataCache, language: Language) -> Result<CachedLocaleTable, NetError> {
+        let table = self.build(language)?;
+        // A failed write must not hide a successful build.
+        let _ = cache.write(&self.table_key(language), &table.to_json());
+        Ok(CachedLocaleTable { table, age: Duration::ZERO, stale: false })
+    }
+
     /// A language's table: from the cache when it is fresh, otherwise built and stored. When building
     /// fails and an old table exists, the old one is returned with `stale = true`.
     pub fn table(&self, cache: &DataCache, language: Language) -> Result<CachedLocaleTable, NetError> {
@@ -177,12 +193,8 @@ impl LocaleClient {
             Some((false, table, age)) => return Ok(CachedLocaleTable { table, age, stale: false }),
             other => other,
         };
-        match self.build(language) {
-            Ok(table) => {
-                // A failed write must not hide a successful build.
-                let _ = cache.write(&key, &table.to_json());
-                Ok(CachedLocaleTable { table, age: Duration::ZERO, stale: false })
-            }
+        match self.renew(&cache, language) {
+            Ok(new) => Ok(new),
             Err(e) => match existing {
                 Some((_, table, age)) => Ok(CachedLocaleTable { table, age, stale: true }),
                 None => Err(e),
@@ -265,6 +277,28 @@ mod tests {
         mock.push(503, &[], "");
         let kept = old.table(&cache, Language::Korean).unwrap();
         assert!(kept.stale);
+    }
+
+    #[test]
+    fn a_table_on_disk_is_there_without_a_request() {
+        let (c, mock) = client(Game::Poe1);
+        let (_dir, cache) = cache();
+        assert!(c.saved_table(&cache, Language::Korean).is_none());
+        push_poe1(&mock);
+        let built = c.renew(&cache, Language::Korean).unwrap();
+        assert!(c.saved_table(&cache, Language::Korean).is_some_and(|t| !t.stale));
+        std::thread::sleep(Duration::from_millis(20));
+        let old = c.clone().with_max_age(Duration::ZERO).saved_table(&cache, Language::Korean).unwrap();
+        assert!(old.stale && old.table.stat_count() == built.table.stat_count());
+        assert!(c.saved_table(&cache, Language::German).is_none());
+        // One cut short, or in another version's form, is no table.
+        let (key, text) = (c.table_key(Language::Korean), built.table.to_json());
+        for bad in [text[..text.len() / 2].to_owned(), text.replacen("\"format\":1", "\"format\":0", 1)] {
+            assert_ne!(bad, text);
+            cache.write(&key, &bad).unwrap();
+            assert!(c.saved_table(&cache, Language::Korean).is_none());
+        }
+        assert_eq!(mock.sent().len(), 7);
     }
 
     #[test]

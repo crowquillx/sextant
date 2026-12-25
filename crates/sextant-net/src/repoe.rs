@@ -235,6 +235,14 @@ impl RepoeClient {
         }
     }
 
+    /// The table on disk, whatever its age, to go by while [`RepoeClient::renew`] makes a newer
+    /// one. `None` when there is none, or none in today's form.
+    pub fn saved_table(&self, cache: &DataCache) -> Option<CachedModTable> {
+        let c = cache.clone().with_max_age(self.max_age).read(&self.table_key())?;
+        let table = from_compact_json(&c.body).ok().filter(|t| t.game() == self.game && !t.is_outdated())?;
+        Some(CachedModTable { table, age: c.age, stale: c.stale, from_cache: true })
+    }
+
     /// The game's modifier table: from the cached compact form when it is fresh,
     /// otherwise rebuilt from the RePoE documents and stored. When rebuilding fails and
     /// an old table exists, the old one is returned with `stale = true`.
@@ -246,7 +254,7 @@ impl RepoeClient {
         if let Some((false, table, age)) = existing {
             return Ok(CachedModTable { table, age, stale: false, from_cache: true });
         }
-        match self.rebuild(&cache) {
+        match self.renew(&cache) {
             Ok(new) => Ok(new),
             Err(e) => match existing {
                 Some((_, table, age)) => Ok(CachedModTable { table, age, stale: true, from_cache: true }),
@@ -265,11 +273,11 @@ impl RepoeClient {
         }
         // What an interrupted build left behind is of the version before.
         self.forget_documents(cache);
-        self.rebuild(cache).ok()
+        self.renew(cache).ok()
     }
 
     /// Builds the table from the site's documents and stores it.
-    fn rebuild(&self, cache: &DataCache) -> Result<CachedModTable, NetError> {
+    pub fn renew(&self, cache: &DataCache) -> Result<CachedModTable, NetError> {
         // Asked first: documents replaced in the meantime are noticed at the next look.
         let version = self.game_version(cache);
         let table = self.build_table(cache)?.of_version(version);
@@ -503,6 +511,31 @@ mod tests {
         cache.write("poe1_modref", "{\"version\":0}").unwrap();
         push_documents(&mock, Game::Poe1);
         assert!(!client.mod_table(&cache).unwrap().from_cache);
+    }
+
+    #[test]
+    fn a_table_on_disk_is_there_without_a_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DataCache::new(dir.path());
+        let (client, mock) = client(Game::Poe1);
+        assert!(client.saved_table(&cache).is_none());
+        push_game(&mock, Game::Poe1);
+        let built = client.renew(&cache).unwrap();
+        let sent = mock.sent().len();
+        assert!(client.saved_table(&cache).is_some_and(|t| !t.stale));
+        std::thread::sleep(Duration::from_millis(20));
+        let old = client.clone().with_max_age(Duration::ZERO).saved_table(&cache).unwrap();
+        assert!(old.stale && old.from_cache && old.table == built.table);
+        // One cut short, or in the form of an older Sextant, has to be made anew first.
+        let text = to_compact_json(&built.table);
+        cache.write("poe1_modref", &text[..text.len() / 2]).unwrap();
+        assert!(client.saved_table(&cache).is_none());
+        let mut before: serde_json::Value = serde_json::from_str(&text).unwrap();
+        before["version"] = 2.into();
+        before.as_object_mut().unwrap().remove("recipes");
+        cache.write("poe1_modref", &before.to_string()).unwrap();
+        assert!(client.saved_table(&cache).is_none());
+        assert_eq!(mock.sent().len(), sent);
     }
 
     #[test]

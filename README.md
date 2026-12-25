@@ -209,8 +209,8 @@ can't be picked out again.
   names and modifier texts. It works for German, French, Spanish, Portuguese, Russian, Thai,
   Korean, Japanese and Traditional Chinese in both games. The first item in a language downloads
   that language's texts (7 files for PoE 1 from RePoE, 5 for PoE 2 from RePoE and Exiled Exchange
-  2 on raw.githubusercontent.com). They are kept as one 1–4 MB file per language for a week. Item
-  text is never sent anywhere. If a line can't be read, or a number would be lost, Sextant shows
+  2 on raw.githubusercontent.com). They are kept as one 1–4 MB file per language for a week;
+  after that the old file is used while a newer one downloads. Item text is never sent anywhere. If a line can't be read, or a number would be lost, Sextant shows
   the lines instead of guessing. Flavour text, help text, the modifier names and tags of the
   advanced copy, and properties nothing is priced by are left out. PoE 1 property names in German,
   French, Spanish, Portuguese, Thai and Japanese come from PoE 2's texts, so some PoE 1 lines, such
