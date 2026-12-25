@@ -288,8 +288,13 @@ pub fn sales_view(log: &SaleLog, q: &SalesQuery) -> SalesView {
     // The sales of this game and league that match the filter, as a log of their own, so the
     // totals, the conversion and the chart all describe exactly the rows shown.
     let found: Option<std::collections::HashSet<&str>> = (!q.filter.trim().is_empty()).then(|| log.search(q.filter).into_iter().map(|s| s.id.as_str()).collect());
-    let mut shown = SaleLog::with_cap(log.cap().max(log.len()).max(1));
-    shown.merge(log.of(q.game, q.league).filter(|s| found.as_ref().is_none_or(|f| f.contains(s.id.as_str()))).cloned().collect());
+    let shown = if sextant_net::merchant::PROTO.load(std::sync::atomic::Ordering::Relaxed) == 2 {
+        log.picked(|s| s.game.is_none_or(|g| g == q.game) && s.league.as_deref().is_none_or(|l| l == q.league) && found.as_ref().is_none_or(|f| f.contains(s.id.as_str())))
+    } else {
+        let mut shown = SaleLog::with_cap(log.cap().max(log.len()).max(1));
+        shown.merge(log.of(q.game, q.league).filter(|s| found.as_ref().is_none_or(|f| f.contains(s.id.as_str()))).cloned().collect());
+        shown
+    };
     let sold: Vec<&Sale> = shown.between(since, u64::MAX).collect();
 
     let mut totals: Vec<(String, f64, usize)> = shown.totals_between(since, u64::MAX);

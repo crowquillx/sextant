@@ -35,7 +35,7 @@ fn map_label(run: &MapRun) -> String {
     }
 }
 
-fn map_row(run: &MapRun, live: i64) -> MapRow {
+pub(super) fn map_row(run: &MapRun, live: i64) -> MapRow {
     let mut notes = Vec::new();
     if run.deaths > 0 {
         notes.push(Tag::new(if run.deaths == 1 { "1 death".to_owned() } else { format!("{} deaths", run.deaths) }, Tone::Bad));
