@@ -498,7 +498,7 @@ fn changes_between(last: &Snapshot, base: &Snapshot) -> Option<Vec<SnapshotChang
 }
 
 /// The Stash tab's view of readings that all have what they need in memory.
-fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView {
+pub(super) fn stash_view(snaps: &[&Snapshot], query: &ViewQuery, now: u64) -> StashView {
     stash_view_with(snaps, query, now, &|last, base| Some(changes_between(last, base).map(Arc::new)))
 }
 
@@ -1845,7 +1845,7 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use sextant_net::http::{HttpRequest, HttpResponse, Transport};
     use sextant_net::ratelimit::{LimitMode, LimiterConfig, RateLimiter};
@@ -1941,13 +1941,13 @@ mod tests {
 
     /// A reading of the fixture stash and the prices for it, for the tests of the history file.
     /// The tabs in `lost` do not arrive.
-    pub(super) fn reading_for_tests(lost: &[u32]) -> Reading {
+    pub(crate) fn reading_for_tests(lost: &[u32]) -> Reading {
         let site = Site::plain();
         site.fail.lock().unwrap().extend(lost.iter().map(|tab| (*tab, 502)));
         read(&Arc::new(site), &page_account(), &[], true).unwrap_or_else(|e| panic!("{}", e.text))
     }
 
-    pub(super) fn prices_for_tests() -> PriceIndex {
+    pub(crate) fn prices_for_tests() -> PriceIndex {
         prices()
     }
 

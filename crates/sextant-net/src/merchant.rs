@@ -614,6 +614,9 @@ impl Default for SaleLog {
     }
 }
 
+/// PROTOTYPE switch for the scaling benchmark: 0 today's code, 1 indexed merge, 2 also no merge in the view.
+pub static PROTO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 impl SaleLog {
     /// Empty log keeping up to [`DEFAULT_SALE_CAP`] sales.
     pub fn new() -> Self {
@@ -693,6 +696,9 @@ impl SaleLog {
     /// [`merge`](Self::merge), returning the ids of the sales the log did not have (a sale it
     /// held without its item details is not one of them when the details arrive).
     pub fn merge_added(&mut self, new: Vec<Sale>) -> Vec<String> {
+        if PROTO.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+            return self.merge_added_indexed(new);
+        }
         let mut index: HashMap<String, usize> = self.sales.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
         let mut added: Vec<String> = Vec::new();
         for sale in new {
@@ -739,6 +745,74 @@ impl SaleLog {
             added.retain(|id| kept.contains(id.as_str()));
         }
         added
+    }
+
+    pub fn merge_added_indexed(&mut self, new: Vec<Sale>) -> Vec<String> {
+        let mut index: HashMap<String, usize> = self.sales.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
+        // Where the sales of each second are: only those can be the same sale under another id.
+        let mut by_time: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, s) in self.sales.iter().enumerate() {
+            by_time.entry(s.sold_at).or_default().push(i);
+        }
+        let mut added: Vec<String> = Vec::new();
+        for sale in new {
+            if sale.id.is_empty() {
+                continue;
+            }
+            match index.get(&sale.id) {
+                Some(&i) => {
+                    if sale.has_item && !self.sales[i].has_item {
+                        if self.sales[i].sold_at != sale.sold_at {
+                            by_time.entry(self.sales[i].sold_at).or_default().retain(|x| *x != i);
+                            let v = by_time.entry(sale.sold_at).or_default();
+                            v.push(i);
+                            v.sort_unstable();
+                        }
+                        let then = self.sales[i].rates_then.take();
+                        self.sales[i] = Sale { rates_then: then.or(sale.rates_then), ..sale };
+                    }
+                }
+                None => {
+                    let near: &[usize] = by_time.get(&sale.sold_at).map_or(&[], Vec::as_slice);
+                    let same = |s: &Sale| s.sold_at == sale.sold_at && s.price_amount == sale.price_amount && s.price_currency == sale.price_currency;
+                    // An incomplete copy of a sale already filled in under its new id.
+                    if !sale.has_item && sale.item_id.is_none() && near.iter().map(|i| &self.sales[*i]).any(|s| s.has_item && same(s)) {
+                        continue;
+                    }
+                    let pending = if sale.has_item { near.iter().copied().find(|i| { let s = &self.sales[*i]; !s.has_item && s.item_id.is_none() && same(s) }) } else { None };
+                    match pending {
+                        Some(i) => {
+                            let then = self.sales[i].rates_then.take();
+                            let old = std::mem::replace(&mut self.sales[i], Sale { rates_then: then.or(sale.rates_then), ..sale });
+                            index.remove(&old.id);
+                            index.insert(self.sales[i].id.clone(), i);
+                            if let Some(a) = added.iter_mut().find(|a| **a == old.id) {
+                                a.clone_from(&self.sales[i].id);
+                            }
+                        }
+                        None => {
+                            index.insert(sale.id.clone(), self.sales.len());
+                            by_time.entry(sale.sold_at).or_default().push(self.sales.len());
+                            added.push(sale.id.clone());
+                            self.sales.push(sale);
+                        }
+                    }
+                }
+            }
+        }
+        sort_newest_first(&mut self.sales);
+        self.sales.truncate(self.cap);
+        if self.sales.len() == self.cap {
+            let kept: std::collections::HashSet<&str> = self.sales.iter().map(|s| s.id.as_str()).collect();
+            added.retain(|id| kept.contains(id.as_str()));
+        }
+        added
+    }
+
+    /// PROTOTYPE: the sales `keep` picks, as a log of their own. They are unique, in order and
+    /// within the cap already, so nothing is merged.
+    pub fn picked(&self, keep: impl Fn(&Sale) -> bool) -> SaleLog {
+        SaleLog { sales: self.sales.iter().filter(|s| keep(s)).cloned().collect(), cap: self.cap, account: None }
     }
 
     /// Keeps exchange rates read at `at` with every sale made within a day of it, unless the sale

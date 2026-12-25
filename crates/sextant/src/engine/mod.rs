@@ -12,6 +12,8 @@ pub use build::build_view;
 pub use guide::{BANDIT_IDS, BANDIT_LABELS, bandit_index};
 pub use tree::tree_view;
 mod extra;
+#[cfg(test)]
+mod scaling_bench;
 mod stash;
 mod tools;
 pub mod listing;
