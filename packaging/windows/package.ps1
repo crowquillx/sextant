@@ -55,7 +55,8 @@ if ($iscc) {
     Write-Warning 'Inno Setup (ISCC.exe) was not found: only the zip was made.'
 }
 
-Get-ChildItem $dist -File -Filter "$name*" | ForEach-Object {
+Remove-Item -Force (Join-Path $dist "$name*.sha256")
+(Get-ChildItem $dist -File -Filter "$name*") | ForEach-Object {
     $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
     "$hash  $($_.Name)" | Set-Content -Encoding ascii "$($_.FullName).sha256"
 }
