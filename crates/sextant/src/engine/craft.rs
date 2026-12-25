@@ -280,8 +280,7 @@ impl Engine {
     /// The crafting view of the item being inspected.
     pub(super) fn craft_for(&mut self, table: &ModTable, item: &ParsedItem) -> CraftView {
         let league = self.check.as_ref().map(|c| c.league.clone()).unwrap_or_default();
-        let g = self.g(item.game);
-        let (data, prices) = (g.data.clone(), g.prices.clone().filter(|p| p.league == league));
+        let (data, prices) = (self.g(item.game).data.clone(), self.settled_prices(item.game).filter(|p| p.league == league));
         let (view, wanted) = match item.game {
             Game::Poe1 => super::craft_poe1::craft_view(table, item, &mut self.craft_poe1, data.as_deref(), prices.as_deref()),
             Game::Poe2 => craft_view(table, item, &mut self.craft_choice, data.as_deref(), prices.as_deref()),

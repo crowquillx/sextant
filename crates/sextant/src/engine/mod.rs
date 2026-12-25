@@ -1430,6 +1430,11 @@ impl Engine {
         }
     }
 
+    /// The prices to calculate with, see [`price::settled`].
+    fn settled_prices(&self, game: Game) -> Option<Arc<PriceIndex>> {
+        price::settled(self.g(game).prices.as_ref())
+    }
+
     fn refresh_prices(&mut self, game: Game) {
         if !self.cfg.price_check.ninja {
             return;

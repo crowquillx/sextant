@@ -456,7 +456,7 @@ impl Engine {
         let (window, filter) = self.sales.query.clone();
         let mut view = if signed_in {
             let (league, currency, offset) = (self.league(game), self.sales_currency(), self.sales_offset());
-            let prices = self.g(game).prices.clone().filter(|p| p.league == league);
+            let prices = self.settled_prices(game).filter(|p| p.league == league);
             let book = self.book(game);
             let mut v = sales_view(&book.log, &SalesQuery { game, league: &league, window, filter: &filter, now: now_secs(), rates: prices.as_ref().map(|p| &p.rates), currency: &currency, utc_offset: offset });
             let full = (book.log.len() >= book.log.cap() && WINDOWS.get(window).is_some_and(|w| w.1.is_none()))
@@ -485,7 +485,7 @@ impl Engine {
     /// to does not change as currencies rise and fall.
     pub(super) fn keep_sale_rates(&mut self, game: Game) {
         let (league, account, currency) = (self.league(game), self.sales_account(), self.sales_currency());
-        let Some(prices) = self.g(game).prices.clone().filter(|p| p.league == league) else { return };
+        let Some(prices) = self.settled_prices(game).filter(|p| p.league == league) else { return };
         let Some(book) = self.sales.books.iter_mut().find(|b| b.game == game && b.league == league && b.account == account) else { return };
         if book.log.keep_rates(&prices.rates, prices.fetched_at, &currency) > 0
             && let Err(e) = store_book(book)
@@ -559,7 +559,7 @@ impl Engine {
                 per.not_before = None;
                 per.ended = None;
                 let (notify, sound) = (self.cfg.sales.notify, self.cfg.sales.sound);
-                let (prices, currency) = (self.g(game).prices.clone().filter(|p| p.league == league), self.sales_currency());
+                let (prices, currency) = (self.settled_prices(game).filter(|p| p.league == league), self.sales_currency());
                 let book = self.book(game);
                 // The first reading fills the log with what sold before; that is not news.
                 let first = book.log.is_empty() && !book.path.exists();

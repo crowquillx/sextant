@@ -476,7 +476,7 @@ impl Engine {
 
     pub(super) fn start_test(&mut self) {
         let Some(game) = self.check.as_ref().map(|c| c.game) else { return };
-        let (prices, client, bus) = (self.g(game).prices.clone(), self.g(game).client.clone(), self.bus.clone());
+        let (prices, client, bus) = (self.settled_prices(game), self.g(game).client.clone(), self.bus.clone());
         let Some(c) = self.check.as_mut() else { return };
         c.test_pending = false;
         c.test = Test::default();
@@ -520,7 +520,7 @@ impl Engine {
     pub(super) fn on_tested(&mut self, alive: Weak<()>, index: usize, result: Result<Option<Found>, NetError>) {
         let same = |c: &Check| alive.upgrade().zip(c.test.alive.clone()).is_some_and(|(a, b)| Arc::ptr_eq(&a, &b));
         let Some(game) = self.check.as_ref().filter(|c| same(c)).map(|c| c.game) else { return };
-        let prices = self.g(game).prices.clone();
+        let prices = self.settled_prices(game);
         let error = result.as_ref().err().map(|e| self.net_text(e));
         let Some(c) = self.check.as_mut() else { return };
         match result {
@@ -571,8 +571,8 @@ impl Engine {
 
     pub(super) fn on_similar(&mut self, generation: u64, of: &Value, found: &Found) {
         let Some(c) = self.check.as_ref().filter(|c| c.generation == generation && c.results.as_ref().is_some_and(|r| r.body.as_ref() == Some(of))) else { return };
-        let rates = self.g(c.game).prices.as_ref().map(|p| &p.rates);
-        let Some(s) = summarize_asks(&asks(&found.listings, super::price::unix_now()), rates) else { return };
+        let prices = self.settled_prices(c.game);
+        let Some(s) = summarize_asks(&asks(&found.listings, super::price::unix_now()), prices.as_ref().map(|p| &p.rates)) else { return };
         // Only worth saying when it found more than the search itself did.
         if s.sample <= c.results.as_ref().and_then(|r| r.summary.as_ref()).map_or(0, |x| x.sample) {
             return;

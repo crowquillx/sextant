@@ -338,7 +338,7 @@ impl Engine {
         let (highlight, expanded, compact) = (self.highlight, self.expanded, self.cfg.trade.compact);
         let league = self.league(game);
         let now = self.log_now(game);
-        let prices = self.g(game).prices.clone();
+        let prices = self.settled_prices(game);
         let target = self.trade_target().filter(|_| wanted.len() > 1);
         // The trade just finished comes first, whatever else is open.
         let parting = self.g(game).parting.as_ref().filter(|p| self.trade_wanted(&p.request)).map(|p| (p.request.clone(), p.thanked || self.cfg.trade.msg_thanks.trim().is_empty()));

@@ -734,6 +734,17 @@ pub(super) fn price_wait(e: &NetError) -> Duration {
     if e.is_offline() { Duration::from_secs(2 * 60) } else { super::PRICE_REFRESH.max(e.retry_after().unwrap_or_default()) }
 }
 
+/// Prices on disk older than this are not shown while newer ones are being loaded: two days, so
+/// that someone who plays every evening is spared the wait and nobody goes by last week's.
+const KEPT_MAX_AGE: Duration = Duration::from_secs(2 * 24 * 60 * 60);
+
+/// Prices to calculate with, save or pass on. Old ones to go by while newer ones are being loaded
+/// are not: they are only for views that say how old they are (the estimate, the line under the
+/// panel, the market history).
+pub(super) fn settled(prices: Option<&Arc<PriceIndex>>) -> Option<Arc<PriceIndex>> {
+    prices.filter(|p| !p.is_refreshing()).cloned()
+}
+
 /// Whether no prices of `league` are loaded, only none at all or another league's.
 pub(super) fn none_loaded(loaded: Option<&PriceIndex>, league: &str) -> bool {
     loaded.is_none_or(|p| p.league != league)
@@ -742,8 +753,8 @@ pub(super) fn none_loaded(loaded: Option<&PriceIndex>, league: &str) -> bool {
 /// Loads a league's prices on a worker thread: always ends with one [`Done::Prices`]. With
 /// `none_yet`, old ones on disk are posted first, so that a check need not wait for the network.
 pub(super) fn load_prices(ninja: &sextant_net::NinjaClient, cache: &DataCache, game: Game, league: String, none_yet: bool, post: impl Fn(Done)) {
-    let kept = |index| {
-        if none_yet {
+    let kept = |index: Arc<PriceIndex>| {
+        if none_yet && index.age() <= KEPT_MAX_AGE {
             post(Done::KeptPrices { game, index });
         }
     };
@@ -1569,7 +1580,7 @@ impl Engine {
         let direct = self.cfg.price_check.direct_whisper;
         let stack = if market { None } else { self.check.as_ref().and_then(|c| c.item.stack_size.as_ref()).map(|s| s.count) };
         let Some(game) = self.results_ref(market, generation).map(|r| r.game) else { return };
-        let prices = self.g(game).prices.clone();
+        let prices = self.settled_prices(game);
         let Some(r) = self.results_mut(market, generation) else { return };
         let (mut view, summary) = results_view(r, prices.as_ref().map(|p| &p.rates), direct);
         let estimate = summary.map(|s| trade_estimate(&s, r.total, if r.bulk { stack } else { None }, r.bulk));

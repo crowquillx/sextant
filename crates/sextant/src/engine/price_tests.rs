@@ -94,11 +94,30 @@ fn old_prices_come_before_the_network_answers() {
     assert_eq!(load(&old, true, Err(())), [("kept", false), ("loaded", true)]);
     // Prices already in use are not replaced by older ones, and a damaged file is no price list.
     assert_eq!(load(&old, false, Ok((304, Vec::new()))), [("loaded", false)]);
+    // Nor are prices of last week shown, or some of unknown age (saved by a clock far ahead).
+    for (age, shown) in [(47 * 3600, true), (49 * 3600, false), (-24 * 3600, false)] {
+        let mut saved = PriceIndex::from_json(&old).unwrap();
+        saved.fetched_at = ninja_index().fetched_at.checked_add_signed(-age).unwrap();
+        let posted = load(&saved.to_json().unwrap(), true, Ok((304, Vec::new())));
+        assert_eq!(posted, if shown { &[("kept", false), ("loaded", false)][..] } else { &[("loaded", false)] }, "{age}");
+    }
     assert_eq!(load("{\"game\":\"poe1\"", true, Ok((200, pack))), [("loaded", false)]);
     let _ = std::fs::remove_dir_all(&dir);
 
     let index = ninja_index();
     assert!(none_loaded(None, "Standard") && none_loaded(Some(&index), "Covens") && !none_loaded(Some(&index), "Standard"));
+}
+
+/// Old prices still being renewed are for showing only: nothing is calculated, saved or passed on
+/// from them. When the refresh has failed they are the best there is, as ever.
+#[test]
+fn prices_being_renewed_are_not_calculated_with() {
+    let mut index = ninja_index();
+    assert!(settled(None).is_none() && settled(Some(&Arc::new(index.clone()))).is_some());
+    index.stale = true;
+    assert!(settled(Some(&Arc::new(index.clone()))).is_none());
+    index.refresh_error = Some("no route".into());
+    assert!(settled(Some(&Arc::new(index))).is_some());
 }
 
 /// Old prices say how old they are and that newer ones are coming, not that something failed;
