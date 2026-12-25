@@ -297,6 +297,16 @@ impl RecentList {
         changed
     }
 
+    /// Records what newer poe.ninja prices say about a check (none: they do not list it).
+    /// Whether that changed anything.
+    pub(super) fn note_ninja(&mut self, game: Game, generation: u64, value: Option<String>) -> bool {
+        let Some(r) = self.lists[game as usize].iter_mut().find(|r| r.generation == generation) else { return false };
+        let value = value.unwrap_or_default();
+        let changed = r.ninja != value;
+        r.ninja = value;
+        changed
+    }
+
     /// The list of a game as the panel shows it; `current` is the generation of the check shown.
     pub(super) fn view(&self, game: Game, current: Option<u64>) -> Vec<RecentCheck> {
         self.lists[game as usize]
@@ -739,6 +749,12 @@ pub(super) fn none_loaded(loaded: Option<&PriceIndex>, league: &str) -> bool {
     loaded.is_none_or(|p| p.league != league)
 }
 
+/// Lets go of old prices that were to be used during a load when the league was changed since:
+/// they are not this league's.
+pub(super) fn drop_other_league(loaded: &mut Option<Arc<PriceIndex>>, league: &str) {
+    loaded.take_if(|p| p.is_refreshing() && p.league != league);
+}
+
 /// Loads a league's prices on a worker thread: always ends with one [`Done::Prices`]. With
 /// `none_yet`, old ones on disk are posted first, so that a check need not wait for the network.
 pub(super) fn load_prices(ninja: &sextant_net::NinjaClient, cache: &DataCache, game: Game, league: String, none_yet: bool, post: impl Fn(Done)) {
@@ -1166,6 +1182,10 @@ impl Engine {
             && c.league == index.league
         {
             let (generation, estimate, candidates) = (c.generation, ninja_estimate(&c.item, &index), unique_candidates(&c.item, &index));
+            // Its line in the Recent list has no room to say how old a price is.
+            if self.px.recent.note_ninja(game, generation, estimate.as_ref().ok().map(|e| e.value.clone())) {
+                self.push_recent();
+            }
             self.ui.update_panel(move |s| {
                 if s.generation == generation {
                     show_ninja(s, estimate, candidates);
