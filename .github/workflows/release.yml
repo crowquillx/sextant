@@ -44,8 +44,6 @@ jobs:
           # Filled by cache.yml on main: a tag cannot read what another tag saved.
           shared-key: linux
           save-if: false
-      - name: Tests
-        run: cargo test --workspace --locked
       - name: Binary and tarball
         run: packaging/linux/build-tarball.sh
       - name: Debian package
@@ -61,6 +59,30 @@ jobs:
             dist/*.tar.gz.sha256
             dist/*.deb
             dist/*.rpm
+
+  # Beside the build, not before it: they share no compiled code (another profile). Nothing is
+  # published unless this passes.
+  test:
+    name: Tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libasound2-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Put the root manifest in the cache key
+        # Must match cache.yml.
+        shell: bash
+        run: echo "RUST_CACHE_ROOT_MANIFEST=$(sed '/^version = /d' Cargo.toml | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Filled by cache.yml on main: a tag cannot read what another tag saved.
+          shared-key: linux
+          save-if: false
+      - name: Tests
+        run: cargo test --workspace --locked
 
   arch:
     name: Arch package
@@ -130,7 +152,7 @@ jobs:
   publish:
     name: Publish the release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, arch, windows]
+    needs: [linux, test, arch, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
