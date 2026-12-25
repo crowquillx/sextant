@@ -890,6 +890,25 @@ fn inner_xwayland_focus_backend() {
     }
 }
 
+/// XWayland that comes up after the watcher started is picked up, and the watcher says so.
+#[test]
+#[ignore = "runs inside labwc_suite"]
+fn inner_late_xwayland_is_reported() {
+    if !inside() || !x11_tools() {
+        return;
+    }
+    let display = std::env::var_os("DISPLAY").unwrap();
+    // SAFETY: the suite runs one test at a time, and no other thread reads the environment.
+    unsafe { std::env::set_var("DISPLAY", ":9999") };
+    let watcher = FocusWatcher::spawn_with(FocusBackend::WlrForeignToplevel).unwrap();
+    // SAFETY: as above; the watcher's thread reads it through `std::env` only.
+    unsafe { std::env::set_var("DISPLAY", display) };
+    let before = (watcher.state(), watcher.reason());
+    assert!(before.1.contains("no X11 geometry"), "{before:?}");
+    wait_for("the X11 side to connect", || watcher.reason().ends_with("; X11 geometry through XWayland"));
+    assert_ne!(watcher.state(), before.0);
+}
+
 /// XWayland's view of held modifiers, the uinput/libei fallback probe.
 #[test]
 #[ignore = "runs inside labwc_suite"]

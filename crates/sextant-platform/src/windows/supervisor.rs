@@ -79,9 +79,9 @@ impl std::fmt::Debug for FocusTracker {
 fn status_of(watcher: &FocusWatcher) -> FocusStatus {
     FocusStatus {
         backend: watcher.backend(),
-        state: watcher.state().clone(),
+        state: watcher.state(),
         assumed: watcher.is_assumed(),
-        detail: watcher.reason().to_string(),
+        detail: watcher.reason(),
     }
 }
 
@@ -171,6 +171,7 @@ impl Worker {
                     Ok(None) => {}
                     Err(err) => break err.to_string(),
                 }
+                self.publish_status(status_of(&watcher));
                 if self.stopped() {
                     return;
                 }
@@ -299,7 +300,7 @@ mod tests {
     use std::sync::mpsc::{Sender, channel};
 
     use super::*;
-    use crate::windows::Emitter;
+    use crate::windows::{Emitter, Found};
 
     fn window(title: &str) -> WindowInfo {
         WindowInfo {
@@ -387,6 +388,24 @@ mod tests {
         second.focus(Some(window("Path of Exile 2")));
         expect(&tracker, "focus after reconnect", |event| {
             matches!(event, TrackerEvent::Changed(Some(w)) if w.title == "Path of Exile 2")
+        });
+    }
+
+    #[test]
+    fn what_a_running_backend_finds_later_is_reported() {
+        let found = Arc::new(Mutex::new(Found { state: BackendState::degraded("no positions"), note: Some("no X11 geometry".into()) }));
+        let (mut watcher, mut emitter) = FocusWatcher::test_double(FocusBackend::WlrForeignToplevel);
+        watcher.found = Some(Arc::clone(&found));
+        let mut first = Some(watcher);
+        let tracker = FocusTracker::spawn_using(move || first.take().ok_or_else(|| Error::unsupported("focus", "started once"))).unwrap();
+        emitter.focus(Some(window("Path of Exile")));
+        expect(&tracker, "the tracker running", |event| matches!(event, TrackerEvent::Changed(Some(_))));
+        assert!(tracker.status().detail.ends_with("; no X11 geometry"));
+        // XWayland came up.
+        *found.lock().unwrap() = Found { state: BackendState::degraded("some positions"), note: Some("X11 geometry".into()) };
+        expect(&tracker, "the new state", |event| {
+            matches!(event, TrackerEvent::Status(status)
+                if status.state.reason() == Some("some positions") && status.detail.ends_with("; X11 geometry"))
         });
     }
 

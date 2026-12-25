@@ -28,7 +28,7 @@
 
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::time::Duration;
@@ -58,7 +58,7 @@ use crate::win32::{
     file_name, from_wide, os_error, process_image, pump_messages, wait_for_messages, window_pid,
 };
 use crate::windows::win32_logic::{app_id, covers, rect_from_ltrb};
-use crate::windows::{Emitter, Rect, Running, WindowInfo, spawn_thread};
+use crate::windows::{Emitter, Found, Rect, Running, WindowInfo, spawn_thread};
 
 /// Safety net for missed events (and the only source of updates for windows
 /// whose thread does not raise location events).
@@ -368,7 +368,7 @@ pub(crate) fn start(emitter: Emitter) -> Result<Running> {
             unsafe { PostThreadMessageW(thread_id, WM_QUIT, 0, 0) };
         }),
     );
-    running.state = state;
+    running.found = state.map(|state| Arc::new(Mutex::new(Found { state, note: None })));
     Ok(running)
 }
 
