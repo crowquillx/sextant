@@ -635,7 +635,7 @@ fn add_stat(s: &PanelState) -> El {
             list = list.child(hit_row(format!("stat-hit-{n}"), h.text.clone(), theme::kind_label(&h.kind).to_owned(), Some(&h.kind)).on_press(move |s: &mut PanelState| s.op(QueryOp::AddStat(id.clone(), option))));
         }
         c = c.child(list);
-    } else if !s.stat_search.text.trim().is_empty() {
+    } else if s.no_stat_found() {
         c = c.child(text("No matching stats found.").font(theme::SMALL).color(p.faint));
     }
     c
@@ -937,6 +937,18 @@ mod tests {
         assert_eq!(added(&rx), ["mana"]);
         s.set_stat_hits("mana".into(), vec![hit("mana")]);
         assert!(added(&rx).is_empty(), "one Enter adds one stat");
+    }
+
+    #[test]
+    fn no_stat_is_said_to_match_only_once_the_answer_is_there() {
+        let mut s = PanelState::new(Bus::dead());
+        assert!(!s.no_stat_found());
+        s.stat_search = TextEdit::new("life ");
+        assert!(!s.no_stat_found(), "still being looked up");
+        s.set_stat_hits("life".into(), Vec::new());
+        assert!(s.no_stat_found());
+        s.stat_search = TextEdit::new("lif");
+        assert!(!s.no_stat_found(), "the answer is for “life”");
     }
 
     #[test]
