@@ -199,7 +199,8 @@ impl Engine {
         let c: Comparison = serde_json::from_value(serde_json::json!({
             "item": j.get("name").cloned().unwrap_or_default(),
             "before": j.get("before").cloned().unwrap_or_default(),
-            "slots": j.get("slots").cloned().filter(|s| s.is_array()).unwrap_or_default(),
+            // An empty Lua table arrives as an object.
+            "slots": j.get("slots").filter(|s| s.is_array()).cloned().unwrap_or_else(|| serde_json::json!([])),
         }))
         .map_err(|e| format!("Path of Building's answer was not understood: {e}"))?;
         Ok(c)
@@ -235,6 +236,15 @@ mod tests {
         assert_eq!(j["c"], "x");
         assert!(j["d"].is_null());
         assert_eq!(j["e"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn an_item_that_fits_no_slot_is_an_empty_comparison() {
+        let lua = Lua::new();
+        lua.load(r#"function sextant_compare() return { name = "Life Flask", before = { Life = 100 }, slots = { } } end"#).exec().unwrap();
+        let engine = Engine { lua, version: "1".into(), kept: Cell::new(None) };
+        let c = engine.compare("item", None).unwrap();
+        assert_eq!((c.item.as_str(), c.slots.len()), ("Life Flask", 0));
     }
 
     #[test]
