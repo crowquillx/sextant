@@ -415,6 +415,16 @@ fn inner_clipboard_puts_back_more_than_text() {
     assert!(back == image, "an image of {} bytes came back as {} bytes", image.len(), back.len());
     assert!(output_of("wl-paste", &["--list-types"]).lines().any(|t| t == "image/png"));
 
+    // The same when the clipboard is taken over before the owner has handed everything over.
+    let mark = clipboard.mark();
+    wl_copy(&["--type", "image/png"], &image);
+    wait_for("the image to be noticed again", || clipboard.mark() != mark && clipboard.content().unwrap() == ClipboardContent::NonText);
+    let was = clipboard.remember();
+    price_check(&clipboard);
+    assert_eq!(output_of("wl-paste", &["-n"]), "Rarity: Rare\nDoom Grip");
+    clipboard.put_back(was);
+    assert!(bytes_of("wl-paste", &["--type", "image/png"]) == image, "the image taken over early");
+
     // Files copied in a file manager: several formats, text among them.
     let other = Clipboard::connect().unwrap();
     let files = ClipboardData::new([

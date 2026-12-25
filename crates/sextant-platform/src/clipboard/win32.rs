@@ -277,6 +277,9 @@ impl Session for Win32Session {
                     Ok(Command::Save(answer)) => {
                         let _ = answer.send(Saved::Plain);
                     }
+                    Ok(Command::SaveStart(asked, answer)) => {
+                        let _ = (answer.send(Saved::Plain), asked.send(()));
+                    }
                     Ok(Command::Clear) => {
                         if let Ok(sequence) = write(hwnd, None) {
                             self.seen = sequence;

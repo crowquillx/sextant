@@ -263,6 +263,27 @@ impl TradeTracker {
         Self { history, ..Self::default() }
     }
 
+    /// A copy without the completed trades, for a state file that keeps them elsewhere.
+    pub fn without_history(&self) -> Self {
+        // Every field named, so that a new one cannot be left out unnoticed.
+        let Self { next_id, requests, history: _, present, away, ignored, ignored_whispers, auto_dismiss_on_leave, area_id, awaiting_name, hideout_visits, home_hideout, trading } = self;
+        Self {
+            next_id: *next_id,
+            requests: requests.clone(),
+            history: Vec::new(),
+            present: present.clone(),
+            away: away.clone(),
+            ignored: ignored.clone(),
+            ignored_whispers: *ignored_whispers,
+            auto_dismiss_on_leave: *auto_dismiss_on_leave,
+            area_id: area_id.clone(),
+            awaiting_name: *awaiting_name,
+            hideout_visits: hideout_visits.clone(),
+            home_hideout: home_hideout.clone(),
+            trading: *trading,
+        }
+    }
+
     /// Active requests, oldest first.
     pub fn requests(&self) -> &[TradeRequest] {
         &self.requests

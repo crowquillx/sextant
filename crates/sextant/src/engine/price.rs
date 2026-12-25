@@ -1286,14 +1286,26 @@ impl Engine {
     /// Price check, inspect, wiki, PoEDB and stash search all start by copying the hovered item.
     pub(super) fn item_action(&mut self, action: Action, held: Modifiers) {
         let game = self.active;
-        let panel = matches!(action, Action::PriceCheck | Action::Inspect);
         let Some(data) = self.g(game).data.clone() else {
             self.ensure_data(game);
             self.toast(format!("Still loading {} trade data. Try again in a moment.", game.label()), Tone::Warn, 4);
             return;
         };
-        let item = self.copy_item(held).and_then(|text| {
-            self.read_item(&text, game, &data).map_err(|e| match e {
+        let (copied, mut over) = self.copy_item(held);
+        if action == Action::StashSearch {
+            // The search is typed through the clipboard as well.
+            self.finish_copy(over.take());
+        }
+        self.show_copied(action, held, copied, &data);
+        // The panel is up: an owner slow to hand over its image, or a late copy, is waited for now.
+        self.finish_copy(over);
+    }
+
+    fn show_copied(&mut self, action: Action, held: Modifiers, copied: Result<String, String>, data: &GameData) {
+        let game = self.active;
+        let panel = matches!(action, Action::PriceCheck | Action::Inspect);
+        let item = copied.and_then(|text| {
+            self.read_item(&text, game, data).map_err(|e| match e {
                 ItemError::Parse(e) => format!("That does not look like an item ({e}). Hover over an item and try again."),
                 ItemError::Language(why) => why,
             })

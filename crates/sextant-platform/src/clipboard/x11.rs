@@ -685,6 +685,11 @@ impl X11Session {
                         let saved = self.save().unwrap_or(Saved::Unreadable);
                         let _ = answer.send(saved);
                     }
+                    // An X11 owner is asked for one format after the other: this one waits.
+                    Ok(Command::SaveStart(asked, answer)) => {
+                        let saved = self.save().unwrap_or(Saved::Unreadable);
+                        let _ = (answer.send(saved), asked.send(()));
+                    }
                     Ok(Command::Clear) => self.with_timestamp(Pending::Clear)?,
                     Ok(Command::Stop) | Err(TryRecvError::Disconnected) => return Ok(Exit::Stop),
                     Err(TryRecvError::Empty) => break,

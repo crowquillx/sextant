@@ -307,14 +307,22 @@ impl Worker {
 
     /// Reads every format of the current selection (see `Clipboard::save`).
     fn save(&mut self, conn: &Connection) -> Saved {
+        match self.save_request(conn) {
+            Ok(reads) => collect(reads),
+            Err(known) => known,
+        }
+    }
+
+    /// Asks the current selection's owner for every format, or says what is known without asking.
+    fn save_request(&mut self, conn: &Connection) -> std::result::Result<Vec<FormatRead>, Saved> {
         if let Some((_, data)) = &self.own {
-            return Saved::Data(data.clone());
+            return Err(Saved::Data(data.clone()));
         }
         let Some((offer, mimes)) = &self.current else {
-            return Saved::Plain;
+            return Err(Saved::Plain);
         };
         if !self.truncated && mimes.iter().all(|m| TEXT_MIMES.contains(&m.as_str())) {
-            return Saved::Plain;
+            return Err(Saved::Plain);
         }
         let mut wanted: Vec<(usize, &String)> = Vec::new();
         for (index, mime) in mimes.iter().enumerate() {
@@ -331,7 +339,7 @@ impl Worker {
         let mut ends = Vec::new();
         for (index, mime) in wanted {
             let Ok((read, write)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else {
-                return Saved::Unreadable;
+                return Err(Saved::Unreadable);
             };
             offer.receive(mime, &write);
             let _ = rustix::fs::fcntl_setfl(&read, rustix::fs::OFlags::NONBLOCK);
@@ -342,55 +350,7 @@ impl Worker {
         // pipe reports end-of-file when its writer is done.
         let _ = conn.flush();
         drop(ends);
-        let deadline = Instant::now() + SAVE_TIME;
-        let mut total = 0usize;
-        let mut chunk = vec![0u8; 64 * 1024];
-        while reads.iter().any(|r| !r.done) {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
-            let waiting: Vec<std::os::fd::BorrowedFd<'_>> = reads.iter().filter(|r| !r.done).map(|r| r.pipe.as_fd()).collect();
-            let _ = wl::poll_readable(&waiting, Some(left.min(Duration::from_millis(50))));
-            for read in reads.iter_mut().filter(|r| !r.done) {
-                loop {
-                    match read.pipe.read(&mut chunk) {
-                        Ok(0) => {
-                            read.done = true;
-                            break;
-                        }
-                        Ok(n) => {
-                            total += n;
-                            match read.data.as_mut() {
-                                // Too much to keep: this format is left out.
-                                Some(_) if total > MAX_SAVED => {
-                                    read.data = None;
-                                    read.done = true;
-                                    break;
-                                }
-                                Some(data) => data.extend_from_slice(&chunk[..n]),
-                                None => {}
-                            }
-                        }
-                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
-                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
-                        Err(_) => {
-                            read.data = None;
-                            read.done = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        // A format that did not arrive in time, or in full, is left out.
-        reads.sort_by_key(|r| r.index);
-        let formats: Vec<Format> = reads
-            .into_iter()
-            .filter(|r| r.done)
-            .filter_map(|r| Some(Format { kind: r.name.clone(), name: r.name, unit: 8, data: r.data?.into() }))
-            .collect();
-        if formats.iter().all(|f| f.data.is_empty()) {
-            return Saved::Unreadable;
-        }
-        Saved::Data(ClipboardData::from_formats(formats))
+        Ok(reads)
     }
 
     fn source_cancelled(&mut self, id: ObjectId) {
@@ -403,6 +363,59 @@ impl Worker {
             self.replaced.swap_remove(at).destroy();
         }
     }
+}
+
+/// Reads what [`Worker::save_request`] asked for as it comes, for [`SAVE_TIME`] at most.
+fn collect(mut reads: Vec<FormatRead>) -> Saved {
+    let deadline = Instant::now() + SAVE_TIME;
+    let mut total = 0usize;
+    let mut chunk = vec![0u8; 64 * 1024];
+    while reads.iter().any(|r| !r.done) {
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
+        let waiting: Vec<std::os::fd::BorrowedFd<'_>> = reads.iter().filter(|r| !r.done).map(|r| r.pipe.as_fd()).collect();
+        let _ = wl::poll_readable(&waiting, Some(left.min(Duration::from_millis(50))));
+        for read in reads.iter_mut().filter(|r| !r.done) {
+            loop {
+                match read.pipe.read(&mut chunk) {
+                    Ok(0) => {
+                        read.done = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        total += n;
+                        match read.data.as_mut() {
+                            // Too much to keep: this format is left out.
+                            Some(_) if total > MAX_SAVED => {
+                                read.data = None;
+                                read.done = true;
+                                break;
+                            }
+                            Some(data) => data.extend_from_slice(&chunk[..n]),
+                            None => {}
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => {
+                        read.data = None;
+                        read.done = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    // A format that did not arrive in time, or in full, is left out.
+    reads.sort_by_key(|r| r.index);
+    let formats: Vec<Format> = reads
+        .into_iter()
+        .filter(|r| r.done)
+        .filter_map(|r| Some(Format { kind: r.name.clone(), name: r.name, unit: 8, data: r.data?.into() }))
+        .collect();
+    if formats.iter().all(|f| f.data.is_empty()) {
+        return Saved::Unreadable;
+    }
+    Saved::Data(ClipboardData::from_formats(formats))
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Worker {
@@ -610,6 +623,25 @@ fn run(
                 Ok(Command::Save(answer)) => {
                     let _ = answer.send(worker.save(&conn));
                 }
+                Ok(Command::SaveStart(asked, answer)) => match worker.save_request(&conn) {
+                    Ok(reads) => {
+                        // Once the compositor has passed the requests on, the selection may change:
+                        // its owner writes to the pipes it holds all the same.
+                        let passed = conn.roundtrip().is_ok();
+                        let read = move || {
+                            let _ = answer.send(collect(reads));
+                        };
+                        if passed {
+                            let _ = std::thread::Builder::new().name("sextant-clipboard-save".into()).spawn(read);
+                        } else {
+                            read();
+                        }
+                        let _ = asked.send(());
+                    }
+                    Err(known) => {
+                        let _ = (answer.send(known), asked.send(()));
+                    }
+                },
                 Ok(Command::Clear) => worker.clear(),
                 Ok(Command::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     return Exit::Stop;

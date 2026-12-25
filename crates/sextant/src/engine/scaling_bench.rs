@@ -199,8 +199,8 @@ fn sales_prototypes_agree() {
 #[test]
 #[ignore = "benchmark"]
 fn bench_trends() {
-    use super::extra::{TrendsQuery, trend_key, trends_view};
-    use crate::ui::model::TrendSort;
+    use super::extra::{trend_key, trends_view};
+    use crate::ui::model::{TrendSort, TrendsQuery};
     // A copy of the real price cache: SEXTANT_BENCH_PRICES names it.
     let Ok(path) = std::env::var("SEXTANT_BENCH_PRICES") else { return println!("no price file") };
     let text = std::fs::read_to_string(path).unwrap();
@@ -443,4 +443,49 @@ fn bench_regex() {
         let avoid: Vec<usize> = (0..n).map(|i| i * top / n).collect();
         time(8, || build_regex_with(&mods, &avoid, &[], search_limit(Game::Poe2), &background))
     });
+}
+
+/// What the engine thread does about the log while a player plays: the state file every 20 s, the
+/// open panel's three log sections every second and on every log line, a clone per summary.
+#[test]
+#[ignore = "benchmark"]
+fn bench_play() {
+    use super::logwatch::{Book, Saved, Trackers, start_up};
+    let (ev, _) = events(60);
+    let (mut session, mut level, mut splits, mut campaign, mut trades, mut book) =
+        (SessionTracker::new(Game::Poe1), LevelTracker::new(Game::Poe1), Splits::new(Game::Poe1), CampaignProgress::new(Game::Poe1), TradeTracker::new(), Book::default());
+    start_up(&mut Trackers { session: &mut session, level: &mut level, splits: &mut splits, campaign: &mut campaign, trades: &mut trades, book: &mut book }, &ev, false, false);
+    let with = |n: usize| TradeTracker::with_history(trades.history().iter().cycle().take(n).cloned().collect());
+    let sizes = [0, 60, 500, 2000, 8000];
+    // As it was: the whole tracker through JSON twice, to drop the history on the way.
+    let value = |t: &TradeTracker| Saved { trades: super::logwatch::tracker_with_history(t, &[]).and_then(|t| serde_json::to_value(t).ok()), ..Saved::of(None, &session, &level, &splits, &TradeTracker::new(), &book) };
+    let fast = |t: &TradeTracker| Saved::of(None, &session, &level, &splits, t, &book);
+    grow("state file bytes built, today", &sizes, |n| { let t = with(n); time(30, || serde_json::to_vec(&value(&t)).unwrap()) });
+    grow("state file bytes built, prototype", &sizes, |n| { let t = with(n); time(30, || serde_json::to_vec(&fast(&t)).unwrap()) });
+    for n in sizes {
+        let t = with(n);
+        assert_eq!(serde_json::to_value(value(&t)).unwrap(), serde_json::to_value(fast(&t)).unwrap());
+    }
+    grow("history CSV, built + compared + cloned", &sizes, |n| {
+        let t = with(n);
+        let was = sextant_log::to_csv(t.history());
+        time(50, || { let c = sextant_log::to_csv(t.history()); (c == was, c.clone()) })
+    });
+    let bytes = serde_json::to_vec(&value(&with(60))).unwrap();
+    // The state directory is on a disk, not in memory: so is this.
+    let dir = std::path::PathBuf::from(std::env::var("SEXTANT_BENCH_DIR").unwrap_or_else(|_| std::env::temp_dir().display().to_string()));
+    for (name, sync) in [("write + fsync + rename", true), ("write + rename", false)] {
+        let path = dir.join("bench-state.json");
+        let mut wall: Vec<f64> = (0..60).map(|_| {
+            let at = Instant::now();
+            if sync { crate::store::save_bytes(&path, &bytes, false).unwrap() } else {
+                let tmp = path.with_extension("tmp");
+                std::fs::write(&tmp, &bytes).unwrap();
+                std::fs::rename(&tmp, &path).unwrap();
+            }
+            at.elapsed().as_secs_f64() * 1e3
+        }).collect();
+        wall.sort_by(f64::total_cmp);
+        println!("{name} ({} KB): median {:.2} ms, p90 {:.2}, worst {:.2} (wall)", bytes.len() / 1024, wall[30], wall[54], wall[59]);
+    }
 }

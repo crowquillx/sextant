@@ -217,6 +217,13 @@ enum Saved {
     Unreadable,
 }
 
+/// What the clipboard held, from [`Clipboard::remember`].
+pub struct Remembered {
+    content: Option<ClipboardContent>,
+    data: Option<Receiver<Saved>>,
+    mark: ClipboardMark,
+}
+
 /// A point in the count of reads of Sextant's own clipboard content, from [`Clipboard::reads`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ReadMark(u64);
@@ -377,6 +384,9 @@ enum Command {
     SetData(ClipboardData),
     /// Read every format of the current content (see [`Clipboard::save`]).
     Save(Sender<Saved>),
+    /// The same without waiting for the owner: the first channel hears when every format has been
+    /// asked for and the content may change, the second gets what came.
+    SaveStart(Sender<()>, Sender<Saved>),
     Clear,
     Stop,
 }
@@ -503,7 +513,7 @@ fn supervise(
             match inbox.try_recv() {
                 Ok(Command::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
                 // A dropped Save answer tells its waiter at once.
-                Ok(Command::SetText(_) | Command::SetData(_) | Command::Save(_) | Command::Clear) => continue,
+                Ok(Command::SetText(_) | Command::SetData(_) | Command::Save(_) | Command::SaveStart(..) | Command::Clear) => continue,
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
@@ -846,6 +856,45 @@ impl Clipboard {
             .flatten()
     }
 
+    /// Starts remembering what the clipboard holds, for [`put_back`](Self::put_back). Returns as
+    /// soon as the clipboard may be changed: an owner that takes its time to hand over an image in
+    /// every format it offers does so meanwhile.
+    pub fn remember(&self) -> Remembered {
+        let content = self.content().ok();
+        let data = match content {
+            Some(ClipboardContent::Text(_) | ClipboardContent::NonText) => {
+                let ((asked, ready), (answer, reply)) = (channel(), channel());
+                let sent = self.send(Command::SaveStart(asked, answer)).is_ok();
+                (sent && ready.recv_timeout(SAVE_TIME + SET_TIMEOUT).is_ok()).then_some(reply)
+            }
+            _ => None,
+        };
+        Remembered { content, data, mark: self.mark() }
+    }
+
+    /// Puts the clipboard back the way it was, if it was changed since, as
+    /// [`with_restored`](Self::with_restored) does.
+    pub fn put_back(&self, was: Remembered) {
+        if self.mark() == was.mark {
+            return;
+        }
+        let data = match was.data.map(|reply| reply.recv_timeout(SAVE_TIME + SET_TIMEOUT)) {
+            Some(Ok(Saved::Data(data))) => Some(data),
+            _ => None,
+        };
+        self.put(data, was.content);
+    }
+
+    fn put(&self, data: Option<ClipboardData>, content: Option<ClipboardContent>) {
+        let _ = match (data, content) {
+            (Some(data), Some(ClipboardContent::Text(text))) => self.restore(&data.with_text(&text)),
+            (Some(data), _) => self.restore(&data),
+            (None, Some(ClipboardContent::Text(text))) => self.set_text(&text),
+            (None, Some(ClipboardContent::Empty)) => self.clear(),
+            (None, Some(ClipboardContent::NonText) | None) => Ok(()),
+        };
+    }
+
     /// Runs `operation`, then puts the clipboard back the way it was.
     ///
     /// Text and emptiness are restored, and so is content in other formats (an image, copied
@@ -861,13 +910,7 @@ impl Clipboard {
         let mark = self.mark();
         let result = operation(self);
         if self.mark() != mark {
-            let _ = match (data, saved) {
-                (Some(data), Some(ClipboardContent::Text(text))) => self.restore(&data.with_text(&text)),
-                (Some(data), _) => self.restore(&data),
-                (None, Some(ClipboardContent::Text(text))) => self.set_text(&text),
-                (None, Some(ClipboardContent::Empty)) => self.clear(),
-                (None, Some(ClipboardContent::NonText) | None) => Ok(()),
-            };
+            self.put(data, saved);
         }
         result
     }
@@ -914,6 +957,9 @@ mod tests {
                         Ok(Command::SetData(_)) => self.shared.publish(ClipboardContent::NonText),
                         Ok(Command::Save(answer)) => {
                             let _ = answer.send(Saved::Plain);
+                        }
+                        Ok(Command::SaveStart(asked, answer)) => {
+                            let _ = (asked.send(()), answer.send(Saved::Plain));
                         }
                         Ok(Command::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                             return Exit::Stop;

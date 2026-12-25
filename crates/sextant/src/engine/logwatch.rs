@@ -693,7 +693,7 @@ impl Saved {
             session: Some(session.clone()),
             level: Some(level.clone()),
             splits: Some(splits.clone()),
-            trades: tracker_with_history(trades, &[]).and_then(|t| serde_json::to_value(t).ok()),
+            trades: serde_json::to_value(trades.without_history()).ok(),
             book: book.clone(),
         }
     }

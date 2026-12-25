@@ -187,6 +187,13 @@ impl PasteReads {
     }
 }
 
+/// The player's clipboard, while an item copied from the game is in its place.
+struct CopiedOver {
+    was: sextant_platform::clipboard::Remembered,
+    /// A copy may still be on its way.
+    late: bool,
+}
+
 /// Prefix of the ids of bindings that only shadow a portal shortcut.
 const SHADOW: &str = "shadow:";
 
@@ -1632,12 +1639,14 @@ impl Engine {
     }
 
     /// Copies the item under the cursor: Ctrl+Alt+C (with mod tiers) first, plain Ctrl+C second.
-    fn copy_item(&mut self, held: Modifiers) -> Result<String, String> {
+    /// The player's clipboard is still to be put back: [`Engine::finish_copy`], once the answer
+    /// is on screen.
+    fn copy_item(&mut self, held: Modifiers) -> (Result<String, String>, Option<CopiedOver>) {
         let timeout = Duration::from_millis(self.cfg.price_check.clipboard_timeout_ms.clamp(100, 3000));
         let advanced = self.cfg.price_check.advanced_copy;
         let restore = self.cfg.price_check.restore_clipboard;
         let (keys, Some(cb)) = (&mut self.keys, self.clipboard.as_ref()) else {
-            return Err("Sextant cannot read the clipboard on this desktop. Settings → System says what is missing.".into());
+            return (Err("Sextant cannot read the clipboard on this desktop. Settings → System says what is missing.".into()), None);
         };
         // The text, and whether a copy may still be on its way.
         let mut copy = |cb: &Clipboard| -> (Result<String, String>, bool) {
@@ -1663,18 +1672,21 @@ impl Engine {
             }
             (Err("Nothing was copied. Hover over an item in game and press the hotkey again.".into()), true)
         };
-        if !restore {
-            return copy(cb).0;
+        let was = restore.then(|| cb.remember());
+        let (text, late) = copy(cb);
+        (text, was.map(|was| CopiedOver { was, late }))
+    }
+
+    /// Puts back what the player had on the clipboard before [`Engine::copy_item`].
+    fn finish_copy(&self, over: Option<CopiedOver>) {
+        let (Some(CopiedOver { was, late }), Some(cb)) = (over, self.clipboard.as_ref()) else { return };
+        if late {
+            // A game that hitched answers late: restoring before that copy lands would
+            // leave the item's text in the player's clipboard.
+            let timeout = Duration::from_millis(self.cfg.price_check.clipboard_timeout_ms.clamp(100, 3000));
+            cb.wait_until_quiet(timeout, Duration::from_millis(150));
         }
-        cb.with_restored(|cb| {
-            let (text, late) = copy(cb);
-            if late {
-                // A game that hitched answers late: restoring before that copy lands would
-                // leave the item's text in the player's clipboard.
-                cb.wait_until_quiet(timeout, Duration::from_millis(150));
-            }
-            text
-        })
+        cb.put_back(was);
     }
 
     /// The keys of a portal shortcut were physically pressed.
