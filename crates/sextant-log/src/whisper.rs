@@ -176,7 +176,7 @@ fn bulk_offer(game: Game, body: &str) -> Option<TradeOffer> {
         None => (rest, None),
     };
     let (league, trailing) = match tail {
-        Some(t) => match t.split_once(['.', '!', '?']) {
+        Some(t) => match t.split_once(['.', '!', '?', ',']) {
             Some((l, extra)) => (Some(l.trim().to_string()), clean_trailing(extra)),
             None => (Some(t.trim().to_string()), None),
         },
@@ -392,7 +392,7 @@ fn localized_offer(text: &str, game: Game) -> Option<TradeOffer> {
                 }
                 let (Some(item), Some(league)) = (caps.item, caps.league) else { continue };
                 // A league that ends the pattern runs to the end of its sentence.
-                let (league, mut trailing) = match (pattern.ends_with("{league}") && stash.is_none()).then(|| league.split_once(['.', '!', '?'])).flatten() {
+                let (league, mut trailing) = match (pattern.ends_with("{league}") && stash.is_none()).then(|| league.split_once(['.', '!', '?', ','])).flatten() {
                     Some((name, rest)) => (name.trim(), clean_trailing(rest)),
                     None => (league, None),
                 };
@@ -503,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_mark_ends_the_league_too() {
+    fn a_question_mark_or_comma_ends_the_league_too() {
         for text in [
             "Hi, I would like to buy your Faith in Steel Rustic Sash in Standard? still there",
             "Hi, I would like to buy your Faith in Steel Rustic Sash listed for 5 chaos in Standard? still there",
@@ -511,6 +511,8 @@ mod tests {
             "Hola, quisiera comprar tu Grabado en Sangre en Standard? still there",
         ] {
             let o = parse_trade_whisper(text, Game::Poe1).unwrap();
+            assert_eq!((o.league.as_deref(), o.trailing.as_deref()), (Some("Standard"), Some("still there")), "{text}");
+            let o = parse_trade_whisper(&text.replace('?', ","), Game::Poe1).unwrap();
             assert_eq!((o.league.as_deref(), o.trailing.as_deref()), (Some("Standard"), Some("still there")), "{text}");
         }
     }
