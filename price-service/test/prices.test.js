@@ -149,6 +149,26 @@ test('when poe.ninja is down the copies stay, with how long that has been so', a
   assert.deepEqual([back.behind, back.problem, back.texts.Currency], [0, undefined, 'Covens Currency 2']);
 });
 
+test('an outage the league list shows first is reported too', async () => {
+  const { ninja, prices } = setUp();
+  // As index.js answers a call for prices.
+  const ask = async () => {
+    await prices.leagues('poe1');
+    const { behind, problem } = await whole(prices, 'poe1', 'Covens');
+    return [behind, problem];
+  };
+  assert.deepEqual(await ask(), [0, undefined]);
+  ninja.instead['poe.ninja'] = () => new Response('', { status: 502 });
+  ninja.now += 10 * MINUTE;
+  assert.deepEqual(await ask(), [5 * 60, 502]);
+  ninja.instead['poe.ninja'] = () => Promise.reject(new Error('no route'));
+  ninja.now += 60 * MINUTE;
+  assert.deepEqual(await ask(), [65 * 60, 504]);
+  ninja.instead = {};
+  ninja.now += 2 * MINUTE;
+  assert.deepEqual(await ask(), [0, undefined]);
+});
+
 test('without any copy the failure is the answer', async () => {
   const { ninja, prices } = setUp();
   ninja.instead.overview = () => new Response('', { status: 500 });

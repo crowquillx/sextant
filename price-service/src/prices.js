@@ -28,6 +28,8 @@ const TOLERATED = 60 * MINUTE;
 export class Prices {
   /** poe.ninja asked to be left alone until then, or does not answer. */
   #holdUntil = 0;
+  /** The status that led to it. */
+  #holdStatus;
   /** `game/league` → `{ lists, bodies, step }`. */
   #leagues = new Map();
 
@@ -50,8 +52,9 @@ export class Prices {
     const names = leagueNames(text);
     // An empty list, or a page that is none, says nothing about the leagues there are.
     if (!names.length) {
-      this.#hold(MINUTE);
-      return held ?? { failed: answer.status === 200 ? 502 : answer.status };
+      const failed = answer.status === 200 ? 502 : answer.status;
+      this.#hold(MINUTE, failed);
+      return held ?? { failed };
     }
     for (const gone of (await this.storage.list({ prefix: `lists/${game}/` })).keys()) {
       const league = gone.slice(`lists/${game}/`.length);
@@ -80,6 +83,8 @@ export class Prices {
     // Every price is converted with the currency rates: without them the rest is of no use.
     if (!currency.until) return { failed: currency.status ?? 503 };
     const behind = (l) => (l.fails || !l.until ? Math.max(this.now() - (l.until ?? 0), 0) : 0);
+    // While poe.ninja is left alone, currency can run out without having been asked for.
+    const waiting = currency.until <= this.now() && this.#holding();
     const manifest = JSON.stringify({
       game,
       league: name,
@@ -95,8 +100,8 @@ export class Prices {
     return {
       tag: await digest(manifest + tags),
       pack: () => concat([new TextEncoder().encode(`${manifest}\n`), ...Object.keys(lists).map((id) => bodies.get(id)).filter(Boolean)]),
-      behind: Math.round(behind(currency) / SECOND),
-      problem: currency.fails ? currency.status : undefined,
+      behind: waiting ? Math.round((this.now() - currency.until) / SECOND) : Math.round(behind(currency) / SECOND),
+      problem: currency.fails ? currency.status : waiting ? this.#holdStatus : undefined,
     };
   }
 
@@ -136,7 +141,7 @@ export class Prices {
     if (![200, 304, 404].includes(answer.status)) {
       list.fails = (list.fails ?? 0) + 1;
       list.due = now + Math.min(2 ** (list.fails - 1), 30) * MINUTE;
-      if (id === 'exchange/Currency') this.#hold(MINUTE);
+      if (id === 'exchange/Currency') this.#hold(MINUTE, answer.status);
       return;
     }
     list.fails = 0;
@@ -157,15 +162,16 @@ export class Prices {
     try {
       const answer = await this.fetch(ORIGIN + path, { headers, signal: AbortSignal.timeout(10 * SECOND) });
       const body = await answer.arrayBuffer();
-      if (answer.status === 429) this.#hold(Math.max(Number(answer.headers.get('retry-after')) || 0, 60) * SECOND);
+      if (answer.status === 429) this.#hold(Math.max(Number(answer.headers.get('retry-after')) || 0, 60) * SECOND, 429);
       return { status: answer.status, headers: answer.headers, body };
     } catch {
-      this.#hold(MINUTE);
+      this.#hold(MINUTE, 504);
       return { status: 504, headers: new Headers() };
     }
   }
 
-  #hold(ms) {
+  #hold(ms, status) {
+    this.#holdStatus = status;
     this.#holdUntil = Math.max(this.#holdUntil, this.now() + ms);
   }
 
