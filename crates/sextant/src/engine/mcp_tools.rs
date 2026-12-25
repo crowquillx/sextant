@@ -1091,14 +1091,13 @@ fn campaign_step(a: &Args, fallback: Game) -> ToolResult {
 
 // ---- the live sources --------------------------------------------------------------------------
 
-/// What is loaded once and kept while the server runs.
+/// What is loaded and kept while the server runs.
 #[derive(Default)]
 struct Loaded {
     data: [Option<(Arc<GameData>, Instant)>; 2],
-    filters: [Option<Arc<FilterSchema>>; 2],
-    filters_tried: [bool; 2],
+    filters: [Option<(Arc<FilterSchema>, Instant)>; 2],
     tables: [Option<Arc<ModTable>>; 2],
-    leagues: [Option<String>; 2],
+    leagues: [Option<(String, Instant)>; 2],
     prices: HashMap<(Game, String), Arc<PriceIndex>>,
     trees: HashMap<(Game, String), (Arc<PassiveTree>, String)>,
 }
@@ -1159,8 +1158,8 @@ impl Sources for Live {
         {
             return Ok(d.clone());
         }
-        let client = &self.clients[game as usize];
-        let doc = |kind| self.cache.trade_data(client, kind).map_err(|e| error_text(&e));
+        let (client, cache) = (&self.clients[game as usize], self.cache.clone().with_max_age(DATA_REFRESH));
+        let doc = |kind| cache.trade_data(client, kind).map_err(|e| error_text(&e));
         let (stats, items, statics) = (doc(DataKind::Stats)?, doc(DataKind::Items)?, doc(DataKind::Static)?);
         let data = Arc::new(GameData::from_json(game, &stats.body, &items.body, &statics.body).map_err(|e| e.to_string())?);
         l.data[game as usize] = Some((data.clone(), Instant::now()));
@@ -1170,11 +1169,13 @@ impl Sources for Live {
     fn filters(&self, game: Game) -> Option<Arc<FilterSchema>> {
         let mut l = self.loaded();
         let i = game as usize;
-        if !l.filters_tried[i] {
-            l.filters_tried[i] = true;
-            l.filters[i] = self.cache.trade_data(&self.clients[i], DataKind::Filters).ok().and_then(|doc| FilterSchema::from_json(game, &doc.body).ok()).map(Arc::new);
+        if l.filters[i].as_ref().is_none_or(|(_, at)| at.elapsed() >= DATA_REFRESH) {
+            let doc = self.cache.clone().with_max_age(DATA_REFRESH).trade_data(&self.clients[i], DataKind::Filters).ok();
+            if let Some(schema) = doc.and_then(|doc| FilterSchema::from_json(game, &doc.body).ok()) {
+                l.filters[i] = Some((Arc::new(schema), Instant::now()));
+            }
         }
-        l.filters[i].clone()
+        l.filters[i].as_ref().map(|(schema, _)| schema.clone())
     }
 
     fn mod_table(&self, game: Game) -> Result<Arc<ModTable>, String> {
@@ -1193,16 +1194,23 @@ impl Sources for Live {
             Game::Poe1 => &self.cfg.leagues.poe1,
             Game::Poe2 => &self.cfg.leagues.poe2,
         };
-        if !set.trim().is_empty() {
-            return Ok(set.trim().to_owned());
+        let set = set.trim();
+        // One the app looked up is looked up again, as the app does; one the user chose is not.
+        if !set.is_empty() && (!self.cfg.leagues.is_auto(game as usize) || is_private_league(set)) {
+            return Ok(set.to_owned());
         }
         let mut l = self.loaded();
-        if let Some(found) = &l.leagues[game as usize] {
-            return Ok(found.clone());
+        let kept = &mut l.leagues[game as usize];
+        if let Some((league, at)) = kept
+            && at.elapsed() < super::LEAGUE_RECHECK
+        {
+            return Ok(league.clone());
         }
-        let found = current_league(&self.clients[game as usize], self.ninja.as_ref(), game)?;
-        l.leagues[game as usize] = Some(found.clone());
-        Ok(found)
+        let last = kept.take().map(|(league, _)| league).or_else(|| Some(set.to_owned()).filter(|s| !s.is_empty()));
+        // Offline or the sites are down: what was found last time stays.
+        let league = current_league(&self.clients[game as usize], self.ninja.as_ref(), game).or_else(|e| last.ok_or(e))?;
+        *kept = Some((league.clone(), Instant::now()));
+        Ok(league)
     }
 
     fn prices(&self, game: Game, league: &str) -> Result<Arc<PriceIndex>, String> {
@@ -1419,6 +1427,95 @@ mod tests {
         let (out, src) = call(Fixtures::new(), "price_check", json!({ "item_text": text, "game": "poe1", "league": "My League (PL12345)" }));
         assert!(out.unwrap_err().contains("never signs in"));
         assert!(src.searches.lock().unwrap().is_empty());
+    }
+
+    /// The trade site's data documents, as many as are up.
+    #[derive(Default)]
+    struct Site {
+        bodies: Mutex<HashMap<&'static str, String>>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl sextant_net::http::Transport for Site {
+        fn execute(&self, req: &sextant_net::http::HttpRequest) -> Result<sextant_net::http::HttpResponse, NetError> {
+            let what = req.url.rsplit('/').next().unwrap_or_default();
+            self.asked.lock().unwrap().push(what.to_owned());
+            let body = self.bodies.lock().unwrap().get(what).cloned().ok_or_else(|| NetError::Offline("down".into()))?;
+            Ok(sextant_net::http::HttpResponse { status: 200, headers: Vec::new(), body })
+        }
+    }
+
+    /// The live sources on that site, with an empty cache folder of their own.
+    fn live(name: &str, cfg: Config) -> (Live, Arc<Site>, std::path::PathBuf) {
+        use sextant_net::ratelimit::{LimiterConfig, RateLimiter};
+        let dir = std::env::temp_dir().join(format!("sextant-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let site = Arc::new(Site::default());
+        let live = Live {
+            clients: Game::ALL.map(|game| Arc::new(TradeClient::with_parts(game, ClientConfig::default(), site.clone(), Arc::new(RateLimiter::new(LimiterConfig::default()))))),
+            ninja: None,
+            cache: DataCache::new(&dir),
+            price_cache: DataCache::for_prices(&dir),
+            net: ClientConfig::default(),
+            cfg,
+            loaded: Mutex::new(Loaded::default()),
+            pob: PobDesk::default(),
+        };
+        (live, site, dir)
+    }
+
+    #[test]
+    fn trade_tables_older_than_the_refresh_are_downloaded_again() {
+        let (live, site, dir) = live("tables", Config::default());
+        for what in ["stats", "items", "static"] {
+            let body = read(&format!("api/trade_data_{what}.json"));
+            let key = format!("poe1_{what}");
+            live.cache.write(&key, &body).unwrap();
+            let old = std::time::SystemTime::now() - DATA_REFRESH - Duration::from_secs(60);
+            std::fs::File::options().write(true).open(live.cache.path(&key)).unwrap().set_modified(old).unwrap();
+            site.bodies.lock().unwrap().insert(what, body);
+        }
+        live.trade_data(Game::Poe1).unwrap();
+        assert_eq!(*site.asked.lock().unwrap(), ["stats", "items", "static"]);
+        live.trade_data(Game::Poe1).unwrap();
+        assert_eq!(site.asked.lock().unwrap().len(), 3, "fresh tables are kept");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_filter_list_that_failed_to_load_is_tried_again() {
+        let (live, site, dir) = live("filters", Config::default());
+        assert!(live.filters(Game::Poe1).is_none());
+        site.bodies.lock().unwrap().insert("filters", r#"{"result":[{"id":"type_filters","title":"Type Filters","filters":[{"id":"ilvl","text":"Item Level","minMax":true}]}]}"#.into());
+        assert!(live.filters(Game::Poe1).is_some());
+        let asked = site.asked.lock().unwrap().len();
+        assert!(live.filters(Game::Poe1).is_some());
+        assert_eq!(site.asked.lock().unwrap().len(), asked, "a loaded list is kept");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_league_that_was_looked_up_is_followed() {
+        let mut cfg = Config::default();
+        cfg.leagues.set(0, "Old League".into(), true);
+        cfg.leagues.set(1, "Hardcore".into(), false);
+        let (live, site, _) = live("league", cfg);
+        assert_eq!(live.league(Game::Poe2).unwrap(), "Hardcore", "a chosen league stays");
+        assert!(site.asked.lock().unwrap().is_empty());
+        assert_eq!(live.league(Game::Poe1).unwrap(), "Old League", "nothing newer was found");
+        // Twenty minutes later the site answers.
+        let expire = |live: &Live| {
+            let mut loaded = live.loaded();
+            let at = &mut loaded.leagues[0].as_mut().unwrap().1;
+            *at = at.checked_sub(super::super::LEAGUE_RECHECK).expect("a clock that has run for a while");
+        };
+        site.bodies.lock().unwrap().insert("leagues", read("api/trade_data_leagues.json"));
+        assert_eq!(live.league(Game::Poe1).unwrap(), "Old League", "not asked again at once");
+        expire(&live);
+        assert_eq!(live.league(Game::Poe1).unwrap(), "Covens");
+        site.bodies.lock().unwrap().clear();
+        expire(&live);
+        assert_eq!(live.league(Game::Poe1).unwrap(), "Covens", "a failed look keeps the last one");
     }
 
     #[test]
