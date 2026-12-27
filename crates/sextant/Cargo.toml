@@ -20,7 +20,7 @@ sextant-log = { path = "../sextant-log" }
 sextant-platform = { path = "../sextant-platform" }
 # Passive tree icon art, fetched at run time: sprite sheets (JPEG/PNG) and zstd-packed DDS arrays.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-ruzstd = "0.8"
+ruzstd = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
